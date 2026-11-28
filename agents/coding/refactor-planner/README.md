@@ -145,12 +145,12 @@ The disposition vocabulary has two values. Detection's priority classes travel w
 as delivered: `P1` and `P2` are material for this run, and `P3` is follow-up work. `dispatched`
 means the candidate travels into this plan, and the row names the steps that produce it. `deferred`
 means it did not travel, and the row carries the priority detection assigned it plus the reason it
-did not travel: `detected-P3` when detection put it at `P3`, and `out-of-writing-set` when the fix it
-needs leaves the writing set. The two reasons are exclusive, and a candidate a person left out at
-selection never reaches the plan at all: the coordinator records it as `human-selection`. A row the
-detection gate filtered out never reaches it either. The closing check,
-`dispatched + deferred = candidates received`, proves the plan is whole: one disposition per
-candidate, none without an exit.
+did not travel: `detected-P3` when detection put it at `P3`, and `deferred-by-plan` when detection
+rated it `P1` or `P2` and the fix needs production outside the frozen selector. The three reasons
+are exclusive, and a candidate a person left out at selection never reaches the plan at all: the
+coordinator records it as `human-selection`. A row the detection gate filtered out never reaches it
+either. The closing check, `dispatched + deferred = candidates received`, proves the plan is whole:
+one disposition per candidate, none without an exit.
 
 A step class tells you what the evidence is worth. A step of shape arrives with an architecture
 assertion that fails on the current structure and passes once the step lands, so its evidence is
@@ -194,8 +194,9 @@ receipt does not hold is marked `[UNVERIFIED]` instead of being filled in.
   repository. A missing fact is BLOCKED naming that fact, never completed here.
 - Expecting the `P3` rows to be planned. Detection put them at `P3`, and the deferral carries that
   priority and no other, because the receipt composes the follow-up priority from it.
-- Expecting a `P1` or `P2` candidate whose fix leaves the writing set to be planned here. It is
-  deferred with its detected priority and the reason `out-of-writing-set`, never re-planned.
+- Expecting a `P1` or `P2` candidate whose fix needs production outside the frozen selector to be
+  planned here. It is deferred with its detected priority and the reason `deferred-by-plan`, never
+  re-planned.
 - Reading a seam in the plan as confirmed. It becomes confirmed at approval, and the executor still
   returns `STOP-1` on a dispatch that lacks its `seam confirmed:` line.
 - Asking for the plan as a file, or for the refactor applied in the same run. The read-only limit

@@ -138,7 +138,7 @@ four facts, and no value travels without its evidence:
 | Mode | Selector | Anchor | What closing adds |
 |---|---|---|---|
 | `diff` | the diff the caller hands over, or the branch's own diff, sealed by the sha256 of the diff text | the changed hunks | the change fits inside the writing set, which may add new files, production or test, each approved at `P4`; `base_ref` only with `tree_clean` |
-| `area` | one granularity, function, class, module or repository, with every symbol resolved to exactly one declaration | the sha256 manifest of every file under the selector | `followups[]` lists every candidate not dispatched, with the priority detection gave it and its reason, `human-selection` or `detected-P3`; closing with follow-ups is a valid close |
+| `area` | one granularity, function, class, module or repository, with every symbol resolved to exactly one declaration | the sha256 manifest of every file under the selector | `followups[]` lists every candidate not dispatched, with the priority detection gave it and its reason, `human-selection`, `detected-P3` or `deferred-by-plan`; closing with follow-ups is a valid close |
 
 The modes are exclusive because a run has one anchor: a hunk and a declared area
 cannot both be the place a finding lands. A dispatch carries exactly one branch,
@@ -173,7 +173,7 @@ and never in the target repository:
   "steps": [{"n": "<step>", "verify": "<verbatim verify: text>", "command": "<verbatim>", "status": "<pass|fail|blocked>", "structure_check": "<the deterministic command or read, and the fact it reads>|none", "null_refactor": "<true|false|null>|none"}],
   "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not-applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
-  "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3>", "why": "<reason it was not dispatched>"}],
+  "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3|deferred-by-plan>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
   "overlap_check": "<not-applicable|not-run: <why>>",
   "verdict": "<green|red-attributable|red-environmental>",
@@ -253,7 +253,12 @@ its place.
 
 `followups[]` holds every candidate the run did not dispatch, with the priority
 detection assigned it and the reason it did not travel: `human-selection` when a
-person left it out at `P2`, `detected-P3` when detection itself put it there.
+person left it out at `P2`, `detected-P3` when detection itself put it there, and
+`deferred-by-plan` when detection rated the candidate `P1` or `P2` and the plan
+could not place it, because the fix needs production outside the frozen
+selector — a boundary the detection reading did not reach. The three reasons
+are exclusive, and the priority a follow-up carries stays the one detection
+produced.
 The coordinator composes it from two sources it alone holds: the not-selected
 half of the `P2` partition, which never reaches the plan, and the rows the plan
 declared deferred. The plan writes dispositions for the candidates it received,
@@ -274,7 +279,7 @@ candidate: it never receives a disposition, and no step of `steps[]` names one.
 | common | `tests_added[]` carries a `lifecycle` for every entry | `tests_added[]` |
 | `diff` only | the change fits inside the writing set | the writing set against the applied change |
 | `diff` only | `base_ref` is present only when `tree_clean` | `tree_clean`, `base_ref` |
-| `area` only | `followups[]` enumerates every candidate not dispatched, with the priority detection assigned it and its reason, and every priority there equals the one detection produced | `followups[].priority`, `followups[].reason` |
+| `area` only | `followups[]` enumerates every candidate not dispatched, with the priority detection assigned it and its reason, and every priority there equals the one detection produced, and a `deferred-by-plan` entry names the path outside the selector that the fix needs | `followups[].priority`, `followups[].reason` |
 | `area` only | `unresolved[]` enumerates every `RF-U<n>` detection reported, with its location and the fact that is missing, and no step of `steps[]` names one | `unresolved[]`, `steps[]` |
 
 How the gate is read:

@@ -6,21 +6,18 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
-- `agents/coding/code-implementer/README.md`: a reader-facing guide to the agent, its two modes, its evidence and its refusals.
-- `agents/coding/refactor-planner/README.md`: a reader-facing guide to the planner, its dispatch, its plan shape and its blocked form.
 - `docs/refactor-phase.md`: `measures[]` entries carry the `state` that produced them, `tests_added[]` entries carry the test's `name`, and the receipt carries `overlap_check`.
-- `skills/coding/refactor-identification/README.md`: a reader-facing guide to the lens, its two modes, its report and its process.
 - `skills/coding/refactor-identification/SKILL.md`: `contract-in-selector` joins the `Priority basis` vocabulary as a second P2 basis.
 - `skills/coding/refactor-identification/README.md`: a reader-facing guide to the skill, with a Mermaid diagram of its process, its gate and its two entry modes.
 - `agents/coding/code-implementer/README.md`, `agents/coding/refactor-planner/README.md`: reader-facing guides to dispatching each agent, what it produces and what it refuses.
 
 ### Changed
 
-- `agents/coding/refactor-planner/AGENT.md`, `docs/refactor-phase.md`: `out-of-writing-set` joins the follow-up reasons, so a `P1` or `P2` candidate deferred for leaving the writing set has a reason the receipt holds.
-- `mcps/refactor-report/README.md`: states the server's place in the refactor phase, its digests and the mixed-tree reading.
 - `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and published in the answer it governs.
 - `mcps/refactor-report/README.md`, `mcps/refactor-report/src/contracts.ts`: `importers` counts every module of the measured tree that imports the path, test files included, so the number reads as the radius a change reaches.
 - `mcps/refactor-report/README.md`: the server's place in the refactor phase, naming what it measures at `P1` and what the gate remeasures at `P6`.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: `followups[].reason` gains `deferred-by-plan`, for a candidate detection rated `P1` or `P2` that the plan cannot place inside the frozen selector.
+- `agents/coding/refactor-planner/README.md`: the guide names the third deferral reason and stops implying the writing set exists at plan time.
 
 ### Fixed
 
