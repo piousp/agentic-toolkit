@@ -93,6 +93,29 @@ and compares its sha256 manifest before and after; it skips unless
 REFACTOR_REPORT_TARGET=src npm test
 ```
 
+## Its place in the refactor phase
+
+The phase in [`docs/refactor-phase.md`](../../docs/refactor-phase.md) produces its measures through
+this server or through the coordinator. The planner and the executor cannot measure for the
+receipt: their bash lists are closed, and no form on either list authorizes it.
+
+- Detection, at `P1`, measures the frozen scope. The coordinator writes each value into
+  `measures[]` with the state that produced it.
+- The gate, at `P6`, remeasures the manifest and compares it with `frozen_digest`. In area mode
+  that digest is the sha256 of the manifest at freeze, which is the coordinator's manifest of
+  `git ls-files`.
+- `preview_digest` in the receipt is the `change_digest` this server returns for a projected
+  change. `applied_digest` is the same digest computed over the applied change. The receipt keeps
+  its two names and never restates the field named here.
+
+Two readings of a report follow from that:
+
+- On a mixed tree, `measure --area` reports fewer files than the freeze does. The server measures
+  the language in scope, so its report cross-checks the per-file digests and never replaces the
+  frozen manifest.
+- A report is not a baseline. Nothing here is persisted across runs, and no answer is compared
+  against a previous one.
+
 ## What it does not do
 
 It does not write, it does not apply a change, and it does not judge. There is no
