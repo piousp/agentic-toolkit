@@ -88,6 +88,11 @@ a candidate.
   command and its hit count in the measure. A count without its command is not a measure, and it
   covers only what the command matches. A zero-hit grep outside the frozen scope establishes
   local absence only, never runtime unreachability (N9).
+- **Structural thresholds.** A row whose threshold counts something no pattern matches — axes of
+  change, foreign accessor calls, chain depth, call sites, distinct literals — is measured by
+  enumerating its units with `file:line` and counting them, and the measure records the enumerated
+  list with its count. A grep may support the enumeration; it never replaces it, and a hit count
+  alone does not measure that threshold.
 
 ### Evidence ceiling
 
@@ -286,10 +291,10 @@ Part two orders candidates inside their class, without a cut and without a perce
 ## Measurement
 
 - **Anchor**: the frozen scope plus a sha256 manifest, one line per file in scope
-  (`<sha256>  <path>`), taken from the state read at freeze. The digest is the identity of the
-  run; a file that changes afterwards makes a different scope, and the run says so instead of
-  silently re-reading it. The area-mode header prints the digest; in diff mode the `Base` field
-  identifies the scope.
+  (`<sha256>  <path>`), sorted by path and taken from the state read at freeze, so the same scope
+  always seals to the same digest. The digest is the identity of the run; a file that changes
+  afterwards makes a different scope, and the run says so instead of silently re-reading it. The
+  area-mode header prints the digest; in diff mode the `Base` field identifies the scope.
 - **`base_ref`**: git metadata, optional, recorded only when the working tree is clean
   (`git status --porcelain` empty at freeze). On a dirty tree the base is a claim, not a fact:
   record `Base: absent`.

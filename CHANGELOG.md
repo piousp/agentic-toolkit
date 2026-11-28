@@ -18,6 +18,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`: a missing overlap-check verdict is `P7`'s to record, wired to a state, a receipt field and the session's decision log.
 - `docs/refactor-phase.md`: `overlap_check` carries only the two readings a phase run can produce, `not-applicable` and `not-run: <why>`, because the check judges a published artifact.
 - `skills/coding/refactor-identification/SKILL.md`: a contract is public by its consumers, so a shape an existing test reads puts the candidate at P2 with `contract-in-selector`.
+- `skills/coding/refactor-identification/SKILL.md`: the anchor manifest is sorted by path, so one scope always seals to one digest.
+- `skills/coding/refactor-identification/SKILL.md`: a threshold that counts a shape is measured by enumerating its units, and a grep hit count does not measure it.
+- `docs/refactor-phase.md`: the server measures the language in scope, so its area report cross-checks the frozen manifest instead of replacing it.
+- `docs/refactor-phase.md`: `affected_suite` records the runner's own granularity instead of a split per touched file.
+- `agents/coding/code-implementer/AGENT.md`: an edit to an existing test that the new shape forces travels with the production change in S4 and adds no `tests_added[]` entry.
 
 ## 2026-11-27
 

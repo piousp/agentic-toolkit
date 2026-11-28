@@ -170,7 +170,7 @@ and never in the target repository:
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
   "ruleset": "<file>#sha256:<12> of the transformation ruleset the preview used|none, when no preview ran>",
   "steps": [{"n": "<step>", "verify": "<verbatim verify: text>", "command": "<verbatim>", "status": "<pass|fail|blocked>", "structure_check": "<the deterministic command or read, and the fact it reads>|none", "null_refactor": "<true|false|null>|none"}],
-  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command and result per touched file>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not_applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
+  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not_applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
@@ -229,7 +229,10 @@ field.
 
 `checks` keeps two kinds of evidence apart. `checks.steps[]` holds each step's
 affected suite with the pre-existing failures it inherited, because that suite
-proves the step and never the run. `checks.full_suite` holds the single run of
+proves the step and never the run. Its `affected_suite` records the runner's own
+granularity: a runner that reports per test file gives per-file counts, one that
+reports per test gives the test names, and no entry claims a split the runner did
+not print. `checks.full_suite` holds the single run of
 `conventions.full_suite_command` that the gate performs, with its counts and
 the failures it found. A full suite that could not run is a status with its
 justification, never a green written in place of a run.
@@ -330,7 +333,11 @@ the gate, never inferred from what the suite happens to run.
   by the planner or the executor. The planner's bash whitelist is a closed list
   and no form on it counts for the receipt; the executor's bash purposes are a
   closed list too and none of them authorizes measuring for the receipt. Neither
-  list is widened here, so a number either one reports is not a measure.
+  list is widened here, so a number either one reports is not a measure. The
+  server measures the language in scope, so on a mixed tree its `measure --area`
+  reports fewer files than the freeze does: the freeze is the coordinator's
+  manifest of `git ls-files`, and the server's report cross-checks the per-file
+  digests, never replacing that manifest.
 - The overlap check needs the decision model configured by environment
   variables, as [`conventions.md`](conventions.md) describes; the repository
   commits no provider or model id. Without those values the check judges nothing
