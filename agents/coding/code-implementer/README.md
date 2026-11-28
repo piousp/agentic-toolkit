@@ -75,7 +75,30 @@ One dispatch runs one step. Another step of the same plan is another dispatch.
 
 ## What it does in one run
 
-Eight states in a fixed order, with the evidence of each one written to the state file.
+Eight states in a fixed order, with the evidence of each one written to the state file. The run
+walks them in that order, and three questions decide the path: is the dispatch complete, does S3
+show the result the mode and the class require, and does every plan test line of the step pass. A
+stop on any of them lands on the report.
+
+```mermaid
+flowchart TD
+    start(["start: one dispatch"]) --> d0{"four facts, a mode and a confirmed seam?"}
+    d0 -->|"no: a fact missing, no mode, a seam the plan only proposed (STOP-1)"| s7
+    d0 -->|"yes"| s0["S0 load or resume state"]
+    s0 --> s1["S1 install if needed, run the baseline"]
+    s1 --> s2["S2 write one test at the seam"]
+    s2 --> d3{"S3: the result the mode and the class require?"}
+    d3 -->|"no: no valid red, or no result after one repair (STOP-2)"| s7
+    d3 -->|"no: green with no production change, or a null refactor (STOP-3)"| s7
+    d3 -->|"yes"| s4["S4 write the minimal code for that result"]
+    s4 --> s5["S5 run the target test and the affected suite"]
+    s5 --> d5{"every plan test line of the step passes?"}
+    d5 -->|"no: a line remains"| s2
+    d5 -->|"no: three repairs, no green (STOP-4)"| s7
+    d5 -->|"yes"| s6["S6 run the type-check, or record not_applicable"]
+    s6 --> s7["S7 emit the four-section report, with no edit and no run"]
+    s7 --> finish(["end"])
+```
 
 | State | What it does |
 |---|---|

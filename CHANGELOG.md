@@ -18,6 +18,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `mcps/refactor-report/README.md`: the server's place in the refactor phase, naming what it measures at `P1` and what the gate remeasures at `P6`.
 - `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: `followups[].reason` gains `deferred-by-plan`, for a candidate detection rated `P1` or `P2` that the plan cannot place inside the frozen selector.
 - `agents/coding/refactor-planner/README.md`: the guide names the third deferral reason and stops implying the writing set exists at plan time.
+- `agents/coding/code-implementer/README.md`: the guide draws the eight states a run walks and the three questions that decide the path.
 - `docs/refactor-phase.md`: `overlap_check` carries `pass` and `fail` for a check that judged an artifact, mapped to the check's exit 0 and exit 1.
 - `docs/refactor-phase.md`: detection is declared not to be a census between runs over one seal, so no run promises a stable candidate count.
 
