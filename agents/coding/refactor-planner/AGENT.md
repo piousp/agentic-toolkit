@@ -179,7 +179,7 @@ The set that authorizes a write is the writing set, the union of the paths of th
 - **Chosen shape** with the rejected alternative, and **Decisions** with every `D<n>` line.
 - **Step classes:** per step, its class, the executor mode its dispatch declares, its architecture assertion or its characterization test, and the behavior it preserves.
 - **Contracts:** the public signatures and data shapes the steps leave behind, never bodies, and the seams the steps propose with their enabling points.
-- **Acceptance criteria:** global `Given-When-Then` scenarios, never per seam.
+- **Acceptance criteria:** global `Given-When-Then` scenarios, never per seam, one per line and numbered `AC1`, `AC2` and so on, because the receipt's `checks.acceptance[]` holds exactly one entry per criterion and cites each by that number.
 - **Risks → mitigation.**
 
 A step without `→ verify:` is incomplete. Each `verify` states exactly one observable check and its expected result: a reproducible command when the repository offers one, a concrete observation when it does not. A criterion that changes mid-sentence is not a check: what is unsettled becomes a `Q<n>`, an `[ASSUMED]` line or an `[UNVERIFIED]` mark.

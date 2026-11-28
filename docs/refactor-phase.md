@@ -171,7 +171,7 @@ and never in the target repository:
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
   "ruleset": "<file>#sha256:<12> of the transformation ruleset the preview used|none, when no preview ran>",
   "steps": [{"n": "<step>", "verify": "<verbatim verify: text>", "command": "<verbatim>", "status": "<pass|fail|blocked>", "structure_check": "<the deterministic command or read, and the fact it reads>|none", "null_refactor": "<true|false|null>|none"}],
-  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not-applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
+  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not-applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}, "acceptance": [{"criterion": "<AC-n: the plan's acceptance criterion, verbatim>", "exercised_by": "<the step or gate condition that exercises it, or none>", "observed": "<what the run observed for the criterion>", "source": "<the persisted evidence the observation is recorded in, by its path in the session directory>"}]},
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3|deferred-by-plan>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
@@ -241,7 +241,7 @@ projected change, and `applied_digest` is that same digest computed over the
 applied change; the receipt keeps its two names and never restates the server's
 field.
 
-`checks` keeps two kinds of evidence apart. `checks.steps[]` holds each step's
+`checks` keeps three kinds of evidence apart. `checks.steps[]` holds each step's
 affected suite with the pre-existing failures it inherited, because that suite
 proves the step and never the run. Its `affected_suite` records the runner's own
 granularity: a runner that reports per test file gives per-file counts, one that
@@ -250,6 +250,26 @@ not print. `checks.full_suite` holds the single run of
 `conventions.full_suite_command` that the gate performs, with its counts and
 the failures it found. A full suite that could not run is a status with its
 justification, never a green written in place of a run.
+
+`checks.acceptance[]` is the partition of the plan's acceptance criteria, and
+its trigger is closed: one entry per criterion the plan approved at `P4`
+numbers, and nothing else. Each entry declares the criterion verbatim under
+its `AC-n` number, the step whose `verify:` exercises it, `gate` when a
+condition of the gate itself exercises it, or `none`, what the run observed
+for it, and the persisted evidence that observation is recorded in — named by
+the path it lives at in the session directory, so a reader finds it instead of
+trusting the entry. The coordinator composes it at `P7`, and from two sources
+only: the approved plan, which owns the criteria, and the evidence the executor
+persisted, which names what touched each one. An entry with `none` is not a
+green: nothing a run ran exercised the criterion, and what the entry holds is
+the observation that did touch it, recorded as an observation and never as an
+acceptance, so a run that closes with a criterion unexercised says so in the
+receipt instead of borrowing the green of a run that never happened. The
+criterion no step and no gate condition exercises reads:
+
+```json
+{"criterion": "AC5: Given a body with kind: 'xlsx', when parseConfigureSource reads it, then it is accepted, and when parseDiscoverSource reads it, then it is rejected with COMMAND_REJECTED / REQUEST_INVALID; with kind: 'csv' both accept.", "exercised_by": "none", "observed": "the type-check of step 4 (npm run typecheck, exit 0, no diagnostics) is the only evidence that parseConfigureSource admits xlsx: ADMITTED_KINDS types Kind='csv'|'xlsx' into SourceKind, and no test run exercises the acceptance", "source": "code-implementer-state-step4.json, S6 evidence"}
+```
 
 `overlap_check` is the overlap check's reading for the run, written at `P7` and
 never earlier. The check judges the artifact a run adds against the published
@@ -283,6 +303,18 @@ so a reason about a candidate it never saw is not one it can write.
 its location and the one fact that is missing. Such a finding is not a
 candidate: it never receives a disposition, and no step of `steps[]` names one.
 
+Every artifact a run emits is stamped when it is emitted, from the clock, and
+a stamp is never filled in afterwards: the freeze at `P0`, the measures at
+`P1`, the evidence each `P5` run persisted, the gate reading at `P6` and the
+receipt itself each carry the time they were written. `P7` reads those stamps
+for monotonicity and for nothing else: no artifact the run emitted before the
+receipt carries a stamp later than the receipt's own, because a stamp like
+that is a transcription and not a measurement, and it is named in the receipt
+as one, never rewritten to pass. The `mtime` of the file corroborates a stamp
+and is never the invariant: the stamp is what the artifact says, the `mtime`
+what the filesystem observed, and the two disagreeing names an artifact to
+read again, not a receipt to mend.
+
 ## The gate
 
 | Applies | Condition of closing | Proved by |
@@ -290,6 +322,7 @@ candidate: it never receives a disposition, and no step of `steps[]` names one.
 | `area` only | the remeasured manifest equals the frozen one, except for the paths of the writing set | the `P6` entries of `measures[]` (`path`, `sha256`) against the manifest `frozen_digest` names, the sha256 of the manifest at freeze |
 | common | every `verify:` is present and green, with its command verbatim | `steps[]` |
 | common | the full suite shows no new failure outside the pre-existing ones, and every step's affected suite is green with those same pre-existing failures named; that full suite is `conventions.full_suite_command`, run once at the gate | `checks.full_suite`, `checks.steps[]`, `conventions.full_suite_command` |
+| common | every acceptance criterion of the plan approved at `P4` holds exactly one entry in `checks.acceptance[]`, which names the step or the gate condition that exercises it, or `none`, with what was observed and the source | `checks.acceptance[]` against the approved plan |
 | common | nothing changed outside the writing set | in `area`, the remeasured manifest; in `diff`, the run's diff against the writing set |
 | common | `tests_added[]` carries a `lifecycle` for every entry | `tests_added[]` |
 | common | when the overlap check was due, it judged the artifact and the reading is `pass`; `fail` closes as red attributed to the phase | `overlap_check`, the decision log |
@@ -330,6 +363,15 @@ How the gate is read:
   green for a suite nobody ran. A full suite that cannot be run is classified in
   `checks.full_suite` as `environmental` or as `not-applicable` with its
   justification; it is never recorded as an asserted green.
+- `checks.acceptance[]` is read as a partition, never as a verdict. The gate
+  checks the partition is complete, one entry per criterion of the approved
+  plan, and stops there: whether the step or the gate condition an entry names
+  is what exercises the criterion it is cited for is a judgment the gate cannot
+  make, and it stays with the person who reads the receipt, the same way a green
+  over a step's suite proves the step and never the run. An entry with `none` is
+  no green: it declares the criterion unexercised, names the observation that
+  did touch it and where that is recorded, and closing with one is a close that
+  says so.
 
 An ordinary close proves no equivalence with a preview, and this document does
 not claim one. What sustains the close is the approval of `P4`, the paths the

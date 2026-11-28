@@ -12,6 +12,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-implementer/README.md`, `agents/coding/refactor-planner/README.md`: reader-facing guides to dispatching each agent, what it produces and what it refuses.
 - `docs/installation.md`: a section for MCP servers, from the build in the clone to the entry the harness launches and the two verbs it should list.
 - `README.md`: a short section that routes a reader to the refactor phase, its skill, its two agents and its server, and to the indexes of the catalog.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`: `checks.acceptance[]` gives the receipt one entry per acceptance criterion of the approved plan, naming the step or gate condition that exercises it or `none` with what was observed and the source, the planner numbers its criteria and the executor names the evidence that touched each, a gate row demands the complete partition, and every artifact is stamped at emission and read for monotonicity at `P7`.
 
 ### Changed
 
