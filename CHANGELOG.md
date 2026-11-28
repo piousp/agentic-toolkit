@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/refactor-identification/README.md`: a reader-facing guide to the skill, with a Mermaid diagram of its process, its gate and its two entry modes.
 - `agents/coding/code-implementer/README.md`, `agents/coding/refactor-planner/README.md`: reader-facing guides to dispatching each agent, what it produces and what it refuses.
 - `docs/installation.md`: a section for MCP servers, from the build in the clone to the entry the harness launches and the two verbs it should list.
+- `README.md`: a short section that routes a reader to the refactor phase, its skill, its two agents and its server, and to the indexes of the catalog.
 
 ### Changed
 
@@ -49,6 +50,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the gate compares a manifest in `area` and the applied change against the writing set in `diff`, so `frozen_digest` is never compared with `(path, sha256)` pairs.
 - `agents/README.md`: the diagram's gate step names what each mode proves.
 - `mcps/README.md`: a clone supplies the source of a server, which is built before it runs, instead of being enough to start it.
+- `README.md`: the install paragraph names the MCP servers, which have their own section in the installation page.
 
 ## 2026-11-27
 
