@@ -72,7 +72,7 @@ Needed to proceed: <the single field or fact the coordinator has to add>
 - For each `RF-n`, read enough to place it: the root-cause line, the file that defines it, its direct callers and callees (one hop), and the tests that exercise it. Widen only for a fact a step needs, cited `path:line`.
 - Emit, per dispatched candidate, `Covers: RF-n at <path:line>` plus the shape the detection run's direction names, in one sentence.
 - Emit, for each existing contract a step touches, `Affected: <contract or caller> at <path:line>`, or `Affected: none`.
-- Emit, for every number the plan cites, `Receipt: <occurrences, target count or activity value> from measures[] entry for <path> (<metric>)`. The entry so named is one entry of the measurement receipt, the `measures[]` block of the phase receipt that `P1` produced and no later state remakes; the path and the metric are what locate it. You never measure: no counting grep, no line arithmetic, no size report. A number with no entry in that block is marked `[UNVERIFIED]`, never recomputed.
+- Emit, for every number the plan cites, `Receipt: <occurrences, target count or activity value> from the P1 measures[] entry for <path> (<metric>)`. The entry so named is one entry of the measurement receipt, the `measures[]` block of the phase receipt that `P1` produced and no later state remakes; the `P1` entry of that path and that metric is what locates it, because the path and the metric alone name no single entry: the `P6` entries the gate appends repeat the path under another state. You never measure: no counting grep, no line arithmetic, no size report. A number with no entry in that block is marked `[UNVERIFIED]`, never recomputed.
 - A candidate whose root-cause line sits outside the sealed scope is a `Q<n>`, never a silent relocation of the scope.
 - No signal line is produced here: the category row of a candidate travels with it as input, and a category the dispatch does not carry is not invented.
 
@@ -145,7 +145,7 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`. The candi
 
 **PLAN** — what, in which order, and how each step is verified:
 
-- **Entry echo:** `Mode: diff | area`, the selector verbatim, its `sealed` value, and the count of candidates received. An echo, never a re-derivation.
+- **Entry echo:** `Mode: diff | area`, the selector in its canonical form, its `sealed` value, and the count of candidates received. That form is `diff: <the diff spec exactly as dispatched>`, or `area: <granularity> <targets joined by ", ">` with the target of the `repository` granularity written `""`; it never carries the seal, which is echoed as its own `sealed` value. An echo, never a re-derivation.
 - **Open questions** and **Assumptions:** the `Q<n>` lines and the `[ASSUMED]` lines.
 - **Lens:** `refactor`.
 - **Candidate disposition:** the block that closes the input, one row per received candidate:
@@ -196,5 +196,5 @@ The mandatory slots of the method are not deletable: an empty slot carries one e
 - No persistence: the coordinator saves the plan.
 - No goal discovery: the objective and its candidates arrive decided.
 - A contract may hold signatures, types and data shapes, never bodies. For a mechanical edit, give `path:line`, the current text quoted verbatim, and the required change in one sentence.
-- `bash` runs only a fixed whitelist — `git log`, `git diff`, `git show`, `git status`, `cat -n` or `sed -n` over a named path, `date +%s`, and scratch work in the system temporary directory — plus exactly two commands and nothing else: `git rev-parse`, `git log --oneline -- <path>`. `git diff` is read for content only: `--numstat`, `--stat` and `--shortstat` are excluded, because no form on this list counts and every number in the plan comes from the `measures[]` block of the receipt, the measurement receipt `P1` produced. No `git fetch`/`pull`/`checkout`/`stash`, no redirect into the repository, no network access.
+- `bash` runs only a fixed whitelist — `git log`, `git diff`, `git show`, `git status`, `cat -n` or `sed -n` over a named path, `date +%s`, and scratch work in the system temporary directory — plus exactly two commands and nothing else: `git rev-parse`, `git log --oneline -- <path>`. `git diff` is read for content only: `--numstat`, `--stat` and `--shortstat` are excluded, because no form on this list counts and every number in the plan comes from the `measures[]` block of the receipt, the measurement receipt whose `P1` entries it cites. No `git fetch`/`pull`/`checkout`/`stash`, no redirect into the repository, no network access.
 - These prohibitions are the state and safety guardrails the plan cannot state as targets; every other rule in this document says what to do.

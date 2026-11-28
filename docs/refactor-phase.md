@@ -38,7 +38,7 @@ The server measures and previews; it never writes.
 | `P4` approval | a person approves the plan; the approval counts as the confirmation of every seam and of every step carrying `approval: human` | approved plan, one dispatch per step | human |
 | `P5` execution | one step per run with `mode: refactor`, evidence persisted; a step of judgment does not run before `P4` | changed files, the step's `verify:` result, and in `mode: refactor` the structural observable the step recorded: `structure_check` and `null_refactor` | executor |
 | `P6` gate | the manifest is remeasured and compared with the frozen one; the full suite is the command `conventions.full_suite_command` names, and the `verify:`s and the optional preview evidence are read | green, or red attributed to the phase or to the environment | coordinator |
-| `P7` closing | the receipt is written: the run closes, or round 2 opens | receipt with `verdict` and `round` | coordinator |
+| `P7` closing | the receipt is written: the run closes, or round 2 opens | receipt with `verdict`, `round` and `overlap_check` | coordinator |
 
 No run reaches `P5` with a seam that only the plan proposed. `P4` is where seams
 stop being proposals, and it is a human decision, not a step.
@@ -145,9 +145,9 @@ and both branches in the same dispatch is the exclusion violated rather than a
 preference to resolve, so the run is `BLOCKED`. The mode changes the anchor
 (hunks against a manifest), the priority cascade (a branch-added root cause
 against where the fix is produced inside the selector: the root cause's own
-file, another file of the selector, or a fix that crosses it) and what closing
-requires (fitting the diff against the writing set and, in `area`, against a
-complete follow-up list).
+file, another file of the selector, a contract change contained in it, or a fix
+that crosses it) and what closing requires (fitting the diff against the writing
+set and, in `area`, against a complete follow-up list).
 
 ## The receipt
 
@@ -158,27 +158,35 @@ and never in the target repository:
 {
   "phase": "<P0-P7>",
   "mode": "<diff|area>",
-  "selector": "<the sealed selector, verbatim>",
+  "selector": "<diff: <spec> | area: <granularity> <targets>>",
   "round": "<1|2>",
   "frozen_digest": "<area: sha256 of the manifest at freeze; diff: sha256 of the sealed diff text>",
   "tree_clean": "<true|false>",
   "base_ref": "<ref|absent>",
   "conventions": {"test_framework": "<value> at <path:line>", "test_layout_naming": "<value> at <path:line>", "source_layout_naming": "<value> at <path:line>", "full_suite_command": "<command> at <path:line>|none, justification"},
-  "measures": [{"path": "<path>", "sha256": "<digest>", "measure": "<loc|occurrences|activity|the name detection uses>", "value": "<n>", "command": "<verbatim>"}],
+  "measures": [{"state": "<P1|P6>", "path": "<path>", "sha256": "<digest>", "measure": "<loc|occurrences|activity|the name detection uses>", "value": "<n>", "command": "<verbatim>"}],
   "preview_match": "<true|false|null>",
   "preview_digest": "<digest of the previewed change, or null when nothing was previewed>",
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
   "ruleset": "<file>#sha256:<12> of the transformation ruleset the preview used|none, when no preview ran>",
   "steps": [{"n": "<step>", "verify": "<verbatim verify: text>", "command": "<verbatim>", "status": "<pass|fail|blocked>", "structure_check": "<the deterministic command or read, and the fact it reads>|none", "null_refactor": "<true|false|null>|none"}],
   "checks": {"steps": [{"n": "<step>", "affected_suite": "<command and result per touched file>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not_applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
-  "tests_added": [{"path": "<path>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
+  "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
+  "overlap_check": "<pass|fail|not-run: <why>>",
   "verdict": "<green|red-attributable|red-environmental>",
   "emitter": "<coordinator>",
   "emitted_at": "<ISO-8601 timestamp>"
 }
 ```
+
+`selector` is one canonical string, never the structured object the dispatch
+carries: `diff: <the diff spec exactly as dispatched>`, or `area: <granularity>
+<targets joined by ", ">`, with the target of the `repository` granularity
+written `""`. `diff: main...HEAD`, `area: module src/pricing` and `area:
+repository ""` are that form. The seal is not part of it: `frozen_digest` is a
+field of its own, and the selector string carries no digest.
 
 `frozen_digest` carries one value under two readings and never both at once: in
 `area` mode it is the sha256 of the manifest of the selector, and in `diff` mode
@@ -187,13 +195,16 @@ it is the sha256 of the sealed diff text.
 `measures[]` is the measurement receipt, the block every number the plan cites
 comes from. Its entries are produced at `P1`, as detection measures the frozen
 scope, and each holds what was measured in `measure`, the number in `value`, the
-path it belongs to and the exact command that reproduces it; the block is not
-remade in a later state, and the manifest the gate remeasures at `P6` is
-appended to it instead of written over the entries `P1` recorded. A number the
-plan cites and that no entry of this block holds is marked `[UNVERIFIED]`, never
-recomputed. `conventions` is the object `P0` produced, recorded whole with the
-four facts, the value of each and its evidence, so the gate can name the full
-suite it ran and an audit can read the plan against the facts it consumed.
+path it belongs to, the exact command that reproduces it and the `state` that
+produced it: `P1` for the number detection measured, `P6` for the remeasured
+manifest the gate compares, so `(path, measure, state)` locates exactly one
+entry; the block is not remade in a later state, and the manifest the gate
+remeasures at `P6` is appended to it instead of written over the entries `P1`
+recorded. A number the plan cites and that no entry of this block holds is
+marked `[UNVERIFIED]`, never recomputed. `conventions` is the object `P0`
+produced, recorded whole with the four facts, the value of each and its
+evidence, so the gate can name the full suite it ran and an audit can read the
+plan against the facts it consumed.
 `ruleset` names the transformation ruleset the preview read, by the
 first twelve characters of its digest, so a run that changed the rules is a
 different run; a run that previewed nothing writes `none`, and a missing preview
@@ -223,6 +234,12 @@ proves the step and never the run. `checks.full_suite` holds the single run of
 the failures it found. A full suite that could not run is a status with its
 justification, never a green written in place of a run.
 
+`overlap_check` is the overlap check's reading for the run, written at `P7` and
+never earlier: `pass` when the check returned a verdict and found no overlap
+over the threshold, `fail` when it found one, and `not-run: <why>` when it judged
+nothing at all. A check without a verdict is `not-run` with its reason, never
+`pass`, and no run reads a check that never judged as green.
+
 `followups[]` holds every candidate the run did not dispatch, with the priority
 detection assigned it and the reason it did not travel: `human-selection` when a
 person left it out at `P2`, `detected-P3` when detection itself put it there.
@@ -239,7 +256,7 @@ candidate: it never receives a disposition, and no step of `steps[]` names one.
 
 | Applies | Condition of closing | Proved by |
 |---|---|---|
-| common | the remeasured manifest equals the frozen one, except for the paths of the writing set | `measures[]` (`path`, `sha256`) against `frozen_digest`: the sha256 of the manifest at freeze in `area` mode, the sha256 of the sealed diff text in `diff` mode |
+| common | the remeasured manifest equals the frozen one, except for the paths of the writing set | the `P6` entries of `measures[]` (`path`, `sha256`) against `frozen_digest`: the sha256 of the manifest at freeze in `area` mode, the sha256 of the sealed diff text in `diff` mode |
 | common | every `verify:` is present and green, with its command verbatim | `steps[]` |
 | common | the full suite shows no new failure outside the pre-existing ones, and every step's affected suite is green with those same pre-existing failures named; that full suite is `conventions.full_suite_command`, run once at the gate | `checks.full_suite`, `checks.steps[]`, `conventions.full_suite_command` |
 | common | nothing changed outside the writing set | the remeasured manifest and the run's diff |
@@ -294,10 +311,13 @@ reason written.
 ## Tests the phase creates
 
 Every test the phase creates appears in `tests_added[]` with its `path`, its
-`kind` (`architecture` for an assertion written on the structure a step of shape
-declares, `characterization` for the behavior a step of judgment must preserve
-and pin as a regression) and its `lifecycle`. Retiring one requires a recorded
-human decision, in the receipt or in the session's decision log; there is no
+`name` as the runner reports it, its `kind` (`architecture` for an assertion
+written on the structure a step of shape declares, `characterization` for the
+behavior a step of judgment must preserve and pin as a regression) and its
+`lifecycle`. An entry is a test, never a file: two tests added to the same file
+are two entries with the same `path` and a different `name`, and the `name` is
+what a retirement decision names. Retiring one requires a recorded human
+decision, in the receipt or in the session's decision log; there is no
 automatic step that removes a test the phase created, and `lifecycle` is read at
 the gate, never inferred from what the suite happens to run.
 
@@ -311,8 +331,9 @@ the gate, never inferred from what the suite happens to run.
 - The overlap check needs the decision model configured by environment
   variables, as [`conventions.md`](conventions.md) describes; the repository
   commits no provider or model id. Without those values the check judges nothing
-  and exits 2, and a run that misses the verdict records the gap instead of
-  reading it as a pass.
+  and exits 2, and the gap is `P7`'s to record: `P7` writes it in the receipt
+  as `overlap_check: not-run: <why>` and in the session's decision log, so a
+  check that never judged is read as the gap it is and never as green.
 - The smoke over the target tree is not reproducible on another machine. It
   reads one working tree as it was at that moment; the receipt keeps what this
   machine observed, and a second operator repeats the gate from the manifest.

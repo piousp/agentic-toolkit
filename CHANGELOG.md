@@ -2,6 +2,21 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-11-28
+
+### Added
+
+- `docs/refactor-phase.md`: `measures[]` entries carry the `state` that produced them, `tests_added[]` entries carry the test's `name`, and the receipt carries `overlap_check`.
+- `skills/coding/refactor-identification/SKILL.md`: `contract-in-selector` joins the `Priority basis` vocabulary as a second P2 basis.
+
+### Fixed
+
+- `skills/coding/refactor-identification/SKILL.md`: the A2 ambient-dependency exclusion is stated on the effect a caller does not read back, so it no longer excludes what the row's cue admits.
+- `skills/coding/refactor-identification/SKILL.md`: a public contract change contained in the selector classifies as P2, where it previously fell outside both P1 and P2.
+- `docs/refactor-phase.md`: the selector is recorded in one canonical string form, and the planner echoes that form instead of an undefined `verbatim`.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the planner reads cited numbers from the `P1` entries and the gate compares the `P6` entries, so path and metric alone no longer name an entry.
+- `docs/refactor-phase.md`: a missing overlap-check verdict is `P7`'s to record, wired to a state, a receipt field and the session's decision log.
+
 ## 2026-11-27
 
 ### Added

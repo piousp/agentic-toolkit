@@ -148,7 +148,7 @@ through a delegate chain.
 | Invariant enforced by callers (check-then-act) | Two or more call sites perform the same precondition check before calling the same method; the check belongs inside the callee | Each caller `file:line` + callee `file:line` | 2 or more call sites, at least 1 inside the frozen scope | The check belongs where the state is, stated once; repeated at the call sites it is one rule sitting in the wrong place |
 | Mutation through reached-into internals | Code in scope does `a.getB().getC().setX(...)` or `a.b.c = x`, mutating another object's internals through a chain | `file:line` of the chain + depth | Chain depth of 2 or more with a terminal mutation | An object's internals are mutated by the object that owns them; a chain reaching a mutable field crosses two ownership boundaries |
 | Query and mutator mixed (CQS violation) | A method returns a value and also mutates a field of `this` or a mutable argument passed in, in the same call. Does not count: a local accumulator that dies with the stack frame, an idiomatic query-and-mutate operation (`Array.prototype.pop`, a fluent setter returning `this`) | Method `file:line` + what it mutates vs what it returns | 1 occurrence inside the frozen scope | Referential transparency: a call that both answers and mutates makes the answer depend on the history of calls, not on its arguments |
-| Hidden dependency on ambient state | A method in scope reads a global, a singleton, an environment variable, `Date.now()` or `Math.random()` directly instead of receiving it as a parameter, so it cannot be exercised in isolation. Does not count: a logger, or a module-level immutable constant | Method `file:line` + the ambient source read | 1 occurrence inside the frozen scope | Scientific code: same input, same output; an input missing from the signature makes the unit untestable in isolation |
+| Hidden dependency on ambient state | A method in scope reads a global, a singleton, an environment variable, `Date.now()` or `Math.random()` directly instead of receiving it as a parameter, so it cannot be exercised in isolation. Does not count: a dependency whose only use is to emit an effect no caller observes through the return value or a mutated field (a logger, a counter, a tracer), or a module-level immutable constant | Method `file:line` + the ambient source read | 1 occurrence inside the frozen scope | Scientific code: same input, same output; an input missing from the signature makes the unit untestable in isolation; an effect the caller does not read back is not an input |
 | Read-through delegate chain | Code in scope reads, without mutating, through a chain of 3 or more accessors, to reach a value that belongs closer to the first object, repeated at 2 or more sites | Each chain `file:line` + depth | Depth of 3 or more, 2 or more occurrences | Composition, not delegation depth; a new middle-man wrapper is itself an abstraction, so KISS gates it (N3) |
 
 ### A3: Poor data types
@@ -253,7 +253,7 @@ Part one fixes the class from the fix's production locality, with no metrics at 
 | Priority | Mechanical rule |
 |---|---|
 | P1 | The root cause sits inside the frozen selector AND the fix fits inside the production file of that root cause, without a new module and without a public contract change |
-| P2 | Any other fix wholly contained in the selector: it needs another production file, a new file, or an internal contract change |
+| P2 | Any other fix wholly contained in the selector: it needs another production file, a new file, or a contract change, internal or public, wholly contained in the selector |
 | P3 | The fix crosses the selector boundary |
 
 Production locality is what the class measures, and four rules keep it mechanical:
@@ -267,7 +267,8 @@ Production locality is what the class measures, and four rules keep it mechanica
   row that already governs it, N9, named as N9: the class is never invented on a fact this run
   cannot see.
 - **Every finding records its basis.** Each finding carries `Priority basis:` with exactly one of
-  `root-file` (P1), `multi-file-in-selector` (P2) or `crosses-selector` (P3).
+  `root-file` (P1), `multi-file-in-selector` (P2), `contract-in-selector` (P2) or
+  `crosses-selector` (P3).
 
 Part two orders candidates inside their class, without a cut and without a percentile:
 
@@ -339,9 +340,9 @@ Part two orders candidates inside their class, without a cut and without a perce
     template verbatim.
     Verify: every finding has a category ID, at least 1 file:line inside the frozen scope, a
     measure, a gate note, and a one-line direction; in area mode every finding also carries a
-    `Priority basis` of `root-file`, `multi-file-in-selector` or `crosses-selector`, agreeing with
-    the class its row assigned; `Coverage` names every file or hunk in scope not read in full,
-    except files listed under `Out of language scope`.
+    `Priority basis` of `root-file`, `multi-file-in-selector`, `contract-in-selector` or
+    `crosses-selector`, agreeing with the class its row assigned; `Coverage` names every file or
+    hunk in scope not read in full, except files listed under `Out of language scope`.
 ```
 
 Read `references/examples.md` before the first run: a snippet plus the filled block for A1 to A4,
@@ -366,7 +367,7 @@ one candidate filtered by the gate, and one candidate filtered by N9.
 - Evidence: `file:line`, `file:line` (<measure, e.g. "2 occurrences, identical modulo type">[; count: `<search command>` -> <n> hits])
 - Anchored in scope: `file:line` (<added or modified hunk | symbol the change touched | line inside the selector>)
 - Gate: passes; closest row N<k> doesn't apply because <deciding fact>
-- Priority basis: <root-file | multi-file-in-selector | crosses-selector> (area mode, always; delete this line in diff mode)
+- Priority basis: <root-file | multi-file-in-selector | contract-in-selector | crosses-selector> (area mode, always; delete this line in diff mode)
 - Refactor direction: <one line naming the target shape> (direction only, never the how)
 
 #### [RF-2] ...
@@ -387,7 +388,7 @@ one candidate filtered by the gate, and one candidate filtered by N9.
 
 The first two Scope lines are exclusive: emit `Diff: ... | Base: ...` in diff mode or `Area: ...
 | Targets: ... | Manifest: ...` in area mode, never both, and delete the other. The `Priority
-basis` line belongs to area mode and is deleted in diff mode, which keeps the three values out of
+basis` line belongs to area mode and is deleted in diff mode, which keeps the four values out of
 a mode whose anchor is not a selector. Emit the rest of the template verbatim; the `Out of
 contract` line appears only when Boundaries applies. One bullet per finding field. If there are no
 findings, still emit `### Findings` with `- (none)` and the Summary line. An empty scope is a valid
