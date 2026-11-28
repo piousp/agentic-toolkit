@@ -9,6 +9,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`: `measures[]` entries carry the `state` that produced them, `tests_added[]` entries carry the test's `name`, and the receipt carries `overlap_check`.
 - `skills/coding/refactor-identification/SKILL.md`: `contract-in-selector` joins the `Priority basis` vocabulary as a second P2 basis.
 
+### Changed
+
+- `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and in the answer it explains.
+
 ### Fixed
 
 - `skills/coding/refactor-identification/SKILL.md`: the A2 ambient-dependency exclusion is stated on the effect a caller does not read back, so it no longer excludes what the row's cue admits.

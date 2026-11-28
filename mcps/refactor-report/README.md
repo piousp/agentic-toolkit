@@ -12,7 +12,9 @@ caller applies outside this server, with its own editor or patch.
 code, the function count, the largest cyclomatic complexity with the line it starts
 on, how many modules import it and the sha256 of its bytes. The scope is one of four
 areas, a function, a class, a module or the whole repository, or a diff against a
-base commit. Every number travels with the command that reproduces it.
+base commit. Every number travels with the command that reproduces it. Answers also
+carry `metricset`, the version of the metric vocabulary, so a reader that keeps an
+answer compares that version before it compares the numbers.
 
 `preview` reports what a rule set would do. It takes a recipe and the paths it may
 touch, and answers the paths and ranges that would change, a line diff, the delta

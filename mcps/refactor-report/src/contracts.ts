@@ -12,7 +12,10 @@ export const MEASURE_VERB = "measure";
 export const MEASURE_LANGUAGE = "typescript";
 
 // The metric vocabulary both verbs report. The plan fixes the field and leaves the
-// literal to the package, so this names the version of that vocabulary.
+// literal to the package, so this names the version of that vocabulary. The literal
+// moves when MEASURE_METRICS gains, loses or renames a metric, or when the answer for
+// one metric changes for the same input: a reader that keeps an answer compares this
+// version before comparing the numbers.
 export const MEASURE_METRICSET = "v1";
 export const MEASURE_METRICS = [
   "loc",
