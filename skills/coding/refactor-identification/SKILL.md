@@ -256,11 +256,17 @@ Part one fixes the class from the fix's production locality, with no metrics at 
 | P2 | Any other fix wholly contained in the selector: it needs another production file, a new file, or a contract change, internal or public, wholly contained in the selector |
 | P3 | The fix crosses the selector boundary |
 
-Production locality is what the class measures, and four rules keep it mechanical:
+Production locality is what the class measures, and five rules keep it mechanical:
 
 - **Tests do not move a class.** The tests a fix needs are declared in `where:` and never change
   the production locality: a P1 fix whose test lands in an existing test file stays P1, and a new
   test file on its own never turns P1 into P2.
+- **A contract is public by its consumers.** A fix reaches a public contract when something
+  outside the module that declares it reads the changed shape, an existing test file included; a
+  test the fix itself adds follows the contract the fix produces, so it is no outside consumer, and
+  a shape only the declaring module's own code follows is internal. The row follows: an internal
+  contract change leaves the fix at P1, a public one puts it at P2 with `contract-in-selector` as
+  its basis.
 - **The direction has to prove P1.** When `Refactor direction` does not show that the fix fits
   inside the production file of the root cause, the candidate takes the conservative P2.
 - **A missing fact adds no row.** A fact that lives outside the selector's radius keeps the gate

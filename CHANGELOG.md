@@ -16,6 +16,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`: the selector is recorded in one canonical string form, and the planner echoes that form instead of an undefined `verbatim`.
 - `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the planner reads cited numbers from the `P1` entries and the gate compares the `P6` entries, so path and metric alone no longer name an entry.
 - `docs/refactor-phase.md`: a missing overlap-check verdict is `P7`'s to record, wired to a state, a receipt field and the session's decision log.
+- `docs/refactor-phase.md`: `overlap_check` carries only the two readings a phase run can produce, `not-applicable` and `not-run: <why>`, because the check judges a published artifact.
+- `skills/coding/refactor-identification/SKILL.md`: a contract is public by its consumers, so a shape an existing test reads puts the candidate at P2 with `contract-in-selector`.
 
 ## 2026-11-27
 

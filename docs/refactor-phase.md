@@ -174,7 +174,7 @@ and never in the target repository:
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
-  "overlap_check": "<pass|fail|not-run: <why>>",
+  "overlap_check": "<not-applicable|not-run: <why>>",
   "verdict": "<green|red-attributable|red-environmental>",
   "emitter": "<coordinator>",
   "emitted_at": "<ISO-8601 timestamp>"
@@ -235,10 +235,13 @@ the failures it found. A full suite that could not run is a status with its
 justification, never a green written in place of a run.
 
 `overlap_check` is the overlap check's reading for the run, written at `P7` and
-never earlier: `pass` when the check returned a verdict and found no overlap
-over the threshold, `fail` when it found one, and `not-run: <why>` when it judged
-nothing at all. A check without a verdict is `not-run` with its reason, never
-`pass`, and no run reads a check that never judged as green.
+never earlier. The check judges a published artifact against the catalog, one
+path at a time, and a refactor run publishes none, so `not-applicable` is the
+ordinary value: it records that the check never judged this run, and no run
+reads it as a pass. `not-run: <why>` is for the case where the check was due —
+an artifact of the run was handed to it — and it judged nothing: a missing model
+configuration, or a path outside the three published forms. A check without a
+verdict is always `not-run` with its reason, never a green written in its place.
 
 `followups[]` holds every candidate the run did not dispatch, with the priority
 detection assigned it and the reason it did not travel: `human-selection` when a
@@ -331,9 +334,11 @@ the gate, never inferred from what the suite happens to run.
 - The overlap check needs the decision model configured by environment
   variables, as [`conventions.md`](conventions.md) describes; the repository
   commits no provider or model id. Without those values the check judges nothing
-  and exits 2, and the gap is `P7`'s to record: `P7` writes it in the receipt
-  as `overlap_check: not-run: <why>` and in the session's decision log, so a
-  check that never judged is read as the gap it is and never as green.
+  and exits 2. It also judges a published artifact, one path at a time, and a
+  refactor run publishes none: `P7` records `overlap_check: not-applicable` for
+  that ordinary case and `not-run: <why>` when the check was due and judged
+  nothing, and either value also lands in the session's decision log. Neither is
+  ever read as a pass.
 - The smoke over the target tree is not reproducible on another machine. It
   reads one working tree as it was at that moment; the receipt keeps what this
   machine observed, and a second operator repeats the gate from the manifest.
