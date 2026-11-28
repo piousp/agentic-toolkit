@@ -37,7 +37,7 @@ The server measures and previews; it never writes.
 | `P3` plan | one disposition per candidate, steps in dependency order, one test line and one `verify:` per step, seams proposed; `conventions` arrives already produced and sealed, and is consumed as given, never inferred and never completed | PLAN / TECHNICAL | planner |
 | `P4` approval | a person approves the plan; the approval counts as the confirmation of every seam and of every step carrying `approval: human` | approved plan, one dispatch per step | human |
 | `P5` execution | one step per run with `mode: refactor`, evidence persisted; a step of judgment does not run before `P4` | changed files, the step's `verify:` result, and in `mode: refactor` the structural observable the step recorded: `structure_check` and `null_refactor` | executor |
-| `P6` gate | the manifest is remeasured and compared with the frozen one; the full suite is the command `conventions.full_suite_command` names, and the `verify:`s and the optional preview evidence are read | green, or red attributed to the phase or to the environment | coordinator |
+| `P6` gate | in `area` mode the manifest is remeasured and compared with the frozen one; in `diff` mode the applied change is compared against the writing set; the full suite is the command `conventions.full_suite_command` names, and the `verify:`s and the optional preview evidence are read | green, or red attributed to the phase or to the environment | coordinator |
 | `P7` closing | the receipt is written: the run closes, or round 2 opens | receipt with `verdict`, `round` and `overlap_check` | coordinator |
 
 No run reaches `P5` with a seam that only the plan proposed. `P4` is where seams
@@ -102,8 +102,8 @@ What the anchor records, and what it refuses:
 - A file that changes after the freeze makes a different scope. The gate says so
   and never re-reads the file as though it were still the same run.
 - The conditions of closing compare against the writing set, never against the
-  anchor alone: the remeasured manifest, the declared paths and the diff of the
-  run are read together.
+  anchor alone: the remeasured manifest in `area`, the declared paths and the
+  diff of the run are read together.
 
 ## The conventions object
 
@@ -165,7 +165,7 @@ and never in the target repository:
   "tree_clean": "<true|false>",
   "base_ref": "<ref|absent>",
   "conventions": {"test_framework": "<value> at <path:line>", "test_layout_naming": "<value> at <path:line>", "source_layout_naming": "<value> at <path:line>", "full_suite_command": "<command> at <path:line>|none, justification"},
-  "measures": [{"state": "<P1|P6>", "path": "<path>", "sha256": "<digest>", "measure": "<loc|occurrences|activity|the name detection uses>", "value": "<n>", "command": "<verbatim>"}],
+  "measures": [{"state": "<P1|P6>", "path": "<path>", "sha256": "<digest>", "measure": "<in P1: loc|occurrences|activity|the name detection uses; in a P6 entry: sha256>", "value": "<in P1: the number; in a P6 entry: the same digest as sha256>", "command": "<verbatim>"}],
   "preview_match": "<true|false|null>",
   "preview_digest": "<digest of the previewed change, or null when nothing was previewed>",
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
@@ -175,7 +175,7 @@ and never in the target repository:
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3|deferred-by-plan>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
-  "overlap_check": "<not-applicable|not-run: <why>>",
+  "overlap_check": "<not-applicable|not-run: <why>|pass|fail>",
   "verdict": "<green|red-attributable|red-environmental>",
   "emitter": "<coordinator>",
   "emitted_at": "<ISO-8601 timestamp>"
@@ -202,10 +202,20 @@ manifest the gate compares, so `(path, measure, state)` locates exactly one
 entry: detection names a metric so that one path never holds two entries under
 the same name with different numbers, and the same name over the same command
 and the same value is one entry that every candidate which measured it cites;
-the block is not remade in a later state, and the manifest the gate
-remeasures at `P6` is appended to it instead of written over the entries `P1`
-recorded. A number the plan cites and that no entry of this block holds is
-marked `[UNVERIFIED]`, never recomputed. `conventions` is the object `P0`
+the block is not remade in a later state, and the manifest the gate remeasures
+at `P6` is appended to it instead of written over the entries `P1` recorded. A
+number the plan cites and that no entry of this block holds is marked
+`[UNVERIFIED]`, never recomputed.
+
+A `P6` entry exists in `area` mode only, and it is the gate's own measurement of
+the manifest: `measure` is `sha256`, `value` carries the same digest as `sha256`,
+and `command` is the command that printed it, `sha256sum -- <path>` over the path
+remeasured. The first field that command prints must equal both `sha256` and
+`value`; an entry whose two digests disagree is invalid, and neither of them is
+chosen over the other. In `diff` mode there is no manifest to remeasure, so no
+`P6` entry is appended and the gate proves scope from the applied change.
+
+`conventions` is the object `P0`
 produced, recorded whole with the four facts, the value of each and its
 evidence, so the gate can name the full suite it ran and an audit can read the
 plan against the facts it consumed.
@@ -247,9 +257,14 @@ catalog, one path at a time, and a refactor run adds none, so `not-applicable`
 is the ordinary value: it records that the check never judged this run, and no
 run reads it as a pass. `not-run: <why>` is for the case where the check was
 due — an artifact of the run was handed to it — and it judged nothing: a missing
-model configuration, or a path outside the three published forms. A check
-without a verdict is always `not-run` with its reason, never a green written in
-its place.
+model configuration, or a path outside the three published forms.
+`pass` and `fail` are the readings of a check that did judge: the check exits 0
+on a candidate it finds no duplicate of and 1 on one it does, so `pass` is exit 0
+and `fail` is exit 1, while exit 2 is the check refusing to judge and stays
+`not-run: <why>`. Both readings land in the session's decision log beside the
+value, and no run reads `fail` as green.
+A check without a verdict is always `not-run` with its reason, never a green
+written in its place.
 
 `followups[]` holds every candidate the run did not dispatch, with the priority
 detection assigned it and the reason it did not travel: `human-selection` when a
@@ -272,11 +287,12 @@ candidate: it never receives a disposition, and no step of `steps[]` names one.
 
 | Applies | Condition of closing | Proved by |
 |---|---|---|
-| common | the remeasured manifest equals the frozen one, except for the paths of the writing set | the `P6` entries of `measures[]` (`path`, `sha256`) against `frozen_digest`: the sha256 of the manifest at freeze in `area` mode, the sha256 of the sealed diff text in `diff` mode |
+| `area` only | the remeasured manifest equals the frozen one, except for the paths of the writing set | the `P6` entries of `measures[]` (`path`, `sha256`) against the manifest `frozen_digest` names, the sha256 of the manifest at freeze |
 | common | every `verify:` is present and green, with its command verbatim | `steps[]` |
 | common | the full suite shows no new failure outside the pre-existing ones, and every step's affected suite is green with those same pre-existing failures named; that full suite is `conventions.full_suite_command`, run once at the gate | `checks.full_suite`, `checks.steps[]`, `conventions.full_suite_command` |
-| common | nothing changed outside the writing set | the remeasured manifest and the run's diff |
+| common | nothing changed outside the writing set | in `area`, the remeasured manifest; in `diff`, the run's diff against the writing set |
 | common | `tests_added[]` carries a `lifecycle` for every entry | `tests_added[]` |
+| common | when the overlap check was due, it judged the artifact and the reading is `pass`; `fail` closes as red attributed to the phase | `overlap_check`, the decision log |
 | `diff` only | the change fits inside the writing set | the writing set against the applied change |
 | `diff` only | `base_ref` is present only when `tree_clean` | `tree_clean`, `base_ref` |
 | `area` only | `followups[]` enumerates every candidate not dispatched, with the priority detection assigned it and its reason, and every priority there equals the one detection produced, and a `deferred-by-plan` entry names the path outside the selector that the fix needs | `followups[].priority`, `followups[].reason` |
@@ -290,6 +306,9 @@ How the gate is read:
   In `area` mode the remeasured manifest is written the way the anchor fixes
   it, one line per path sorted by path, so an untouched tree seals back to the
   frozen digest.
+  In `diff` mode `frozen_digest` authenticates the sealed diff text and is never
+  compared with `(path, sha256)` pairs: scope there is proved by the applied
+  change against the writing set.
 - A path a step declared that is not tracked yet, a new test file for instance, is
   read from `git status --porcelain` and compared against the writing set like
   every other path.
@@ -354,14 +373,22 @@ the gate, never inferred from what the suite happens to run.
 - The overlap check needs the decision model configured by environment
   variables, as [`conventions.md`](conventions.md) describes; the repository
   commits no provider or model id. Without those values the check judges nothing
-  and exits 2. It also judges the artifact a run adds, one path at a time, and a
-  refactor run adds none: `P7` records `overlap_check: not-applicable` for
-  that ordinary case and `not-run: <why>` when the check was due and judged
-  nothing, and either value also lands in the session's decision log. Neither is
-  ever read as a pass.
+  and exits 2. When it does judge, it exits 0 for a candidate it finds no
+  duplicate of and 1 for one it does, which are the readings `pass` and `fail`
+  of `overlap_check`. It also judges the artifact a run adds, one path at a
+  time, and a refactor run adds none, so `P7` records `overlap_check` as
+  `not-applicable` for that ordinary case and as `not-run: <why>` when the check
+  was due and judged nothing, and either value also lands in the session's
+  decision log. Neither is ever read as a pass.
 - The smoke over the target tree is not reproducible on another machine. It
   reads one working tree as it was at that moment; the receipt keeps what this
-  machine observed, and a second operator repeats the gate from the manifest.
+  machine observed, and a second operator repeats the gate: from the manifest in
+  `area` mode, from the applied change and the writing set in `diff`.
+- Detection is not a census. Two independent runs over the same sealed scope need
+  not produce the same candidate set, the same count or the same `RF-n` numbering:
+  the contract guarantees the frozen scope, the cited evidence and the
+  reproducible measure of every row, and the complete partition of the set that
+  run detected. It promises no stable count and no exhaustive recall across runs.
 
 ## Phase status
 

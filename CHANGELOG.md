@@ -18,6 +18,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `mcps/refactor-report/README.md`: the server's place in the refactor phase, naming what it measures at `P1` and what the gate remeasures at `P6`.
 - `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: `followups[].reason` gains `deferred-by-plan`, for a candidate detection rated `P1` or `P2` that the plan cannot place inside the frozen selector.
 - `agents/coding/refactor-planner/README.md`: the guide names the third deferral reason and stops implying the writing set exists at plan time.
+- `docs/refactor-phase.md`: `overlap_check` carries `pass` and `fail` for a check that judged an artifact, mapped to the check's exit 0 and exit 1.
+- `docs/refactor-phase.md`: detection is declared not to be a census between runs over one seal, so no run promises a stable candidate count.
 
 ### Fixed
 
@@ -39,6 +41,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`: the area cascade names the contract change that reaches P2 as a public one.
 - `docs/refactor-phase.md`: `checks.full_suite.status` spells its value `not-applicable`, the same spelling `overlap_check` uses.
 - `skills/coding/refactor-identification/SKILL.md`: a fix that both spans files and changes a contract takes `multi-file-in-selector`, the condition the P2 row names first.
+- `docs/refactor-phase.md`: a `P6` entry names its own measurement, `sha256` with the digest as its value and the command that printed it, and exists in `area` mode only.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the gate compares a manifest in `area` and the applied change against the writing set in `diff`, so `frozen_digest` is never compared with `(path, sha256)` pairs.
+- `agents/README.md`: the diagram's gate step names what each mode proves.
 
 ## 2026-11-27
 

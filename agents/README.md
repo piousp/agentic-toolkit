@@ -28,7 +28,7 @@ flowchart TD
     F --> G{"Steps left in the plan?"}
     G -- "yes, next step" --> E
     G -- "no" --> H{"A refactor phase?"}
-    H -- "yes" --> I["Gate: remeasured manifest, per-step verify, receipt"]
+    H -- "yes" --> I["Gate: manifest in area, applied change in diff, per-step verify, receipt"]
     H -- "no" --> J["Commit, or the next objective"]
     I --> J
 ```
