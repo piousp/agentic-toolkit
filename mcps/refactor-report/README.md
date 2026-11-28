@@ -10,11 +10,13 @@ caller applies outside this server, with its own editor or patch.
 
 `measure` reports where the code stands. Per file it answers the path, the lines of
 code, the function count, the largest cyclomatic complexity with the line it starts
-on, how many modules import it and the sha256 of its bytes. The scope is one of four
-areas, a function, a class, a module or the whole repository, or a diff against a
-base commit. Every number travels with the command that reproduces it. Answers also
-carry `metricset`, the version of the metric vocabulary, so a reader that keeps an
-answer compares that version before it compares the numbers.
+on, how many modules of the measured tree import it, test files included, and the
+sha256 of its bytes. The scope is one of four areas, a function, a class, a module
+or the whole repository, or a diff against a base commit. Every number travels with
+the command that reproduces it. Answers also carry `metricset`, the version of the
+metric vocabulary, so a reader that keeps an answer compares that version before it
+compares the numbers. The version moves when the vocabulary gains, loses or renames
+a metric, or when the answer for a metric changes for the same input.
 
 `preview` reports what a rule set would do. It takes a recipe and the paths it may
 touch, and answers the paths and ranges that would change, a line diff, the delta

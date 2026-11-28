@@ -261,7 +261,7 @@ Part one fixes the class from the fix's production locality, with no metrics at 
 | P2 | Any other fix wholly contained in the selector: it needs another production file, a new file, or a contract change, internal or public, wholly contained in the selector |
 | P3 | The fix crosses the selector boundary |
 
-Production locality is what the class measures, and five rules keep it mechanical:
+Production locality is what the class measures, and six rules keep it mechanical:
 
 - **Tests do not move a class.** The tests a fix needs are declared in `where:` and never change
   the production locality: a P1 fix whose test lands in an existing test file stays P1, and a new
@@ -280,6 +280,9 @@ Production locality is what the class measures, and five rules keep it mechanica
 - **Every finding records its basis.** Each finding carries `Priority basis:` with exactly one of
   `root-file` (P1), `multi-file-in-selector` (P2), `contract-in-selector` (P2) or
   `crosses-selector` (P3).
+- **One basis, and the row's order picks it.** When a fix both needs another production file and
+  changes a contract, the basis is `multi-file-in-selector`: the P2 row names that condition first,
+  and one basis per finding is what the receipt checks.
 
 Part two orders candidates inside their class, without a cut and without a percentile:
 

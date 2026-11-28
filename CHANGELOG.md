@@ -11,7 +11,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
-- `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and in the answer it explains.
+- `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and published in the answer it governs.
+- `mcps/refactor-report/README.md`, `mcps/refactor-report/src/contracts.ts`: `importers` counts every module of the measured tree that imports the path, test files included, so the number reads as the radius a change reaches.
 
 ### Fixed
 
@@ -27,6 +28,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `docs/refactor-phase.md`: the server measures the language in scope, so its area report cross-checks the frozen manifest instead of replacing it.
 - `docs/refactor-phase.md`: `affected_suite` records the runner's own granularity instead of a split per touched file.
 - `agents/coding/code-implementer/AGENT.md`: an edit to an existing test that the new shape forces travels with the production change in S4 and adds no `tests_added[]` entry.
+- `docs/refactor-phase.md`: the anchor manifest is sorted by path where it is sealed and remeasured, so one scope seals to one digest at both ends.
+- `docs/refactor-phase.md`: detection names each measure so that one path holds no two entries under the same name with different numbers.
+- `docs/refactor-phase.md`: the overlap check is described as judging the artifact a run adds, which is the entry its `not-run` reading names.
+- `docs/refactor-phase.md`: the area cascade names the contract change that reaches P2 as a public one.
+- `docs/refactor-phase.md`: `checks.full_suite.status` spells its value `not-applicable`, the same spelling `overlap_check` uses.
+- `skills/coding/refactor-identification/SKILL.md`: a fix that both spans files and changes a contract takes `multi-file-in-selector`, the condition the P2 row names first.
 
 ## 2026-11-27
 

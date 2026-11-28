@@ -66,8 +66,9 @@ row written here.
 Three sets, named separately and never merged:
 
 - **Anchor**: the frozen scope, a hunk of the sealed diff or the selector with
-  its sha256 manifest, one line per file in scope, `<sha256>  <path>`, taken
-  from the state read at freeze. It originates the candidates and it is never
+  its sha256 manifest, one line per file in scope, `<sha256>  <path>`, sorted
+  by path and taken from the state read at freeze, so the same scope always
+  seals to the same digest. It originates the candidates and it is never
   widened: no read and no step adds a path to it. Its digest is what names the
   run.
 - **Radius**: the reading one hop away from the anchor, the direct callers and
@@ -145,9 +146,9 @@ and both branches in the same dispatch is the exclusion violated rather than a
 preference to resolve, so the run is `BLOCKED`. The mode changes the anchor
 (hunks against a manifest), the priority cascade (a branch-added root cause
 against where the fix is produced inside the selector: the root cause's own
-file, another file of the selector, a contract change contained in it, or a fix
-that crosses it) and what closing requires (fitting the diff against the writing
-set and, in `area`, against a complete follow-up list).
+file, another file of the selector, a public contract change contained in it, or
+a fix that crosses it) and what closing requires (fitting the diff against the
+writing set and, in `area`, against a complete follow-up list).
 
 ## The receipt
 
@@ -170,7 +171,7 @@ and never in the target repository:
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
   "ruleset": "<file>#sha256:<12> of the transformation ruleset the preview used|none, when no preview ran>",
   "steps": [{"n": "<step>", "verify": "<verbatim verify: text>", "command": "<verbatim>", "status": "<pass|fail|blocked>", "structure_check": "<the deterministic command or read, and the fact it reads>|none", "null_refactor": "<true|false|null>|none"}],
-  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not_applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
+  "checks": {"steps": [{"n": "<step>", "affected_suite": "<command, and its result at the runner's own granularity>", "preexisting_failures": "<names and counts>"}], "full_suite": {"command": "<conventions.full_suite_command>", "status": "<pass|fail|not-applicable|environmental>", "result": "<counts and failing tests>", "justification": "<why it did not run, when it did not>"}},
   "tests_added": [{"path": "<path>", "name": "<the test's title as the runner reports it>", "kind": "<architecture|characterization>", "lifecycle": "<keep|retire|pending-decision>"}],
   "followups": [{"rf": "<RF-n>", "priority": "<as detected: P1|P2|P3>", "reason": "<human-selection|detected-P3>", "why": "<reason it was not dispatched>"}],
   "unresolved": [{"rf": "<RF-U<n>>", "where": "<path:line>", "missing": "<the one fact that is missing>"}],
@@ -198,7 +199,10 @@ scope, and each holds what was measured in `measure`, the number in `value`, the
 path it belongs to, the exact command that reproduces it and the `state` that
 produced it: `P1` for the number detection measured, `P6` for the remeasured
 manifest the gate compares, so `(path, measure, state)` locates exactly one
-entry; the block is not remade in a later state, and the manifest the gate
+entry: detection names a metric so that one path never holds two entries under
+the same name with different numbers, and the same name over the same command
+and the same value is one entry that every candidate which measured it cites;
+the block is not remade in a later state, and the manifest the gate
 remeasures at `P6` is appended to it instead of written over the entries `P1`
 recorded. A number the plan cites and that no entry of this block holds is
 marked `[UNVERIFIED]`, never recomputed. `conventions` is the object `P0`
@@ -238,13 +242,14 @@ the failures it found. A full suite that could not run is a status with its
 justification, never a green written in place of a run.
 
 `overlap_check` is the overlap check's reading for the run, written at `P7` and
-never earlier. The check judges a published artifact against the catalog, one
-path at a time, and a refactor run publishes none, so `not-applicable` is the
-ordinary value: it records that the check never judged this run, and no run
-reads it as a pass. `not-run: <why>` is for the case where the check was due —
-an artifact of the run was handed to it — and it judged nothing: a missing model
-configuration, or a path outside the three published forms. A check without a
-verdict is always `not-run` with its reason, never a green written in its place.
+never earlier. The check judges the artifact a run adds against the published
+catalog, one path at a time, and a refactor run adds none, so `not-applicable`
+is the ordinary value: it records that the check never judged this run, and no
+run reads it as a pass. `not-run: <why>` is for the case where the check was
+due — an artifact of the run was handed to it — and it judged nothing: a missing
+model configuration, or a path outside the three published forms. A check
+without a verdict is always `not-run` with its reason, never a green written in
+its place.
 
 `followups[]` holds every candidate the run did not dispatch, with the priority
 detection assigned it and the reason it did not travel: `human-selection` when a
@@ -277,6 +282,9 @@ How the gate is read:
 - Remeasuring the manifest and getting the frozen digest back is the proof that
   the phase did not touch what it did not declare. A different digest in a path
   outside the writing set is red attributed to the phase, not to the environment.
+  In `area` mode the remeasured manifest is written the way the anchor fixes
+  it, one line per path sorted by path, so an untouched tree seals back to the
+  frozen digest.
 - A path a step declared that is not tracked yet, a new test file for instance, is
   read from `git status --porcelain` and compared against the writing set like
   every other path.
@@ -296,7 +304,7 @@ How the gate is read:
   step's suite proves the step, never the run. When the field is `none` with its
   justification, the receipt carries the declaration, and the gate claims no
   green for a suite nobody ran. A full suite that cannot be run is classified in
-  `checks.full_suite` as `environmental` or as `not_applicable` with its
+  `checks.full_suite` as `environmental` or as `not-applicable` with its
   justification; it is never recorded as an asserted green.
 
 An ordinary close proves no equivalence with a preview, and this document does
@@ -341,8 +349,8 @@ the gate, never inferred from what the suite happens to run.
 - The overlap check needs the decision model configured by environment
   variables, as [`conventions.md`](conventions.md) describes; the repository
   commits no provider or model id. Without those values the check judges nothing
-  and exits 2. It also judges a published artifact, one path at a time, and a
-  refactor run publishes none: `P7` records `overlap_check: not-applicable` for
+  and exits 2. It also judges the artifact a run adds, one path at a time, and a
+  refactor run adds none: `P7` records `overlap_check: not-applicable` for
   that ordinary case and `not-run: <why>` when the check was due and judged
   nothing, and either value also lands in the session's decision log. Neither is
   ever read as a pass.

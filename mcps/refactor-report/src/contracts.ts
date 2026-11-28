@@ -93,6 +93,9 @@ export type MeasureFileEntry = {
   readonly loc?: number;
   readonly functions?: number;
   readonly max_complexity?: MaxComplexity;
+  // The count covers every module of the measured tree that imports the path,
+  // test files included: it is the radius a change to the file reaches, not a
+  // production-coupling figure.
   readonly importers?: number;
   // R3: the per-unit breakdown travels only in the function and class
   // granularities, where the selector named the units; module and repository omit
