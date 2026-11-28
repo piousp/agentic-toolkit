@@ -1,10 +1,12 @@
 # Installation
 
-Artifacts install by copying or linking a directory into a harness. No package
-manager, no build step, no dependency beyond the harness itself.
+Artifacts install by copying or linking a directory into a harness. A skill or
+an agent needs no package manager, no build step and no dependency beyond the
+harness itself; an MCP server is the exception, and its own section says what it
+needs.
 
-This page covers skills and agents. The harness prompt, its settings and the MCP
-placeholders live in [`../harness/README.md`](../harness/README.md).
+This page covers skills, agents and MCP servers. The harness prompt and its
+settings live in [`../harness/README.md`](../harness/README.md).
 
 ## Skills
 
@@ -35,6 +37,48 @@ The script links `agents/<category>/<name>/` to
 `$PI_CODING_AGENT_DIR/agents/<name>/`, so `references/`, `scripts/` and
 `tests/` travel with the agent. It is a development helper, not an installer,
 and it never deletes anything.
+
+## MCP servers
+
+A server is a directory under `mcps/` with its own `package.json`. It is built
+once in the clone and registered in the harness configuration, and the harness
+launches the built entry from the root of the project it should measure.
+
+`refactor-report` is the one this repository ships. Node 22.19 or newer is
+required.
+
+1. Build it in the clone:
+
+   ```sh
+   cd mcps/refactor-report
+   npm ci
+   npm run build
+   ```
+
+   `npm ci` installs exactly what `package-lock.json` pins and `npm run build`
+   writes `dist/`, which holds `dist/index.js` for the stdio transport and
+   `dist/cli.js` for the argv form of the same two verbs.
+
+2. Register the entry in the harness configuration,
+   `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/mcp.json`, copying the shape
+   [`../harness/mcp.example.json`](../harness/mcp.example.json) shows. Replace
+   the two placeholders: the server name, and the path to `dist/index.js` in the
+   clone.
+
+3. Start or restart the harness from the root of the project the server will
+   measure. The server reports on the working directory of the process, so it
+   must not be launched from the clone unless the clone is the project being
+   measured.
+
+4. Check that the harness lists the server with its two verbs, `measure` and
+   `preview`. `npm run test:protocol` inside the package answers `initialize`
+   and `tools/list` over stdio without a harness, and is the fastest way to
+   prove the build speaks the protocol before blaming the configuration.
+
+The answer of each verb travels twice: the JSON the text block spells and the
+structured copy the harness validates against the `outputSchema` the verb
+advertises. The server is read-only: it measures and previews, and it never
+writes to the tree.
 
 ## Optional: checks before a push
 

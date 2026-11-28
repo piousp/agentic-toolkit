@@ -2,13 +2,69 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-11-28
+
+### Added
+
+- `docs/refactor-phase.md`: `measures[]` entries carry the `state` that produced them, `tests_added[]` entries carry the test's `name`, and the receipt carries `overlap_check`.
+- `skills/coding/refactor-identification/SKILL.md`: `contract-in-selector` joins the `Priority basis` vocabulary as a second P2 basis.
+- `skills/coding/refactor-identification/README.md`: a reader-facing guide to the skill, with a Mermaid diagram of its process, its gate and its two entry modes.
+- `agents/coding/code-implementer/README.md`, `agents/coding/refactor-planner/README.md`: reader-facing guides to dispatching each agent, what it produces and what it refuses.
+- `docs/installation.md`: a section for MCP servers, from the build in the clone to the entry the harness launches and the two verbs it should list.
+- `README.md`: a short section that routes a reader to the refactor phase, its skill, its two agents and its server, and to the indexes of the catalog.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`: `checks.acceptance[]` gives the receipt one entry per acceptance criterion of the approved plan, naming the step or gate condition that exercises it or `none` with what was observed and the source, the planner numbers its criteria and the executor names the evidence that touched each, a gate row demands the complete partition, and every artifact is stamped at emission and read for monotonicity at `P7`.
+
+### Changed
+
+- `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and published in the answer it governs.
+- `mcps/refactor-report/README.md`, `mcps/refactor-report/src/contracts.ts`: `importers` counts every module of the measured tree that imports the path, test files included, so the number reads as the radius a change reaches.
+- `mcps/refactor-report/README.md`: the server's place in the refactor phase, naming what it measures at `P1` and what the gate remeasures at `P6`.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: `followups[].reason` gains `deferred-by-plan`, for a candidate detection rated `P1` or `P2` that the plan cannot place inside the frozen selector.
+- `agents/coding/refactor-planner/README.md`: the guide names the third deferral reason and stops implying the writing set exists at plan time.
+- `agents/coding/code-implementer/README.md`: the guide draws the eight states a run walks and the three questions that decide the path.
+- `mcps/refactor-report/src/server.ts`, `mcps/refactor-report/src/contracts.ts`: both verbs advertise an `outputSchema` and answer a successful call with `structuredContent`, the same document their text block spells.
+- `mcps/refactor-report/README.md`: the wire contract states that an answer travels twice and that a refusal carries no structured copy.
+- `docs/refactor-phase.md`: `overlap_check` carries `pass` and `fail` for a check that judged an artifact, mapped to the check's exit 0 and exit 1.
+- `docs/refactor-phase.md`: detection is declared not to be a census between runs over one seal, so no run promises a stable candidate count.
+
+### Fixed
+
+- `skills/coding/refactor-identification/SKILL.md`: the A2 ambient-dependency exclusion is stated on the effect a caller does not read back, so it no longer excludes what the row's cue admits.
+- `skills/coding/refactor-identification/SKILL.md`: a public contract change contained in the selector classifies as P2, where it previously fell outside both P1 and P2.
+- `docs/refactor-phase.md`: the selector is recorded in one canonical string form, and the planner echoes that form instead of an undefined `verbatim`.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the planner reads cited numbers from the `P1` entries and the gate compares the `P6` entries, so path and metric alone no longer name an entry.
+- `docs/refactor-phase.md`: a missing overlap-check verdict is `P7`'s to record, wired to a state, a receipt field and the session's decision log.
+- `docs/refactor-phase.md`: `overlap_check` carries only the two readings a phase run can produce, `not-applicable` and `not-run: <why>`, because the check judges a published artifact.
+- `skills/coding/refactor-identification/SKILL.md`: a contract is public by its consumers, so a shape an existing test reads puts the candidate at P2 with `contract-in-selector`.
+- `skills/coding/refactor-identification/SKILL.md`: the anchor manifest is sorted by path, so one scope always seals to one digest.
+- `skills/coding/refactor-identification/SKILL.md`: a threshold that counts a shape is measured by enumerating its units, and a grep hit count does not measure it.
+- `docs/refactor-phase.md`: the server measures the language in scope, so its area report cross-checks the frozen manifest instead of replacing it.
+- `docs/refactor-phase.md`: `affected_suite` records the runner's own granularity instead of a split per touched file.
+- `agents/coding/code-implementer/AGENT.md`: an edit to an existing test that the new shape forces travels with the production change in S4 and adds no `tests_added[]` entry.
+- `docs/refactor-phase.md`: the anchor manifest is sorted by path where it is sealed and remeasured, so one scope seals to one digest at both ends.
+- `docs/refactor-phase.md`: detection names each measure so that one path holds no two entries under the same name with different numbers.
+- `docs/refactor-phase.md`: the overlap check is described as judging the artifact a run adds, which is the entry its `not-run` reading names.
+- `docs/refactor-phase.md`: the area cascade names the contract change that reaches P2 as a public one.
+- `docs/refactor-phase.md`: `checks.full_suite.status` spells its value `not-applicable`, the same spelling `overlap_check` uses.
+- `skills/coding/refactor-identification/SKILL.md`: a fix that both spans files and changes a contract takes `multi-file-in-selector`, the condition the P2 row names first.
+- `docs/refactor-phase.md`: a `P6` entry names its own measurement, `sha256` with the digest as its value and the command that printed it, and exists in `area` mode only.
+- `docs/refactor-phase.md`, `agents/coding/refactor-planner/AGENT.md`: the gate compares a manifest in `area` and the applied change against the writing set in `diff`, so `frozen_digest` is never compared with `(path, sha256)` pairs.
+- `agents/README.md`: the diagram's gate step names what each mode proves.
+- `mcps/README.md`: a clone supplies the source of a server, which is built before it runs, instead of being enough to start it.
+- `README.md`: the install paragraph names the MCP servers, which have their own section in the installation page.
+
 ## 2026-11-27
 
 ### Added
 
+- `mcps/refactor-report/`: the measurement server, which measures a frozen scope and previews a refactor without writing.
+
 - `docs/installation.md`: how to install skills and agents, with the pre-push hook and the overlap check.
 - `tests/fixtures/summary-bad/`: fixture for the summary length check.
 - `skills/*/*/SKILL.md`, `agents/*/*/AGENT.md`: a `summary:` line, the one a human reads in the index tables.
+- `skills/coding/refactor-identification/SKILL.md`: the refactor lens, rewritten for this repository with two exclusive entry modes and TypeScript only.
+- `agents/coding/refactor-planner/AGENT.md`: the refactor planner, a sibling of the code planner, which turns sealed candidates into a disposed plan with two classes of step.
+- `docs/refactor-phase.md`: the refactor phase as a state machine, with its receipt and its closure conditions.
 
 ### Changed
 
@@ -17,10 +73,46 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `scripts/gen_index.py`: the index tables show each artifact's `summary:`, falling back to the first sentence of `description`.
 - `scripts/check_repo.py`, `tests/run_tests.sh`: fail on a `summary` longer than an index row.
 - `AGENTS.md`, `docs/conventions.md`: `summary` documented as the human-facing line beside the routing description.
+- `skills/coding/refactor-identification/SKILL.md`, `skills/coding/refactor-identification/references/typescript.md`, `skills/coding/refactor-identification/references/examples.md`: cells neutral to the entry mode, a grouping imposed from outside excluded from the clump row, and an area-mode example.
+- `agents/coding/code-implementer/AGENT.md`: a declared `mode` of `tdd` or `refactor`, with the refactor reading of S2, S3 and STOP-3.
+- `agents/README.md`: the plan diagram shows the refactor lane, the two decisions of the caller and the phase gate.
+- `skills/coding/refactor-identification/SKILL.md`, `agents/coding/refactor-planner/AGENT.md`: the function selector names a symbol, not a line range, matching what the measurement server can resolve.
+- `docs/roadmap.md`: the refactor phase named as the first supervised procedure of phase 8.
+- `agents/coding/refactor-planner/AGENT.md`: a step declares every path it touches, the test file included, because the gate reads the declared paths and nothing else.
+- `docs/refactor-phase.md`: the diff closure admits the paths the steps declared, so a step that adds a test can close.
+- `skills/coding/refactor-identification/SKILL.md`: the area class comes from where the fix is produced, not from the files the run already opened, and every finding records its basis.
+- `skills/coding/refactor-identification/references/examples.md`: the area example argues its classes from the production locality of each fix.
+- `docs/refactor-phase.md`: `conventions` is produced at `P0`, consumed sealed at `P3`, recorded in the receipt and read at the gate for the full suite it names.
+- `agents/coding/refactor-planner/AGENT.md`: the four facts `conventions` carries, and one rule for a `conventions` that is missing a fact.
+- `agents/coding/code-implementer/AGENT.md`: the test framework and the test class come from the plan, and the full suite is never inferred.
+- `docs/refactor-phase.md`: `preview_match` replaces the identity condition of closing, and the preview digest becomes optional evidence.
+- `docs/refactor-phase.md`: `P2` records a partition, and a follow-up keeps the priority detection gave it with its reason.
+- `docs/refactor-phase.md`: the anchor, the one-hop radius and the writing set are separate, and closing compares against the writing set.
+- `docs/refactor-phase.md`: a step's dispatch carries the literal `seam confirmed` line, and `checks` keeps the step suites and the full suite apart.
+- `agents/coding/refactor-planner/AGENT.md`: a disposition names the detected priority, a gate row is never re-adjudicated and a candidate is never discarded here.
+- `agents/coding/refactor-planner/AGENT.md`: the writing set governs a write, the whitelist drops its counting forms and `Surgical Changes` returns to the order.
+- `agents/coding/code-implementer/AGENT.md`: the refactor mode reads each state through the row of its class, a null refactor is read from the structural evidence, and the TDD rules are scoped to `tdd`.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/references/tests.md`: the structure-reading anti-pattern is scoped to `tdd`, and a step of either planner names its result by mode.
+- `agents/coding/refactor-planner/AGENT.md`: a step declares its `structure_check` and covers its candidate as `RF-n`.
+- `docs/refactor-phase.md`: the receipt records the structural observable of a refactor step, and the execution state names it.
+- `docs/refactor-phase.md`: the measurement receipt is the `measures[]` block `P1` produces, the receipt records the unresolved findings and one frozen digest with two readings, and the preview digests are named against the server's field.
+- `agents/coding/refactor-planner/AGENT.md`: a cited number names its `measures[]` entry, and an unresolved finding is blocked instead of disposed.
 
 ### Fixed
 
 - `skills/coding/pablo-coding-style/SKILL.md`: quote the summary so the YAML frontmatter parses.
+- `mcps/refactor-report/src/scope.ts`: a changed file outside the measured languages is named in `skipped` instead of aborting the whole run in diff mode.
+- `scripts/check_links.py`: skip installed dependencies, whose own READMEs link files they do not ship, so the check survives an installed tree.
+- `agents/coding/code-planner/AGENT.md`, `agents/general/planner/AGENT.md`: quote the `summary:` value so the frontmatter parses without lenient recovery.
+- `mcps/refactor-report/src/server.ts`: refuse an argument the schema rejects with the typed `PARAM_INVALID` body, which the transport's own prose was hiding.
+- `mcps/refactor-report/src/contracts.ts`: leave the scope mode optional, so a request carrying none reaches the resolver and answers `SCOPE_MISSING`.
+- `mcps/refactor-report/src/contracts.ts`: write an evidence command against the root it is measured from instead of the package's own `dist/`.
+- `mcps/refactor-report/src/git.ts`: list the diff relative to the workspace, so a workspace below the repository root can be measured.
+- `mcps/refactor-report/src/measure.ts`, `mcps/refactor-report/src/preview.ts`: emit every evidence command of both verbs against the measured root.
+- `mcps/refactor-report/src/measure.ts`: refuse a selector path or a diff path that climbs out of the root with `PATH_OUTSIDE_ROOT`.
+- `mcps/refactor-report/test-protocol/stdio.ts`, `mcps/refactor-report/test-cli/roundtrip.ts`: cover the typed refusals, the diff below the repository root and the evidence round trip of both verbs.
+- `mcps/README.md`: drop the line that said nothing is published, now that a server is.
+- `docs/refactor-phase.md`, `skills/coding/refactor-identification/SKILL.md`: a receipt entry names the metric it measures, a run with no preview says so, the gate reads a declared path that is not tracked yet, and the skill fixes the repository selector form and the anchor of its manifest.
 
 ## 2026-11-26
 

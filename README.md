@@ -26,18 +26,36 @@ works too. `python3` 3.9 or newer runs the repository checks.
 <!-- GENERATED:BEGIN -->
 | Category | Agents | Skills |
 |---|---|---|
-| `coding` | 2 | 1 |
+| `coding` | 3 | 2 |
 | `general` | 2 | 2 |
 | `pi-tooling` | 0 | 1 |
 | `research` | 2 | 0 |
 | `writing` | 0 | 1 |
 <!-- GENERATED:END -->
 
+## Where to start
+
+Two readings of this catalog, by the kind of work:
+
+- The refactor phase, end to end:
+  [`docs/refactor-phase.md`](docs/refactor-phase.md) describes the freeze, the
+  six decision points and the gate, with one receipt per run. Its detection is
+  [the skill](skills/coding/refactor-identification/SKILL.md); its planning and
+  execution are the agents
+  [refactor-planner](agents/coding/refactor-planner/README.md) and
+  [code-implementer](agents/coding/code-implementer/README.md), and the numbers
+  it cites come from the server
+  [refactor-report](mcps/refactor-report/README.md).
+- The catalog as published: [`agents/README.md`](agents/README.md),
+  [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
+  index every artifact with its one-line summary.
+
 ## Install
 
 Copy an artifact into the harness, or link it. [`docs/installation.md`](docs/installation.md)
-holds the commands for skills and agents; the harness prompt and its settings
-are in [`harness/README.md`](harness/README.md).
+holds the commands for skills, agents and the MCP servers this repository ships;
+the harness prompt and its settings are in
+[`harness/README.md`](harness/README.md).
 
 ## Contributing
 
