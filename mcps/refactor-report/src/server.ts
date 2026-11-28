@@ -1,7 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import type { CallToolResult, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 
-import { measureRequestSchema, previewRequestSchema } from "./contracts.ts";
+import {
+  measureRequestSchema,
+  measureResponseSchema,
+  previewRequestSchema,
+  previewResponseSchema,
+} from "./contracts.ts";
 import type { MeasureRequest, PreviewRequest } from "./contracts.ts";
 import { errorResult } from "./errors.ts";
 import type { ToolError } from "./errors.ts";
@@ -66,7 +71,15 @@ async function answerMeasure(args: unknown, deps: ServerDeps): Promise<CallToolR
     // typed request the service reads.
     const request = parsed.data as MeasureRequest;
     const response = await runMeasure(request, deps);
-    return { content: [{ type: "text", text: JSON.stringify(response) }] };
+    // D8: the answer is one document published twice — the JSON the text block spells and
+    // the structured copy a client reads without parsing it. The transport validates the
+    // structured copy against the schema `tools/list` advertises, so a result that stops
+    // matching that shape is refused instead of shipped. A refusal keeps its typed body
+    // in the text block and carries no structured content.
+    return {
+      content: [{ type: "text", text: JSON.stringify(response) }],
+      structuredContent: response,
+    };
   } catch (error) {
     if (error instanceof WorkspaceError) {
       return errorResult(toolErrorOf(error));
@@ -85,7 +98,14 @@ async function answerPreview(args: unknown, deps: ServerDeps): Promise<CallToolR
   try {
     const request = parsed.data as PreviewRequest;
     const response = await runPreview(request, { workspace: deps.workspace });
-    return { content: [{ type: "text", text: JSON.stringify(response) }] };
+    // D8: the answer travels twice, as the measure answer does — the JSON the text block
+    // spells and the structured copy the transport validates against the schema
+    // `tools/list` advertises — so a preview that stops matching its published shape is
+    // refused instead of shipped. A refusal keeps its typed body and no structured content.
+    return {
+      content: [{ type: "text", text: JSON.stringify(response) }],
+      structuredContent: response,
+    };
   } catch (error) {
     if (error instanceof WorkspaceError) {
       return errorResult(toolErrorOf(error));
@@ -122,6 +142,9 @@ export function createServer(deps: ServerDeps): McpServer {
       description:
         "Report per-file TypeScript metrics over a scope of the work tree, each number with the command that reproduces it.",
       inputSchema: callbackValidated(measureRequestSchema),
+      // R11/D8: the answer is advertised with the schema it is validated against, so a
+      // client reads the document without inferring its shape from one sample of it.
+      outputSchema: measureResponseSchema,
     },
     (args: unknown) => answerMeasure(args, deps),
   );
@@ -132,6 +155,9 @@ export function createServer(deps: ServerDeps): McpServer {
       description:
         "Report the edits a published ruleset recipe would make, with applied false and nothing written to disk.",
       inputSchema: callbackValidated(previewRequestSchema),
+      // R11/D8: the previewed document is advertised with the schema it is validated
+      // against, so a client reads the shape of the answer instead of inferring it.
+      outputSchema: previewResponseSchema,
     },
     (args: unknown) => answerPreview(args, deps),
   );

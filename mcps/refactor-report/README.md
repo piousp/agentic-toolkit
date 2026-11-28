@@ -23,6 +23,12 @@ touch, and answers the paths and ranges that would change, a line diff, the delt
 each file's metrics would carry, the digest of the change and `applied: false`. The
 edited text is held in memory and rendered; the tree is never written.
 
+Both verbs publish their answer twice, and the two copies are one document: the JSON
+the text block spells and the structured copy a client reads without parsing it. Each
+verb advertises its `outputSchema`, so a client validates an answer against the shape
+it was promised instead of inferring it from one sample. A refusal carries its typed
+body in the text block and no structured copy.
+
 ## Requirements
 
 Node 22.19 or newer. The tests run on `node --test`, which strips the TypeScript

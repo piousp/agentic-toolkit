@@ -161,6 +161,79 @@ export const measureRequestSchema = z.strictObject({
   select: z.array(z.enum([...MEASURE_METRICS])).optional(),
 });
 
+// D7: the shape of the answer is declared beside the shape of the request and derived
+// from the same types, so a field the producer stops reporting or starts reporting is a
+// schema this file has to follow: `satisfies` turns that divergence from a wire document
+// a client validates against the wrong schema into a type-check the build refuses.
+const measureEvidenceEntrySchema = z.strictObject({
+  command: z.string(),
+}) satisfies z.ZodType<MeasureEvidenceEntry>;
+
+// The evidence is a partial record over the vocabulary: a metric `select` did not ask
+// for is absent instead of zero, so the record carries exactly the keys that travelled.
+const measureEvidenceSchema = z.partialRecord(
+  z.enum([...MEASURE_METRICS]),
+  measureEvidenceEntrySchema,
+) satisfies z.ZodType<MeasureEvidence>;
+
+const complexityUnitSchema = z.strictObject({
+  name: z.string(),
+  start_line: z.number(),
+  complexity: z.number(),
+}) satisfies z.ZodType<ComplexityUnit>;
+
+// A file that declares no unit reports the metric with a null unit and a null line
+// instead of omitting the key, which is what the type says.
+const maxComplexitySchema = z.strictObject({
+  value: z.number(),
+  unit: z.string().nullable(),
+  start_line: z.number().nullable(),
+}) satisfies z.ZodType<MaxComplexity>;
+
+// D10: the two reasons a path the diff named is not measured: a deletion has nothing
+// left to read, and a path outside the measured languages is not this server's to read.
+const skippedFileSchema = z.strictObject({
+  path: z.string(),
+  reason: z.enum(["deleted", "out_of_language_scope"]),
+}) satisfies z.ZodType<SkippedFile>;
+
+// R3: `units` travels only in the function and class granularities, where the selector
+// named the units; the module and repository answers omit the key instead of reporting an
+// empty list. Every metric key is optional for the same reason the evidence is partial.
+const measureFileEntrySchema = z.strictObject({
+  path: z.string(),
+  sha256: z.string().optional(),
+  loc: z.number().optional(),
+  functions: z.number().optional(),
+  max_complexity: maxComplexitySchema.optional(),
+  importers: z.number().optional(),
+  units: z.array(complexityUnitSchema).optional(),
+  evidence: measureEvidenceSchema,
+}) satisfies z.ZodType<MeasureFileEntry>;
+
+// The scope summary spreads one shape over both modes: the diff keys are null in the
+// area answer, which is what the resolvers report and the type declares.
+const measureScopeSummarySchema = z.strictObject({
+  mode: z.enum(["diff", "area"]),
+  base: z.string().nullable(),
+  base_commit: z.string().nullable(),
+  area: areaSelectorSchema.nullable(),
+  files: z.array(z.string()),
+  skipped: z.array(skippedFileSchema),
+}) satisfies z.ZodType<MeasureScopeSummary>;
+
+// D9: the metricset literal is the version of the vocabulary the answer already reports,
+// so this step publishes the shape of that document and moves no literal: the schema is
+// the validation of an existing answer, not a new one.
+export const measureResponseSchema = z.strictObject({
+  verb: z.literal(MEASURE_VERB),
+  metricset: z.literal(MEASURE_METRICSET),
+  language: z.literal(MEASURE_LANGUAGE),
+  root: z.string(),
+  scope: measureScopeSummarySchema,
+  files: z.array(measureFileEntrySchema),
+}) satisfies z.ZodType<MeasureResponse>;
+
 // R5: the recipe grammar the contract fixes for `preview`. It travels here with the
 // service it describes: a published rule set, named by the prefix of its content
 // digest, and the rules of that set the recipe selects.
@@ -235,3 +308,64 @@ export type PreviewResponse = {
   readonly files: readonly PreviewFileEntry[];
   readonly evidence: PreviewDocumentEvidence;
 };
+
+// R5/D7: the shape of the answer is declared beside the shape of the request, from the
+// same types, so `satisfies` refuses to build when the producer and the published wire
+// document drift apart. The delta is the difference an applied recipe would make, so its
+// four numbers carry a sign and no minimum: a reduction is a negative number.
+const lineRangeSchema = z.strictObject({
+  start_line: z.number(),
+  end_line: z.number(),
+}) satisfies z.ZodType<LineRange>;
+
+const previewDeltaSchema = z.strictObject({
+  loc: z.number(),
+  functions: z.number(),
+  max_complexity: z.number(),
+  importers: z.number(),
+}) satisfies z.ZodType<PreviewDelta>;
+
+// Each of the two values a file carries travels with one command, which is the same entry
+// shape a measured number uses.
+const previewEvidenceSchema = z.strictObject({
+  diff: measureEvidenceEntrySchema,
+  delta: measureEvidenceEntrySchema,
+}) satisfies z.ZodType<PreviewEvidence>;
+
+// R5: `modified` is an origin the recipe edits and `created` a module it would add, and
+// those two are the whole set: a third wire spelling would be a change no type declares.
+const previewFileEntrySchema = z.strictObject({
+  path: z.string(),
+  status: z.enum(["modified", "created"]),
+  ranges: z.array(lineRangeSchema),
+  diff: z.string(),
+  delta: previewDeltaSchema,
+  evidence: previewEvidenceSchema,
+}) satisfies z.ZodType<PreviewFileEntry>;
+
+const previewRulesetSummarySchema = z.strictObject({
+  name: z.string(),
+  ruleset_digest: z.string(),
+  rules: z.array(z.string()),
+}) satisfies z.ZodType<PreviewRulesetSummary>;
+
+const previewDocumentEvidenceSchema = z.strictObject({
+  ruleset_digest: measureEvidenceEntrySchema,
+  change_digest: measureEvidenceEntrySchema,
+}) satisfies z.ZodType<PreviewDocumentEvidence>;
+
+// D8/D9: the schema validates the answer the service already produces and moves no
+// vocabulary: `applied` is the literal false the type declares, so the published shape
+// says the tree is untouched instead of publishing a boolean a caller would have to read
+// the filter of the process to trust.
+export const previewResponseSchema = z.strictObject({
+  verb: z.literal(PREVIEW_VERB),
+  applied: z.literal(false),
+  language: z.literal(MEASURE_LANGUAGE),
+  metricset: z.literal(MEASURE_METRICSET),
+  ruleset: previewRulesetSummarySchema,
+  change_digest: z.string(),
+  paths: z.array(z.string()),
+  files: z.array(previewFileEntrySchema),
+  evidence: previewDocumentEvidenceSchema,
+}) satisfies z.ZodType<PreviewResponse>;

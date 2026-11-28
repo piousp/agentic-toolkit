@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { it } from "node:test";
@@ -112,9 +114,12 @@ function openPeer(child: ChildProcessWithoutNullStreams): Peer {
   };
 }
 
-function startEntry(t: TestContext): Peer {
+// The root is the working directory the entry resolves its workspace from, so a case
+// that needs a tree of its own spawns the same build in that tree and a case that reads
+// this package spawns it here.
+function startEntry(t: TestContext, root: string = PACKAGE_ROOT): Peer {
   const child = spawn(process.execPath, [ENTRY], {
-    cwd: PACKAGE_ROOT,
+    cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
   });
   t.after(() => {
@@ -252,6 +257,28 @@ function inputSchemaOf(result: Record<string, unknown>, name: string): Record<st
   return schema as Record<string, unknown>;
 }
 
+// The schema each verb advertises for its answer, read by name so the assertion names
+// the verb: a client that validates a result reads this schema and nothing else.
+function outputSchemaOf(result: Record<string, unknown>, name: string): Record<string, unknown> {
+  const tools = result.tools;
+  assert.equal(
+    Array.isArray(tools),
+    true,
+    `tools/list answered no tools array: ${JSON.stringify(result)}`,
+  );
+  const listed = (tools as readonly { readonly name?: unknown }[]).find(
+    (tool) => tool.name === name,
+  );
+  assert.notEqual(listed, undefined, `tools/list advertises no ${name} verb`);
+  const schema = (listed as { readonly outputSchema?: unknown }).outputSchema;
+  assert.equal(
+    typeof schema,
+    "object",
+    `the ${name} verb advertises no outputSchema: ${JSON.stringify(listed)}`,
+  );
+  return schema as Record<string, unknown>;
+}
+
 // R1: a request either verb declares no field for is refused by that verb's own
 // validation, so the answer carries the typed body both surfaces print (D8) instead
 // of a sentence the transport wrote. The listing keeps `additionalProperties: false`
@@ -296,6 +323,168 @@ it(
         `${label} answered a code other than the one a refused request carries: ${spelled(answered)}`,
       );
     }
+  },
+);
+
+// R11/D8: the answer to a successful measure travels twice — the text block a transcript
+// holds and the structured copy a client reads without parsing it — and the SDK validates
+// that copy against the schema the listing advertises, so a document that stops matching
+// the published shape cannot reach the wire as a success. The two spellings are asserted
+// against each other, which is what makes one document out of the two.
+it(
+  "advertises an output schema for measure and answers a measured tree with the same document in structured content",
+  { timeout: 30_000 },
+  async (t) => {
+    const peer = startEntry(t);
+    resultOf(await initialize(peer), "initialize", peer);
+
+    const listed = resultOf(await peer.request(2, "tools/list"), "tools/list", peer);
+    const outputSchema = outputSchemaOf(listed, "measure");
+    assert.equal(
+      outputSchema.type,
+      "object",
+      `the measure outputSchema does not describe an object: ${JSON.stringify(outputSchema)}`,
+    );
+    assert.deepEqual(
+      Object.keys(outputSchema.properties ?? {}).sort(),
+      ["files", "language", "metricset", "root", "scope", "verb"],
+      `the measure outputSchema does not name the fields the measure document carries: ${JSON.stringify(outputSchema)}`,
+    );
+
+    // The tree is the package's own sources: the entry is spawned in the package root, so
+    // the module selector reads files that ship with this package and no machine path is
+    // written down.
+    const label = "measure tools/call over the package sources";
+    const answered = await peer.request(3, "tools/call", {
+      name: "measure",
+      arguments: { scope: { mode: "area", area: { kind: "module", path: "src" } } },
+    });
+    const result = resultOf(answered, label, peer);
+
+    assert.notEqual(
+      result.isError,
+      true,
+      `${label} answered an error for a request it can serve: ${spelled(answered)}`,
+    );
+    assert.equal(
+      Object.hasOwn(result, "structuredContent"),
+      true,
+      `${label} answered no structured content against the schema it advertises: ${spelled(answered)}`,
+    );
+    assert.deepEqual(
+      result.structuredContent,
+      textBodyOf(result, label),
+      `${label} answered a structured copy that spells a different document than its text block: ${spelled(answered)}`,
+    );
+  },
+);
+
+// R5: a preview reports the change a recipe would make, and the tree it reads is not
+// this package's sources, so the case makes a tree of its own — the way the CLI round
+// trip does — and spawns the same build in it. `rulesets/extract.yaml` ships with the
+// package, and its `http-status-const` rule rewrites the literal `"200"` of the source
+// below, which is what makes the answer a change to report at all.
+const EXTRACT_DIGEST = "72e6628994f02c10ddd1ea11d28f77c64cfb13e783e33a0cfb6ff7852a91dd9d";
+
+const PREVIEW_RECIPE = `extract.yaml#sha256:${EXTRACT_DIGEST.slice(0, 12)}`;
+
+const PREVIEW_RULE = "http-status-const";
+
+const PREVIEW_PATH = "src/ticket.ts";
+
+const PREVIEW_SOURCE = 'export function accepted(ticket: Ticket): boolean {\n  return ticket.status === "200";\n}\n';
+
+async function makePreviewTree(t: TestContext): Promise<string> {
+  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-protocol-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const absolute = path.join(root, PREVIEW_PATH);
+  await mkdir(path.dirname(absolute), { recursive: true });
+  await writeFile(absolute, PREVIEW_SOURCE, "utf8");
+  return root;
+}
+
+// R5/R11: a preview answer is advertised with the schema it is validated against and
+// travels twice, as a measure answer does: the text block a transcript holds and the
+// structured copy a client reads without parsing it. `applied` is the field that says
+// nothing was written, so it is asserted on the structured copy and on the advertised
+// shape, which pins it to false instead of a boolean a caller would have to check.
+it(
+  "advertises an output schema for preview and answers a planned change with the same document in structured content",
+  { timeout: 30_000 },
+  async (t) => {
+    const peer = startEntry(t, await makePreviewTree(t));
+    resultOf(await initialize(peer), "initialize", peer);
+
+    const listed = resultOf(await peer.request(2, "tools/list"), "tools/list", peer);
+    const outputSchema = outputSchemaOf(listed, "preview");
+    assert.equal(
+      outputSchema.type,
+      "object",
+      `the preview outputSchema does not describe an object: ${JSON.stringify(outputSchema)}`,
+    );
+    const properties = (outputSchema.properties ?? {}) as Readonly<
+      Record<string, Record<string, unknown>>
+    >;
+    assert.deepEqual(
+      Object.keys(properties).sort(),
+      [
+        "applied",
+        "change_digest",
+        "evidence",
+        "files",
+        "language",
+        "metricset",
+        "paths",
+        "ruleset",
+        "verb",
+      ],
+      `the preview outputSchema does not name the fields the preview document carries: ${JSON.stringify(outputSchema)}`,
+    );
+    assert.equal(
+      properties.applied?.const,
+      false,
+      `the preview outputSchema does not pin applied to false: ${JSON.stringify(properties.applied)}`,
+    );
+
+    const label = "preview tools/call over a tree of its own";
+    const answered = await peer.request(3, "tools/call", {
+      name: "preview",
+      arguments: {
+        recipe: { ruleset: PREVIEW_RECIPE, rules: [PREVIEW_RULE] },
+        paths: [PREVIEW_PATH],
+      },
+    });
+    const result = resultOf(answered, label, peer);
+
+    assert.notEqual(
+      result.isError,
+      true,
+      `${label} answered an error for a request it can serve: ${spelled(answered)}`,
+    );
+    assert.equal(
+      Object.hasOwn(result, "structuredContent"),
+      true,
+      `${label} answered no structured content against the schema it advertises: ${spelled(answered)}`,
+    );
+    assert.deepEqual(
+      result.structuredContent,
+      textBodyOf(result, label),
+      `${label} answered a structured copy that spells a different document than its text block: ${spelled(answered)}`,
+    );
+
+    const structured = result.structuredContent as {
+      readonly applied?: unknown;
+      readonly files?: readonly { readonly status?: unknown }[];
+    };
+    assert.equal(
+      structured.applied,
+      false,
+      `${label} answered a structured copy that does not carry applied false: ${spelled(answered)}`,
+    );
+    assert.ok(
+      (structured.files ?? []).some((file) => file.status === "modified"),
+      `${label} answered no modified entry, so the shape of a planned change never travelled: ${spelled(answered)}`,
+    );
   },
 );
 
