@@ -1,0 +1,1498 @@
+/**
+ * The pipeline: one run, walked from `ticket` to a completed verdict.
+ *
+ * Every case runs over a real git repository and a real SQLite store in a
+ * throwaway directory. Only the two model boundaries are injected — the worker's
+ * driver and the judge's — so no provider is contacted and nothing leaves the
+ * process. The workspace, the guard commands and the store are real.
+ */
+
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai";
+import { Harness, createRegistry } from "@earendil-works/pi-durable";
+import type { AgentChange, ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+
+import { WORKER_MODEL_VARIABLE, WORKER_PROVIDER_VARIABLE } from "../src/agents.ts";
+import type { AttemptDriver } from "../src/agents.ts";
+import { sha256Hex } from "../src/bytes.ts";
+import { evaluateWorkspace } from "../src/guards.ts";
+import type {
+  CommandRequest,
+  CommandResult,
+  CommandRunner,
+  GitResult,
+  GitRunner,
+} from "../src/guards.ts";
+import {
+  ATTEMPT_RESTART_LIMIT,
+  createHarnessDriver,
+  openAttemptStore,
+} from "../src/harness.ts";
+import { JudgeRefused, VERDICT_TOOL } from "../src/judge.ts";
+import type { JudgeDriver } from "../src/judge.ts";
+import { advance, approveTicket, initRun, resumeRun, showRun } from "../src/pipeline.ts";
+import type { JudgeSeat, PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
+import { openProjection, openRuntime } from "../src/runtime.ts";
+import type { RuntimeView } from "../src/runtime.ts";
+
+// --- Fixtures: a real repository, a real store, throwaway directories ---
+
+const AT = "2026-01-01T00:00:00.000Z";
+
+/** How often one attempt may be cut off: named here, never inherited from a default. */
+const RESTART_LIMIT = 3;
+
+/** A reduced environment, so the parent process cannot leak into a command. */
+const REDUCED_ENV = {
+  PATH: process.env["PATH"] ?? "",
+  HOME: process.env["HOME"] ?? "",
+};
+
+interface ExecResult {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+function exec(
+  command: string,
+  argv: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string>> = REDUCED_ENV,
+): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      [...argv],
+      { cwd, env, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve({ status: 0, stdout, stderr });
+          return;
+        }
+        resolve({
+          status: typeof error.code === "number" ? error.code : 1,
+          stdout,
+          stderr,
+        });
+      },
+    );
+  });
+}
+
+async function git(root: string, argv: readonly string[]): Promise<ExecResult> {
+  const result = await exec("git", argv, root);
+  assert.equal(result.status, 0, `git ${argv.join(" ")} failed: ${result.stderr}`);
+  return result;
+}
+
+async function writeRepoFile(root: string, path: string, content: string): Promise<void> {
+  const absolute = join(root, path);
+  await mkdir(dirname(absolute), { recursive: true });
+  await writeFile(absolute, content, "utf8");
+}
+
+/** One repository and its store, in a directory the test owns. */
+interface Fixture {
+  readonly root: string;
+  readonly store: string;
+  readonly baseCommit: string;
+  /** What the ticket's check reports when it runs: the case flips it. */
+  readonly check: { state: "green" | "red" };
+}
+
+const COMMITTED_GREETING = 'export const greeting = (): string => "hello";\n';
+const COMMITTED_INDEX = 'export * from "./greeting.ts";\n';
+
+async function fixture(context: TestContext): Promise<Fixture> {
+  const directory = await mkdtemp(join(tmpdir(), "atelier-pipeline-"));
+  context.after(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+  const created = join(directory, "repo");
+  await mkdir(created);
+  await git(created, ["init", "--quiet", "--initial-branch=main"]);
+  await writeRepoFile(created, "src/greeting.ts", COMMITTED_GREETING);
+  await writeRepoFile(created, "src/index.ts", COMMITTED_INDEX);
+  await git(created, ["add", "--all"]);
+  await git(created, [
+    "-c",
+    "user.name=atelier",
+    "-c",
+    "user.email=none",
+    "commit",
+    "--quiet",
+    "--message",
+    "initial commit",
+  ]);
+  const head = await git(created, ["rev-parse", "HEAD"]);
+  return {
+    root: await realpath(created),
+    store: join(directory, "store.sqlite"),
+    baseCommit: head.stdout.trim(),
+    check: { state: "green" },
+  };
+}
+
+/** What the store holds, read through the read-only projection: the store, and no other file. */
+async function storedRun(f: Fixture): Promise<RuntimeView> {
+  const projection = await openProjection(f.store);
+  try {
+    return await projection.show();
+  } finally {
+    await projection.close();
+  }
+}
+
+// --- The ticket the run is bound to ---
+
+/** The check the ticket names: green unless the case flips the fixture's switch. */
+const CHECK_ARGV = [
+  process.execPath,
+  "-e",
+  'process.exit(process.env.ATELIER_PIPELINE_CHECK === "red" ? 1 : 0)',
+];
+
+function ticketText(overrides: Readonly<Record<string, unknown>> = {}): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    id: "T-001",
+    title: "Add a greeting function",
+    objective: "Expose greet(name) in the public API.",
+    testIntent: "greet returns a greeting for a name.",
+    allowedPaths: ["src/greeting.ts"],
+    contextPaths: ["src/index.ts"],
+    check: { argv: CHECK_ARGV, cwd: ".", timeoutMs: 20_000 },
+    ...overrides,
+  });
+}
+
+function initInput(f: Fixture, overrides: Readonly<Record<string, unknown>> = {}): {
+  runId: string;
+  request: string;
+  expectedBranch: string;
+  baseCommit: string;
+} {
+  return {
+    runId: "run-1",
+    request: ticketText(),
+    expectedBranch: "main",
+    baseCommit: f.baseCommit,
+    ...overrides,
+  };
+}
+
+// --- The executors: the real git binary and a real child process ---
+
+function gitRunnerFor(root: string): GitRunner {
+  return {
+    root,
+    run: async (args: readonly string[]): Promise<GitResult> => {
+      const result = await exec("git", args, root);
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+    },
+  };
+}
+
+function commandRunnerFor(f: Fixture): CommandRunner {
+  return {
+    root: f.root,
+    run: (request: CommandRequest): Promise<CommandResult> =>
+      runProcess(f, request),
+  };
+}
+
+function runProcess(f: Fixture, request: CommandRequest): Promise<CommandResult> {
+  const [command, ...args] = request.argv;
+  if (command === undefined) throw new Error("argv must not be empty");
+  const startedAt = new Date().toISOString();
+  const startedAtMs = Date.now();
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: f.root,
+      env: { ...REDUCED_ENV, ATELIER_PIPELINE_CHECK: f.check.state },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (outcome: CommandResult["outcome"]): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve({ startedAt, durationMs: Date.now() - startedAtMs, outcome, stdout, stderr });
+    };
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (error: Error) => {
+      finish({ kind: "spawn_error", message: error.message });
+    });
+    child.on("close", (code: number | null) => {
+      if (timedOut) {
+        finish({ kind: "timeout" });
+        return;
+      }
+      finish({ kind: "exit", code: code ?? -1 });
+    });
+    timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, request.timeoutMs);
+  });
+}
+
+// --- The worker boundary: a driver that answers from a script ---
+
+interface WorkerStep {
+  /** The file the attempt leaves in the workspace, or none when it changes nothing. */
+  readonly write?: { readonly path: string; readonly content: string };
+  readonly answer: string;
+}
+
+interface ScriptedWorker {
+  readonly driver: AttemptDriver;
+  /** Every question an attempt was asked, in order. */
+  readonly prompts: string[];
+  /** The conversations the worker opened, oldest first. */
+  readonly conversations: string[];
+  /** The conversations the worker attached to instead of opening one, oldest first. */
+  readonly reopened: string[];
+  next(step: WorkerStep): void;
+}
+
+function scriptedWorker(f: Fixture): ScriptedWorker {
+  const queued: WorkerStep[] = [];
+  const prompts: string[] = [];
+  const conversations: string[] = [];
+  const reopened: string[] = [];
+  const conversationIn = (id: string) => ({
+    id,
+    async ask(question: string): Promise<string> {
+      prompts.push(question);
+      const step = queued.shift();
+      if (step === undefined) {
+        throw new Error(`the attempt in ${id} was asked without a scripted answer`);
+      }
+      if (step.write !== undefined) {
+        await writeRepoFile(f.root, step.write.path, step.write.content);
+      }
+      return step.answer;
+    },
+  });
+  return {
+    driver: {
+      async open(_change: AgentChange) {
+        const id = `conversation-${conversations.length + 1}`;
+        conversations.push(id);
+        return conversationIn(id);
+      },
+      async reopen(conversation: string, _change: AgentChange) {
+        reopened.push(conversation);
+        return conversationIn(conversation);
+      },
+    },
+    prompts,
+    conversations,
+    reopened,
+    next(step) {
+      queued.push(step);
+    },
+  };
+}
+
+function driverOf(worker: ScriptedWorker): WorkerFactory {
+  return () => ({ ok: true, value: worker.driver });
+}
+
+// --- The judge boundary: a driver that emits the document it is given ---
+
+interface ScriptedJudge extends JudgeDriver {
+  readonly prompts: string[];
+  readonly consultations: string[];
+}
+
+function scriptedJudge(
+  document: Readonly<Record<string, unknown>>,
+  options: { refuse?: boolean } = {},
+): ScriptedJudge {
+  const prompts: string[] = [];
+  const consultations: string[] = [];
+  return {
+    prompts,
+    consultations,
+    async open(change: AgentChange) {
+      const id = `judge-consultation-${consultations.length + 1}`;
+      consultations.push(id);
+      return {
+        id,
+        async ask(question: string): Promise<string> {
+          prompts.push(question);
+          const surface = change.tools as readonly ToolRegistration[];
+          const emit = surface.find((tool) => tool.name === VERDICT_TOOL);
+          if (emit === undefined) throw new Error("the judge's surface carries no emit_verdict");
+          const api = {} as unknown as ToolExecutionApi;
+          if (options.refuse === true) {
+            await assert.rejects(
+              emit.execute(document as object, api, BACKGROUND_CONTEXT),
+              (error: unknown) => error instanceof JudgeRefused,
+              "a document the action refuses is what this case is about",
+            );
+          } else {
+            await emit.execute(document as object, api, BACKGROUND_CONTEXT);
+          }
+          return "JUDGE-ANSWER";
+        },
+      };
+    },
+  };
+}
+
+const VERIFIED = {
+  schemaVersion: 1,
+  verdict: "verified",
+  summary: "the change implements the ticket",
+  findings: [],
+};
+
+const PARTIAL = {
+  schemaVersion: 1,
+  verdict: "partial",
+  summary: "the change works and one risk stands",
+  findings: [
+    { area: "risk", path: "src/greeting.ts", message: "no check covers a missing name" },
+  ],
+};
+
+const INVALID = {
+  schemaVersion: 1,
+  verdict: "approved",
+  summary: "a verdict the closed vocabulary does not hold",
+  findings: [],
+};
+
+// --- The pipeline's options, and the run up to a phase ---
+
+function modelClient(): {
+  readonly models: Models;
+  readonly environment: Readonly<Record<string, string>>;
+} {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  return {
+    models,
+    environment: {
+      [WORKER_PROVIDER_VARIABLE]: faux.provider.id,
+      [WORKER_MODEL_VARIABLE]: faux.getModel().id,
+    },
+  };
+}
+
+interface Seams {
+  readonly worker: WorkerFactory;
+  readonly judge?: JudgeSeat;
+  readonly restartLimit?: number;
+  readonly models?: Models;
+  readonly environment?: Readonly<Record<string, string>>;
+}
+
+function pipelineOptions(f: Fixture, seams: Seams): PipelineOptions {
+  const client = modelClient();
+  return {
+    workspace: f.root,
+    store: f.store,
+    git: gitRunnerFor(f.root),
+    runner: commandRunnerFor(f),
+    environment: seams.environment ?? client.environment,
+    models: seams.models ?? client.models,
+    restartLimit: seams.restartLimit ?? RESTART_LIMIT,
+    worker: seams.worker,
+    ...(seams.judge === undefined ? {} : { judge: seams.judge }),
+    clock: () => AT,
+  };
+}
+
+function judgeSeat(judge: ScriptedJudge): JudgeSeat {
+  return { model: { provider: "judge-provider", modelId: "judge-model" }, driver: judge };
+}
+
+const NEW_GREETING =
+  'export const greeting = (name: string): string => `hello ${name}`;\n';
+
+/** The run up to the implementation phase: initialised, approved, advanced out of ticket. */
+async function toImplementation(
+  f: Fixture,
+  options: PipelineOptions,
+  overrides: Readonly<Record<string, unknown>> = {},
+): Promise<void> {
+  const started = await initRun(options, initInput(f, overrides));
+  assert.equal(started.kind, "initialised", `init refused the run: ${started.reason}`);
+  const approved = await approveTicket(options, { approver: "pablo" });
+  assert.equal(approved.kind, "approved", `approve-ticket refused the run: ${approved.reason}`);
+  const advanced = await advance(options, { from: "ticket" });
+  assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
+  assert.equal(advanced.phase, "implementation");
+}
+
+// --- Behaviour 1: init creates the run, and refuses to start anywhere else ---
+
+test("init records the workspace, the run branch and the base commit, and starts the run in ticket", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+
+  const result = await initRun(options, initInput(f));
+
+  assert.equal(result.kind, "initialised", "a clean worktree on the run branch starts the run");
+  assert.equal(result.phase, "ticket", "the run starts in the ticket phase");
+  assert.equal(result.view?.expectedBranch, "main", "the run records its branch");
+  assert.equal(result.view?.baseCommit, f.baseCommit, "the run records its base commit");
+  assert.equal(result.view?.runId, "run-1");
+  assert.equal(result.view?.status, "open", "the lifecycle is open");
+  assert.equal(
+    result.view?.requestSha256,
+    sha256Hex(ticketText()),
+    "the run is bound to the ticket bytes it was started for",
+  );
+});
+
+test("init refuses a dirty worktree, another branch and an existing run id without writing", async (context) => {
+  const dirty = await fixture(context);
+  const dirtyOptions = pipelineOptions(dirty, { worker: driverOf(scriptedWorker(dirty)) });
+  await writeRepoFile(dirty.root, "src/uncommitted.ts", "export const uncommitted = 1;\n");
+  const refusedDirty = await initRun(dirtyOptions, initInput(dirty));
+  assert.equal(refusedDirty.kind, "refused", "a dirty worktree starts no run");
+  assert.equal(refusedDirty.code, "WORKSPACE_MISMATCH");
+  assert.equal(await showRun(dirtyOptions), null, "the refused init wrote no run");
+
+  const elsewhere = await fixture(context);
+  const elsewhereOptions = pipelineOptions(elsewhere, {
+    worker: driverOf(scriptedWorker(elsewhere)),
+  });
+  const refusedBranch = await initRun(
+    elsewhereOptions,
+    initInput(elsewhere, { expectedBranch: "feat/elsewhere" }),
+  );
+  assert.equal(refusedBranch.kind, "refused", "a run starts only on the branch it names");
+  assert.equal(refusedBranch.code, "WORKSPACE_MISMATCH");
+  assert.equal(await showRun(elsewhereOptions), null, "the refused init wrote no run");
+
+  const started = await initRun(elsewhereOptions, initInput(elsewhere, { runId: "run-2" }));
+  assert.equal(started.kind, "initialised");
+  const before = await showRun(elsewhereOptions);
+  const refusedSecond = await initRun(elsewhereOptions, initInput(elsewhere, { runId: "run-3" }));
+  assert.equal(refusedSecond.kind, "refused", "an existing run id refuses a second start");
+  assert.equal(refusedSecond.code, "RUN_BUSY");
+  const after = await showRun(elsewhereOptions);
+  assert.deepEqual(after, before, "the refused start wrote nothing");
+  assert.equal(after?.runId, "run-2", "the store still holds the run it had");
+});
+
+test("init creates the run with no attempt on record, so the first worker attempt is attempt 1", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+
+  const started = await initRun(options, initInput(f));
+  assert.equal(started.kind, "initialised", `init refused the run: ${started.reason}`);
+
+  // The store alone answers what creating a run records: no admission, no conversation.
+  const created = await storedRun(f);
+  assert.equal(created.run?.revision, 1, "creating the run records its first revision");
+  assert.equal(created.run?.execution, "idle", "a created run executes nothing");
+  assert.deepEqual(created.attempts, [], "creating a run admits no attempt");
+  assert.equal(created.conversation, null, "creating a run names no conversation");
+  assert.equal(started.phase, "ticket", "the created run starts in the ticket phase");
+
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  await approveTicket(options, { approver: "pablo" });
+  await advance(options, { from: "ticket" });
+  const advanced = await advance(options, { from: "implementation" });
+  assert.equal(advanced.kind, "advanced", `the green attempt advances: ${advanced.reason}`);
+  const implementer = (advanced.view?.attempts ?? []).filter(
+    (attempt) => attempt.role === "implementer",
+  );
+  assert.deepEqual(
+    implementer.map((attempt) => attempt.attempt),
+    [1],
+    "no attempt is fabricated, so the first worker attempt is attempt 1",
+  );
+});
+
+// --- Behaviour 2: approve-ticket is the human gate ---
+
+test("approve-ticket records the approval bound to the ticket hash over a green baseline", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  await initRun(options, initInput(f));
+
+  const result = await approveTicket(options, { approver: "pablo" });
+
+  assert.equal(result.kind, "approved", "a valid ticket over a green baseline is approved");
+  assert.equal(result.phase, "ticket", "approving does not move the phase");
+  assert.equal(result.view?.approval?.approver, "pablo");
+  assert.equal(result.view?.approval?.approvedAt, AT);
+  assert.equal(
+    result.view?.approval?.ticketSha256,
+    sha256Hex(ticketText()),
+    "the approval is bound to the hash of the ticket bytes it was granted for",
+  );
+  assert.deepEqual(
+    result.view?.approval?.baseline.outcome,
+    { kind: "exit", code: 0 },
+    "the approval carries the baseline it was granted over",
+  );
+});
+
+test("approve-ticket records the approval in the run document, and a second approval for the run is refused", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  await initRun(options, initInput(f));
+
+  const approved = await approveTicket(options, { approver: "pablo" });
+  assert.equal(approved.kind, "approved", `a valid ticket over a green baseline is approved: ${approved.reason}`);
+
+  // The strict reader the store reads with accepts the document the approval lives in.
+  const recorded = await storedRun(f);
+  const approval = recorded.run?.approval;
+  assert.equal(approval?.approver, "pablo", "the approver is in the run document");
+  assert.equal(approval?.approvedAt, AT, "the approval records the instant it was granted");
+  assert.equal(
+    approval?.ticketSha256,
+    sha256Hex(ticketText()),
+    "the approval records the ticket hash it binds",
+  );
+  assert.deepEqual(
+    approval?.baseline.outcome,
+    { kind: "exit", code: 0 },
+    "the approval carries the baseline it was granted over",
+  );
+  assert.deepEqual(approval?.baseline.argv, CHECK_ARGV, "the baseline names the check that ran");
+
+  // One run holds one approval: a second one is refused instead of replacing it.
+  const second = await approveTicket(options, { approver: "otra" });
+  assert.equal(second.kind, "refused", "a second approval for the same run is refused");
+  assert.equal(second.code, "HUMAN_APPROVAL_REQUIRED", "the refusal names the gate that is closed");
+  const after = await storedRun(f);
+  assert.equal(after.run?.approval?.approver, "pablo", "the approval on record is not replaced");
+  assert.equal(second.view?.refusal?.code, "HUMAN_APPROVAL_REQUIRED", "the refusal is recorded");
+});
+
+test("approve-ticket refuses an invalid ticket with its code and writes the refusal", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  const invalid = ticketText({ allowedPaths: [] });
+  await initRun(options, initInput(f, { request: invalid }));
+
+  const result = await approveTicket(options, { approver: "pablo" });
+
+  assert.equal(result.kind, "refused", "an invalid ticket is not approved");
+  assert.equal(result.code, "TICKET_INVALID", "the refusal names the ticket's own code");
+  assert.equal(result.view?.refusal?.code, "TICKET_INVALID", "the refusal is written");
+  const recorded = await storedRun(f);
+  assert.equal(
+    recorded.run?.refusal?.code,
+    "TICKET_INVALID",
+    "the refusal lives in the run document",
+  );
+  assert.equal(
+    recorded.run?.refusal?.phase,
+    "ticket",
+    "the refusal names the phase it occurred in",
+  );
+  assert.equal(recorded.run?.refusal?.paths.length, 0, "the refusal carries the paths it blamed");
+  assert.equal(recorded.run?.approval, null, "no approval is recorded for an invalid ticket");
+  assert.equal(result.phase, "ticket", "the phase does not move");
+});
+
+test("approve-ticket refuses a red baseline with BASELINE_FAILED and the phase does not move", async (context) => {
+  const f = await fixture(context);
+  f.check.state = "red";
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  await initRun(options, initInput(f));
+
+  const result = await approveTicket(options, { approver: "pablo" });
+
+  assert.equal(result.kind, "refused", "a red baseline approves nothing");
+  assert.equal(result.code, "BASELINE_FAILED");
+  assert.equal(result.view?.refusal?.code, "BASELINE_FAILED", "the refusal is written");
+  assert.equal(result.view?.approval, null, "no approval is recorded over a red baseline");
+  assert.equal(result.phase, "ticket", "the phase does not move");
+});
+
+// --- Behaviour 3: advance executes exactly the state it names ---
+
+test("advance refuses a phase the run is not in with INVALID_TRANSITION", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await initRun(options, initInput(f));
+  await approveTicket(options, { approver: "pablo" });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "refused", "a request for another phase runs no step");
+  assert.equal(result.code, "INVALID_TRANSITION");
+  assert.equal(result.phase, "ticket", "the run stays where it is");
+  assert.deepEqual(worker.conversations, [], "no attempt was opened for a stale request");
+});
+
+test("advance executes one step and stops, without chaining the next one", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await initRun(options, initInput(f));
+  await approveTicket(options, { approver: "pablo" });
+
+  const result = await advance(options, { from: "ticket" });
+
+  assert.equal(result.kind, "advanced");
+  assert.equal(result.phase, "implementation");
+  assert.equal(result.view?.status, "open");
+  assert.deepEqual(worker.conversations, [], "the ticket step runs no worker attempt");
+  assert.equal(
+    result.view?.attempts.filter((attempt) => attempt.role === "implementer").length,
+    0,
+    "the ticket step admits no implementer attempt",
+  );
+});
+
+// --- Behaviour 4: the implementation step runs one attempt and judges it ---
+
+test("a worker that leaves a scoped diff and a green check moves the run to verdict", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "advanced", `the green attempt advances: ${result.reason}`);
+  assert.equal(result.phase, "verdict");
+  const attempt = result.view?.attempts.find((entry) => entry.role === "implementer");
+  assert.notEqual(attempt, undefined, "the attempt the worker ran is on record");
+  assert.equal(attempt?.conversation, "conversation-1", "the attempt records its own conversation");
+  assert.equal(attempt?.answer, "added greet", "the answer is kept verbatim");
+});
+
+test("a red check stays in implementation with the guard's code recorded", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  f.check.state = "red";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "refused", "a red check advances nothing");
+  assert.equal(result.code, "CHECK_FAILED");
+  assert.equal(result.phase, "implementation", "the run stays in implementation");
+  assert.equal(result.view?.refusal?.code, "CHECK_FAILED", "the guard's code is recorded");
+  const recorded = await storedRun(f);
+  assert.equal(
+    recorded.run?.refusal?.code,
+    "CHECK_FAILED",
+    "the guard's code is in the run document",
+  );
+  assert.equal(
+    recorded.run?.refusal?.phase,
+    "implementation",
+    "the refusal names the phase it occurred in",
+  );
+});
+
+test("a diff outside the approved paths stays in implementation with DIFF_OUTSIDE_PATHS", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/elsewhere.ts", content: "export const elsewhere = 1;\n" }, answer: "edited elsewhere" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "refused");
+  assert.equal(result.code, "DIFF_OUTSIDE_PATHS");
+  assert.equal(result.phase, "implementation");
+  assert.equal(result.view?.refusal?.code, "DIFF_OUTSIDE_PATHS");
+});
+
+test("an empty diff stays in implementation with EMPTY_DIFF", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  worker.next({ answer: "nothing to change" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "refused");
+  assert.equal(result.code, "EMPTY_DIFF");
+  assert.equal(result.phase, "implementation");
+  assert.equal(result.view?.refusal?.code, "EMPTY_DIFF");
+});
+
+test("the next attempt is handed the artifacts and the refusal, never the previous transcript", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  f.check.state = "red";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "FIRST-ANSWER" });
+  const refused = await advance(options, { from: "implementation" });
+  assert.equal(refused.kind, "refused", "the first attempt is refused");
+
+  f.check.state = "green";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "SECOND-ANSWER" });
+  const accepted = await advance(options, { from: "implementation" });
+
+  assert.equal(accepted.kind, "advanced", `the second attempt advances: ${accepted.reason}`);
+  const second = worker.prompts[1] ?? "";
+  assert.ok(second.includes("CHECK_FAILED"), "the retry is told what refused the attempt before");
+  assert.ok(second.includes(NEW_GREETING.trim()), "the retry is handed the diff it inherits");
+  assert.ok(
+    !second.includes("FIRST-ANSWER"),
+    "the retry is handed artifacts, not the previous attempt's transcript",
+  );
+  assert.notEqual(
+    worker.conversations[0],
+    worker.conversations[1],
+    "each attempt runs in a conversation of its own",
+  );
+});
+
+test("a request that arrives while an attempt is in flight is refused and leaves that attempt in flight", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+
+  // A process died after admitting an attempt and before its answer arrived.
+  const runtime = await openRuntime(f.store, { restartLimit: RESTART_LIMIT });
+  await runtime.admit({
+    runId: "run-1",
+    request: ticketText(),
+    expectedBranch: "main",
+    baseCommit: f.baseCommit,
+    attempt: 1,
+    role: "implementer",
+    readablePaths: ["src/greeting.ts", "src/index.ts"],
+    writablePaths: ["src/greeting.ts"],
+    conversation: "conversation-in-flight",
+    at: AT,
+  });
+  await runtime.close();
+
+  const refusedAttempt = await advance(options, { from: "implementation" });
+
+  assert.equal(refusedAttempt.kind, "refused", "a request during an attempt is refused");
+  assert.equal(refusedAttempt.code, "ATTEMPT_IN_FLIGHT");
+  assert.deepEqual(worker.conversations, [], "no second attempt is opened while one is in flight");
+  assert.equal(refusedAttempt.phase, "implementation", "the phase does not move");
+
+  // The resume continues the attempt it found in flight, in the conversation
+  // that attempt was admitted with: no second conversation is created, and the
+  // answer the worker produces is the attempt's own.
+  worker.next({
+    write: { path: "src/greeting.ts", content: NEW_GREETING },
+    answer: "the interrupted attempt's answer",
+  });
+  const resumed = await resumeRun(options);
+  assert.deepEqual(
+    worker.reopened,
+    ["conversation-in-flight"],
+    "the resume attaches to the conversation the attempt in flight was admitted in",
+  );
+  assert.deepEqual(worker.conversations, [], "the resume opens no conversation of its own");
+  assert.equal(resumed.kind, "advanced", `the resumed attempt answers and advances: ${resumed.reason}`);
+  assert.equal(
+    resumed.view?.conversation,
+    "conversation-in-flight",
+    "the answer is recorded against the conversation it was asked in",
+  );
+  assert.equal(
+    resumed.view?.attempts.at(-1)?.answer,
+    "the interrupted attempt's answer",
+    "the answer the resume produced is the attempt's answer",
+  );
+  assert.match(
+    worker.prompts[0] ?? "",
+    /resumed/,
+    "the follow-up names the interruption, so the attempt knows it is being continued",
+  );
+  assert.equal(
+    (worker.prompts[0] ?? "").includes("Expose greet(name)"),
+    false,
+    "the follow-up repeats none of the request the conversation already holds",
+  );
+});
+
+// --- Behaviour 14: an answer already stored and already rechecked is applied, not discarded ---
+//
+// The store is the record, so the window between the two commits the implementation
+// step makes — the answer it stores and the transition that answer earns — is a
+// state the record can hold: an answered attempt the run still marks as running.
+// The resume below closes that window; every case reaches it through the runtime's
+// own admission and answer, which is the pair a dead process leaves behind.
+
+/**
+ * The state a killed process leaves between storing the attempt's answer and
+ * recording the transition that answer earned: the attempt is admitted and
+ * answered, the workspace carries what the answer left, and the run still reads
+ * execution=running. Nothing else is written, and no model is reached.
+ */
+async function diedAfterAnswer(f: Fixture, answer: string): Promise<void> {
+  // What the worker left in the workspace before it answered.
+  await writeRepoFile(f.root, "src/greeting.ts", NEW_GREETING);
+  const runtime = await openRuntime(f.store, { restartLimit: RESTART_LIMIT });
+  try {
+    await runtime.admit({
+      runId: "run-1",
+      request: ticketText(),
+      expectedBranch: "main",
+      baseCommit: f.baseCommit,
+      attempt: 1,
+      role: "implementer",
+      readablePaths: ["src/greeting.ts", "src/index.ts"],
+      writablePaths: ["src/greeting.ts"],
+      conversation: "conversation-1",
+      at: AT,
+    });
+    // The evidence the store keeps verbatim beside the answer. The resume
+    // re-measures the workspace, so this field is never interpreted.
+    await runtime.answer({ attempt: 1, answer, evidence: "{}" });
+  } finally {
+    await runtime.close();
+  }
+}
+
+test("a resume applies the answer the store already holds and commits the transition its objective recheck earns", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  await diedAfterAnswer(f, "added greet");
+
+  const crashed = await storedRun(f);
+  assert.equal(crashed.run?.revision, 3, "the dead process left the revision its admission recorded");
+  assert.equal(crashed.run?.execution, "running", "the dead process left the run executing");
+
+  const resumed = await resumeRun(options);
+
+  assert.equal(
+    resumed.kind,
+    "advanced",
+    `the resume commits the transition the stored answer earned: ${resumed.reason}`,
+  );
+  assert.equal(resumed.phase, "verdict", "the run reaches the phase the interrupted step would have reached");
+  const recorded = await storedRun(f);
+  assert.deepEqual(
+    (recorded.run?.history ?? []).map((entry) => entry.outcome),
+    ["admitted", "advanced", "admitted", "advanced"],
+    "the store records the transition the dead process never wrote, in order",
+  );
+  assert.equal(recorded.run?.revision, 4, "the resume commits exactly one transition");
+  assert.equal(recorded.run?.execution, "idle", "the commit releases the attempt that answered");
+  assert.equal(
+    resumed.view?.attempts.at(-1)?.answer,
+    "added greet",
+    "the answer applied is the one the store already held",
+  );
+});
+
+test("the resume applies the stored answer without asking the worker or the judge for anything", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses([fauxAssistantMessage([fauxText("an answer the resume must not ask for")])]);
+  const judge = scriptedJudge(VERIFIED);
+  const seated: number[] = [];
+  const seat: JudgeSeat = {
+    model: { provider: "judge-provider", modelId: "judge-model" },
+    driver: judge,
+    forRun: (restartLimit: number) => {
+      seated.push(restartLimit);
+      return { ok: true, value: judgeSeat(judge) };
+    },
+  };
+  const options = pipelineOptions(f, {
+    worker: (restartLimit: number) => {
+      seated.push(restartLimit);
+      return { ok: true, value: worker.driver };
+    },
+    models,
+    environment: {
+      [WORKER_PROVIDER_VARIABLE]: faux.provider.id,
+      [WORKER_MODEL_VARIABLE]: faux.getModel().id,
+    },
+    judge: seat,
+  });
+  await toImplementation(f, options);
+  await diedAfterAnswer(f, "added greet");
+  const askedBefore = faux.state.callCount;
+  assert.deepEqual(seated, [], "no seat is built before the resume asks for one");
+
+  const resumed = await resumeRun(options);
+
+  assert.equal(
+    resumed.kind,
+    "advanced",
+    `the resume applies the answer already on record: ${resumed.reason}`,
+  );
+  assert.deepEqual(worker.conversations, [], "the resume opens no conversation, so it runs no attempt");
+  assert.deepEqual(worker.prompts, [], "the resume asks the worker nothing");
+  assert.deepEqual(worker.reopened, [], "the resume reopens no conversation either");
+  assert.deepEqual(seated, [], "the resume builds no worker seat and asks for no judge seat");
+  assert.deepEqual(judge.consultations, [], "the judge is not consulted");
+  assert.deepEqual(judge.prompts, [], "the judge is asked nothing");
+  assert.equal(faux.state.callCount, askedBefore, "the model client receives no request");
+  assert.equal(faux.getPendingResponseCount(), 1, "the scripted model answer is never consumed");
+});
+
+test("a resume whose objective recheck fails records the refusal and releases the attempt for the next one", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  f.check.state = "red";
+  await diedAfterAnswer(f, "added greet");
+
+  const resumed = await resumeRun(options);
+
+  assert.equal(resumed.kind, "refused", `a red recheck refuses the answer: ${resumed.reason}`);
+  assert.equal(resumed.code, "CHECK_FAILED", "the refusal names the code the ticket check earned");
+  assert.equal(resumed.phase, "implementation", "the phase stays where it is");
+  const recorded = await storedRun(f);
+  assert.equal(recorded.run?.refusal?.code, "CHECK_FAILED", "the refusal is in the run document");
+  assert.equal(
+    recorded.run?.refusal?.phase,
+    "implementation",
+    "the refusal names the phase it occurred in",
+  );
+  assert.equal(recorded.run?.history.at(-1)?.outcome, "rejected", "the refusal is a recorded transition");
+  assert.equal(recorded.run?.execution, "idle", "the attempt that answered is released");
+
+  // The next step opens the attempt after the one that failed, in the same phase.
+  f.check.state = "green";
+  worker.next({
+    write: { path: "src/greeting.ts", content: NEW_GREETING },
+    answer: "added greet again",
+  });
+  const next = await advance(options, { from: "implementation" });
+  assert.equal(next.kind, "advanced", `the next attempt advances: ${next.reason}`);
+  assert.deepEqual(
+    (next.view?.attempts ?? [])
+      .filter((attempt) => attempt.role === "implementer")
+      .map((attempt) => attempt.attempt),
+    [1, 2],
+    "the next attempt is numbered after the one that failed",
+  );
+});
+
+test("a second resume over an answer already applied commits nothing and reports the run where it stands", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  await diedAfterAnswer(f, "added greet");
+
+  const first = await resumeRun(options);
+  assert.equal(first.kind, "advanced", `the first resume applies the answer: ${first.reason}`);
+  const applied = await storedRun(f);
+
+  const second = await resumeRun(options);
+
+  assert.equal(
+    second.kind,
+    "resumed",
+    `the second resume reports the run and refuses nothing: ${second.reason}`,
+  );
+  assert.equal(
+    second.view?.revision,
+    first.view?.revision,
+    "the revision after the second resume is the revision after the first",
+  );
+  const after = await storedRun(f);
+  assert.equal(after.run?.revision, applied.run?.revision, "a second resume moves no revision");
+  assert.deepEqual(after.run?.history, applied.run?.history, "a second resume records no transition");
+  assert.deepEqual(worker.conversations, [], "neither resume asks the worker for an answer");
+});
+
+// --- Behaviour 5: the verdict step rechecks before it consults the judge ---
+
+test("the verdict step completes with exactly one verdict, recorded with the artifact it judged", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const judge = scriptedJudge(VERIFIED);
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    judge: judgeSeat(judge),
+  });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  await advance(options, { from: "implementation" });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
+  assert.equal(result.verdict, "verified");
+  assert.equal(result.phase, "verdict");
+  assert.equal(result.view?.status, "completed");
+  assert.equal(result.view?.verdict, "verified", "the run closes with the verdict the judge gave");
+  assert.equal(judge.consultations.length, 1, "the judge is consulted exactly once");
+
+  const measured = await evaluateWorkspace({
+    git: gitRunnerFor(f.root),
+    recorded: { branch: "main", head: f.baseCommit },
+    baseRef: f.baseCommit,
+    baseline: { argv: CHECK_ARGV, outcome: { kind: "exit", code: 0 } },
+  });
+  assert.equal(measured.ok, true, "the guards can establish the diff they judged");
+  if (!measured.ok) return;
+  assert.equal(
+    result.view?.judgement?.artifactSha256,
+    sha256Hex(measured.value.patch),
+    "the verdict is recorded with the hash of the diff it judged",
+  );
+  assert.ok(
+    (judge.prompts[0] ?? "").includes(NEW_GREETING.trim()),
+    "the judge is handed the final diff",
+  );
+});
+
+test("a failed recheck never reaches the judge and records OBJECTIVE_RECHECK_FAILED", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const judge = scriptedJudge(VERIFIED);
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    judge: judgeSeat(judge),
+  });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  await advance(options, { from: "implementation" });
+  f.check.state = "red";
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "refused", "a failed recheck completes nothing");
+  assert.equal(result.code, "OBJECTIVE_RECHECK_FAILED");
+  assert.equal(result.phase, "verdict", "the run stays at verdict");
+  assert.equal(result.view?.status, "open", "the lifecycle stays open");
+  assert.deepEqual(judge.consultations, [], "no judge is consulted over a failed check");
+  assert.equal(result.view?.judgement?.kind, "refused", "the refusal is recorded as the judgement");
+  assert.equal(
+    result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
+    "OBJECTIVE_RECHECK_FAILED",
+  );
+});
+
+test("a judge refusal keeps the run at verdict with JUDGE_OUTPUT_INVALID", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const judge = scriptedJudge(INVALID, { refuse: true });
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    judge: judgeSeat(judge),
+  });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  await advance(options, { from: "implementation" });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "refused", "a judge that produced no verdict completes nothing");
+  assert.equal(result.code, "JUDGE_OUTPUT_INVALID");
+  assert.equal(result.phase, "verdict", "the run stays at verdict");
+  assert.equal(result.view?.status, "open", "the lifecycle stays open");
+  assert.equal(result.view?.refusal?.code, "JUDGE_OUTPUT_INVALID", "the refusal is written");
+  assert.equal(result.view?.judgement?.kind, "refused");
+  assert.equal(
+    result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
+    "JUDGE_OUTPUT_INVALID",
+  );
+});
+
+// --- Behaviour 6: the retry counter is the runtime's, and the harness gets it ---
+
+test("the retry limit the harness is configured with is the one the run counts, and an exhausted attempt does not advance", async (context) => {
+  const f = await fixture(context);
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const environment = {
+    [WORKER_PROVIDER_VARIABLE]: faux.provider.id,
+    [WORKER_MODEL_VARIABLE]: faux.getModel().id,
+  };
+  faux.appendResponses([
+    () => fauxAssistantMessage([fauxToolCall("write", { path: "src/greeting.ts", content: NEW_GREETING })], { stopReason: "toolUse" }),
+  ]);
+  faux.appendResponses([() => fauxAssistantMessage([fauxText("added greet in the real harness")])]);
+  const handed: number[] = [];
+  const worker: WorkerFactory = (restartLimit) => {
+    handed.push(restartLimit);
+    return createHarnessDriver({
+      environment,
+      models,
+      workspace: f.root,
+      store: f.store,
+      restartLimit,
+    });
+  };
+  const options = pipelineOptions(f, { worker, models, environment });
+  await toImplementation(f, options);
+
+  const advanced = await advance(options, { from: "implementation" });
+  assert.equal(advanced.kind, "advanced", `the real attempt advances: ${advanced.reason}`);
+  assert.deepEqual(handed, [RESTART_LIMIT], "the worker driver is built with the run's limit");
+
+  const store = await openAttemptStore(f.store);
+  try {
+    const conversations = await store.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT);
+    const stored = conversations.items.at(-1);
+    assert.notEqual(stored, undefined, "the store holds the attempt's conversation");
+    if (stored === undefined) return;
+    const harness = await Harness.open(
+      store.storage,
+      { models, registry: createRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    try {
+      const recorded = await harness.snapshot(ATTEMPT_RESTART_LIMIT, stored.id, BACKGROUND_CONTEXT);
+      assert.equal(
+        recorded?.restartLimit,
+        RESTART_LIMIT,
+        "the limit recorded in the run is the one the harness was configured with",
+      );
+    } finally {
+      await harness.close(BACKGROUND_CONTEXT);
+    }
+  } finally {
+    await store.close();
+  }
+
+  // A second run dies mid-attempt: an attempt was admitted and no answer arrived.
+  const interrupted = await fixture(context);
+  const interruptedOptions = pipelineOptions(interrupted, {
+    worker: driverOf(scriptedWorker(interrupted)),
+  });
+  await initRun(interruptedOptions, initInput(interrupted));
+  const runtime = await openRuntime(interrupted.store, { restartLimit: RESTART_LIMIT });
+  await runtime.admit({
+    runId: "run-1",
+    request: ticketText(),
+    expectedBranch: "main",
+    baseCommit: interrupted.baseCommit,
+    attempt: 1,
+    role: "implementer",
+    readablePaths: ["src/greeting.ts", "src/index.ts"],
+    writablePaths: ["src/greeting.ts"],
+    conversation: "conversation-interrupted",
+    at: AT,
+  });
+  await runtime.close();
+
+  for (let restart = 1; restart < RESTART_LIMIT; restart += 1) {
+    const resumed = await resumeRun(interruptedOptions);
+    assert.equal(
+      resumed.kind,
+      "resumed",
+      `interruption ${restart} of ${RESTART_LIMIT} still continues the attempt: ${resumed.reason}`,
+    );
+    assert.equal(resumed.phase, "ticket", "a resumed attempt moves no phase");
+  }
+
+  const exhausted = await resumeRun(interruptedOptions);
+  assert.equal(exhausted.kind, "blocked", "the attempt ends at the limit the run was opened with");
+  assert.equal(exhausted.code, "RESTART_LIMIT_REACHED");
+  assert.equal(exhausted.phase, "ticket", "an exhausted attempt advances nothing");
+  assert.equal(exhausted.view?.status, "open", "the lifecycle stays open");
+});
+
+// --- Behaviour 7: the conversation reference is per attempt ---
+
+test("each attempt records its own conversation and the run keeps the previous one", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+
+  f.check.state = "red";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "first attempt" });
+  await advance(options, { from: "implementation" });
+
+  f.check.state = "green";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "second attempt" });
+  const accepted = await advance(options, { from: "implementation" });
+
+  assert.equal(accepted.kind, "advanced");
+  const attempts = accepted.view?.attempts ?? [];
+  const implementer = attempts.filter((attempt) => attempt.role === "implementer");
+  assert.deepEqual(
+    implementer.map((attempt) => attempt.conversation),
+    ["conversation-1", "conversation-2"],
+    "every attempt keeps the conversation it ran in",
+  );
+  assert.equal(
+    accepted.view?.conversation,
+    "conversation-2",
+    "the run exposes the current attempt's reference",
+  );
+  assert.equal(
+    implementer[0]?.answer,
+    "first attempt",
+    "the previous attempt's answer is not erased by the next one",
+  );
+});
+
+// --- Behaviour 8: the store is the whole record, and show reads it alone ---
+
+test("show exposes the approval and the last refusal from the store alone, and nothing is written beside it", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await initRun(options, initInput(f));
+  await approveTicket(options, { approver: "pablo" });
+  await advance(options, { from: "ticket" });
+  f.check.state = "red";
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  const refused = await advance(options, { from: "implementation" });
+  assert.equal(refused.kind, "refused", `the red attempt is refused: ${refused.reason}`);
+
+  // The run as show reads it: the read-only projection, and the store alone.
+  const shown = await showRun(options);
+  assert.equal(shown?.approval?.approver, "pablo", "show names the approver the store holds");
+  assert.equal(shown?.refusal?.code, "CHECK_FAILED", "show names the last refusal the store holds");
+  assert.equal(shown?.refusal?.phase, "implementation", "show names the phase it occurred in");
+  const stored = await storedRun(f);
+  assert.equal(stored.run?.approval?.approver, "pablo", "the approval is in the run document");
+  assert.equal(stored.run?.refusal?.code, "CHECK_FAILED", "the refusal is in the run document");
+
+  // No second record sits beside the store: the record is the store.
+  await assert.rejects(
+    access(join(dirname(f.store), "journal.json")),
+    /ENOENT/,
+    "no journal file is written beside the store",
+  );
+  await assert.rejects(
+    access(`${f.store}.journal`),
+    /ENOENT/,
+    "no journal file is written beside the store",
+  );
+});
+
+// --- Behaviour 9: the options name no journal, because the store is the record ---
+
+test("the pipeline options name no journal: no option of a step accepts a path beside the store", async (context) => {
+  const f = await fixture(context);
+  const options: PipelineOptions = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+
+  assert.equal(
+    Object.hasOwn(options, "journal"),
+    false,
+    "a step is opened with no journal, because no caller passes one",
+  );
+  // @ts-expect-error the option is gone: the pipeline reads nothing beside the store
+  const dead: PipelineOptions["journal"] = undefined;
+  assert.equal(dead, undefined, "the options hold no field a step would have to ignore");
+});
+
+// --- Behaviour 10: the judge is configured for the restarts the run counts ---
+
+test("the judge's seat is built for the restarts the run counts, so the worker and the judge run on one limit", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const judge = scriptedJudge(VERIFIED);
+  const handed: number[] = [];
+  const seat: JudgeSeat = {
+    model: { provider: "judge-provider", modelId: "judge-model" },
+    driver: judge,
+    forRun: (restartLimit: number) => {
+      handed.push(restartLimit);
+      return { ok: true, value: judgeSeat(judge) };
+    },
+  };
+  const options = pipelineOptions(f, { worker: driverOf(worker), judge: seat });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  await advance(options, { from: "implementation" });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
+  assert.deepEqual(
+    handed,
+    [RESTART_LIMIT],
+    "the seat the judge is consulted through is built with the limit the run counts",
+  );
+  assert.equal(
+    result.view?.restartLimit,
+    RESTART_LIMIT,
+    "show displays the limit both seats run under",
+  );
+});
+
+// --- Behaviour 11: the view presents the transition record the store holds ---
+
+test("the view carries the transitions the run document holds, in order, with the outcome, revision and instant it records", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+
+  const started = await initRun(options, initInput(f));
+  assert.equal(started.kind, "initialised", `init refused the run: ${started.reason}`);
+  assert.deepEqual(
+    started.view?.history,
+    [{ revision: 1, at: AT, outcome: "admitted" }],
+    "a newly created run shows the one transition that created it",
+  );
+
+  await approveTicket(options, { approver: "pablo" });
+  const advanced = await advance(options, { from: "ticket" });
+  assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
+
+  const shown = await showRun(options);
+  assert.deepEqual(
+    shown?.history,
+    [
+      { revision: 1, at: AT, outcome: "admitted" },
+      { revision: 2, at: AT, outcome: "advanced" },
+    ],
+    "a run driven through two transitions shows both, in the order it recorded them",
+  );
+  const stored = await storedRun(f);
+  assert.deepEqual(
+    shown?.history,
+    stored.run?.history,
+    "the view carries the transitions the run document holds, and no others",
+  );
+});
+
+// --- Behaviour 12: the view presents the receipts the store holds ---
+
+test("the view carries the store's request receipts in commit order, each with the request id it answered and the revision it produced", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  await initRun(options, initInput(f));
+  await approveTicket(options, { approver: "pablo" });
+  // The second approval is refused, and the refusal is one committed transition
+  // under its own request id: the store answers two requests, so it holds two rows.
+  const second = await approveTicket(options, { approver: "pablo" });
+  assert.equal(second.kind, "refused", `the second approval is refused: ${second.reason}`);
+  const advanced = await advance(options, { from: "ticket" });
+  assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
+
+  const shown = await showRun(options);
+  const receipts = shown?.receipts ?? [];
+  assert.deepEqual(
+    receipts,
+    [
+      { requestId: "approve-ticket@1", revision: 2 },
+      { requestId: "advance@2", revision: 3 },
+    ],
+    "every receipt the store holds appears once, in commit order, with the request id and the revision it produced",
+  );
+  const recorded = (shown?.history ?? []).map((entry) => entry.revision);
+  assert.deepEqual(
+    receipts.filter((receipt) => !recorded.includes(receipt.revision)),
+    [],
+    "each receipt names a transition the run document holds, so no revision is invented",
+  );
+});
+
+// --- Behaviour 13: the record survives a reopen, read by another process ---
+
+test("a reader that closes and reopens the store sees the same transitions and receipts, in the same order", async (context) => {
+  const f = await fixture(context);
+  const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
+  await toImplementation(f, options);
+  // A stale request for the phase the run has left is refused and committed, so the
+  // store holds two receipts and three transitions before anything is read back.
+  const stale = await advance(options, { from: "ticket" });
+  assert.equal(stale.kind, "refused", `the stale request is refused: ${stale.reason}`);
+
+  // The first read closes its projection, and so does the read in between: each one
+  // is a reader that finds the record in the store and nowhere else.
+  const first = await showRun(options);
+  const reopened = await storedRun(f);
+  const second = await showRun(options);
+
+  assert.deepEqual(
+    reopened.run?.history,
+    [
+      { revision: 1, at: AT, outcome: "admitted" },
+      { revision: 2, at: AT, outcome: "advanced" },
+      { revision: 3, at: AT, outcome: "rejected" },
+    ],
+    "a reopened projection holds the transitions the run recorded, in order",
+  );
+  assert.deepEqual(second?.history, first?.history, "a second reader sees the same transitions");
+  assert.deepEqual(
+    first?.history.map((entry) => entry.outcome),
+    ["admitted", "advanced", "rejected"],
+    "the transitions keep the order the run recorded them in",
+  );
+  assert.deepEqual(
+    first?.receipts,
+    [
+      { requestId: "advance@1", revision: 2 },
+      { requestId: "advance@2", revision: 3 },
+    ],
+    "a reopened run holds the receipts the store answered, with their request ids and revisions",
+  );
+  assert.deepEqual(second?.receipts, first?.receipts, "a second reader sees the same receipts");
+});
+
+// --- The pipeline imports from the machine only what it calls ---
+//
+// An entry point imported and never called names a decision nothing takes: the
+// reader believes a rule runs where none does. This guard is on the source because
+// the import list, not a run, is what would go stale.
+
+/** The names a source file imports from the machine, in either import form. */
+function machineImports(text: string): string[] {
+  const names: string[] = [];
+  for (const match of text.matchAll(/^import (?:type )?\{([^}]*)\} from "\.\/machine\.ts";/gm)) {
+    for (const part of (match[1] ?? "").split(",")) {
+      const name = part.trim();
+      if (name !== "") names.push(name);
+    }
+  }
+  return names;
+}
+
+test("the pipeline imports from the machine only what it calls", async () => {
+  const text = await readFile(new URL("../src/pipeline.ts", import.meta.url), "utf8");
+  const unused = machineImports(text).filter(
+    (name) => (text.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length < 2,
+  );
+
+  assert.deepEqual(
+    unused,
+    [],
+    "every name the pipeline imports from the machine must be called, or the import lies about what runs",
+  );
+});

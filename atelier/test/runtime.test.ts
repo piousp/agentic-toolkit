@@ -1,0 +1,1078 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { access, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+} from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai";
+import type { AgentChange, ConversationId } from "@earendil-works/pi-durable";
+
+import {
+  WORKER_MODEL_VARIABLE,
+  WORKER_PROVIDER_VARIABLE,
+  createWorkerTools,
+} from "../src/agents.ts";
+import type { AttemptDriver } from "../src/agents.ts";
+import { createHarnessDriver, openAttemptStore } from "../src/harness.ts";
+import {
+  DocumentRefused,
+  ProtocolRefused,
+  UnverifiedDurability,
+  openProjection,
+  openRuntime,
+} from "../src/runtime.ts";
+import type {
+  AttemptAnswer,
+  AttemptRequest,
+  CommitRequest,
+  ResumeOutcome,
+  RunCreation,
+} from "../src/runtime.ts";
+import { parseAttemptPolicy, parseRunDoc } from "../src/schema.ts";
+import type { DocumentResult } from "../src/schema.ts";
+
+const sha256 = (text: string): string =>
+  createHash("sha256").update(text, "utf8").digest("hex");
+
+const REQUEST = "Add a greeting function to the public API.";
+const AT = "2026-01-01T00:00:00.000Z";
+
+/** A store file in a throwaway directory, removed with the test. */
+async function throwawayStore(context: TestContext): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "atelier-runtime-"));
+  context.after(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+  return join(directory, "store.sqlite");
+}
+
+const storeSha256 = async (path: string): Promise<string> =>
+  createHash("sha256").update(await readFile(path)).digest("hex");
+
+const json = (value: unknown): string => JSON.stringify(value);
+
+const omit = (record: Record<string, unknown>, key: string): Record<string, unknown> => {
+  const copy = { ...record };
+  delete copy[key];
+  return copy;
+};
+
+/** The run document a first admission produces, as the store holds it. */
+const runDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schemaVersion: 1,
+  runId: "run-1",
+  request: REQUEST,
+  requestSha256: sha256(REQUEST),
+  expectedBranch: "feat/greeting",
+  baseCommit: "0".repeat(40),
+  lifecycle: { status: "open" },
+  execution: "running",
+  approval: null,
+  refusal: null,
+  revision: 1,
+  history: [{ revision: 1, at: AT, outcome: "admitted" }],
+  ...overrides,
+});
+
+/** The attempt policy a first admission writes, as the store holds it. */
+const policyDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schemaVersion: 1,
+  runId: "run-1",
+  attempt: 1,
+  role: "implementer",
+  readablePaths: ["src/greeting.ts", "test/greeting.test.ts"],
+  writablePaths: ["src/greeting.ts"],
+  ...overrides,
+});
+
+const attemptRequest = (overrides: Partial<AttemptRequest> = {}): AttemptRequest => ({
+  runId: "run-1",
+  request: REQUEST,
+  expectedBranch: "feat/greeting",
+  baseCommit: "0".repeat(40),
+  attempt: 1,
+  role: "implementer",
+  readablePaths: ["src/greeting.ts", "test/greeting.test.ts"],
+  writablePaths: ["src/greeting.ts"],
+  conversation: "conversation-1",
+  at: AT,
+  ...overrides,
+});
+
+/** A transition a caller decided on revision 1: the payload a retry repeats. */
+const advanceRequest = (overrides: Partial<CommitRequest> = {}): CommitRequest => ({
+  requestId: "advance-1",
+  expectedRevision: 1,
+  outcome: "advanced",
+  execution: "running",
+  at: AT,
+  ...overrides,
+});
+
+function rejectedWith(result: DocumentResult<unknown>, code: string): void {
+  assert.equal(result.ok, false, `expected a rejection with ${code}`);
+  if (result.ok) return;
+  assert.ok(
+    result.error.some((error) => error.code === code),
+    `expected code ${code}, got ${json(result.error)}`,
+  );
+}
+
+function refusedWith(code: string): (error: unknown) => boolean {
+  return (error: unknown) => {
+    assert.ok(error instanceof DocumentRefused, `expected DocumentRefused, got ${String(error)}`);
+    assert.equal(error.code, code);
+    return true;
+  };
+}
+
+/** The closed code a refusal carries, read from the error itself. */
+function refusalCode(error: unknown): unknown {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    return (error as { code: unknown }).code;
+  }
+  return error;
+}
+
+function refusedWithCode(code: string): (error: unknown) => boolean {
+  return (error: unknown) => {
+    assert.equal(
+      refusalCode(error),
+      code,
+      `expected a refusal with ${code}, got ${String(error)}`,
+    );
+    return true;
+  };
+}
+
+// --- Behaviour 1: durability is set and verified, never assumed ---
+
+test("an opened store reports FULL durability on its own connection", async (context) => {
+  const runtime = await openRuntime(await throwawayStore(context));
+  try {
+    assert.equal(await runtime.readDurability(), "full");
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("an open whose durability read-back is not FULL fails closed, naming the value found", async (context) => {
+  const path = await throwawayStore(context);
+  await assert.rejects(
+    openRuntime(path, { readDurability: async () => "normal" }),
+    (error: unknown) => {
+      assert.ok(
+        error instanceof UnverifiedDurability,
+        `expected UnverifiedDurability, got ${String(error)}`,
+      );
+      assert.match(error.message, /normal/, "the error names the value actually found");
+      return true;
+    },
+  );
+  // The refused connection was closed, so the same file opens again.
+  const reopened = await openRuntime(path);
+  assert.equal(await reopened.readDurability(), "full");
+  await reopened.close();
+});
+
+// --- Behaviour 2: the run and attempt documents are closed schemas ---
+
+test("a valid run document parses into a typed RunDoc", () => {
+  const result = parseRunDoc(json(runDoc()));
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.value.runId, "run-1");
+  assert.equal(result.value.request, REQUEST);
+  assert.equal(result.value.requestSha256, sha256(REQUEST));
+  assert.equal(result.value.execution, "running");
+  assert.equal(result.value.revision, 1);
+  assert.deepEqual(result.value.history, [{ revision: 1, at: AT, outcome: "admitted" }]);
+});
+
+test("a run document with an unknown field is rejected", () => {
+  rejectedWith(parseRunDoc(json(runDoc({ verdict: "verified" }))), "STORE_INCONSISTENT");
+});
+
+test("a run document with a missing field is rejected", () => {
+  rejectedWith(parseRunDoc(json(omit(runDoc(), "baseCommit"))), "STORE_INCONSISTENT");
+});
+
+test("a run document with an unknown schema version is rejected", () => {
+  rejectedWith(parseRunDoc(json(runDoc({ schemaVersion: 2 }))), "SCHEMA_UNSUPPORTED");
+  rejectedWith(parseRunDoc(json(omit(runDoc(), "schemaVersion"))), "SCHEMA_UNSUPPORTED");
+});
+
+test("a run document whose request sha256 does not match its request is rejected", () => {
+  rejectedWith(parseRunDoc(json(runDoc({ requestSha256: "a".repeat(64) }))), "STORE_INCONSISTENT");
+});
+
+test("a valid attempt policy parses into a typed AttemptPolicyDoc", () => {
+  const result = parseAttemptPolicy(json(policyDoc()));
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.value.runId, "run-1");
+  assert.equal(result.value.attempt, 1);
+  assert.equal(result.value.role, "implementer");
+  assert.deepEqual(result.value.readablePaths, ["src/greeting.ts", "test/greeting.test.ts"]);
+  assert.deepEqual(result.value.writablePaths, ["src/greeting.ts"]);
+});
+
+test("an attempt policy with an unknown field is rejected", () => {
+  rejectedWith(parseAttemptPolicy(json(policyDoc({ contextPaths: [] }))), "STORE_INCONSISTENT");
+});
+
+test("an attempt policy with a missing field is rejected", () => {
+  rejectedWith(parseAttemptPolicy(json(omit(policyDoc(), "role"))), "STORE_INCONSISTENT");
+});
+
+test("an attempt policy with an unknown schema version is rejected", () => {
+  rejectedWith(parseAttemptPolicy(json(policyDoc({ schemaVersion: 3 }))), "SCHEMA_UNSUPPORTED");
+});
+
+test("an attempt policy that writes a path it may not read is rejected", () => {
+  rejectedWith(
+    parseAttemptPolicy(json(policyDoc({ writablePaths: ["src/hidden.ts"] }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+test("a verifier attempt policy that writes is rejected", () => {
+  rejectedWith(
+    parseAttemptPolicy(json(policyDoc({ role: "verifier" }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+// --- Behaviour 14: a created run is one per store and bound to its bytes ---
+
+/** What one creation asks for: the run, and the bytes it is bound to. */
+const creationDoc = (overrides: Partial<RunCreation> = {}): RunCreation => ({
+  runId: "run-1",
+  request: REQUEST,
+  requestSha256: sha256(REQUEST),
+  expectedBranch: "feat/greeting",
+  baseCommit: "0".repeat(40),
+  at: AT,
+  ...overrides,
+});
+
+test("a created run refuses a request whose sha256 does not match its bytes, and refuses a repeated run id", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  try {
+    // The run is bound to the exact bytes it was started for: a declared hash that
+    // does not match them is a run document the parser refuses, so the creation
+    // refuses it and the store stays empty.
+    await assert.rejects(
+      runtime.create(creationDoc({ requestSha256: "a".repeat(64) })),
+      refusedWith("STORE_INCONSISTENT"),
+      "a request whose sha256 does not match its bytes is refused",
+    );
+    assert.deepEqual(
+      await runtime.show(),
+      { run: null, attempts: [], conversation: null, verdict: null },
+      "a refused creation writes no run",
+    );
+
+    const created = await runtime.create(creationDoc());
+    assert.equal(created.runId, "run-1", "the run the bytes bind is the run that is created");
+    const before = await runtime.show();
+
+    // One store holds one run: a second creation is refused and writes nothing.
+    await assert.rejects(
+      runtime.create(creationDoc({ runId: "run-2" })),
+      (error: unknown) => {
+        assert.ok(
+          error instanceof ProtocolRefused,
+          `expected ProtocolRefused, got ${String(error)}`,
+        );
+        assert.equal(error.code, "RUN_BUSY", "the store names the run it already holds");
+        return true;
+      },
+      "a repeated run id is refused",
+    );
+    assert.deepEqual(await runtime.show(), before, "the refused creation wrote nothing");
+    assert.equal((await runtime.show()).run?.runId, "run-1", "the store still holds the run it had");
+  } finally {
+    await runtime.close();
+  }
+});
+
+// --- Behaviour 15: the run document carries the approval it was granted ---
+
+/** The approval a run document holds, as the store writes it. */
+const approvalDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  approver: "pablo",
+  approvedAt: AT,
+  ticketSha256: sha256(REQUEST),
+  baseline: {
+    argv: ["node", "--test"],
+    cwd: "workspace",
+    startedAt: AT,
+    durationMs: 12,
+    outcome: { kind: "exit", code: 0 },
+    stdout: "",
+    stderr: "",
+  },
+  ...overrides,
+});
+
+test("a run document carrying an approval parses into a typed RunDoc", () => {
+  const result = parseRunDoc(json(runDoc({ approval: approvalDoc() })));
+  assert.equal(result.ok, true, "the strict reader accepts the approval the run holds");
+  if (!result.ok) return;
+  assert.equal(result.value.approval?.approver, "pablo");
+  assert.equal(result.value.approval?.approvedAt, AT);
+  assert.equal(result.value.approval?.ticketSha256, sha256(REQUEST));
+  assert.deepEqual(
+    result.value.approval?.baseline.outcome,
+    { kind: "exit", code: 0 },
+    "the approval carries the baseline it was granted over",
+  );
+});
+
+test("a run document whose approval names no approver is rejected", () => {
+  rejectedWith(
+    parseRunDoc(json(runDoc({ approval: approvalDoc({ approver: "" }) }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+// --- Behaviour 16: the run document carries the last refusal ---
+
+/** The last refusal a run document holds, as the store writes it. */
+const refusalDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  phase: "implementation",
+  code: "CHECK_FAILED",
+  reason: "the implementation guard is red: CHECK_FAILED on src/greeting.ts",
+  paths: ["src/greeting.ts"],
+  at: AT,
+  ...overrides,
+});
+
+test("a run document carrying a refusal parses into a typed RunDoc", () => {
+  const result = parseRunDoc(json(runDoc({ refusal: refusalDoc() })));
+  assert.equal(result.ok, true, "the strict reader accepts the refusal the run recorded");
+  if (!result.ok) return;
+  assert.equal(result.value.refusal?.code, "CHECK_FAILED", "the refusal keeps its closed code");
+  assert.equal(result.value.refusal?.phase, "implementation", "the refusal keeps its phase");
+  assert.equal(result.value.refusal?.reason, refusalDoc()["reason"]);
+  assert.deepEqual(result.value.refusal?.paths, ["src/greeting.ts"]);
+  assert.equal(result.value.refusal?.at, AT);
+});
+
+test("a run document whose refusal code is outside the closed vocabulary is rejected", () => {
+  // A code this build does not know is a store it cannot report faithfully.
+  rejectedWith(
+    parseRunDoc(json(runDoc({ refusal: refusalDoc({ code: "NOT_A_CODE" }) }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+test("a run document whose refusal names no phase this build walks is rejected", () => {
+  rejectedWith(
+    parseRunDoc(json(runDoc({ refusal: refusalDoc({ phase: "review" }) }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+// --- Behaviour 3: admission is one atomic commit ---
+
+test("an admission commits the conversation, the attempt policy and execution=running together", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  const admission = await runtime.admit(attemptRequest());
+  await runtime.close();
+
+  const reopened = await openRuntime(path);
+  const view = await reopened.show();
+  await reopened.close();
+
+  assert.notEqual(view.run, null, "the whole record is there");
+  if (view.run === null) return;
+  assert.equal(view.run.runId, "run-1");
+  assert.equal(view.run.execution, "running");
+  assert.equal(view.run.revision, 1);
+  assert.deepEqual(view.attempts, [admission.attempt]);
+  assert.equal(view.conversation, admission.conversation);
+});
+
+test("an admission whose commit throws leaves no partial state", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  // A verifier may not name writable paths, so the admission refuses after the
+  // conversation reference is already written inside the same transaction.
+  await assert.rejects(
+    runtime.admit(attemptRequest({ role: "verifier" })),
+    refusedWith("STORE_INCONSISTENT"),
+  );
+  await runtime.close();
+
+  const reopened = await openRuntime(path);
+  const view = await reopened.show();
+  await reopened.close();
+
+  assert.deepEqual(view, { run: null, attempts: [], conversation: null, verdict: null });
+});
+
+// --- Behaviour 4: reopening restores what was committed ---
+
+test("reopening restores the run, its revision and its artifacts, without a second conversation", async (context) => {
+  const path = await throwawayStore(context);
+  const first = await openRuntime(path);
+  const admission = await first.admit(attemptRequest());
+  const before = await first.show();
+  await first.close();
+
+  const second = await openRuntime(path);
+  const after = await second.show();
+  await second.close();
+
+  assert.deepEqual(after, before, "the store returns what was committed");
+  assert.equal(after.run?.revision, 1);
+  assert.deepEqual(after.attempts, [admission.attempt]);
+  assert.equal(after.conversation, admission.conversation, "no second conversation is created");
+});
+
+// --- Behaviour 5: a reader never writes ---
+
+test("the show projection opens read-only, shows the record and leaves the store byte-identical", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  const admission = await runtime.admit(attemptRequest());
+  await runtime.close();
+
+  const before = await storeSha256(path);
+  const projection = await openProjection(path);
+  const view = await projection.show();
+  await projection.close();
+  const after = await storeSha256(path);
+
+  assert.equal(view.run?.runId, "run-1");
+  assert.deepEqual(view.attempts, [admission.attempt]);
+  assert.equal(after, before, "reading the store wrote nothing");
+});
+
+test("a read-only projection refuses a missing store instead of creating it", async (context) => {
+  const path = await throwawayStore(context);
+  await assert.rejects(openProjection(path));
+  await assert.rejects(access(path), "a read-only open never creates the file");
+});
+
+// --- Behaviour 6: a commit happens only against the revision it was decided on ---
+
+test("a commit at a stale revision is refused and writes nothing, and the current revision succeeds", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  try {
+    await runtime.admit(attemptRequest());
+    const decided = await runtime.show();
+    assert.equal(decided.run?.revision, 1, "the admission leaves the store at revision 1");
+
+    const committed = await runtime.commit({
+      requestId: "advance-1",
+      expectedRevision: 1,
+      outcome: "advanced",
+      execution: "running",
+      at: AT,
+    });
+    assert.equal(committed.revision, 2, "a commit at the current revision is recorded");
+    assert.equal((await runtime.show()).run?.revision, 2);
+
+    const before = await runtime.show();
+    await assert.rejects(
+      runtime.commit({
+        requestId: "advance-2",
+        expectedRevision: 1,
+        outcome: "completed",
+        execution: "idle",
+        at: AT,
+      }),
+      refusedWithCode("REVISION_CONFLICT"),
+    );
+    const after = await runtime.show();
+    assert.deepEqual(after, before, "the refused commit wrote nothing");
+    assert.equal(after.run?.revision, 2, "the refused commit did not move the revision");
+    assert.equal(after.run?.history.length, 2, "the refused commit left no history entry");
+
+    // A refusal records no request, so the same id is free for the current revision.
+    const retried = await runtime.commit({
+      requestId: "advance-2",
+      expectedRevision: 2,
+      outcome: "completed",
+      execution: "idle",
+      at: AT,
+    });
+    assert.equal(retried.revision, 3, "the same request at the current revision succeeds");
+    const settled = await runtime.show();
+    assert.equal(settled.run?.revision, 3);
+    assert.equal(settled.run?.execution, "idle");
+    assert.deepEqual(settled.run?.history.at(-1), { revision: 3, at: AT, outcome: "completed" });
+  } finally {
+    await runtime.close();
+  }
+});
+
+// --- Behaviour 7: replaying a request does not repeat its effects ---
+
+test("a replayed request returns its receipt without writing, and a changed payload is refused", async (context) => {
+  const path = await throwawayStore(context);
+  const first = await openRuntime(path);
+  await first.admit(attemptRequest());
+  const asked = advanceRequest();
+  const receipt = await first.commit(asked);
+  await first.close();
+  assert.equal(receipt.revision, 2);
+
+  // A second process holds no answer of its own: the receipt comes from the store.
+  const second = await openRuntime(path);
+  try {
+    const before = await second.show();
+    const replayed = await second.commit(advanceRequest({ expectedRevision: receipt.revision }));
+    assert.deepEqual(replayed, receipt, "the original receipt comes back");
+    const after = await second.show();
+    assert.deepEqual(after, before, "the replay wrote nothing");
+    assert.equal(after.run?.revision, 2, "the replay did not move the revision");
+    assert.equal(after.run?.history.length, 2, "the replay recorded no second transition");
+
+    await assert.rejects(
+      second.commit(
+        advanceRequest({ expectedRevision: receipt.revision, outcome: "rejected" }),
+      ),
+      refusedWithCode("REQUEST_ID_CONFLICT"),
+    );
+    const refused = await second.show();
+    assert.deepEqual(refused, before, "the conflicting request wrote nothing");
+    assert.equal(refused.run?.revision, 2, "the conflicting request did not move the revision");
+  } finally {
+    await second.close();
+  }
+
+  const third = await openRuntime(path);
+  try {
+    const stillReplayed = await third.commit(
+      advanceRequest({ expectedRevision: receipt.revision }),
+    );
+    assert.deepEqual(stillReplayed, receipt, "the receipt outlives the process that produced it");
+  } finally {
+    await third.close();
+  }
+});
+
+// --- Behaviour 8: an interrupted attempt resumes as the same attempt ---
+
+test("resuming an interrupted attempt continues it without a second admission or conversation", async (context) => {
+  const path = await throwawayStore(context);
+  // The first process admits the attempt and dies before the answer arrives.
+  const dying = await openRuntime(path);
+  const admission = await dying.admit(attemptRequest());
+  const interrupted = await dying.show();
+  await dying.close();
+  assert.equal(interrupted.run?.execution, "running", "the store holds an attempt in flight");
+
+  const reopened = await openRuntime(path);
+  try {
+    const resumed = await reopened.resume({ at: AT });
+    assert.equal(resumed.kind, "continue", "the admitted attempt is continued");
+    if (resumed.kind !== "continue") return;
+    assert.deepEqual(resumed.attempt, admission.attempt, "the attempt policy is the admitted one");
+    assert.equal(resumed.attempt.attempt, 1, "the same attempt number resumes");
+    assert.equal(resumed.conversation, admission.conversation, "the same conversation resumes");
+
+    const after = await reopened.show();
+    assert.ok(after.run !== null, "the run is still there");
+    assert.equal(after.attempts.length, 1, "no second attempt was admitted");
+    assert.deepEqual(after.attempts.at(-1)?.attempt, 1, "the attempt count does not grow");
+    assert.equal(after.conversation, admission.conversation, "no second conversation was created");
+    assert.ok(
+      (after.run?.revision ?? 0) <= (interrupted.run?.revision ?? 0) + 1,
+      "resumption adds at most one revision",
+    );
+    assert.equal(after.run?.execution, "running", "the run still executes the same attempt");
+  } finally {
+    await reopened.close();
+  }
+});
+
+// --- Behaviour 9: resuming an answered attempt re-runs only the objective checks ---
+
+test("resuming an attempt whose answer is stored re-runs the objective checks and preserves the evidence", async (context) => {
+  const path = await throwawayStore(context);
+  const evidence = '{"guard":{"status":"passed","checks":[{"name":"ticket-check"}]}}';
+
+  const answering = await openRuntime(path);
+  const admission = await answering.admit(attemptRequest());
+  const recorded = await answering.answer({
+    attempt: 1,
+    answer: "added greet() to src/greeting.ts",
+    evidence,
+  });
+  const answered = await answering.show();
+  await answering.close();
+
+  const rechecked: AttemptAnswer[] = [];
+  const reopened = await openRuntime(path);
+  try {
+    const resumed = await reopened.resume({
+      at: AT,
+      recheck: async (answer) => {
+        rechecked.push(answer);
+        return "passed";
+      },
+    });
+    assert.equal(resumed.kind, "recheck", "an answered attempt is not asked to answer again");
+    if (resumed.kind !== "recheck") return;
+    assert.equal(rechecked.length, 1, "the objective checks run once");
+    assert.deepEqual(rechecked[0], recorded, "the checks run over the stored answer");
+    assert.equal(resumed.answer.evidence, evidence, "the stored evidence is preserved");
+    assert.equal(resumed.status, "passed", "the runtime reports what the checks found");
+    assert.deepEqual(resumed.attempt, admission.attempt, "the attempt is the admitted one");
+    assert.equal(resumed.conversation, admission.conversation, "no second conversation was created");
+
+    const after = await reopened.show();
+    assert.deepEqual(after, answered, "the resume wrote nothing");
+    assert.equal(after.run?.revision, 1, "the resume did not move the revision");
+    assert.equal(after.attempts.length, 1, "no second attempt was admitted");
+    assert.deepEqual(await reopened.answers(), [recorded], "the store still holds the evidence");
+  } finally {
+    await reopened.close();
+  }
+});
+
+// --- Behaviour 10: repeated failures stop at the configured limit ---
+
+test("resuming past the restart limit ends the attempt rejected and admits nothing more", async (context) => {
+  const path = await throwawayStore(context);
+  const restartLimit = 3;
+
+  const dying = await openRuntime(path, { restartLimit });
+  const admission = await dying.admit(attemptRequest());
+  await dying.close();
+
+  // Each process runs, dies before the answer arrives, and the next one resumes.
+  const interruptedProcess = async (): Promise<ResumeOutcome> => {
+    const runtime = await openRuntime(path, { restartLimit });
+    try {
+      return await runtime.resume({ at: AT });
+    } finally {
+      await runtime.close();
+    }
+  };
+
+  for (let restart = 1; restart < restartLimit; restart += 1) {
+    const outcome = await interruptedProcess();
+    assert.equal(
+      outcome.kind,
+      "continue",
+      `interruption ${restart} of ${restartLimit} still continues the attempt`,
+    );
+    if (outcome.kind !== "continue") return;
+    assert.equal(outcome.restarts, restart, "the interruption is counted in the store");
+  }
+
+  const rejected = await interruptedProcess();
+  assert.equal(rejected.kind, "rejected", `interruption ${restartLimit} ends the attempt`);
+  if (rejected.kind !== "rejected") return;
+  assert.equal(
+    rejected.code,
+    "RESTART_LIMIT_REACHED",
+    "the attempt ends at the restart limit, so the code names that limit and not a model nobody consulted",
+  );
+  assert.equal(rejected.restarts, restartLimit, "the attempt ended at the limit, not past it");
+  assert.deepEqual(rejected.attempt, admission.attempt, "the attempt that ended is the admitted one");
+
+  const closing = await openRuntime(path, { restartLimit });
+  try {
+    const state = await closing.show();
+    assert.equal(state.run?.lifecycle.status, "open", "the phase did not advance");
+    assert.equal(state.run?.execution, "idle", "the run stops executing the attempt that ended");
+    assert.equal(state.run?.history.at(-1)?.outcome, "rejected", "the store records the rejection");
+    assert.equal(
+      state.run?.revision,
+      admission.run.revision + 1,
+      "ending the attempt is the one transition it adds",
+    );
+    assert.equal(state.attempts.length, 1, "no further attempt was admitted");
+
+    const past = await closing.resume({ at: AT });
+    assert.equal(past.kind, "rejected", "the attempt stays ended, it does not start again");
+    if (past.kind !== "rejected") return;
+    assert.equal(
+      past.code,
+      "RESTART_LIMIT_REACHED",
+      "the restart limit outlives the resume that recorded it",
+    );
+    const unchanged = await closing.show();
+    assert.deepEqual(unchanged, state, "a resume past the limit writes nothing");
+    assert.equal(unchanged.attempts.length, 1, "the limit admits no attempt by itself");
+  } finally {
+    await closing.close();
+  }
+});
+
+// --- Behaviour 11: the recorded reference is the durable conversation ---
+
+/** The entries one attempt's workspace approves, over a throwaway directory. */
+const ATTEMPT_NOTE = "note.txt";
+
+/** How often an attempt may be cut off: named here, since the driver has no default of its own. */
+const ATTEMPT_RESTART_LIMIT = 3;
+
+const ATTEMPT_QUESTION = "# Attempt 1";
+const ATTEMPT_ANSWER = "added greet() to src/greeting.ts";
+const ATTEMPT_EVIDENCE = '{"guard":{"status":"passed","checks":[{"name":"ticket-check"}]}}';
+
+/** A model client that answers from a script, in process: no provider and no network. */
+interface ScriptedModel {
+  readonly models: Models;
+  readonly provider: string;
+  readonly modelId: string;
+  /** How many requests the package sent, so an attempt that consulted the model a second time is visible. */
+  readonly requests: number;
+  answer(text: string): void;
+}
+
+function scriptedModel(): ScriptedModel {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  let requests = 0;
+  return {
+    models,
+    provider: faux.provider.id,
+    modelId: faux.getModel().id,
+    get requests() {
+      return requests;
+    },
+    answer(text) {
+      faux.appendResponses([
+        () => {
+          requests += 1;
+          return fauxAssistantMessage([fauxText(text)]);
+        },
+      ]);
+    },
+  };
+}
+
+/** A directory the attempt runs in, removed with the test. */
+async function throwawayWorkspace(context: TestContext): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "atelier-attempt-"));
+  context.after(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+  return realpath(directory);
+}
+
+/** The change one attempt is opened with: the closed surface, over the throwaway workspace. */
+function attemptChange(workspace: string): AgentChange {
+  return {
+    model: { provider: "pair-from-the-change", modelId: "pair-from-the-change" },
+    tools: createWorkerTools({
+      workspace,
+      readablePaths: [ATTEMPT_NOTE],
+      writablePaths: [ATTEMPT_NOTE],
+    }),
+    instructions: "work inside the workspace",
+    cwd: workspace,
+  };
+}
+
+/** A driver over the run's store, with the model client injected, or a failed case. */
+async function attemptDriver(
+  model: ScriptedModel,
+  workspace: string,
+  store: string,
+): Promise<AttemptDriver> {
+  const built = createHarnessDriver({
+    environment: {
+      [WORKER_PROVIDER_VARIABLE]: model.provider,
+      [WORKER_MODEL_VARIABLE]: model.modelId,
+    },
+    models: model.models,
+    workspace,
+    store,
+    restartLimit: ATTEMPT_RESTART_LIMIT,
+  });
+  assert.equal(
+    built.ok,
+    true,
+    "a worker configured with a pair the client holds yields a driver",
+  );
+  if (!built.ok) throw new Error("the driver is built for a configured worker");
+  return built.value;
+}
+
+/** What the package's own records hold, so a second conversation or task is visible. */
+interface StoreCounts {
+  readonly conversations: number;
+  readonly tasks: number;
+}
+
+async function storeCounts(path: string): Promise<StoreCounts> {
+  const store = await openAttemptStore(path);
+  try {
+    const conversations = await store.storage.scanConversations({}, 100, undefined, BACKGROUND_CONTEXT);
+    const tasks = await store.storage.scanTasks({}, 100, undefined, BACKGROUND_CONTEXT);
+    return { conversations: conversations.items.length, tasks: tasks.items.length };
+  } finally {
+    await store.close();
+  }
+}
+
+test("the conversation reference the runtime records is the durable one the harness reported, and reopening the store resolves it", async (context) => {
+  const path = await throwawayStore(context);
+  const workspace = await throwawayWorkspace(context);
+  const model = scriptedModel();
+  const driver = await attemptDriver(model, workspace, path);
+  const runtime = await openRuntime(path);
+
+  // The attempt's conversation is created in the run's store, so its durable
+  // identifier is known before the attempt is admitted.
+  const attempt = await driver.open(attemptChange(workspace));
+  try {
+    const admission = await runtime.admit(attemptRequest({ conversation: attempt.id }));
+    model.answer(ATTEMPT_ANSWER);
+    const answer = await attempt.ask(ATTEMPT_QUESTION);
+    const recorded = await runtime.answer({
+      attempt: 1,
+      answer,
+      evidence: ATTEMPT_EVIDENCE,
+    });
+    const view = await runtime.show();
+
+    assert.equal(
+      admission.conversation,
+      attempt.id,
+      "the admission records the durable conversation reference the harness reported, not a minted one",
+    );
+    assert.equal(
+      recorded.conversation,
+      attempt.id,
+      "the answer points at the durable conversation that produced it",
+    );
+    assert.equal(
+      view.conversation,
+      attempt.id,
+      "the run works in that conversation, and the store holds no other reference",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  // A second open of the same store resolves the recorded reference.
+  const reopened = await openRuntime(path);
+  const after = await reopened.show();
+  const answers = await reopened.answers();
+  await reopened.close();
+
+  assert.equal(after.conversation, attempt.id, "the reference outlives the process that recorded it");
+  assert.equal(answers[0]?.conversation, attempt.id, "and so does the answer's reference");
+
+  const store = await openAttemptStore(path);
+  try {
+    const conversation = await store.storage.conversation(
+      Number(attempt.id) as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.notEqual(
+      conversation,
+      undefined,
+      "the recorded reference resolves to the durable conversation in the store it names",
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+// --- Behaviour 12: resuming an answered attempt continues the same conversation ---
+
+test("a second process resuming an answered attempt continues the same conversation and admits no second task", async (context) => {
+  const path = await throwawayStore(context);
+  const workspace = await throwawayWorkspace(context);
+  const model = scriptedModel();
+  const driver = await attemptDriver(model, workspace, path);
+
+  // The first process admits the attempt in its durable conversation, answers it and records the answer.
+  const first = await openRuntime(path);
+  const attempt = await driver.open(attemptChange(workspace));
+  await first.admit(attemptRequest({ conversation: attempt.id }));
+  model.answer(ATTEMPT_ANSWER);
+  const answer = await attempt.ask(ATTEMPT_QUESTION);
+  await first.answer({ attempt: 1, answer, evidence: ATTEMPT_EVIDENCE });
+  await first.close();
+  const before = await storeCounts(path);
+
+  // The second process only picks up what the first one committed.
+  const second = await openRuntime(path);
+  try {
+    const rechecked: AttemptAnswer[] = [];
+    const resumed = await second.resume({
+      at: AT,
+      recheck: async (stored) => {
+        rechecked.push(stored);
+        return "passed";
+      },
+    });
+    assert.equal(resumed.kind, "recheck", "an answered attempt is not asked to answer again");
+    if (resumed.kind !== "recheck") return;
+    assert.equal(
+      resumed.conversation,
+      attempt.id,
+      "the resumed attempt continues in the conversation that answered",
+    );
+    assert.equal(rechecked.length, 1, "the objective checks run once");
+    const state = await second.show();
+    assert.equal(state.conversation, attempt.id, "the store still records that one conversation");
+    assert.equal(state.attempts.length, 1, "no second task was admitted");
+  } finally {
+    await second.close();
+  }
+
+  assert.equal(before.conversations, 1, "the run keeps one conversation");
+  assert.equal(model.requests, 1, "the second process consulted no model");
+  const after = await storeCounts(path);
+  assert.deepEqual(after, before, "resuming created no conversation and no task");
+
+  const store = await openAttemptStore(path);
+  try {
+    const conversation = await store.storage.conversation(
+      Number(attempt.id) as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.notEqual(
+      conversation,
+      undefined,
+      "the reference the second process found resolves to that one conversation",
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+// --- Behaviour 13: the judge's verdict is recorded where the audit can find it ---
+
+/** The hash of the artifact the judge judged: the store keeps it beside the verdict. */
+const JUDGED_ARTIFACT_SHA256 = "b".repeat(64);
+
+test("a completed verdict is recorded with the artifact it judged, and a refusal records only its code", async (context) => {
+  const decidedPath = await throwawayStore(context);
+  const decided = await openRuntime(decidedPath);
+  try {
+    await decided.admit(attemptRequest());
+    await decided.commit({
+      requestId: "complete-1",
+      expectedRevision: 1,
+      outcome: "completed",
+      execution: "idle",
+      at: AT,
+      judgement: {
+        kind: "verdict",
+        verdict: "partial",
+        artifactSha256: JUDGED_ARTIFACT_SHA256,
+      },
+    });
+    const view = await decided.show();
+    assert.deepEqual(
+      view.verdict,
+      {
+        schemaVersion: 1,
+        runId: "run-1",
+        kind: "verdict",
+        verdict: "partial",
+        artifactSha256: JUDGED_ARTIFACT_SHA256,
+      },
+      "the store records the verdict beside the hash of the artifact it judged",
+    );
+    assert.deepEqual(
+      view.run?.lifecycle,
+      { status: "completed", verdict: "partial" },
+      "the verdict closes the lifecycle with that verdict and no other",
+    );
+    assert.equal(view.run?.execution, "idle", "the completed run executes nothing");
+  } finally {
+    await decided.close();
+  }
+
+  const projection = await openProjection(decidedPath);
+  const audited = await projection.show();
+  await projection.close();
+  assert.deepEqual(
+    audited.verdict,
+    {
+      schemaVersion: 1,
+      runId: "run-1",
+      kind: "verdict",
+      verdict: "partial",
+      artifactSha256: JUDGED_ARTIFACT_SHA256,
+    },
+    "the audit reads the verdict from the read-only projection",
+  );
+
+  const refusedPath = await throwawayStore(context);
+  const refused = await openRuntime(refusedPath);
+  try {
+    await refused.admit(attemptRequest());
+    // A verdict closes the run, so one that rides a transition which does not
+    // close it is a request that contradicts itself: it writes nothing.
+    await assert.rejects(
+      refused.commit({
+        requestId: "complete-1",
+        expectedRevision: 1,
+        outcome: "advanced",
+        execution: "running",
+        at: AT,
+        judgement: {
+          kind: "verdict",
+          verdict: "verified",
+          artifactSha256: JUDGED_ARTIFACT_SHA256,
+        },
+      }),
+      refusedWith("STORE_INCONSISTENT"),
+      "a verdict may not ride a transition that does not close the run",
+    );
+    const unwritten = await refused.show();
+    assert.equal(unwritten.verdict, null, "a contradictory request records no judgement");
+    assert.equal(unwritten.run?.revision, 1, "a contradictory request writes nothing");
+    await refused.commit({
+      requestId: "complete-1",
+      expectedRevision: 1,
+      outcome: "rejected",
+      execution: "idle",
+      at: AT,
+      judgement: {
+        kind: "refused",
+        code: "JUDGE_OUTPUT_INVALID",
+        artifactSha256: JUDGED_ARTIFACT_SHA256,
+      },
+    });
+    const view = await refused.show();
+    assert.deepEqual(
+      view.verdict,
+      {
+        schemaVersion: 1,
+        runId: "run-1",
+        kind: "refused",
+        code: "JUDGE_OUTPUT_INVALID",
+        artifactSha256: JUDGED_ARTIFACT_SHA256,
+      },
+      "a refusal records the code its judge output was refused with, and carries no verdict",
+    );
+    assert.equal(view.run?.lifecycle.status, "open", "the phase stays at verdict");
+    assert.deepEqual(view.run?.history.at(-1), {
+      revision: 2,
+      at: AT,
+      outcome: "rejected",
+    });
+  } finally {
+    await refused.close();
+  }
+});

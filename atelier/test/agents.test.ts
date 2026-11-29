@@ -1,0 +1,616 @@
+import assert from "node:assert/strict";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { createRegistry } from "@earendil-works/pi-durable";
+import type {
+  AgentChange,
+  ToolExecutionApi,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createBashTool } from "@earendil-works/pi-durable/tools";
+
+import {
+  WORKER_MODEL_VARIABLE,
+  WORKER_PROVIDER_VARIABLE,
+  WorkerRefused,
+  createWorkerTools,
+  installWorkerSurface,
+  resolveWorkerModel,
+  resolveWorkerPath,
+  runAttempt,
+} from "../src/agents.ts";
+import type {
+  AttemptConversation,
+  AttemptDriver,
+  AttemptResult,
+  ExecutionContext,
+  ModelLibrary,
+  WorkerScope,
+  WorkerSetup,
+} from "../src/agents.ts";
+import type { AttemptPolicyDoc, Ticket } from "../src/schema.ts";
+
+// --- The model client, as a recording double ---
+
+/**
+ * A model client that records the pair it was asked for. The worker's
+ * configuration is only observable through what the client receives, so the
+ * double keeps every question instead of answering from a catalog.
+ */
+interface RecordingLibrary extends ModelLibrary {
+  readonly asked: { provider: string; modelId: string }[];
+}
+
+function recordingLibrary(knowsPair = true): RecordingLibrary {
+  const asked: { provider: string; modelId: string }[] = [];
+  return {
+    asked,
+    getModel(provider: string, modelId: string): Model<Api> | undefined {
+      asked.push({ provider, modelId });
+      // The pair is the whole claim of this test: no catalog is consulted.
+      return knowsPair ? ({} as Model<Api>) : undefined;
+    },
+  };
+}
+
+const environment = (
+  entries: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> => entries;
+
+/** A refusal names the closed code and touches no catalog. */
+function expectUnavailable(
+  result: ReturnType<typeof resolveWorkerModel>,
+): void {
+  assert.equal(result.ok, false, "the worker must fail closed, not pick a default");
+  if (result.ok) return;
+  assert.equal(result.error[0]?.code, "MODEL_UNAVAILABLE");
+}
+
+// --- Behaviour 1: the model comes from the environment, never from a literal ---
+
+test("a worker with no configured provider and no configured model fails closed", () => {
+  const library = recordingLibrary();
+  const resolved = resolveWorkerModel(environment({}), library);
+  expectUnavailable(resolved);
+  assert.deepEqual(library.asked, [], "no pair may be looked up when none was configured");
+});
+
+test("a worker configured with a provider but no model fails closed", () => {
+  const library = recordingLibrary();
+  const resolved = resolveWorkerModel(
+    environment({ [WORKER_PROVIDER_VARIABLE]: "some-provider" }),
+    library,
+  );
+  expectUnavailable(resolved);
+  assert.deepEqual(library.asked, []);
+});
+
+test("a worker configured with a model but no provider fails closed", () => {
+  const library = recordingLibrary();
+  const resolved = resolveWorkerModel(
+    environment({ [WORKER_MODEL_VARIABLE]: "some-model" }),
+    library,
+  );
+  expectUnavailable(resolved);
+  assert.deepEqual(library.asked, []);
+});
+
+test("the configured provider and model are the pair the model client receives", () => {
+  const library = recordingLibrary();
+  const resolved = resolveWorkerModel(
+    environment({
+      [WORKER_PROVIDER_VARIABLE]: "configured-provider",
+      [WORKER_MODEL_VARIABLE]: "configured-model",
+    }),
+    library,
+  );
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.deepEqual(
+    resolved.value,
+    { provider: "configured-provider", modelId: "configured-model" },
+    "the worker runs with the configured pair, verbatim",
+  );
+  assert.deepEqual(
+    library.asked,
+    [{ provider: "configured-provider", modelId: "configured-model" }],
+    "the model client is asked about exactly the configured pair",
+  );
+});
+
+test("a configured pair the model client does not hold fails closed", () => {
+  const library = recordingLibrary(false);
+  const resolved = resolveWorkerModel(
+    environment({
+      [WORKER_PROVIDER_VARIABLE]: "unknown-provider",
+      [WORKER_MODEL_VARIABLE]: "unknown-model",
+    }),
+    library,
+  );
+  expectUnavailable(resolved);
+  assert.deepEqual(library.asked, [
+    { provider: "unknown-provider", modelId: "unknown-model" },
+  ]);
+});
+
+test("no provider or model identifier is written into the worker's source", async () => {
+  const source = await readFile(new URL("../src/agents.ts", import.meta.url), "utf8");
+  const lowered = source.toLowerCase();
+  // Identities a default would plausibly name. A provider-specific id in the
+  // source is the same defect as a hardcoded fallback: the build would only run
+  // on one account.
+  const identifiers = [
+    "openai",
+    "anthropic",
+    "azure",
+    "bedrock",
+    "vertex",
+    "gemini",
+    "claude",
+    "gpt-",
+    "mistral",
+    "groq",
+    "ollama",
+    "vendor-",
+    "llama",
+    "xai",
+  ];
+  for (const identifier of identifiers) {
+    assert.equal(
+      lowered.includes(identifier),
+      false,
+      `the worker's source names ${identifier}, so the configuration would not be portable`,
+    );
+  }
+});
+
+// --- Behaviour 2: every attempt gets a fresh conversation ---
+
+/** The conversation a recording driver opened, and what was asked in it. */
+interface RecordingConversation {
+  readonly id: string;
+  readonly asks: string[];
+}
+
+/** A driver that records the configuration and the input of every conversation. */
+interface RecordingDriver extends AttemptDriver {
+  readonly opened: {
+    readonly agent: AgentChange;
+    readonly conversation: RecordingConversation;
+  }[];
+}
+
+function recordingDriver(answers: readonly string[]): RecordingDriver {
+  const opened: {
+    agent: AgentChange;
+    conversation: RecordingConversation;
+  }[] = [];
+  return {
+    opened,
+    async open(agent: AgentChange): Promise<AttemptConversation> {
+      const index = opened.length;
+      const conversation: RecordingConversation = {
+        id: `conversation-${index + 1}`,
+        asks: [],
+      };
+      opened.push({ agent, conversation });
+      return {
+        id: conversation.id,
+        async ask(input: string): Promise<string> {
+          conversation.asks.push(input);
+          return answers[index] ?? "";
+        },
+      };
+    },
+  };
+}
+
+const TICKET: Ticket = {
+  id: "ticket-1",
+  title: "Add a greeting function",
+  objective: "Expose greet(name) in the public API.",
+  testIntent: "greet returns a greeting for a name.",
+  allowedPaths: ["src/greeting.ts"],
+  contextPaths: ["src/index.ts"],
+  check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 120000 },
+};
+
+const POLICY: AttemptPolicyDoc = {
+  schemaVersion: 1,
+  runId: "run-1",
+  attempt: 1,
+  role: "implementer",
+  readablePaths: ["src/greeting.ts", "src/index.ts"],
+  writablePaths: ["src/greeting.ts"],
+};
+
+const SETUP: WorkerSetup = {
+  model: { provider: "configured-provider", modelId: "configured-model" },
+  workspace: "/workspace",
+};
+
+const FIRST_ANSWER = "FIRST-ATTEMPT-ANSWER";
+const PREVIOUS_DIFF = "diff --git a/src/greeting.ts b/src/greeting.ts\n+export const greet = () => 1;\n";
+const LAST_REFUSAL = "DIFF_OUTSIDE_PATHS: change is outside allowedPaths: src/other.ts";
+
+/** Two attempts over one run: the first unrefused, the second a retry. */
+async function twoAttempts(): Promise<{
+  driver: RecordingDriver;
+  first: AttemptResult;
+  second: AttemptResult;
+  firstInput: string;
+  secondInput: string;
+}> {
+  const driver = recordingDriver([FIRST_ANSWER, "SECOND-ATTEMPT-ANSWER"]);
+  const first = await runAttempt(driver, SETUP, {
+    policy: { ...POLICY, attempt: 1 },
+    ticket: TICKET,
+    previousDiff: null,
+    refusal: null,
+  });
+  const second = await runAttempt(driver, SETUP, {
+    policy: { ...POLICY, attempt: 2 },
+    ticket: TICKET,
+    previousDiff: PREVIOUS_DIFF,
+    refusal: LAST_REFUSAL,
+  });
+  return {
+    driver,
+    first,
+    second,
+    firstInput: driver.opened[0]?.conversation.asks[0] ?? "",
+    secondInput: driver.opened[1]?.conversation.asks[0] ?? "",
+  };
+}
+
+test("a retry runs in a fresh conversation instead of the refused one", async () => {
+  const { driver, first, second } = await twoAttempts();
+  assert.equal(
+    driver.opened.length,
+    2,
+    "one conversation is opened per attempt, and the retry opens its own",
+  );
+  assert.notEqual(
+    second.conversation,
+    first.conversation,
+    "the second attempt runs in a conversation of its own",
+  );
+  assert.deepEqual(
+    driver.opened.map((entry) => entry.conversation.asks.length),
+    [1, 1],
+    "no attempt asks a question in a conversation an earlier attempt used",
+  );
+});
+
+test("the retry is fed the ticket, the previous diff and the last refusal", async () => {
+  const { firstInput, secondInput } = await twoAttempts();
+  assert.ok(
+    secondInput.includes(TICKET.objective),
+    "the retry is given the ticket",
+  );
+  assert.ok(
+    secondInput.includes(PREVIOUS_DIFF),
+    "the retry is given the previous attempt's diff",
+  );
+  assert.ok(
+    secondInput.includes(LAST_REFUSAL),
+    "the retry is given the last refusal",
+  );
+  assert.equal(
+    firstInput.includes(PREVIOUS_DIFF),
+    false,
+    "the first attempt has no diff to be given",
+  );
+});
+
+test("the retry is never fed the previous attempt's transcript", async () => {
+  const { firstInput, secondInput } = await twoAttempts();
+  assert.equal(
+    secondInput.includes(FIRST_ANSWER),
+    false,
+    "the previous answer is a transcript, not an artifact",
+  );
+  assert.equal(
+    firstInput.includes(FIRST_ANSWER),
+    false,
+    "the first attempt cannot be given its own answer either",
+  );
+});
+
+// --- Behaviour 3: the worker's tool surface is closed ---
+
+const SCOPE: WorkerScope = {
+  workspace: "/workspace",
+  readablePaths: ["src/greeting.ts", "src/index.ts"],
+  writablePaths: ["src/greeting.ts"],
+};
+
+test("the worker is offered exactly file reading, file writing and file editing", async () => {
+  const registry = createRegistry();
+  const installed = installWorkerSurface(registry, createWorkerTools(SCOPE));
+  assert.equal(installed.ok, true);
+  assert.deepEqual(
+    registry.snapshot().tools().map((entry) => entry.tool.name),
+    ["read", "write", "edit"],
+    "the registry holds the closed surface and no other tool",
+  );
+
+  const driver = recordingDriver(["an answer"]);
+  await runAttempt(driver, SETUP, {
+    policy: POLICY,
+    ticket: TICKET,
+    previousDiff: null,
+    refusal: null,
+  });
+  const offered = driver.opened[0]?.agent.tools;
+  assert.ok(Array.isArray(offered), "the attempt's agent is given its tools as an array");
+  assert.deepEqual(
+    (offered as readonly ToolRegistration[]).map((tool) => tool.name),
+    ["read", "write", "edit"],
+    "the model is offered the closed surface, so the shell and the store stay out of reach",
+  );
+});
+
+test("a tool outside the closed surface cannot be registered", () => {
+  const registry = createRegistry();
+  const refused = installWorkerSurface(registry, [
+    ...createWorkerTools(SCOPE),
+    createBashTool(),
+  ]);
+  assert.equal(refused.ok, false, "the shell is not part of the worker surface");
+  if (refused.ok) return;
+  assert.equal(
+    refused.error[0]?.code,
+    "TOOL_REFUSED",
+    "a tool outside the closed surface is refused as a tool, not as an unreadable schema",
+  );
+  assert.match(refused.error[0]?.detail ?? "", /bash/);
+  assert.deepEqual(
+    registry.snapshot().tools(),
+    [],
+    "a refused surface installs nothing at all",
+  );
+});
+
+test("a surface missing one of the three tools is refused", () => {
+  const registry = createRegistry();
+  const [reader] = createWorkerTools(SCOPE);
+  assert.ok(reader !== undefined);
+  const refused = installWorkerSurface(registry, [reader]);
+  assert.equal(refused.ok, false, "the worker is offered all three tools or none");
+  if (refused.ok) return;
+  assert.equal(
+    refused.error[0]?.code,
+    "TOOL_REFUSED",
+    "a surface that cannot be offered is refused as a capability, not as an unreadable schema",
+  );
+  assert.match(refused.error[0]?.detail ?? "", /missing write/);
+  assert.deepEqual(registry.snapshot().tools(), []);
+});
+
+test("a surface that names a tool twice is refused", () => {
+  const registry = createRegistry();
+  const tools = createWorkerTools(SCOPE);
+  const reader = tools[0];
+  assert.ok(reader !== undefined);
+  const refused = installWorkerSurface(registry, [...tools, reader]);
+  assert.equal(refused.ok, false, "the worker is offered one tool of each kind or none");
+  if (refused.ok) return;
+  assert.equal(
+    refused.error[0]?.code,
+    "TOOL_REFUSED",
+    "a surface that names a tool twice is refused as a capability, not as an unreadable schema",
+  );
+  assert.match(refused.error[0]?.detail ?? "", /twice/);
+  assert.deepEqual(registry.snapshot().tools(), []);
+});
+
+// --- Behaviour 4: every read and write stays inside the workspace ---
+
+/** A workspace on disk, and a directory beside it that only a symlink reaches. */
+interface WorkspaceFixture {
+  readonly root: string;
+  readonly canonicalRoot: string;
+  readonly outside: string;
+  readonly env: NodeExecutionEnv;
+}
+
+async function workspace(context: TestContext): Promise<WorkspaceFixture> {
+  const base = await mkdtemp(join(tmpdir(), "atelier-agents-"));
+  context.after(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+  const root = join(base, "workspace");
+  const outside = join(base, "outside");
+  await mkdir(join(root, "src"), { recursive: true });
+  await mkdir(join(outside, "src"), { recursive: true });
+  await writeFile(join(outside, "secret.ts"), "nothing to see here\n", "utf8");
+  await symlink(outside, join(root, "escape"));
+  return {
+    root,
+    canonicalRoot: await realpath(root),
+    outside,
+    env: new NodeExecutionEnv({ cwd: root }),
+  };
+}
+
+const CONTEXT = { abortSignal: undefined } as unknown as ExecutionContext;
+
+/** The scope of the attempt these cases run: one writable entry, one readable one. */
+const WORKSPACE_SCOPE = (fixture: WorkspaceFixture): WorkerScope => ({
+  workspace: fixture.root,
+  readablePaths: ["src/greeting.ts", "src/index.ts"],
+  writablePaths: ["src/greeting.ts"],
+});
+
+const CONTENT = "export const greet = (name: string): string => `hello ${name}`;\n";
+
+/** The worker's write tool, as a conversation's call would reach it. */
+function writer(
+  fixture: WorkspaceFixture,
+): { tool: ToolRegistration; api: ToolExecutionApi } {
+  const tool = createWorkerTools(WORKSPACE_SCOPE(fixture)).find(
+    (candidate) => candidate.name === "write",
+  );
+  assert.ok(tool !== undefined, "the worker surface has a write tool");
+  return { tool, api: { env: fixture.env } as unknown as ToolExecutionApi };
+}
+
+function expectPathRefused(result: Awaited<ReturnType<typeof resolveWorkerPath>>): void {
+  assert.equal(result.ok, false, "the path must be refused");
+  if (result.ok) return;
+  assert.equal(
+    result.error[0]?.code,
+    "DIFF_OUTSIDE_PATHS",
+    "a refused path is a domain rejection from the closed vocabulary",
+  );
+}
+
+test("an absolute path is refused", async (context) => {
+  const fixture = await workspace(context);
+  expectPathRefused(
+    await resolveWorkerPath({
+      scope: WORKSPACE_SCOPE(fixture),
+      access: "write",
+      path: join(fixture.root, "src", "greeting.ts"),
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("a path that steps out with .. is refused", async (context) => {
+  const fixture = await workspace(context);
+  for (const path of ["../outside/src/greeting.ts", "src/../../outside/secret.ts"]) {
+    expectPathRefused(
+      await resolveWorkerPath({
+        scope: WORKSPACE_SCOPE(fixture),
+        access: "read",
+        path,
+        env: fixture.env,
+        context: CONTEXT,
+      }),
+    );
+  }
+});
+
+test("a path inside .git is refused", async (context) => {
+  const fixture = await workspace(context);
+  expectPathRefused(
+    await resolveWorkerPath({
+      scope: WORKSPACE_SCOPE(fixture),
+      access: "read",
+      path: ".git/config",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("a path inside .runs is refused", async (context) => {
+  const fixture = await workspace(context);
+  expectPathRefused(
+    await resolveWorkerPath({
+      scope: WORKSPACE_SCOPE(fixture),
+      access: "read",
+      path: ".runs/attempt-1.json",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("a symbolic link that leaves the workspace is refused", async (context) => {
+  const fixture = await workspace(context);
+  expectPathRefused(
+    await resolveWorkerPath({
+      scope: WORKSPACE_SCOPE(fixture),
+      access: "read",
+      path: "escape/secret.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("a path inside the workspace that no entry approves is refused", async (context) => {
+  const fixture = await workspace(context);
+  expectPathRefused(
+    await resolveWorkerPath({
+      scope: WORKSPACE_SCOPE(fixture),
+      access: "write",
+      path: "src/index.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("the refusal a tool raises is a domain rejection naming the vocabulary code", async (context) => {
+  const fixture = await workspace(context);
+  const { tool, api } = writer(fixture);
+  await assert.rejects(
+    () => tool.execute({ path: ".git/config", content: "x" }, api, CONTEXT),
+    (error: unknown) =>
+      error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+    "the tool refuses a path outside the policy with a domain rejection",
+  );
+  assert.equal(
+    await access(join(fixture.canonicalRoot, ".git", "config")).then(
+      () => true,
+      () => false,
+    ),
+    false,
+    "a refused write touches no file",
+  );
+});
+
+test("a tool call with no environment is refused as a missing tool environment", async () => {
+  const tool = createWorkerTools(SCOPE).find(
+    (candidate) => candidate.name === "write",
+  );
+  assert.ok(tool !== undefined, "the worker surface has a write tool");
+  const withoutEnvironment = {} as unknown as ToolExecutionApi;
+  await assert.rejects(
+    () =>
+      tool.execute(
+        { path: "src/greeting.ts", content: CONTENT },
+        withoutEnvironment,
+        CONTEXT,
+      ),
+    (error: unknown) =>
+      error instanceof WorkerRefused && error.code === "TOOL_ENV_MISSING",
+    "a tool call that cannot reach any workspace names the missing environment, not a branch or HEAD drift",
+  );
+});
+
+test("a new file inside allowedPaths is written and resolves inside the workspace", async (context) => {
+  const fixture = await workspace(context);
+  const resolved = await resolveWorkerPath({
+    scope: WORKSPACE_SCOPE(fixture),
+    access: "write",
+    path: "src/greeting.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(resolved.ok, true, "an approved new file resolves");
+  if (!resolved.ok) return;
+  assert.equal(
+    resolved.value,
+    join(fixture.canonicalRoot, "src", "greeting.ts"),
+    "the path the tool acts on is canonical and absolute",
+  );
+
+  const { tool, api } = writer(fixture);
+  await tool.execute({ path: "src/greeting.ts", content: CONTENT }, api, CONTEXT);
+  assert.equal(
+    await readFile(join(fixture.canonicalRoot, "src", "greeting.ts"), "utf8"),
+    CONTENT,
+    "the approved write reaches the file",
+  );
+});

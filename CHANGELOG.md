@@ -63,6 +63,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/worker/AGENT.md`: the general executor for every task no other agent covers, with its code, planning, analysis, recon and build boundaries in the description.
 - `agents/general/builder/AGENT.md`: runs one build, compile, test or tooling command and reports its exit code, with thinking off.
 - `agents/coding/code-reviewer/`: the reviewer of one code diff, with the checklist, severity tiers, gates, review communication and per-language examples absorbed from the code-review-checklist skill.
+- `atelier/`: a prototype of a supervised software workflow, a deterministic state machine over one vertical slice of code work with objective guards, one human approval and the run record kept outside the model context.
 
 ### Changed
 
