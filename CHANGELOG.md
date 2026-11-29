@@ -68,6 +68,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/planner/AGENT.md`: `inheritSkills: true` is declared instead of left to the harness default.
+- `scripts/check_changelog.py`, `tests/fixtures/changelog/invalid/entry-before-section/CHANGELOG.md`: a date block may no longer open with an entry before its first section heading, and a fixture covers the rule.
 
 ### Fixed
 

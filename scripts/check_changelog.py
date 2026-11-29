@@ -7,6 +7,8 @@ Rules:
   - Every date block holds at least one section.
   - Sections are Added, Changed, Fixed and Removed, in that order, once each.
   - Every section holds at least one entry.
+  - No entry sits before the first section heading of its date block: an entry
+    belongs to a section, so it may not open a block.
   - An entry is one line and starts with its paths in backticks, then a colon:
     a dash, a backticked path, a colon and the description.
   - After the first date block, every non-empty line is a heading, a section
@@ -69,6 +71,14 @@ def check_sections(block, base):
                 for offset, line in enumerate(block) if line.startswith(SECTION_HEADING)]
     if not sections:
         problems.append((base - 2, "date block has no section"))
+
+    # An entry belongs to a section, so a block may not open with one: nothing
+    # but blank lines may sit between the date heading and its first section.
+    if sections:
+        for offset, line in enumerate(block[:sections[0][0]]):
+            if line.startswith("- "):
+                number = base + offset
+                problems.append((number, f"entry sits before the first section: {line.strip()!r}"))
 
     last = -1
     seen = set()
