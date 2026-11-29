@@ -59,9 +59,9 @@ commands the coordinator would otherwise run in its own context.
 
 **Command:** `<argv as run>`
 **Working directory:** `<path>`
-**Exit code:** <n> | never started: <why> | timed out after <duration>
+**Exit code:** <n> | success (code not reported) | never started: <why> | timed out after <duration>
 
-**Result:** PASSED | FAILED | BLOCKED
+**Result:** PASSED (exit 0) | FAILED (non-zero) | BLOCKED (never ran)
 
 **Output:**
 ```
