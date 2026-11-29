@@ -19,15 +19,15 @@ Cover the edge cases of the behavior under test; the coverage section below defi
 
 Place new tests in the EXISTING test class for that service, unless the caller names a new file. When no test class exists, create one next to the closest sibling test class, following its naming and framework, and say so in Flags. When the project has no test framework, [DO NOT] add one silently: that is STOP-1.
 
-One line per test, grouped by the seam that covers it:
+One line per test, grouped by the seam that covers it and numbered:
 
-`<seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`
+`T<n> | <seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`
 
 ```text
-Calculator.divide | divideByZeroDenominatorThrows | (10, 0) → ArithmeticException | boundary | CalculatorTest
+T1 | Calculator.divide | divideByZeroDenominatorThrows | (10, 0) → ArithmeticException | boundary | CalculatorTest
 ```
 
-When the caller dispatched a `code-planner` step, this format is the plan's own test line: one line, one cycle.
+When the caller dispatched a `code-planner` step, this format is the plan's own test line: the step's `tests:` names its `T<n>`, and one line is one cycle.
 
 ## Match existing conventions before asserting
 

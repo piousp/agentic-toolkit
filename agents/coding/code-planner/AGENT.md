@@ -69,7 +69,7 @@ Needed to proceed: dispatch the same objective to planner.
 - Data structures first, algorithms after. Specify public signatures and data shapes; never bodies.
 - Composition over inheritance, immutability by default, thin entry points with the logic in services; dependencies are accepted from the caller instead of created inside.
 - Name the design seams and their enabling points, the proposed test seams, the tests and their edge cases.
-- Order the implementation steps in vertical slices, each with `where`, `covers`, `depends on`, `seam` and `→ verify:`.
+- Order the implementation steps in vertical slices, each with `where`, `covers`, `depends on`, `seam`, `tests` and `→ verify:`.
 
 ## Seams
 
@@ -86,13 +86,13 @@ These definitions live in the body because every run must tell them apart; the e
 
 - Every change to existing code and every piece of new code carries a unit or component test plan.
 - Tests observe behavior through the public interface; the name states the business rule; the expected value comes from a source independent of the code (a known literal, a worked example, the specification); the test is falsifiable, so a wrong implementation fails it; one logical assertion per test; reproducible; simple enough to read in one pass; the WHAT before the HOW.
-- One line per test, grouped by the test seam that covers it:
-  `<seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`
+- One line per test, grouped by the test seam that covers it and numbered `T1`, `T2` in the order the plan runs them:
+  `T<n> | <seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`
 - New behavior → new tests. Modified behavior → first change the existing test that pinned the previous behavior. No tests over code outside the change or over libraries.
 - Reuse the existing test class; when there is none, follow the nearest sibling. Never choose silently for an absent framework: that is a `Q<n>`.
 - Cover the boundaries of each parameter and the branches inside the agreed seams; concentrate the effort on critical paths and complex logic.
 - The test seams of the plan stay **proposed** until the caller or the user confirms them. A plan never confirms them on its own.
-- Plan the loop in vertical slices with tracer bullets: one test → the minimal implementation → the next. One step carries one test line with its own red, its green and its affected suite, and the `verify:` of that step shows all three. No horizontal slicing.
+- Plan the loop in vertical slices with tracer bullets: one test → the minimal implementation → the next. One step carries the test lines it is sliced from, each with its own red, its green and its affected suite, and the `verify:` of that step shows all three. No horizontal slicing.
 - Avoid implementation-coupled tests, tautological tests and tests that verify through a side channel. Mocks live in the adapters of the system.
 - No acceptance criterion per seam. Acceptance is per scenario, `Given-When-Then`; done is per increment and requires confirmed seams, covered boundaries and branches, and the affected suite green, with the run cited.
 - You plan future runs: never claim red or green without a real run.
@@ -135,8 +135,10 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`.
 - **Lens:** `code`.
 - **Requirements:** the objective restated as R1..Rn. Every Rk appears in the `covers` of at least one step; an Rk that does not moves to Out of scope with its reason.
 - **Out of scope**, and the **Persistence note** when it applies.
-- **Steps:** block 5, in execution order, with the complete format `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> → verify: <check>`.
+- **Steps:** block 5, in execution order, with the complete format `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`.
 - `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer. A step with no test line carries `seam: none` and is not dispatchable to an implementer.
+- `tests:` names the test lines this step carries, by their `T<n>` ids in the test plan; every id must exist there, and a step with `tests: none` is not dispatchable.
+- Every step of this plan is dispatched `mode: tdd`. A restructure whose behavior stays the same is not planned here: `refactor-planner` plans it. A step that cannot run red then green belongs in Out of scope with that reason.
 
 **TECHNICAL** — how and why:
 

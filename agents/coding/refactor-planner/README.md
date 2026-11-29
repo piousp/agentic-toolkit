@@ -103,16 +103,16 @@ Each step belongs to one of two classes, fixed when the step is written:
   remain. The step carries `approval: human` and does not run before that approval.
 
 Every step line holds the same slots: the action, `where:` with every path the step touches,
-`covers:` naming the `RF-n` it produces, `depends on:`, `seam:`, `approval:`, `structure_check:` and
+`covers:` naming the `RF-n` it produces, `depends on:`, `seam:`, `tests:`, `approval:`, `structure_check:` and
 `verify:`. `approval` is never absent, `human` on a step of judgment and `none` on a step of shape.
 `seam` is never `none`. `structure_check` is never absent either: `none` on a step of shape, whose
 observable is the architecture assertion, and on a step of judgment the deterministic command or
 read with the structural fact it reads. A step that adds a test declares the test file in `where:`
 too, because the gate reads the declared paths and nothing else.
 
-Each step carries exactly one test line, under the seam that covers it, in this form:
+Each step carries exactly one test line, under the seam that covers it and numbered, in this form:
 
-`<seam> | <test name: the behavior or the structure> | <input> → <expected> | boundary or branch | <test class>`
+`T<n> | <seam> | <test name: the behavior or the structure> | <input> → <expected> | boundary or branch | <test class>`
 
 A step of shape is evidenced by an architecture assertion, which reads the structure the step
 declares and nothing else. A step of judgment is evidenced by a characterization test, which pins
