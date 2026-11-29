@@ -13,6 +13,7 @@ Open decisions and known gaps, recorded here instead of being fixed in this chan
 - The portability scan refuses provider and model identifiers in every tracked file, and the documentation language is English. The names a real run used therefore cannot be written here, and its record stays outside the repository: a run is auditable, but not from a clone.
 - The overlap check judges skills, agents and MCP servers by their paths. A package is invisible to it, so this directory went through it unjudged, and so would anything else that does not look like one of the three artifact kinds.
 - `scripts/check_changelog.py` validates the shape of an entry, not that a change carries one. A change committed without a changelog entry passes every check.
+- The directory carries no instructions file of its own, unlike `skills/`, `agents/` and `mcps/`. `docs/handoff.md` describes the prototype instead of stating the rules for changing it, so whoever edits the package reads prose where the rest of the repository reads a contract.
 
 ## Known gaps in the prototype
 
