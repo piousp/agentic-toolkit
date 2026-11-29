@@ -53,9 +53,10 @@ digest in the report header.
 
 - One mode and one selector, decided up front. Both branches in one request is a blocked run, not
   a preference to reconcile.
-- TypeScript only, in this version. A tracked file of another language is listed as `out of
+- Detection stays TypeScript-only. A tracked file of another language is listed as `out of
   language scope` and originates no candidates, so a run over a Java or Scala tree returns
-  nothing useful.
+  nothing useful. Measurement covers Java and Scala through the server, and any file through
+  the no-MCP shell recipes.
 - The evidence radius is one hop. A fact that lives further away, in another repository or in
   another service's runtime, cannot be adjudicated here. That candidate is routed by N9: into
   `Unresolved` when the answer could make it P1 or P2, into one `Filtered out` line otherwise.

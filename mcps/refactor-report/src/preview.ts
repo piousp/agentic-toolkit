@@ -1,6 +1,6 @@
 import {
   evidenceCommand,
-  MEASURE_LANGUAGE,
+  PREVIEW_LANGUAGE,
   MEASURE_METRICSET,
   PREVIEW_VERB,
 } from "./contracts.ts";
@@ -15,7 +15,7 @@ import { loadRuleset } from "./rulesets.ts";
 import type { Ruleset, RulesetRule } from "./rulesets.ts";
 import { transformFile } from "./transform.ts";
 import type { TransformDeps } from "./transform.ts";
-import { WorkspaceError } from "./workspace.ts";
+import { WorkspaceError, assertPathInsideRoot, languageOf } from "./workspace.ts";
 import type { Workspace } from "./workspace.ts";
 
 // R5: the rendering a caller receives is bounded. Above this many lines the answer is
@@ -119,6 +119,12 @@ function overlayOf(workspace: Workspace, planned: readonly Planned[]): Workspace
       const planned = texts.get(relativePath);
       return planned === undefined ? workspace.readText(relativePath) : Promise.resolve(planned);
     },
+    readBytes(relativePath: string): Promise<Buffer> {
+      const planned = texts.get(relativePath);
+      return planned === undefined
+        ? workspace.readBytes(relativePath)
+        : Promise.resolve(Buffer.from(planned, "utf8"));
+    },
   };
 }
 
@@ -171,7 +177,20 @@ export async function runPreview(
   // D12: a recipe that matches nothing plans no file, and the empty plan is the
   // answer: nothing to report is a successful report of nothing.
   const planned: Planned[] = [];
-  for (const filePath of uniquePaths(request.paths)) {
+  const requested = uniquePaths(request.paths);
+  // Every path is checked against the root and the language before the first read:
+  // an escape or a non-TypeScript path must be refused without touching the disk.
+  for (const filePath of requested) {
+    assertPathInsideRoot(deps.workspace.root, filePath);
+    if (languageOf(filePath) !== "typescript") {
+      throw new WorkspaceError(
+        "LANGUAGE_UNSUPPORTED",
+        `preview rewrites TypeScript only; cannot preview ${filePath}`,
+        [filePath],
+      );
+    }
+  }
+  for (const filePath of requested) {
     const text = await deps.workspace.readText(filePath);
     const outcome = transformFile(parseSource(filePath, text), rules, probe);
     // D12: a file the rules leave as it was is not a change to report. Reporting it
@@ -219,7 +238,7 @@ export async function runPreview(
   return {
     verb: PREVIEW_VERB,
     applied: false,
-    language: MEASURE_LANGUAGE,
+    language: PREVIEW_LANGUAGE,
     metricset: MEASURE_METRICSET,
     ruleset: {
       name: ruleset.name,

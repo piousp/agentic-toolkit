@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { it } from "node:test";
 import type { TestContext } from "node:test";
 
 import { runPreview } from "../src/preview.ts";
 import { openWorkspace } from "../src/workspace.ts";
-import type { WorkspaceError } from "../src/workspace.ts";
+import type { Workspace, WorkspaceError } from "../src/workspace.ts";
+import { makeRoot as makeTempRoot } from "../test-support/helpers.ts";
 
 // sha256sum rulesets/extract.yaml, computed with sha256sum from the published bytes
 // and never printed by the implementation: the recipe names the ruleset by the
@@ -18,17 +18,8 @@ const RECIPE = `extract.yaml#sha256:${EXTRACT_DIGEST.slice(0, 12)}`;
 
 // The tree every case previews is a temporary root, so no case touches the sources
 // of this package and no path of this machine is written down.
-async function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-preview-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await Promise.all(
-    Object.entries(files).map(async ([relative, text]) => {
-      const absolute = path.join(root, relative);
-      await mkdir(path.dirname(absolute), { recursive: true });
-      await writeFile(absolute, text, "utf8");
-    }),
-  );
-  return root;
+function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
+  return makeTempRoot(t, files, "refactor-report-preview-");
 }
 
 const TICKET_SOURCE = `export function accepted(ticket: Ticket): boolean {
@@ -216,4 +207,55 @@ it("refuses a rendering above the diff ceiling instead of cutting it", async (t)
   );
 
   assert.equal(await readFile(path.join(root, "src/ticket.ts"), "utf8"), TICKET_SOURCE);
+});
+
+it("refuses a Java path with LANGUAGE_UNSUPPORTED before reading any file", async (t) => {
+  const root = await makeRoot(t, {
+    "src/ticket.ts": "export const ticket = 1;\n",
+    "src/Ticket.java": "class Ticket {}\n",
+  });
+  const workspace = await openWorkspace(root);
+  const read: string[] = [];
+  const counting: Workspace = {
+    root: workspace.root,
+    listFiles: () => workspace.listFiles(),
+    readText: async (relative) => {
+      read.push(relative);
+      return workspace.readText(relative);
+    },
+    readBytes: async (relative) => {
+      read.push(relative);
+      return workspace.readBytes(relative);
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      runPreview(
+        { recipe: { ruleset: RECIPE }, paths: ["src/ticket.ts", "src/Ticket.java"] },
+        { workspace: counting },
+      ),
+    (error: unknown) => (error as WorkspaceError).code === "LANGUAGE_UNSUPPORTED",
+  );
+  assert.deepEqual(read, []);
+});
+
+it("answers PATH_OUTSIDE_ROOT for a path outside the root whatever its extension", async (t) => {
+  const root = await makeRoot(t, { "src/ticket.ts": "export const ticket = 1;\n" });
+  const workspace = await openWorkspace(root);
+  const outside = path.join(path.dirname(root), "elsewhere", "Outside.java");
+
+  for (const requested of ["../x.md", outside]) {
+    await assert.rejects(
+      () => runPreview({ recipe: { ruleset: RECIPE }, paths: [requested] }, { workspace }),
+      (error: WorkspaceError) => {
+        assert.equal(error.code, "PATH_OUTSIDE_ROOT");
+        if (path.isAbsolute(requested)) {
+          assert.ok(!error.message.includes(requested));
+          assert.ok(!(error.paths ?? []).some((quoted) => quoted.includes(requested)));
+        }
+        return true;
+      },
+    );
+  }
 });

@@ -1,22 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { it } from "node:test";
 import type { TestContext } from "node:test";
 
-import { buildImportGraph } from "../src/imports.ts";
+import { buildImportGraph, graphFrom } from "../src/imports.ts";
 import { openWorkspace } from "../src/workspace.ts";
+import { makeRoot as makeTempRoot } from "../test-support/helpers.ts";
 
-async function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-imports-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [relative, text] of Object.entries(files)) {
-    const absolute = path.join(root, relative);
-    await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, text, "utf8");
-  }
-  return root;
+function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
+  return makeTempRoot(t, files, "refactor-report-imports-");
 }
 
 it("counts the module that imports a relative specifier naming the extension", async (t) => {
@@ -87,4 +78,11 @@ it("counts two modules that import the same file", async (t) => {
     count: 2,
     modules: ["src/mark.ts", "src/pick.ts"],
   });
+});
+
+it("answers sorted importers with their count and none for an unknown path", () => {
+  const graph = graphFrom(new Map([["a.ts", ["c.ts", "b.ts"]]]));
+
+  assert.deepEqual(graph.importersOf("a.ts"), { count: 2, modules: ["b.ts", "c.ts"] });
+  assert.deepEqual(graph.importersOf("z.ts"), { count: 0, modules: [] });
 });

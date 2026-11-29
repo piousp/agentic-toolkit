@@ -24,6 +24,8 @@ const MEASURED_FILES: Readonly<Record<string, string>> = {
   "src/content.ts": "export function contentOf(raw: string): string {\n  return raw.trim();\n}\n",
   "src/caller.ts":
     'import { contentOf } from "./content.ts";\n\nexport function callerOf(raw: string): string {\n  return contentOf(raw);\n}\n',
+  "src/Ticket.java": "public class Ticket {\n  int id() {\n    return 1;\n  }\n}\n",
+  "src/Order.scala": "object Order {\n  def id(): Int = 1\n}\n",
 };
 
 // R4: a preview is replayed the same way a measure answer is, so the tree of that case
@@ -233,6 +235,14 @@ it(
     const answer = parses<Answer>(measured.stdout, "measure");
     assert.equal(answer.verb, "measure");
     assert.ok(answer.files.length > 0, `measure answered no file for ${MEASURED_AREA}`);
+    assert.ok(
+      answer.files.some((file) => file.language === "java"),
+      "measure answered no Java entry for the mixed tree",
+    );
+    assert.ok(
+      answer.files.some((file) => file.language === "scala"),
+      "measure answered no Scala entry for the mixed tree",
+    );
 
     const checked: string[] = [];
     for (const file of answer.files) {

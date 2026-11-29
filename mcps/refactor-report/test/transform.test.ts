@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { it } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,6 +10,7 @@ import type { RulesetRule } from "../src/rulesets.ts";
 import { transformFile } from "../src/transform.ts";
 import type { TransformDeps } from "../src/transform.ts";
 import type { WorkspaceError } from "../src/workspace.ts";
+import { makeRoot as makeTempRoot } from "../test-support/helpers.ts";
 
 // D6: the rule is data. This is `http-status-const` of rulesets/extract.yaml, held
 // here as a literal so the case pins the words the published YAML spells.
@@ -188,15 +188,8 @@ it("moves a top-level value declaration into its own module and re-exports it fr
 // The tree the caller measures holds files the rule did not write. The probe below
 // answers from a temporary root, which is the answer the entry builds from its
 // workspace: no destination is guessed to be free.
-async function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-transform-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await Promise.all(
-    Object.entries(files).map(([relative, text]) =>
-      writeFile(path.join(root, relative), text, "utf8"),
-    ),
-  );
-  return root;
+function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
+  return makeTempRoot(t, files, "refactor-report-transform-");
 }
 
 function probeOf(root: string): TransformDeps {

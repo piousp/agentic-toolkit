@@ -63,9 +63,18 @@ const READ_ONLY_FS_EXPORTS = [
   "Stats",
 ];
 
-// The four runtime dependencies the plan fixes: the MCP SDK, the parser, the YAML reader
-// and the schema. A fifth one is a decision this install cannot make on its own.
-const RUNTIME_DEPENDENCIES = ["@modelcontextprotocol/server", "typescript", "yaml", "zod"];
+// The runtime dependencies the plan fixes: the MCP SDK, the TypeScript parser, the parser
+// runtime, the two grammars, the YAML reader and the schema. Another one is a decision this
+// install cannot make on its own.
+const RUNTIME_DEPENDENCIES = [
+  "@modelcontextprotocol/server",
+  "tree-sitter-java",
+  "tree-sitter-scala",
+  "typescript",
+  "web-tree-sitter",
+  "yaml",
+  "zod",
+];
 
 type Sources = ReadonlyMap<string, string>;
 
@@ -219,12 +228,15 @@ it("reads the machine from two modules and only with operations that do not writ
   }
 });
 
-it("carries exactly the four runtime dependencies the plan fixed", async () => {
+it("carries exactly the runtime dependencies the plan fixed", async () => {
   const manifest = JSON.parse(await readFile(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as {
     dependencies?: Record<string, string>;
   };
 
   assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), RUNTIME_DEPENDENCIES);
+  assert.equal(manifest.dependencies?.["web-tree-sitter"], "0.26.13");
+  assert.equal(manifest.dependencies?.["tree-sitter-java"], "0.23.5");
+  assert.equal(manifest.dependencies?.["tree-sitter-scala"], "0.24.0");
 });
 
 it("flags a write, an unlisted spawn and a mutating git subcommand in a synthetic source", async (t) => {
@@ -256,4 +268,21 @@ it("flags a write, an unlisted spawn and a mutating git subcommand in a syntheti
   const heads = argvHeadsOf(git);
   assert.deepEqual(heads, ["checkout"]);
   assert.ok(FORBIDDEN_GIT_SUBCOMMANDS.some((forbidden) => heads.includes(forbidden)));
+});
+
+it("blocks the install scripts of its dependencies", async () => {
+  const lines = (await readFile(path.join(PACKAGE_ROOT, ".npmrc"), "utf8"))
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  assert.deepEqual(lines, ["ignore-scripts=true"]);
+
+  const manifest = JSON.parse(await readFile(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as {
+    scripts?: Record<string, string>;
+  };
+  const hooks = ["preinstall", "install", "postinstall", "prepare"];
+  assert.deepEqual(
+    hooks.filter((hook) => hook in (manifest.scripts ?? {})),
+    [],
+  );
 });

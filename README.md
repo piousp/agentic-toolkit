@@ -45,7 +45,8 @@ Two readings of this catalog, by the kind of work:
   [refactor-planner](agents/coding/refactor-planner/README.md) and
   [code-implementer](agents/coding/code-implementer/README.md), and the numbers
   it cites come from the server
-  [refactor-report](mcps/refactor-report/README.md).
+  [refactor-report](mcps/refactor-report/README.md) or, without it, from the
+  shell recipes of the skill.
 - The catalog as published: [`agents/README.md`](agents/README.md),
   [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
   index every artifact with its one-line summary.
