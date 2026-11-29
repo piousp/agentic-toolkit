@@ -14,6 +14,7 @@ timeoutMs: 1800000
 systemPromptMode: replace
 thinking: max
 inheritProjectContext: false
+inheritSkills: true
 skills: pablo-coding-style
 ---
 

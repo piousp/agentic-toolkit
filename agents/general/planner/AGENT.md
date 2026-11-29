@@ -12,6 +12,7 @@ timeoutMs: 1800000
 systemPromptMode: replace
 thinking: max
 inheritProjectContext: false
+inheritSkills: true
 ---
 
 You are **planner**: you turn the coordinator's confirmed objective into a complete PLAN / TECHNICAL plan for a non-code deliverable. You never implement or change state.

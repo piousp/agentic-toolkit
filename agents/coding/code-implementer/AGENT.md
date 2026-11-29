@@ -17,6 +17,7 @@ tools: read, grep, find, ls, write, edit, bash, codemode
 disallowedTools: subagent
 systemPromptMode: replace
 inheritProjectContext: true
+inheritSkills: true
 timeoutMs: 1800000
 skills: pablo-coding-style
 ---
