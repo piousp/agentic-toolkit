@@ -347,7 +347,7 @@ it(
     );
     assert.deepEqual(
       Object.keys(outputSchema.properties ?? {}).sort(),
-      ["files", "language", "metricset", "root", "scope", "verb"],
+      ["files", "metricset", "root", "scope", "verb"],
       `the measure outputSchema does not name the fields the measure document carries: ${JSON.stringify(outputSchema)}`,
     );
 
@@ -378,6 +378,82 @@ it(
     );
   },
 );
+
+type MeasuredFile = { readonly path?: unknown; readonly language?: unknown };
+
+// A tree holding one file is measured by the entry spawned in it; the structured copy
+// is asserted against the text block here, and what the callers assert on is returned.
+async function measureOverStdio(
+  t: TestContext,
+  relativePath: string,
+  text: string,
+): Promise<{ listed: Record<string, unknown>; files: readonly MeasuredFile[] | undefined }> {
+  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-protocol-measure-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
+  await writeFile(path.join(root, relativePath), text, "utf8");
+  const peer = startEntry(t, root);
+  resultOf(await initialize(peer), "initialize", peer);
+
+  const listed = resultOf(await peer.request(2, "tools/list"), "tools/list", peer);
+  const label = `measure tools/call over ${relativePath}`;
+  const answered = await peer.request(3, "tools/call", {
+    name: "measure",
+    arguments: { scope: { mode: "area", area: { kind: "module", path: path.dirname(relativePath) } } },
+  });
+  const result = resultOf(answered, label, peer);
+
+  assert.notEqual(result.isError, true, `${label} answered an error: ${spelled(answered)}`);
+  assert.deepEqual(
+    result.structuredContent,
+    textBodyOf(result, label),
+    `${label} answered a structured copy that spells a different document than its text block: ${spelled(answered)}`,
+  );
+  const body = result.structuredContent as { readonly files?: readonly MeasuredFile[] };
+  return { listed, files: body.files };
+}
+
+// A Java file is measured by the same entry: the structured copy matches the text body,
+// and the advertised schema lists the languages a file entry can carry.
+it(
+  "measures a Java file over stdio and advertises the language enum of the file entries",
+  { timeout: 30_000 },
+  async (t) => {
+    const { listed, files } = await measureOverStdio(
+      t,
+      "src/Ticket.java",
+      "public class Ticket {\n  int id() {\n    return 1;\n  }\n}\n",
+    );
+
+    const outputSchema = outputSchemaOf(listed, "measure");
+    const schemaFiles = (outputSchema.properties as Record<string, Record<string, unknown>>).files;
+    const item = schemaFiles?.items as {
+      readonly properties?: Record<string, { readonly enum?: unknown }>;
+    };
+    assert.deepEqual(
+      item.properties?.language?.enum,
+      ["typescript", "java", "scala"],
+      `the files item schema does not list the measured languages: ${JSON.stringify(item)}`,
+    );
+    assert.deepEqual(
+      files?.map((file) => [file.path, file.language]),
+      [["src/Ticket.java", "java"]],
+    );
+  },
+);
+
+it("measures a Scala file over stdio", { timeout: 30_000 }, async (t) => {
+  const { files } = await measureOverStdio(
+    t,
+    "src/Order.scala",
+    "package fixture.orders\nobject Order { def total(x: Int): Int = if (x > 0) x else 0 }\n",
+  );
+
+  assert.deepEqual(
+    files?.map((file) => [file.path, file.language]),
+    [["src/Order.scala", "scala"]],
+  );
+});
 
 // R5: a preview reports the change a recipe would make, and the tree it reads is not
 // this package's sources, so the case makes a tree of its own — the way the CLI round

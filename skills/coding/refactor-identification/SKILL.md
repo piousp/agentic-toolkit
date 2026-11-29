@@ -304,6 +304,37 @@ Part two orders candidates inside their class, without a cut and without a perce
 - **Receipt, not baseline**: every value measured at freeze, including occurrence counts with
   their command, the target count and the activity numbers, lands in the run's receipt. Nothing
   is persisted across runs and nothing is compared against a previous run.
+- **Source**: the server measures `.ts/.tsx/.mts/.cts/.java/.scala`. Any other language, or every
+  file when the server is not configured, uses no-MCP mode, decided per file.
+- **No-MCP recipes**: run from the repository root, one command per value, recorded verbatim with
+  `source: shell`.
+  - `sha256` = `sha256sum -- <path>` (first field). Where `sha256sum` is missing (macOS before 15
+    does not ship it), `shasum -a 256 -- <path>` prints the same first field (`shasum` mimics GNU
+    `sha256sum` and needs Perl; on a minimal Alpine image it comes from the separate `perl-utils`
+    package); the receipt `command` records the command actually run.
+  - `loc` = `grep -c '' -- <path>`. It counts a last line without a newline, like the server;
+    `wc -l` misses it by one.
+  - `functions` = a per-language declaration grep. It counts approximate NAMED functions, lambdas
+    excluded, so it is not the server's `functions` a lambda counts as a unit only when no named function encloses it: on lambda-heavy
+    files expect it 30-50% below the server's value. It is approximate, and any citation of it
+    must say so. Known remaining
+    misses: a Scala `def` whose signature spans lines and whose first line ends in an identifier
+    without `=` is dropped; a multi-line abstract declaration ending in `,` is counted;
+    generic-heavy declarations split over lines can be off by one.
+    - Java (three stages in a pipeline): `grep -E '^[[:space:]]*(@[[:alnum:]_.]+(\([^)]*\))?[[:space:]]+)*[][[:alnum:]_<>?,.][][[:alnum:]_<>?,.[:space:]]*[[:space:]][[:alnum:]_]+[[:space:]]*\(|^[[:space:]]*[A-Z][[:alnum:]_]*[[:space:]]*\(.*\)[[:space:]]*(throws [[:alnum:]_., ]+)?\{[[:space:]]*$' -- <path> | grep -vE ';[[:space:]]*$' | grep -cvE '(^|[[:space:]])(record|class|interface|enum|return|new|throw|else|assert|case|yield|import|package)[[:space:](]|^[[:space:]]*(if|for|while|switch|synchronized|catch|try)[[:space:]]*\('`
+    - Scala: `grep -E '^[[:space:]]*(@[[:alnum:]_.]+(\([^)]*\))?[[:space:]]+)*(((private|protected)(\[[[:alnum:]_]+\])?|override|final|implicit|lazy|abstract)[[:space:]]+)*def[[:space:]]' -- <path> | grep -cvE '^[^=]*[])[:alnum:]_][[:space:]]*$'`
+    - TypeScript (not validated; validate against the server before use): `grep -cE '(^|[^[:alnum:]_$])function([^[:alnum:]_$]|$)|=>' -- <path>`
+    - Any other language: `functions` is unavailable.
+- **Unavailable without the server**: `max_complexity` and `importers` get no receipt entry and no
+  estimate. One decision-log line names the trigger and the metrics; a citation of such a metric is
+  [UNVERIFIED] under the receipt rule. (Without the server there is no importer count at all; never
+  substitute a grep of imports as a measure of 'unused'.)
+- **Parse errors**: a value from a file the server reports with `parse_error: true` is cited
+  [UNVERIFIED]; the lambda body or pattern sits in the error node and its decisions are not counted.
+- **Stamp**: the invocation runs `date -u +%Y-%m-%dT%H:%M:%SZ` before the recipes, and its output
+  stamps the measures artifact at emission, never typed in or filled in afterwards. P7 reads it for
+  monotonicity. A persisted server answer is stamped the same way, since the answer carries no time.
+- **Detection** stays TypeScript-only.
 
 ## Step-by-step process
 

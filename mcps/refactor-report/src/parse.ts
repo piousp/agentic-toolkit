@@ -24,7 +24,7 @@ export function scriptKindFor(relativePath: string): ts.ScriptKind {
   if (kind === undefined) {
     throw new WorkspaceError(
       "LANGUAGE_UNSUPPORTED",
-      `only .ts, .tsx, .mts and .cts are parsed; cannot parse ${relativePath}`,
+      `the TypeScript parser reads only .ts, .tsx, .mts and .cts; cannot parse ${relativePath}`,
     );
   }
   return kind;
@@ -103,14 +103,4 @@ export function declarationsOf(parsed: ParsedFile): readonly SymbolDeclaration[]
   };
   visit(parsed.sourceFile);
   return declarations;
-}
-
-export function resolveSymbol(
-  parsed: ParsedFile,
-  kind: SymbolKind,
-  name: string,
-): readonly SymbolDeclaration[] {
-  return declarationsOf(parsed).filter(
-    (declaration) => declaration.kind === kind && declaration.name === name,
-  );
 }

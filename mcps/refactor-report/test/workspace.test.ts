@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "node:test";
 import type { TestContext } from "node:test";
 
-import { openWorkspace } from "../src/workspace.ts";
+import { languageOf, openWorkspace } from "../src/workspace.ts";
 import type { WorkspaceError } from "../src/workspace.ts";
+import { makeRoot as makeTempRoot } from "../test-support/helpers.ts";
 
-async function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-ws-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [relative, text] of Object.entries(files)) {
-    const absolute = path.join(root, relative);
-    await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, text, "utf8");
-  }
-  return root;
+function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
+  return makeTempRoot(t, files, "refactor-report-ws-");
 }
 
 it("reads a TypeScript file inside the root and returns its text", async (t) => {
@@ -89,13 +83,46 @@ it("names an unsupported extension instead of reading the file", async (t) => {
   assert.equal(await workspace.readText("src/view.tsx"), "export const view = 1;\n");
 });
 
-it("enumerates source files while skipping node_modules, dist and .git", async (t) => {
+it("reads Java and Scala sources and refuses a Scala script and an sbt build", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Ticket.java": "class Ticket {}\n",
+    "src/Order.scala": "class Order\n",
+    "tools/gen.sc": "println(1)\n",
+    "build.sbt": "name := \"x\"\n",
+  });
+  const workspace = await openWorkspace(root);
+
+  assert.equal(await workspace.readText("src/Ticket.java"), "class Ticket {}\n");
+  assert.equal(await workspace.readText("src/Order.scala"), "class Order\n");
+  await assert.rejects(() => workspace.readText("tools/gen.sc"), { code: "LANGUAGE_UNSUPPORTED" });
+  await assert.rejects(() => workspace.readText("build.sbt"), { code: "LANGUAGE_UNSUPPORTED" });
+});
+
+it("maps each measured extension to its language and everything else to null", () => {
+  for (const name of ["a.ts", "a.tsx", "a.mts", "a.cts"]) {
+    assert.equal(languageOf(name), "typescript", name);
+  }
+  assert.equal(languageOf("src/A.java"), "java");
+  assert.equal(languageOf("src/A.scala"), "scala");
+  for (const name of ["a.js", "a.sc", "build.sbt", "Makefile"]) {
+    assert.equal(languageOf(name), null, name);
+  }
+});
+
+it("enumerates source files while skipping node_modules, dist, .git, target, .bsp, .metals and .bloop", async (t) => {
   const root = await makeRoot(t, {
     "src/ticket.ts": "export const ticket = 1;\n",
     "src/deep/view.tsx": "export const view = 1;\n",
     "node_modules/pkg/index.ts": "export const dep = 1;\n",
     "dist/index.ts": "export const built = 1;\n",
     ".git/config": "[core]\n",
+    "target/A.java": "class A {}\n",
+    "project/target/B.scala": "class B\n",
+    "mod/target/C.java": "class C {}\n",
+    ".bsp/sbt.json": "{}\n",
+    ".metals/readonly/V.scala": "class V\n",
+    "mod/.metals/X.scala": "class X\n",
+    ".bloop/B.java": "class B {}\n",
   });
   const workspace = await openWorkspace(root);
 

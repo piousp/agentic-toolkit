@@ -51,11 +51,11 @@ required.
 
    ```sh
    cd mcps/refactor-report
-   npm ci
+   npm ci --ignore-scripts
    npm run build
    ```
 
-   `npm ci` installs exactly what `package-lock.json` pins and `npm run build`
+   `npm ci --ignore-scripts` installs exactly what `package-lock.json` pins and `npm run build`
    writes `dist/`, which holds `dist/index.js` for the stdio transport and
    `dist/cli.js` for the argv form of the same two verbs.
 

@@ -16,6 +16,17 @@ export type ImportGraph = {
 
 const NO_IMPORTERS: Importers = { count: 0, modules: [] };
 
+export function graphFrom(importers: ReadonlyMap<string, Iterable<string>>): ImportGraph {
+  return {
+    importersOf(relativePath: string): Importers {
+      const found = importers.get(relativePath);
+      if (found === undefined) return NO_IMPORTERS;
+      const sorted = [...found].sort();
+      return { count: sorted.length, modules: sorted };
+    },
+  };
+}
+
 // R7: the graph spans the modules the package can read, and only those. The order
 // of the extensions is the precedence two candidates for one specifier follow.
 const MODULE_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", ".cts"];
@@ -119,14 +130,5 @@ export async function buildImportGraph(workspace: Workspace): Promise<ImportGrap
     collectEdges(importer, sourceFile, known, importers);
   }
 
-  return {
-    importersOf(relativePath: string): Importers {
-      const found = importers.get(relativePath);
-      if (found === undefined) {
-        return NO_IMPORTERS;
-      }
-      const sorted = [...found].sort();
-      return { count: sorted.length, modules: sorted };
-    },
-  };
+  return graphFrom(importers);
 }

@@ -11,6 +11,7 @@ import type { MeasureRequest, PreviewRequest } from "./contracts.ts";
 import { errorResult } from "./errors.ts";
 import type { ToolError } from "./errors.ts";
 import type { Git } from "./git.ts";
+import type { Grammars } from "./grammars.ts";
 import { runMeasure } from "./measure.ts";
 import { runPreview } from "./preview.ts";
 import { WorkspaceError } from "./workspace.ts";
@@ -29,6 +30,7 @@ export const PREVIEW_TOOL = "preview";
 export type ServerDeps = {
   readonly workspace: Workspace;
   readonly git: Git;
+  readonly grammars: Grammars;
 };
 
 // What a tool answers: the JSON document a verb reports, or the error body with
@@ -140,7 +142,7 @@ export function createServer(deps: ServerDeps): McpServer {
     MEASURE_TOOL,
     {
       description:
-        "Report per-file TypeScript metrics over a scope of the work tree, each number with the command that reproduces it.",
+        "Report per-file TypeScript, Java and Scala metrics over a scope of the work tree, each number with the command that reproduces it.",
       inputSchema: callbackValidated(measureRequestSchema),
       // R11/D8: the answer is advertised with the schema it is validated against, so a
       // client reads the document without inferring its shape from one sample of it.

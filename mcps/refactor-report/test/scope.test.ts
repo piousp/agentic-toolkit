@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { it } from "node:test";
 import type { TestContext } from "node:test";
@@ -9,22 +8,18 @@ import { promisify } from "node:util";
 
 import { createGit } from "../src/git.ts";
 import type { Git } from "../src/git.ts";
+import { loadGrammars } from "../src/grammars.ts";
 import { runMeasure } from "../src/measure.ts";
 import { resolveAreaScope, resolveDiffScope } from "../src/scope.ts";
 import { openWorkspace } from "../src/workspace.ts";
 import type { WorkspaceError } from "../src/workspace.ts";
+import { makeRoot as makeTempRoot } from "../test-support/helpers.ts";
 
 const execFileAsync = promisify(execFile);
+const grammars = await loadGrammars();
 
-async function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "refactor-report-scope-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [relative, text] of Object.entries(files)) {
-    const absolute = path.join(root, relative);
-    await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, text, "utf8");
-  }
-  return root;
+function makeRoot(t: TestContext, files: Record<string, string>): Promise<string> {
+  return makeTempRoot(t, files, "refactor-report-scope-");
 }
 
 async function gitIn(root: string, args: readonly string[]): Promise<string> {
@@ -121,6 +116,7 @@ it("resolves a function symbol to its file and start line", async (t) => {
       },
     },
     workspace,
+    grammars,
   );
 
   assert.deepEqual(scope, {
@@ -144,6 +140,7 @@ it("resolves a class symbol to its declaration", async (t) => {
   const scope = await resolveAreaScope(
     { scope: { mode: "area", area: { kind: "class", path: "src/ticket.ts", symbol: "Ticket" } } },
     workspace,
+    grammars,
   );
 
   assert.deepEqual(scope, {
@@ -168,10 +165,12 @@ it("resolves a module path to the directory tree or to the single file it names"
   const directory = await resolveAreaScope(
     { scope: { mode: "area", area: { kind: "module", path: "src/ticket" } } },
     workspace,
+    grammars,
   );
   const single = await resolveAreaScope(
     { scope: { mode: "area", area: { kind: "module", path: "src/other.ts" } } },
     workspace,
+    grammars,
   );
 
   assert.deepEqual(directory, {
@@ -207,6 +206,7 @@ it("measures the root of a repository minus what a build, a generator or a vendo
   const scope = await resolveAreaScope(
     { scope: { mode: "area", area: { kind: "repository" } } },
     workspace,
+    grammars,
   );
 
   assert.deepEqual(scope, {
@@ -236,6 +236,7 @@ it("names the candidate declaration lines when the symbol does not exist", async
           },
         },
         workspace,
+        grammars,
       ),
     (error: WorkspaceError) => {
       assert.equal(error.code, "SYMBOL_NOT_FOUND");
@@ -263,6 +264,7 @@ it("refuses a symbol that resolves to more than one declaration", async (t) => {
           },
         },
         workspace,
+        grammars,
       ),
     (error: WorkspaceError) => {
       assert.equal(error.code, "SYMBOL_NOT_FOUND");
@@ -282,6 +284,7 @@ it("refuses a path that is not in the set the area resolved", async (t) => {
       resolveAreaScope(
         { scope: { mode: "area", area: { kind: "module", path: "src/missing" } } },
         workspace,
+        grammars,
       ),
     { code: "PATH_NOT_IN_SCOPE" },
   );
@@ -295,6 +298,7 @@ it("refuses a path that is not in the set the area resolved", async (t) => {
           },
         },
         workspace,
+        grammars,
       ),
     { code: "PATH_NOT_IN_SCOPE" },
   );
@@ -309,6 +313,7 @@ it("refuses an area request that also carries a diff base", async (t) => {
       resolveAreaScope(
         { scope: { mode: "area", base: "HEAD", area: { kind: "repository" } } },
         workspace,
+        grammars,
       ),
     { code: "SCOPE_DOUBLE" },
   );
@@ -365,7 +370,7 @@ it("names a changed file outside the measured languages in skipped instead of fa
   // outside the measured languages ended the whole run with LANGUAGE_UNSUPPORTED.
   const answer = await runMeasure(
     { scope: { mode: "diff", base: "HEAD" } },
-    { workspace, git: createGit(workspace) },
+    { workspace, git: createGit(workspace), grammars },
   );
   assert.deepEqual(answer.scope.skipped, scope.skipped);
   assert.deepEqual(
@@ -409,7 +414,7 @@ it("measures a diff in workspace coordinates when the workspace is a subdirector
 
   const answer = await runMeasure(
     { scope: { mode: "diff", base: "HEAD" } },
-    { workspace, git: createGit(workspace) },
+    { workspace, git: createGit(workspace), grammars },
   );
 
   assert.equal(answer.scope.base_commit, head);
@@ -419,4 +424,128 @@ it("measures a diff in workspace coordinates when the workspace is a subdirector
     answer.files.map((file) => file.path),
     ["fresh.ts", "ticket.ts"],
   );
+});
+
+async function resolvedLine(
+  root: string,
+  file: string,
+  kind: "function" | "class",
+  symbol: string,
+): Promise<number> {
+  const workspace = await openWorkspace(root);
+  const scope = await resolveAreaScope(
+    { scope: { mode: "area", area: { kind, path: file, symbol } } },
+    workspace,
+    grammars,
+  );
+  assert.equal(scope.area.kind, kind);
+  return (scope.area as { start_line: number }).start_line;
+}
+
+it("resolves a Java class selector for a class, an interface, an enum and a record", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Shapes.java":
+      "package fixture.shapes;\n\nclass Circle {}\ninterface Drawable {}\nenum Tone { LIGHT, DARK }\nrecord Point(int x, int y) {}\n",
+  });
+
+  const lines = [];
+  for (const symbol of ["Circle", "Drawable", "Tone", "Point"]) {
+    lines.push(await resolvedLine(root, "src/Shapes.java", "class", symbol));
+  }
+
+  assert.deepEqual(lines, [3, 4, 5, 6]);
+});
+
+it("resolves a Java function selector to a method and to a constructor", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Ticket.java":
+      "class Ticket {\n  Ticket(String id) {}\n  int parse(String raw) { return raw.length(); }\n}\n",
+  });
+
+  assert.equal(await resolvedLine(root, "src/Ticket.java", "function", "Ticket"), 2);
+  assert.equal(await resolvedLine(root, "src/Ticket.java", "function", "parse"), 3);
+});
+
+async function refusal(
+  root: string,
+  file: string,
+  kind: "function" | "class",
+  symbol: string,
+): Promise<WorkspaceError> {
+  const workspace = await openWorkspace(root);
+  try {
+    await resolveAreaScope(
+      { scope: { mode: "area", area: { kind, path: file, symbol } } },
+      workspace,
+      grammars,
+    );
+  } catch (error) {
+    return error as WorkspaceError;
+  }
+  assert.fail("the selector resolved instead of being refused");
+}
+
+it("refuses an overloaded Java method with both declaration lines", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Ticket.java":
+      "class Ticket {\n  int parse(String raw) { return 0; }\n  int parse(int raw) { return raw; }\n}\n",
+  });
+
+  const error = await refusal(root, "src/Ticket.java", "function", "parse");
+
+  assert.equal(error.code, "SYMBOL_NOT_FOUND");
+  assert.deepEqual(error.paths, ["src/Ticket.java:2", "src/Ticket.java:3"]);
+  assert.match(error.message, /2 declarations/);
+});
+
+it("resolves a Scala class selector for a class, a case class, an object and a trait", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Shapes.scala":
+      "package fixture.shapes\n\nclass Circle\ncase class Point(x: Int, y: Int)\nobject Registry\ntrait Drawable\n",
+  });
+
+  const lines = [];
+  for (const symbol of ["Circle", "Point", "Registry", "Drawable"]) {
+    lines.push(await resolvedLine(root, "src/Shapes.scala", "class", symbol));
+  }
+
+  assert.deepEqual(lines, [3, 4, 5, 6]);
+});
+
+it("resolves a Scala function selector to a defined and an abstract def", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Parser.scala":
+      'trait Parser {\n  def parse(raw: String): Int\n  def render(): String = ""\n}\n',
+  });
+
+  assert.equal(await resolvedLine(root, "src/Parser.scala", "function", "parse"), 2);
+  assert.equal(await resolvedLine(root, "src/Parser.scala", "function", "render"), 3);
+});
+
+it("refuses a Scala companion pair named by one class selector", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Ticket.scala":
+      "class Ticket(val id: String)\n\nobject Ticket {\n  def apply(id: String): Ticket = new Ticket(id)\n}\n",
+  });
+
+  const error = await refusal(root, "src/Ticket.scala", "class", "Ticket");
+
+  assert.equal(error.code, "SYMBOL_NOT_FOUND");
+  assert.deepEqual(error.paths, ["src/Ticket.scala:1", "src/Ticket.scala:3"]);
+  assert.match(error.message, /2 declarations/);
+});
+
+it("lists the candidate declaration lines in source order for nested declarations", async (t) => {
+  const root = await makeRoot(t, {
+    "src/Outer.java": "class Outer {\n  void a() {}\n  class Inner {\n    void b() {}\n  }\n  void c() {}\n}",
+    "src/outer.scala": "object Outer {\n  def a = 1\n  object Inner {\n    def b = 2\n  }\n  def c = 3\n}",
+  });
+
+  const java = await refusal(root, "src/Outer.java", "function", "missing");
+  const scala = await refusal(root, "src/outer.scala", "function", "missing");
+
+  assert.equal(java.code, "SYMBOL_NOT_FOUND");
+  assert.equal(scala.code, "SYMBOL_NOT_FOUND");
+  assert.deepEqual(java.paths, ["src/Outer.java:2", "src/Outer.java:4", "src/Outer.java:6"]);
+  assert.deepEqual(scala.paths, ["src/outer.scala:2", "src/outer.scala:4", "src/outer.scala:6"]);
 });

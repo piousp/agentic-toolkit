@@ -3,7 +3,6 @@ import path from "node:path";
 
 import {
   evidenceCommand,
-  MEASURE_LANGUAGE,
   MEASURE_METRICS,
   MEASURE_METRICSET,
   MEASURE_VERB,
@@ -13,18 +12,23 @@ import type {
   MeasureEvidence,
   MeasureEvidenceEntry,
   MeasureFileEntry,
+  MeasureLanguage,
   MeasureMetric,
   MeasureRequest,
   MeasureResponse,
   MeasureScopeSummary,
 } from "./contracts.ts";
 import type { Git } from "./git.ts";
-import { buildImportGraph } from "./imports.ts";
-import { measureFile } from "./metrics.ts";
+import { isJvmLanguage } from "./grammars.ts";
+import type { Grammars } from "./grammars.ts";
+import { buildImportGraph, graphFrom } from "./imports.ts";
+import type { ImportGraph } from "./imports.ts";
+import { buildJvmImportGraph } from "./jvm-imports.ts";
+import { measureSource } from "./languages.ts";
 import type { FileMetrics } from "./metrics.ts";
 import { resolveAreaScope, resolveDiffScope } from "./scope.ts";
 import type { ResolvedArea, ResolvedDiffScope, ResolvedAreaScope } from "./scope.ts";
-import { REPORTED_ROOT, WorkspaceError } from "./workspace.ts";
+import { languageOf, REPORTED_ROOT, WorkspaceError } from "./workspace.ts";
 import type { Workspace } from "./workspace.ts";
 
 // D9: the enumeration above this many files is refused instead of truncated. A
@@ -34,6 +38,7 @@ export const MEASURE_MAX_FILES = 2000;
 export type MeasureDeps = {
   readonly workspace: Workspace;
   readonly git: Git;
+  readonly grammars: Grammars;
   // D9: the ceiling is a dependency so a case can pin it with a small number;
   // the default is the limit the plan fixed and the one a real run applies.
   readonly maxFiles?: number;
@@ -105,7 +110,7 @@ function assertPathsInsideRoot(request: MeasureRequest): void {
 async function resolveScope(request: MeasureRequest, deps: MeasureDeps): Promise<ResolvedScope> {
   assertPathsInsideRoot(request);
   return request.scope.mode === "area"
-    ? resolveAreaScope(request, deps.workspace)
+    ? resolveAreaScope(request, deps.workspace, deps.grammars)
     : resolveDiffScope(request, deps.git);
 }
 
@@ -144,13 +149,13 @@ function scopeArguments(scope: ResolvedScope, filePath: string): string[] {
   return ["--area", `module:${filePath}`];
 }
 
-// D9/R3: the digest is the sha256 of the bytes the file holds on disk, not of a
-// canonical form of its text, so `sha256sum <file>` prints the same value the gate
+// The digest is the sha256 of the bytes the file holds on disk, not of a
+// canonical form of its text, so `sha256sum -- <file>` (or `shasum -a 256 -- <file>`) prints the same value the gate
 // recomputes from the manifest line "<sha256>  <path>": the caller re-measures the
-// tree without believing this server. A text file is measured as the utf8 bytes the
-// workspace read, which are the bytes on disk for every source file it reads.
-function contentDigest(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+// tree without believing this server. The digest reads the raw bytes, so a legacy
+// encoding that does not round-trip through utf8 still matches; loc reads the text.
+function contentDigest(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 // R3: `select` is a projection of the report, so a request without it keeps the
@@ -197,7 +202,8 @@ function reportsUnits(scope: ResolvedScope): boolean {
 // others: an absent key says "not reported", where a zero would say "measured".
 function fileEntryOf(
   filePath: string,
-  text: string,
+  language: MeasureLanguage,
+  bytes: Buffer,
   measured: FileMetrics,
   importers: number,
   selected: readonly MeasureMetric[],
@@ -207,7 +213,9 @@ function fileEntryOf(
   const wanted = (metric: MeasureMetric): boolean => selected.includes(metric);
   return {
     path: filePath,
-    ...(wanted("sha256") ? { sha256: contentDigest(text) } : {}),
+    language,
+    parse_error: measured.parse_error,
+    ...(wanted("sha256") ? { sha256: contentDigest(bytes) } : {}),
     ...(wanted("loc") ? { loc: measured.loc } : {}),
     ...(wanted("functions") ? { functions: measured.functions } : {}),
     ...(wanted("max_complexity") ? { max_complexity: measured.max_complexity } : {}),
@@ -228,6 +236,8 @@ function assertWithinFileLimit(measured: number, limit: number): void {
   }
 }
 
+const NO_GRAPH: ImportGraph = graphFrom(new Map());
+
 export async function runMeasure(
   request: MeasureRequest,
   deps: MeasureDeps,
@@ -235,20 +245,37 @@ export async function runMeasure(
   const scope = await resolveScope(request, deps);
   // Before the graph and before the first read: nothing is measured above the limit.
   assertWithinFileLimit(scope.files.length, deps.maxFiles ?? MEASURE_MAX_FILES);
-  const graph = await buildImportGraph(deps.workspace);
   const selected = selectedMetrics(request);
+  // A graph reads every file of its language in the tree, so it is built only for a
+  // language the result holds and only when importers is reported.
+  const needsGraph = (wanted: (language: MeasureLanguage) => boolean): boolean =>
+    selected.includes("importers") &&
+    scope.files.some((filePath) => {
+      const language = languageOf(filePath);
+      return language !== null && wanted(language);
+    });
+  const graphs = {
+    typescript: needsGraph((language) => language === "typescript")
+      ? await buildImportGraph(deps.workspace)
+      : NO_GRAPH,
+    jvm: needsGraph(isJvmLanguage)
+      ? await buildJvmImportGraph(deps.workspace, deps.grammars)
+      : NO_GRAPH,
+  };
   const workspaceRoot = deps.workspace.root;
 
   const files: MeasureFileEntry[] = [];
   for (const filePath of scope.files) {
-    const text = await deps.workspace.readText(filePath);
-    const measured = measureFile(filePath, text);
+    const bytes = await deps.workspace.readBytes(filePath);
+    const text = bytes.toString("utf8");
+    const { language, metrics: measured } = measureSource(filePath, text, deps.grammars);
     files.push(
       fileEntryOf(
         filePath,
-        text,
+        language,
+        bytes,
         measured,
-        graph.importersOf(filePath).count,
+        (language === "typescript" ? graphs.typescript : graphs.jvm).importersOf(filePath).count,
         selected,
         scope,
         workspaceRoot,
@@ -259,7 +286,6 @@ export async function runMeasure(
   return {
     verb: MEASURE_VERB,
     metricset: MEASURE_METRICSET,
-    language: MEASURE_LANGUAGE,
     root: REPORTED_ROOT,
     scope: scopeSummary(scope),
     files,

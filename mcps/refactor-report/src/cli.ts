@@ -4,6 +4,7 @@ import { MEASURE_METRICS, MEASURE_VERB, PREVIEW_VERB } from "./contracts.ts";
 import type { AreaSelector, MeasureMetric, MeasureRequest, PreviewRequest } from "./contracts.ts";
 import { errorBody } from "./errors.ts";
 import { createGit } from "./git.ts";
+import { loadGrammars } from "./grammars.ts";
 import { runMeasure } from "./measure.ts";
 import { PREVIEW_SELECT_IDS, runPreview, selectPreviewAnswer } from "./preview.ts";
 import type { PreviewSelect } from "./preview.ts";
@@ -173,7 +174,8 @@ async function measureToStdout(parsed: ParsedArguments): Promise<void> {
   const request = requestOf(parsed);
   const workspace = await openWorkspace(process.cwd());
   const git = createGit(workspace);
-  const response = await runMeasure(request, { workspace, git });
+  const grammars = await loadGrammars();
+  const response = await runMeasure(request, { workspace, git, grammars });
   process.stdout.write(`${JSON.stringify(response)}\n`);
 }
 

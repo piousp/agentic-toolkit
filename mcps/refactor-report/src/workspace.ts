@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type { Stats } from "node:fs";
+import type { MeasureLanguage } from "./contracts.ts";
 import type { ErrorCode } from "./errors.ts";
 
 // D2/M1: the root is process.cwd(), resolved once per entry and injected; the
@@ -24,20 +25,31 @@ export type Workspace = {
   readonly root: string;
   listFiles(): Promise<string[]>;
   readText(relativePath: string): Promise<string>;
+  readBytes(relativePath: string): Promise<Buffer>;
 };
 
-// R7: v1 measures TypeScript only and never claims JavaScript, Java or Scala.
-const TYPESCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([".ts", ".tsx", ".mts", ".cts"]);
+const LANGUAGE_BY_EXTENSION: ReadonlyMap<string, MeasureLanguage> = new Map([
+  [".ts", "typescript"],
+  [".tsx", "typescript"],
+  [".mts", "typescript"],
+  [".cts", "typescript"],
+  [".java", "java"],
+  [".scala", "scala"],
+]);
+
+export function languageOf(relativePath: string): MeasureLanguage | null {
+  return LANGUAGE_BY_EXTENSION.get(path.extname(relativePath)) ?? null;
+}
 
 export function isMeasurablePath(relativePath: string): boolean {
-  return TYPESCRIPT_EXTENSIONS.has(path.extname(relativePath));
+  return languageOf(relativePath) !== null;
 }
 
 function assertSupportedExtension(requested: string): void {
   if (!isMeasurablePath(requested)) {
     throw new WorkspaceError(
       "LANGUAGE_UNSUPPORTED",
-      `only .ts, .tsx, .mts and .cts are measured; cannot read ${requested}`,
+      `only .ts, .tsx, .mts, .cts, .java and .scala are measured; cannot read ${requested}`,
     );
   }
 }
@@ -52,6 +64,21 @@ function assertInsideRoot(root: string, candidate: string, detail: string): void
   }
 }
 
+// The lexical root check, before any read: absolute paths and `..` escapes are refused.
+export function assertPathInsideRoot(root: string, relativePath: string): void {
+  if (path.isAbsolute(relativePath)) {
+    throw new WorkspaceError(
+      "PATH_OUTSIDE_ROOT",
+      "workspace paths are relative to the root; an absolute path cannot be read",
+    );
+  }
+  assertInsideRoot(
+    root,
+    path.resolve(root, relativePath),
+    `path escapes the workspace root: ${relativePath}`,
+  );
+}
+
 // A path that cannot be resolved is a read failure, not an escape: readText turns
 // the missing file into FILE_UNREADABLE. Only a target outside the root is an escape.
 async function resolveOrNull(candidate: string): Promise<string | null> {
@@ -62,15 +89,23 @@ async function resolveOrNull(candidate: string): Promise<string | null> {
   }
 }
 
-async function readOrUnreadable(absolute: string, requested: string): Promise<string> {
+async function readOrUnreadable(absolute: string, requested: string): Promise<Buffer> {
   try {
-    return await readFile(absolute, "utf8");
+    return await readFile(absolute);
   } catch {
     throw new WorkspaceError("FILE_UNREADABLE", `cannot read ${requested}`);
   }
 }
 
-const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "dist", ".git"]);
+const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  ".git",
+  "target",
+  ".bsp",
+  ".metals",
+  ".bloop",
+]);
 
 async function statOrNull(candidate: string): Promise<Stats | null> {
   try {
@@ -130,6 +165,22 @@ async function walkDirectory(
 export async function openWorkspace(root: string = process.cwd()): Promise<Workspace> {
   const resolvedRoot = await realpath(path.resolve(root));
 
+  async function readBytes(relativePath: string): Promise<Buffer> {
+    assertPathInsideRoot(resolvedRoot, relativePath);
+    const candidate = path.resolve(resolvedRoot, relativePath);
+    assertSupportedExtension(relativePath);
+    const resolved = await resolveOrNull(candidate);
+    if (resolved === null) {
+      return readOrUnreadable(candidate, relativePath);
+    }
+    assertInsideRoot(
+      resolvedRoot,
+      resolved,
+      `path resolves outside the workspace root: ${relativePath}`,
+    );
+    return readOrUnreadable(resolved, relativePath);
+  }
+
   return {
     root: resolvedRoot,
     async listFiles(): Promise<string[]> {
@@ -138,29 +189,8 @@ export async function openWorkspace(root: string = process.cwd()): Promise<Works
       return files.sort();
     },
     async readText(relativePath: string): Promise<string> {
-      if (path.isAbsolute(relativePath)) {
-        throw new WorkspaceError(
-          "PATH_OUTSIDE_ROOT",
-          "workspace paths are relative to the root; an absolute path cannot be read",
-        );
-      }
-      const candidate = path.resolve(resolvedRoot, relativePath);
-      assertInsideRoot(
-        resolvedRoot,
-        candidate,
-        `path escapes the workspace root: ${relativePath}`,
-      );
-      assertSupportedExtension(relativePath);
-      const resolved = await resolveOrNull(candidate);
-      if (resolved === null) {
-        return readOrUnreadable(candidate, relativePath);
-      }
-      assertInsideRoot(
-        resolvedRoot,
-        resolved,
-        `path resolves outside the workspace root: ${relativePath}`,
-      );
-      return readOrUnreadable(resolved, relativePath);
+      return (await readBytes(relativePath)).toString("utf8");
     },
+    readBytes,
   };
 }

@@ -1,6 +1,7 @@
 import type { Git } from "./git.ts";
-import { parseSource, declarationsOf, resolveSymbol } from "./parse.ts";
-import type { ParsedFile, SymbolDeclaration, SymbolKind } from "./parse.ts";
+import type { Grammars } from "./grammars.ts";
+import { declarationsIn } from "./languages.ts";
+import type { SymbolDeclaration, SymbolKind } from "./parse.ts";
 import type { Workspace } from "./workspace.ts";
 import { WorkspaceError } from "./workspace.ts";
 import { isMeasurablePath } from "./workspace.ts";
@@ -176,8 +177,8 @@ export async function resolveDiffScope(
 }
 
 // A module path names a file or a directory, and the measured set is what the
-// enumeration holds below it: the TypeScript files, with the directories
-// workspace already skips (node_modules, dist, .git) left out.
+// enumeration holds below it: the measured files, without the
+// directories SKIPPED_DIRECTORIES names in workspace.ts.
 function normalizePath(relativePath: string): string {
   return relativePath.replace(/^\.\//, "").replace(/\/+$/, "");
 }
@@ -192,8 +193,8 @@ function moduleFiles(files: readonly string[], requested: string): readonly stri
 
 // "repository" is the root minus what a measure must not count as source: the
 // directories a build, a code generator or a vendored copy writes into at any
-// depth, and the generated files themselves. workspace already skips
-// node_modules, dist and .git.
+// depth, and the generated files themselves. workspace.ts already skips
+// the directories SKIPPED_DIRECTORIES names in workspace.ts.
 const EXCLUDED_DIRECTORIES: ReadonlySet<string> = new Set([
   "build",
   "out",
@@ -215,14 +216,18 @@ function isSourceFile(file: string): boolean {
     .some((segment) => EXCLUDED_DIRECTORIES.has(segment));
 }
 
-function candidateLines(parsed: ParsedFile, filePath: string, kind: SymbolKind): string[] {
-  return declarationsOf(parsed)
+function candidateLines(
+  declarations: readonly SymbolDeclaration[],
+  filePath: string,
+  kind: SymbolKind,
+): string[] {
+  return declarations
     .filter((declaration) => declaration.kind === kind)
     .map((declaration) => `${filePath}:${declaration.start_line}`);
 }
 
-function declaredNames(parsed: ParsedFile, kind: SymbolKind): string {
-  const named = declarationsOf(parsed)
+function declaredNames(declarations: readonly SymbolDeclaration[], kind: SymbolKind): string {
+  const named = declarations
     .filter((declaration) => declaration.kind === kind)
     .map((declaration) => `${declaration.name} (line ${declaration.start_line})`);
   if (named.length === 0) {
@@ -242,9 +247,11 @@ function exactlyOne(
     readonly symbol: string;
   },
   filePath: string,
-  parsed: ParsedFile,
-  matches: readonly SymbolDeclaration[],
+  declarations: readonly SymbolDeclaration[],
 ): SymbolDeclaration {
+  const matches = declarations.filter(
+    (candidate) => candidate.kind === area.kind && candidate.name === area.symbol,
+  );
   const [declaration, ...others] = matches;
   if (declaration !== undefined && others.length === 0) {
     return declaration;
@@ -252,11 +259,11 @@ function exactlyOne(
   const named = JSON.stringify(area.symbol);
   const detail =
     declaration === undefined
-      ? `no ${area.kind} named ${named} in ${filePath}; ${declaredNames(parsed, area.kind)}`
+      ? `no ${area.kind} named ${named} in ${filePath}; ${declaredNames(declarations, area.kind)}`
       : `${named} resolves to ${others.length + 1} declarations in ${filePath}; a selector names exactly one`;
   const paths =
     declaration === undefined
-      ? candidateLines(parsed, filePath, area.kind)
+      ? candidateLines(declarations, filePath, area.kind)
       : matches.map((match) => `${filePath}:${match.start_line}`);
   throw new WorkspaceError("SYMBOL_NOT_FOUND", detail, paths);
 }
@@ -293,6 +300,7 @@ function areaSelectionOf(request: ScopeRequest): AreaSelection {
 export async function resolveAreaScope(
   request: ScopeRequest,
   workspace: Workspace,
+  grammars: Grammars,
 ): Promise<ResolvedAreaScope> {
   const area = areaSelectionOf(request);
   const enumerated = await workspace.listFiles();
@@ -332,8 +340,8 @@ export async function resolveAreaScope(
       `the ${area.kind} selector names ${area.path}, which is not one of the ${enumerated.length} files the area resolved`,
     );
   }
-  const parsed = parseSource(target, await workspace.readText(target));
-  const declaration = exactlyOne(area, target, parsed, resolveSymbol(parsed, area.kind, area.symbol));
+  const declarations = declarationsIn(target, await workspace.readText(target), grammars);
+  const declaration = exactlyOne(area, target, declarations);
   return {
     mode: "area",
     base: null,

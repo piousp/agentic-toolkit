@@ -165,7 +165,7 @@ and never in the target repository:
   "tree_clean": "<true|false>",
   "base_ref": "<ref|absent>",
   "conventions": {"test_framework": "<value> at <path:line>", "test_layout_naming": "<value> at <path:line>", "source_layout_naming": "<value> at <path:line>", "full_suite_command": "<command> at <path:line>|none, justification"},
-  "measures": [{"state": "<P1|P6>", "path": "<path>", "sha256": "<digest>", "measure": "<in P1: loc|occurrences|activity|the name detection uses; in a P6 entry: sha256>", "value": "<in P1: the number; in a P6 entry: the same digest as sha256>", "command": "<verbatim>"}],
+  "measures": [{"state": "<P1|P6>", "path": "<path>", "sha256": "<digest>", "measure": "<in P1: loc|occurrences|activity|the name detection uses; in a P6 entry: sha256>", "value": "<in P1: the number; in a P6 entry: the same digest as sha256>", "command": "<verbatim>", "source": "<server|shell>"}],
   "preview_match": "<true|false|null>",
   "preview_digest": "<digest of the previewed change, or null when nothing was previewed>",
   "applied_digest": "<digest of the applied change, or null when nothing was applied>",
@@ -205,12 +205,35 @@ and the same value is one entry that every candidate which measured it cites;
 the block is not remade in a later state, and the manifest the gate remeasures
 at `P6` is appended to it instead of written over the entries `P1` recorded. A
 number the plan cites and that no entry of this block holds is marked
-`[UNVERIFIED]`, never recomputed.
+`[UNVERIFIED]`, never recomputed. A value from a file the server reports with
+`parse_error: true` is cited `[UNVERIFIED]` as well: the lambda body or pattern
+sits in the error node and its decisions are not counted.
+
+`source` says who produced the entry: `server` when `command` is the
+measurement server's evidence command, `shell` when it is a command the
+coordinator ran itself (the measurement recipes, occurrence greps,
+`git log --oneline -- <path>` and the `P6` sha256 command). It is distinct from
+`checks.acceptance[].source`, which is an evidence path. `P6` entries are
+`shell`.
+
+No-MCP mode measures what the server does not cover. It applies to any file
+whose language the server does not measure, and to every file when the server is
+not configured; the decision is per file, so one run can mix `server` and
+`shell` entries. `sha256` (`sha256sum -- <path>`, or `shasum -a 256 -- <path>` as the equivalent;
+`command` holds the one that was run) and `loc` come from shell recipes and `functions` from
+a per-language declaration grep, each recorded verbatim with `source: shell`.
+`max_complexity` and `importers` are unavailable without the server: they get no
+receipt entry and no estimate, one decision-log line names the trigger and the
+metrics, and a citation of either is `[UNVERIFIED]`. The coordinator runs
+`date -u +%Y-%m-%dT%H:%M:%SZ` before the recipes and its output stamps the
+measures artifact at emission. Recipes and patterns are in
+[the skill](../skills/coding/refactor-identification/SKILL.md).
 
 A `P6` entry exists in `area` mode only, and it is the gate's own measurement of
 the manifest: `measure` is `sha256`, `value` carries the same digest as `sha256`,
-and `command` is the command that printed it, `sha256sum -- <path>` over the path
-remeasured. The first field that command prints must equal both `sha256` and
+and `command` is the command that printed it, `sha256sum -- <path>` (or
+`shasum -a 256 -- <path>` as the equivalent; the field holds the one that was run)
+over the path remeasured. The first field that command prints must equal both `sha256` and
 `value`; an entry whose two digests disagree is invalid, and neither of them is
 chosen over the other. In `diff` mode there is no manifest to remeasure, so no
 `P6` entry is appended and the gate proves scope from the applied change.
@@ -408,7 +431,8 @@ the gate, never inferred from what the suite happens to run.
   and no form on it counts for the receipt; the executor's bash purposes are a
   closed list too and none of them authorizes measuring for the receipt. Neither
   list is widened here, so a number either one reports is not a measure. The
-  server measures the language in scope, so on a mixed tree its `measure --area`
+  server measures TypeScript, Java and Scala 2 and the rest is measured in
+  no-MCP mode, so on a mixed tree its `measure --area`
   reports fewer files than the freeze does: the freeze is the coordinator's
   manifest of `git ls-files`, and the server's report cross-checks the per-file
   digests, never replacing that manifest.

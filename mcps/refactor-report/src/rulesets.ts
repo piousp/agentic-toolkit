@@ -50,7 +50,7 @@ export function rulesetDir(): string {
   return path.resolve(import.meta.dirname, "..", "rulesets");
 }
 
-// The digest is the one `sha256sum rulesets/<file>` prints, so a recipe's prefix is
+// The digest is the one `sha256sum -- rulesets/<file>` prints, so a recipe's prefix is
 // checkable outside this server.
 function contentDigest(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");

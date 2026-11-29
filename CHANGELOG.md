@@ -6,6 +6,15 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `mcps/refactor-report/src/grammars.ts`, `mcps/refactor-report/src/jvm-units.ts`: Java and Scala 2 files report units, complexity, functions and lines of code.
+- `mcps/refactor-report/package.json`: three exact-pinned dependencies (web-tree-sitter, tree-sitter-java, tree-sitter-scala) load the Java and Scala grammars as WASM.
+- `mcps/refactor-report/.npmrc`: the package blocks the install scripts of its dependencies.
+- `mcps/refactor-report/src/index.ts`, `mcps/refactor-report/src/cli.ts`: the grammars load once at startup and a failure exits non-zero before serving.
+- `mcps/refactor-report/test/wasm-integrity.test.ts`: the sha256 of both grammar files is pinned.
+- `mcps/refactor-report/src/jvm-imports.ts`: importers of a Java or Scala file come from an approximate index of packages and top-level types.
+- `mcps/refactor-report/src/contracts.ts`: each measured file carries `language` and `parse_error`.
+- `mcps/refactor-report/README.md`: the languages, unit rules, importer limits and runtime dependencies of the Java and Scala scope.
+- `skills/coding/refactor-identification/SKILL.md`, `docs/refactor-phase.md`: a no-MCP measurement mode with shell recipes for `sha256`, `loc` and a grep function count, each `measures[]` entry naming its `source`.
 - `docs/refactor-phase.md`: `measures[]` entries carry the `state` that produced them, `tests_added[]` entries carry the test's `name`, and the receipt carries `overlap_check`.
 - `skills/coding/refactor-identification/SKILL.md`: `contract-in-selector` joins the `Priority basis` vocabulary as a second P2 basis.
 - `skills/coding/refactor-identification/README.md`: a reader-facing guide to the skill, with a Mermaid diagram of its process, its gate and its two entry modes.
@@ -16,6 +25,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `mcps/refactor-report/src/contracts.ts`: the measure answer drops the top-level `language` and `metricset` is v2.
+- `mcps/refactor-report/src/workspace.ts`: the enumeration skips `target`, `.bsp`, `.metals` and `.bloop` directories.
+- `mcps/refactor-report/src/measure.ts`: a sha256 of a non-UTF-8 file now equals the bytes on disk.
+- `mcps/refactor-report/src/measure.ts`: each import graph is built only when its language is measured with importers.
+- `mcps/refactor-report/test/readonly-source.test.ts`: the read-only guard allows seven runtime dependencies and asserts the exact grammar versions.
+- `mcps/refactor-report/src/preview.ts`: `preview` refuses non-TypeScript paths with LANGUAGE_UNSUPPORTED after the root check.
 - `mcps/refactor-report/src/contracts.ts`, `mcps/refactor-report/README.md`: the `metricset` version rule is written next to the constant it versions and published in the answer it governs.
 - `mcps/refactor-report/README.md`, `mcps/refactor-report/src/contracts.ts`: `importers` counts every module of the measured tree that imports the path, test files included, so the number reads as the radius a change reaches.
 - `mcps/refactor-report/README.md`: the server's place in the refactor phase, naming what it measures at `P1` and what the gate remeasures at `P6`.

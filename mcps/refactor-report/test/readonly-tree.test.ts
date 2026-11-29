@@ -6,15 +6,18 @@ import { it } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { Git } from "../src/git.ts";
+import { loadGrammars } from "../src/grammars.ts";
 import { runMeasure } from "../src/measure.ts";
 import { runPreview } from "../src/preview.ts";
-import { openWorkspace } from "../src/workspace.ts";
+import { languageOf, openWorkspace } from "../src/workspace.ts";
 
 // R8/R11: the dynamic half of the read-only guarantee. A run measures and previews a
 // real tree, and the manifest of that tree afterwards is the manifest it had before, line
 // for line. The tree is not shipped with this package: the guard reads it from the
 // environment, so a clean clone stays green and the run against a real project is one
 // export away.
+const grammars = await loadGrammars();
+
 const TARGET_VARIABLE = "REFACTOR_REPORT_TARGET";
 const PACKAGE_ROOT = path.resolve(import.meta.dirname, "..");
 const PUBLISHED_RULESET = "extract.yaml";
@@ -112,7 +115,7 @@ it("measures and previews a tree without changing one byte of it", async (t) => 
   const workspace = await openWorkspace(root);
   const measured = await runMeasure(
     { scope: { mode: "area", area: { kind: "repository" } } },
-    { workspace, git: unusedGit() },
+    { workspace, git: unusedGit(), grammars },
   );
   assert.ok(
     measured.scope.files.length > 0,
@@ -120,7 +123,7 @@ it("measures and previews a tree without changing one byte of it", async (t) => 
   );
 
   const preview = await runPreview(
-    { recipe: { ruleset: await publishedRecipe() }, paths: [...measured.scope.files] },
+    { recipe: { ruleset: await publishedRecipe() }, paths: measured.scope.files.filter((file) => languageOf(file) === "typescript") },
     { workspace },
   );
   assert.equal(preview.applied, false);

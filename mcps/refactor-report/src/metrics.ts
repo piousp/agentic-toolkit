@@ -2,6 +2,8 @@ import ts from "typescript";
 
 import { parseSource } from "./parse.ts";
 
+export const ANONYMOUS_UNIT = "(anonymous)";
+
 export type ComplexityUnit = {
   readonly name: string;
   readonly start_line: number;
@@ -20,6 +22,7 @@ export type FileMetrics = {
   readonly functions: number;
   readonly max_complexity: MaxComplexity;
   readonly units: readonly ComplexityUnit[];
+  readonly parse_error: boolean;
 };
 
 type NamedUnit = ts.FunctionLikeDeclaration & { readonly name?: ts.Node };
@@ -41,7 +44,7 @@ function unitName(node: ts.FunctionLikeDeclaration, sourceFile: ts.SourceFile): 
     return "constructor";
   }
   const named = node as NamedUnit;
-  return named.name?.getText(sourceFile) ?? "(anonymous)";
+  return named.name?.getText(sourceFile) ?? ANONYMOUS_UNIT;
 }
 
 function startLine(node: ts.Node, sourceFile: ts.SourceFile): number {
@@ -165,15 +168,23 @@ function maxComplexityOf(units: readonly ComplexityUnit[]): MaxComplexity {
   return { value: best.complexity, unit: best.name, start_line: best.start_line };
 }
 
-export function measureFile(relativePath: string, text: string): FileMetrics {
-  const { sourceFile } = parseSource(relativePath, text);
-  const units = collectUnits(sourceFile);
-
+export function metricsOf(
+  relativePath: string,
+  text: string,
+  units: readonly ComplexityUnit[],
+  parseError: boolean,
+): FileMetrics {
   return {
     path: relativePath,
     loc: countLines(text),
     functions: units.length,
     max_complexity: maxComplexityOf(units),
     units,
+    parse_error: parseError,
   };
+}
+
+export function measureFile(relativePath: string, text: string): FileMetrics {
+  const { sourceFile, diagnostics } = parseSource(relativePath, text);
+  return metricsOf(relativePath, text, collectUnits(sourceFile), diagnostics.length > 0);
 }

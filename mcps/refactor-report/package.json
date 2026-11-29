@@ -2,7 +2,7 @@
   "name": "refactor-report",
   "version": "0.0.0",
   "private": true,
-  "description": "MCP server that measures and previews TypeScript refactorings without writing to disk.",
+  "description": "MCP server that measures TypeScript, Java and Scala and previews TypeScript refactorings without writing to disk.",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -16,7 +16,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
+    "tree-sitter-java": "0.23.5",
+    "tree-sitter-scala": "0.24.0",
     "typescript": "^5",
+    "web-tree-sitter": "0.26.13",
     "yaml": "^2",
     "zod": "^4"
   },

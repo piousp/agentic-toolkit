@@ -9,14 +9,16 @@ import type { SkippedFile } from "./scope.ts";
 // D1: snake_case from the wire to the JSON, one spelling everywhere, so the schema,
 // the TypeScript type and the printed answer are the same strings.
 export const MEASURE_VERB = "measure";
-export const MEASURE_LANGUAGE = "typescript";
+export const PREVIEW_LANGUAGE = "typescript";
+export const MEASURE_LANGUAGES = ["typescript", "java", "scala"] as const;
+export type MeasureLanguage = (typeof MEASURE_LANGUAGES)[number];
 
 // The metric vocabulary both verbs report. The plan fixes the field and leaves the
 // literal to the package, so this names the version of that vocabulary. The literal
 // moves when MEASURE_METRICS gains, loses or renames a metric, or when the answer for
 // one metric changes for the same input: a reader that keeps an answer compares this
 // version before comparing the numbers.
-export const MEASURE_METRICSET = "v1";
+export const MEASURE_METRICSET = "v2";
 export const MEASURE_METRICS = [
   "loc",
   "functions",
@@ -89,6 +91,9 @@ export type MeasureEvidence = Readonly<Partial<Record<MeasureMetric, MeasureEvid
 
 export type MeasureFileEntry = {
   readonly path: string;
+  readonly language: MeasureLanguage;
+  // Outside MEASURE_METRICS like `language`: always reported, never selected away.
+  readonly parse_error: boolean;
   readonly sha256?: string;
   readonly loc?: number;
   readonly functions?: number;
@@ -118,7 +123,6 @@ export type MeasureScopeSummary = {
 export type MeasureResponse = {
   readonly verb: typeof MEASURE_VERB;
   readonly metricset: string;
-  readonly language: typeof MEASURE_LANGUAGE;
   readonly root: string;
   readonly scope: MeasureScopeSummary;
   readonly files: readonly MeasureFileEntry[];
@@ -202,6 +206,8 @@ const skippedFileSchema = z.strictObject({
 // empty list. Every metric key is optional for the same reason the evidence is partial.
 const measureFileEntrySchema = z.strictObject({
   path: z.string(),
+  language: z.enum([...MEASURE_LANGUAGES]),
+  parse_error: z.boolean(),
   sha256: z.string().optional(),
   loc: z.number().optional(),
   functions: z.number().optional(),
@@ -222,13 +228,11 @@ const measureScopeSummarySchema = z.strictObject({
   skipped: z.array(skippedFileSchema),
 }) satisfies z.ZodType<MeasureScopeSummary>;
 
-// D9: the metricset literal is the version of the vocabulary the answer already reports,
-// so this step publishes the shape of that document and moves no literal: the schema is
-// the validation of an existing answer, not a new one.
+// the metricset literal moved to v2 because a .java or .scala file goes from skipped
+// to measured and the document moves `language` from the top level into each file.
 export const measureResponseSchema = z.strictObject({
   verb: z.literal(MEASURE_VERB),
   metricset: z.literal(MEASURE_METRICSET),
-  language: z.literal(MEASURE_LANGUAGE),
   root: z.string(),
   scope: measureScopeSummarySchema,
   files: z.array(measureFileEntrySchema),
@@ -300,7 +304,7 @@ export type PreviewDocumentEvidence = {
 export type PreviewResponse = {
   readonly verb: typeof PREVIEW_VERB;
   readonly applied: false;
-  readonly language: typeof MEASURE_LANGUAGE;
+  readonly language: typeof PREVIEW_LANGUAGE;
   readonly metricset: string;
   readonly ruleset: PreviewRulesetSummary;
   readonly change_digest: string;
@@ -361,7 +365,7 @@ const previewDocumentEvidenceSchema = z.strictObject({
 export const previewResponseSchema = z.strictObject({
   verb: z.literal(PREVIEW_VERB),
   applied: z.literal(false),
-  language: z.literal(MEASURE_LANGUAGE),
+  language: z.literal(PREVIEW_LANGUAGE),
   metricset: z.literal(MEASURE_METRICSET),
   ruleset: previewRulesetSummarySchema,
   change_digest: z.string(),
