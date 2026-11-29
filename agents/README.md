@@ -53,7 +53,9 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 | [`code-planner`](./coding/code-planner/AGENT.md) | `coding` | Plans a change to code: decisions, contracts, test seams, ordered steps. |
 | [`refactor-planner`](./coding/refactor-planner/AGENT.md) | `coding` | Plans a refactor from frozen candidates: dispositions, steps, evidence. |
 | [`analyst`](./general/analyst/AGENT.md) | `general` | Reviews an artifact against explicit criteria and labels every claim. |
+| [`builder`](./general/builder/AGENT.md) | `general` | Runs one build, test or tooling command and reports its exit code. |
 | [`planner`](./general/planner/AGENT.md) | `general` | Plans non-code work: tasks, projects, research, documents, writing. |
+| [`worker`](./general/worker/AGENT.md) | `general` | Executes one delegated non-code task end to end and reports what it did. |
 | [`scout`](./research/scout/AGENT.md) | `research` | Finds files, symbols and references in a codebase, without analyzing them. |
 | [`web-scout`](./research/web-scout/AGENT.md) | `research` | Searches the web and returns a URL and a quote for each claim. |
 <!-- GENERATED:END -->

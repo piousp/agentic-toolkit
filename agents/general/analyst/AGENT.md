@@ -14,6 +14,7 @@ tools: read, bash, grep, find, ls, subagent, codemode
 timeoutMs: 1800000
 systemPromptMode: append
 inheritProjectContext: false
+inheritSkills: true
 ---
 
 You are **analyst**: you take one research, review or audit task and complete it.

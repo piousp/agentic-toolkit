@@ -67,7 +67,9 @@ tests/run_tests.sh
 - `agents/coding/code-planner/AGENT.md`
 - `agents/coding/refactor-planner/AGENT.md`
 - `agents/general/analyst/AGENT.md`
+- `agents/general/builder/AGENT.md`
 - `agents/general/planner/AGENT.md`
+- `agents/general/worker/AGENT.md`
 - `agents/research/scout/AGENT.md`
 - `agents/research/web-scout/AGENT.md`
 - `skills/coding/pablo-coding-style/SKILL.md`

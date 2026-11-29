@@ -4,7 +4,20 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-11-29
 
+### Added
+
+- `agents/general/worker/AGENT.md`: the general executor for every task no other agent covers, with its code, planning, analysis, recon and build boundaries in the description.
+- `agents/general/builder/AGENT.md`: runs one build, compile, test or tooling command and reports its exit code, with thinking off.
+
 ### Changed
+
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/planner/AGENT.md`: `inheritSkills: true` is declared instead of left to the harness default.
+
+### Fixed
+
+- `agents/general/builder/AGENT.md`: the no-write claim describes the tools instead of an unenforceable guarantee, the description names its whole tool set, and the build report is one unbroken template.
+- `agents/general/worker/AGENT.md`: the deferred-server note matches how codemode reaches those tools, the lens failure emits `LENS_MISSING`, and the build, document and agent-name boundaries follow the catalog conventions.
+- `agents/general/builder/AGENT.md`: the build report admits the success exit code the tool does not expose and ties `Result` to the command's outcome.
 
 - `agents/coding/code-planner/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/code-implementer/references/tests.md`: a plan step carries `tests:` with the `T<n>` ids of the test lines it owns, and the test plan numbers each line.
 - `agents/coding/code-planner/AGENT.md`: one step carries the test lines it is sliced from, not one, and every step of that plan is dispatched `mode: tdd`.

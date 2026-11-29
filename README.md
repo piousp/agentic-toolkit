@@ -27,7 +27,7 @@ works too. `python3` 3.9 or newer runs the repository checks.
 | Category | Agents | Skills |
 |---|---|---|
 | `coding` | 3 | 2 |
-| `general` | 2 | 2 |
+| `general` | 4 | 2 |
 | `pi-tooling` | 0 | 1 |
 | `research` | 2 | 0 |
 | `writing` | 0 | 1 |
