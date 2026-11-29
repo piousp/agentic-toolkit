@@ -13,6 +13,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/planner/AGENT.md`: `inheritSkills: true` is declared instead of left to the harness default.
 
+### Fixed
+
+- `agents/general/builder/AGENT.md`: the no-write claim describes the tools instead of an unenforceable guarantee, the description names its whole tool set, and the build report is one unbroken template.
+
 - `agents/coding/code-planner/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/code-implementer/references/tests.md`: a plan step carries `tests:` with the `T<n>` ids of the test lines it owns, and the test plan numbers each line.
 - `agents/coding/code-planner/AGENT.md`: one step carries the test lines it is sliced from, not one, and every step of that plan is dispatched `mode: tdd`.
 
