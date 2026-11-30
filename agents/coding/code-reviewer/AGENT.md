@@ -244,8 +244,8 @@ removed like a gate failure, not repaired.
   the diff
 - Problem solved in significantly more lines than necessary
 - Flat, early-return style - no nested call chains deeper than 2 levels
-- Voodoo programming: retries, barriers, sleeps, or workarounds with no comment explaining why
-  they're needed
+- Voodoo programming: retries, barriers, sleeps, or a workaround whose reason neither the code, a
+  named constant, a type nor a test can show
 - Hack upon hack: a new workaround layered on an existing workaround instead of fixing the root
   cause
 - Examples per language: read [references/complexity.scala.md](references/complexity.scala.md),
@@ -338,7 +338,10 @@ established, checkable meaning. *Race hazard*: duplicate, already covered under 
 
 ### Comments & Documentation (Nit, or Major if a public contract changed silently)
 
-- Comment explains *what* the code does instead of *why* (redundant with the code itself)
+- A comment that explains or justifies the implementation or the design: the reason belongs in the
+  code, the test, the commit message or the report, never beside the line. The permitted cases — a
+  doc comment on a public contract the repo's convention requires, a comment in a test, a comment
+  in a configuration file, a tool directive, a `TODO` or `FIXME` marker — are not findings
 - Public API/README/doc behavior changed but the doc/comment wasn't updated to match
 - Docs not updated when the change alters build, test, interaction, release, deletion, or
   deprecation behavior

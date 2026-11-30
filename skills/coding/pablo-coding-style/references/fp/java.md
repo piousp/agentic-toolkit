@@ -41,7 +41,7 @@ replacement for `null` everywhere.
   already does more clearly.
 - **Don't over-chain.** A pipeline of 4-5 stages that reads as one sentence is fine; beyond that,
   extract a named intermediate variable or a private method per stage. A stream that needs a comment
-  explaining what it does is a candidate for that split.
+  explaining what it does is split, not commented; see [Comments](../../SKILL.md#comments).
 
 ## Records and sealed interfaces: version-gated
 

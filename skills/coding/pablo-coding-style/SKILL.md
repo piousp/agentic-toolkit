@@ -11,7 +11,10 @@ summary: "The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical
 
 - [ALWAYS] prefer simple and readable code over elegant and terse code.
 - [ALWAYS] prefer explicit and to the point code over smart and implicit code.
-- [ALWAYS] prefer code verbosity over long comment explanations.
+- [NEVER] explain or justify the implementation or the design in a comment. A comment arguing
+  for the code is a code smell: the reason lives in the code itself — a name, a type, a smaller
+  function, a test — never in prose. Code that needs that much explaining is rewritten, not
+  annotated; see [Comments](#comments).
 - [ALWAYS] reuse existing code over writing new code. The less written, the fewer bugs introduced.
 
 ## Coding Principles
@@ -84,8 +87,8 @@ Don't assume. Don't hide confusion. Surface tradeoffs.
 - [ALWAYS] when no user can answer (subagent, non-interactive run), pick the most conservative interpretation, list the alternatives and assumptions in the output, and keep the requested scope.
 - [ALWAYS] check the closest precedent first, then broaden the search. A positive match can't
   rule out a closer, contradicting precedent; surface conflicts, don't pick silently.
-- [ALWAYS] keep an assumption that survives into merged code in the code itself: a comment on
-  the line, a test that pins it, or a type that makes it unviolatable. Never only in the
+- [ALWAYS] keep an assumption that survives into merged code in the code itself: a test that
+  pins it, or a type that makes it unviolatable. Never in a comment, and never only in the
   conversation that produced it; "we agreed it can't happen" is not reviewable six months from
   now.
 - [ALWAYS] diagnose the cause behind a vague review comment before patching. "This feels like
@@ -93,6 +96,31 @@ Don't assume. Don't hide confusion. Surface tradeoffs.
 - [ALWAYS] verify a cause the reviewer states before acting on it ("this is redundant because X
   already does it"). Treat the stated reasoning as a hypothesis; the cheapest check is usually
   the test suite.
+
+## Comments
+
+A comment that explains, justifies or defends the implementation or the design is a code smell,
+not documentation. It is the escape hatch that lets a worse decision stand: the code gets a
+paragraph instead of a shape. The default is none.
+
+- [NEVER] document in a comment why the code does what it does. The reason belongs in the code: a
+  name that states the rule, a type that makes the wrong value unrepresentable, a function that
+  does one thing, a test that pins the behavior.
+- [NEVER] record a rejected alternative, a tradeoff or an apology beside the line it excuses.
+- [WHEN] about to write such a comment, stop before writing it and answer three questions: what is
+  this comment compensating for, which shape of the code would make it unnecessary, and why is
+  that shape not reachable in this change. A real answer to the third is the thing to report, and
+  the solution is redesigned until the comment has nothing left to say. The comment is never the
+  answer.
+- [ALWAYS] let a justification that must survive reach a place a reviewer reads: the commit
+  message, the test name, the change description, the report. Never the line itself.
+- [NEVER] edit an existing comment outside the lines the request already changes; Surgical
+  Changes governs.
+
+Outside this rule, and permitted: a doc comment on a public contract when the repository's
+convention requires one (Javadoc, scaladoc, JSDoc), a comment in a test, a comment in a
+configuration file, a tool directive (`eslint-disable`, `@ts-expect-error`, coverage pragmas), and
+a `TODO` or `FIXME` marker.
 
 ## Surgical Changes
 

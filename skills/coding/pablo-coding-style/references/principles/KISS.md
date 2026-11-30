@@ -13,8 +13,9 @@
 - [ALWAYS] write code a reader understands in one pass, including yourself six months from now.
 - [NEVER] add cleverness for its own sake. Clever is not a compliment; terse is not a virtue.
 - [ALWAYS] keep a function on one screen. Split it if it doesn't fit.
-- [NEVER] explain how clever the code is in a comment. Needing that comment means the code
-  already lost.
+- [NEVER] explain the code in a comment. A comment that justifies the logic means the code
+  already lost: rewrite the code, or report the constraint that blocks the rewrite. See
+  [Comments](../../SKILL.md#comments).
 
 ### Low cyclomatic complexity
 
