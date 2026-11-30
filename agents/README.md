@@ -12,33 +12,9 @@ will produce, before running it.
 
 ## How a plan reaches an implementer
 
-```mermaid
-flowchart TD
-    A["Objective or ticket"] --> B["code-planner: read-only, never changes state"]
-    B --> C["PLAN + TECHNICAL: steps, test plan, seams proposed"]
-    A --> N["refactor-planner mode: detect: sealed diff or declared area"]
-    N --> O["Candidates RF-n: category row, evidence, priority"]
-    O --> P{"Caller selects candidates"}
-    P --> Q["refactor-planner: one disposition per candidate"]
-    Q --> C
-    C --> D{"Caller confirms the seams"}
-    D -- "still proposed" --> C
-    D -- "seam confirmed: seam" --> E["code-implementer: one step, mode tdd or refactor"]
-    E --> F["Evidence: red, green, affected suite, verify + four-section report"]
-    F --> G{"Steps left in the plan?"}
-    G -- "yes, next step" --> E
-    G -- "no" --> J["Commit, or the next objective"]
-```
-
-Two lanes feed the same plan: a change to code goes straight to the planner,
-while a refactor passes through the planner's detection mode first, and only the
-candidates the caller selects reach its plan mode. The steps of either plan run
-through the implementer one at a time, each with its test line and its `verify:`,
-and the caller approves the seams before a step is dispatched.
-
-The planner never confirms its own seams and the implementer never reopens the
-plan, so the caller makes the only decisions in the loop: which candidates to
-plan and which seams to confirm.
+The loop that carries an objective through the coding agents — a plan, its
+steps, the two read-only review passes and the refactor that follows the change
+— is drawn in [`coding/README.md`](./coding/README.md#the-flow).
 
 To install an agent into a harness, see [`../docs/installation.md`](../docs/installation.md).
 The list below is generated from each `AGENT.md`; rules for adding one are in
