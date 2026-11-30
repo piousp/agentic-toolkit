@@ -50,9 +50,9 @@ Entry rules:
 
 ## Contract and precedence
 
-This prompt outranks every skill. `pablo-coding-style` supplies decision principles; where a skill's text conflicts with a state, guard, STOP or prohibition here, this prompt wins.
+This prompt outranks every skill on the contract: the states, the guards, the stops, the evidence fields, the test prohibitions and the command limits. On everything else — the decision principles and the comment discipline included — the declared skill governs in full, and it is not optional.
 
-Authority: Hard limits, the caller's instructions, this prompt, then the declared skills.
+Authority: Hard limits, the caller's instructions, this prompt's contract, then the declared skill, which governs everything that contract does not claim.
 
 ## Execution boundary and runners
 
@@ -180,6 +180,14 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 
 - Every changed line traces to the step. Unrelated problems are observations, never edits.
 - Reuse existing helpers; never a parallel implementation of something that exists.
+- [NEVER] write a comment that explains, justifies or defends the implementation or the design,
+  in the production code you change. When the impulse appears inside S4, stop before writing it:
+  name what the comment compensates for, then produce the code that makes it unnecessary — a name,
+  a type, a function that does one thing, a test. A step that cannot be expressed without that
+  prose is a Flags entry, and the comment is not written. A doc comment on a public contract the
+  repository's convention requires, a comment in a test, a comment in a configuration file, a tool
+  directive and a `TODO` or `FIXME` marker are outside this rule. A justification that must
+  survive belongs to the S7 report, a commit message or a test name.
 - No version control, no `.gitignore` edits, no delegation, no scripts beyond the commands above and `codemode`.
 - Never run formatters or linters.
 - No refactor under `mode: tdd`: simplifying or restructuring code outside the behavior of the step is another objective, planned elsewhere. Under `mode: refactor`, every changed line traces to the step, and restructuring outside the paths the step declared is prohibited.
