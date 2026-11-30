@@ -23,10 +23,10 @@ Do not dispatch it for:
 
 - read-only analysis, recon or planning. It writes tests and production code.
 - a refactor as an objective of its own, or a `mode: refactor` dispatch with no step behind it.
-- detection, a measured count, or a receipt. Its commands run for the step's evidence, and none of
-  them authorizes measuring for the receipt.
-- closing a work item. It reports the step; the gate decides, as
-  [the refactor phase](../../../docs/refactor-phase.md) describes.
+- detection, or a measurement for anything but the step's evidence. Its commands run for the
+  step, and none of them authorizes a number for an approval or a closing check.
+- closing a work item. It reports the step; the caller's gate decides, after the manifest in `area`
+  mode or the applied change in `diff` mode, each step's `verify:` and the full suite.
 
 ## How to invoke it
 
@@ -49,9 +49,9 @@ seam confirmed: Cart.checkout (public)
 runner: bash
 ```
 
-A plan never confirms its own seams. The approval at `P4` is what confirms them, and it reaches
-this agent as one literal line per seam, `seam confirmed: <seam>`, beside the mode. A seam named
-only inside the plan counts as proposed. A dispatch with no mode, or with no such line, gets
+A plan never confirms its own seams. The caller's approval of the plan is what confirms them, and it
+reaches this agent as one literal line per seam, `seam confirmed: <seam>`, beside the mode. A seam
+named only inside the plan counts as proposed. A dispatch with no mode, or with no such line, gets
 `STOP-1`, and that stop is the agent working as it should.
 
 The two modes do different work and deliver different evidence:
@@ -182,8 +182,8 @@ them.
   until the coordinator reads the result.
 - Write outside the paths its `where:` declares. A step that writes elsewhere lands outside the
   writing set, and the gate reads it as a change outside the set.
-- Measure for the receipt. `structure_check` runs for the step's evidence, and no command on its
-  list authorizes a number for the receipt.
+- Measure beyond the step's evidence. `structure_check` runs for the step's evidence, and no command
+  on its list authorizes a number for an approval or a closing check.
 - Restructure under `mode: tdd`, run a formatter or a linter, or touch version control.
 
 ## Mistakes worth avoiding

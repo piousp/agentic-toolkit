@@ -15,6 +15,15 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-coding-style/references/principles/KISS.md`, `skills/coding/pablo-coding-style/references/fp/java.md`: the comment rule is the prohibition, not a tolerance for clever code or for a stream that explains itself in prose.
 - `agents/coding/code-implementer/AGENT.md`: the declared skill governs everything the contract does not claim, and S4 stops on a justification comment instead of writing it.
 - `agents/coding/code-reviewer/AGENT.md`: a workaround or a justification comment is the finding, not the missing comment that would explain it.
+- `agents/coding/refactor-planner/`: the agent gains a `mode: detect` and `mode: plan` dispatch, the detection law moves into its `references/` with its TypeScript cues and its worked examples, and its prompt stops borrowing the phase vocabulary.
+- `mcps/refactor-report/README.md`: the no-MCP shell recipes move in from the retired skill, and the phase section is rewritten around what the server measures and who runs each command.
+- `AGENTS.md`, `docs/conventions.md`: an artifact defines its own terms, and no `AGENT.md` or `SKILL.md` resolves one in `docs/`.
+- `README.md`, `agents/README.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `docs/roadmap.md`: the references to the deleted phase document and the vocabulary it defined are rewritten around the artifacts that remain.
+
+### Removed
+
+- `skills/coding/refactor-identification/`: absorbed into the `detect` mode of `refactor-planner`, with its law, its cues and its examples now in the agent's references.
+- `docs/refactor-phase.md`: deleted with its gate, its rounds and its receipt, as each artifact now carries its own terms.
 
 ## 2026-11-29
 

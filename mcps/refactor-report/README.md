@@ -217,35 +217,66 @@ and compares its sha256 manifest before and after; it skips unless
 REFACTOR_REPORT_TARGET=src npm test
 ```
 
-## Its place in the refactor phase
+## What it measures, and who runs each measurement
 
-The phase in [`docs/refactor-phase.md`](../../docs/refactor-phase.md) produces its measures through
-this server or through the coordinator. The planner and the executor cannot measure for the
-receipt: their bash lists are closed, and no form on either list authorizes it.
+This server is the measurer for the artifacts that consume it: a detection run and the plan built on
+its candidates. It answers `loc`, `functions`, `max_complexity`, `importers`, `sha256` and
+`parse_error` per file, for one of the four areas or for a diff against a base commit, and every
+value travels with the command that reproduces it. It does not judge: no threshold, verdict or
+priority lives here.
 
-- Detection, at `P1`, measures the frozen scope. The coordinator writes each value into
-  `measures[]` with the state that produced it.
-- The gate, at `P6`, remeasures the manifest and compares it with `frozen_digest`. In area mode
-  that digest is the sha256 of the manifest at freeze, which is the coordinator's manifest of
-  `git ls-files`.
-- `preview_digest` in the receipt is the `change_digest` this server returns for a projected
-  change. `applied_digest` is the same digest computed over the applied change. The receipt keeps
-  its two names and never restates the field named here.
+Who runs a measurement depends on the metric:
+
+| Metric | Who runs it |
+|---|---|
+| `loc`, `functions`, `max_complexity`, `importers`, `sha256`, `parse_error` | this server, when a harness has it configured; otherwise the caller, with the shell recipes below |
+| the occurrence count behind a detection threshold | the detection run, with a `grep` it records together with its hit count |
+| the manifest digest that identifies a scope | the caller, from the scope it declared, digesting each file with this server or with the recipe below |
+
+Neither the planner in its `plan` mode nor the executor measures: their command lists are closed,
+and no form on either list authorizes it.
 
 Two readings of a report follow from that:
 
-- On a mixed tree, `measure --area` reports fewer files than the freeze does. The server measures
-  TypeScript, Java and Scala files only, so its report cross-checks the per-file digests and never replaces the
-  frozen manifest.
+- On a mixed tree, `measure --area` reports fewer files than the declared scope holds. The server
+  measures TypeScript, Java and Scala files only, so its report cross-checks the per-file digests and
+  never replaces the caller's manifest.
 - A report is not a baseline. Nothing here is persisted across runs, and no answer is compared
   against a previous one.
+
+### Recipes for what this server does not cover
+
+When the server is not configured, or for a language it does not measure, the caller runs one
+command per value, from the repository root, and records the command it actually ran beside the
+value.
+
+- `sha256` = `sha256sum -- <path>` (first field). Where `sha256sum` is missing (macOS before 15 does
+  not ship it), `shasum -a 256 -- <path>` prints the same first field; `shasum` mimics GNU
+  `sha256sum` and needs Perl, and on a minimal Alpine image it comes from the separate `perl-utils`
+  package.
+- `loc` = `grep -c '' -- <path>`. It counts a last line without a newline, like the server; `wc -l`
+  misses it by one.
+- `functions` = a per-language declaration grep. It counts approximate NAMED functions, lambdas
+  excluded, so it is not the server's `functions`: there a lambda counts as a unit only when no named
+  function encloses it, and on lambda-heavy files expect the shell count 30-50% below the server's
+  value. It is approximate, and any citation of it must say so. Known remaining misses: a Scala `def`
+  whose signature spans lines and whose first line ends in an identifier without `=` is dropped; a
+  multi-line abstract declaration ending in `,` is counted; generic-heavy declarations split over
+  lines can be off by one.
+  - Java (three stages in a pipeline): `grep -E '^[[:space:]]*(@[[:alnum:]_.]+(\([^)]*\))?[[:space:]]+)*[][[:alnum:]_<>?,.][][[:alnum:]_<>?,.[:space:]]*[[:space:]][[:alnum:]_]+[[:space:]]*\(|^[[:space:]]*[A-Z][[:alnum:]_]*[[:space:]]*\(.*\)[[:space:]]*(throws [[:alnum:]_., ]+)?\{[[:space:]]*$' -- <path> | grep -vE ';[[:space:]]*$' | grep -cvE '(^|[[:space:]])(record|class|interface|enum|return|new|throw|else|assert|case|yield|import|package)[[:space:](]|^[[:space:]]*(if|for|while|switch|synchronized|catch|try)[[:space:]]*\('`
+  - Scala: `grep -E '^[[:space:]]*(@[[:alnum:]_.]+(\([^)]*\))?[[:space:]]+)*(((private|protected)(\[[[:alnum:]_]+\])?|override|final|implicit|lazy|abstract)[[:space:]]+)*def[[:space:]]' -- <path> | grep -cvE '^[^=]*[])[:alnum:]_][[:space:]]*$'`
+  - TypeScript (not validated; validate against the server before use): `grep -cE '(^|[^[:alnum:]_$])function([^[:alnum:]_$]|$)|=>' -- <path>`
+  - Any other language: `functions` is unavailable.
+- `max_complexity` and `importers` have no shell recipe: they are this server's, and a citation of
+  either without the server is unverified.
+- Stamp: run `date -u +%Y-%m-%dT%H:%M:%SZ` before the recipes, and stamp the measures with its output
+  at emission, never typed in or filled in afterwards.
 
 ## What it does not do
 
 It does not write, it does not apply a change, and it does not judge. There is no
 quality threshold, no verdict and no priority in this server: those belong to the
-skill that reads its reports. It measures TypeScript, Java and Scala 2 only, and
+agent that reads its reports. It measures TypeScript, Java and Scala 2 only, and
 never claims to have measured JavaScript, Kotlin, `.sc` or `.sbt` files, and makes no
 accuracy claim about Scala 3 syntax. It has no `preview` for Java or Scala. For languages and cases outside this
-scope, the no-MCP fallback is in
-[`skills/coding/refactor-identification/SKILL.md`](../../skills/coding/refactor-identification/SKILL.md).
+scope, the recipes above are the fallback.

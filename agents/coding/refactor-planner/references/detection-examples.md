@@ -298,4 +298,4 @@ is the class order.
 
 The digest is the sha256 of the frozen manifest, printed as the run read it; it changes whenever a
 file inside the scope changes, which is how a second round knows it is looking at a different
-scope. Activity and debt are recorded in the run's receipt, not in the report.
+scope. Activity and debt are recorded by the caller beside the report, never inside it.

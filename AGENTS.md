@@ -23,6 +23,10 @@ A public, opinionated collection of skills, agents and MCP servers. Portability 
 - An agent that declares `skills:` may only name skills this repository publishes. Each such dependency is a deliberate choice: prefer a self-contained agent, and when an agent must depend on a skill, make the dependency visible in its description.
 - Harness-specific fields (`tools`, `model`, `timeoutMs`, `systemPromptMode`, `inheritProjectContext`, `inheritSkills`) are kept as the reference harness needs them, and documented in the artifact itself when their effect is not obvious.
 
+## Self-contained terms
+
+An artifact defines its own terms. No `AGENT.md` or `SKILL.md` resolves a term in `docs/`: documentation is reading material, and a prompt that depends on it breaks the moment the artifact is copied alone. Reader-facing READMEs may link anywhere; the prompts may not.
+
 ## Generated content
 
 The tables at the end of the index files are produced by `scripts/gen_index.py`. Do not edit them by hand; run the script.
@@ -75,7 +79,6 @@ tests/run_tests.sh
 - `agents/research/scout/AGENT.md`
 - `agents/research/web-scout/AGENT.md`
 - `skills/coding/pablo-coding-style/SKILL.md`
-- `skills/coding/refactor-identification/SKILL.md`
 - `skills/general/pablo-goal-discovery/SKILL.md`
 - `skills/general/writing-agent-skills/SKILL.md`
 - `skills/pi-tooling/find-pi-session/SKILL.md`
