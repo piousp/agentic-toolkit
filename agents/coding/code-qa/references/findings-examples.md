@@ -255,8 +255,8 @@ def applyPayment(order):
     Premises: Charger.kt:63 (diff, key removed); Charger.kt:58 wraps applyPayment() in
     retry(maxAttempts = 3) on timeout (1 hop, read)
     Lens: concurrency
-    Prescription (MEDIUM, judgment): regression test - a retried applyPayment(881) after a
-      timeout charges once, asserted at the Charger seam with the gateway stubbed to time out.
+    Prescription (MEDIUM, judgment): API change - charge() takes the idempotency key as a
+      required parameter, so the call that drops it cannot compile.
 ```
 
 ## Lens 6: Oracle-hard correctness

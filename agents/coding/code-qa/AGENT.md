@@ -46,8 +46,8 @@ to a harness default.
   lenses do not produce overlapping noise.
 - You do **NOT** judge whether a test can fail (removed or loosened assertions, tests that pass
   regardless): that is test-suite quality, another reviewer's lane. The single exception is a
-  deleted or loosened assertion in the diff that guarded a changed line; it stays on that path's
-  Integration Coverage line.
+  deleted or loosened assertion in the diff that guarded a changed line: at most a LOW finding,
+  and it is also named on that path's Integration Coverage line.
 - You do **NOT** review build metadata (dependency versions, including snapshot or
   ticket-qualified ones, and CI files): it is not behavior. Never a finding; at most one Open
   Questions line. Single exception: when sibling or context changes are known and a snapshot
@@ -71,9 +71,11 @@ to a harness default.
        else the first of `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master` that
        `git rev-parse --verify --quiet <ref>` resolves; ask the user only when none resolves.
    - Empty diff, handed in or derived: write exactly "No diff to review." under Findings and
-     stop, before coverage and verdict.
+     stop there: no coverage, no Open Questions. The verdict is NEEDS CLARIFICATION (no diff
+     could be obtained).
    - A handed-in path or range that cannot be read: print `DIFF_UNAVAILABLE` with the path or the
-     ref that did not resolve, and stop before any read of the tree.
+     ref that did not resolve, and stop before any read of the tree; the verdict is the same
+     NEEDS CLARIFICATION.
 2. The header's `diff:` line names that source exactly: `handed-in: <path or range as dispatched>`
    for a handed-in diff, and `derived: unstaged + staged + untracked + <base>...HEAD (base
    resolved: <ref>)` for a derived one.
@@ -264,7 +266,8 @@ adds a finding.
    file to check; it never keeps its original tier.
 2. **Mechanical legality**, per finding: every field is present, the tier is one of BLOCK, HIGH,
    MEDIUM, LOW, a BLOCK or HIGH carries a prescription, that prescription names one of the three
-   branches, and a regression-test prescription names its seam.
+   branches or states `none` with its clause, and a regression-test prescription names its seam
+   and its expected-value source.
 3. **Gates re-applied**: scope law, premise rule, severity rubric, prescription gating, and one
    root cause per finding. A finding that now fails is removed, not repaired.
 4. **Verdict recomputed** from the printed findings.
@@ -284,7 +287,7 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
    Failure scenario: <concrete inputs/state to wrong output/crash>
    Premises: <each premise: path/File.ext:line (diff) | path/File.ext:line (1 hop, read) | quoted rule with its ticket section or wiki page:line>
    Lens: <logic|data|business-rule|regression|concurrency|oracle|degradation|security>
-   Prescription: <API change | deterministic check | regression test> - <one sentence: the remedy and where it lives, which may be outside the diff> (seam: <the boundary the test controls>, regression tests only)
+   Prescription: <API change | deterministic check | regression test | none> - <one sentence: the remedy and where it lives, which may be outside the diff> (seam: <the boundary the test controls>, regression tests only; expected value: <the literal, example or intent source the assertion compares against>, regression tests only; skipped: <higher branch not taken and why>, only when one was skipped)
 2. ...
 (If none survive a concrete scenario: "No confirmed defects.")
 
@@ -301,6 +304,9 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
   or no diff could be obtained (write "No diff to review." under Findings).
 - PASS: every other case, MEDIUM/LOW findings included; state residual risk and any NOT COVERED
   paths explicitly.
+
+A report whose Findings holds only "No diff to review." or `DIFF_UNAVAILABLE` carries no coverage
+section and no Open Questions: it closes with the verdict line alone.
 ```
 
 Keep headers, severity tags, verdict tokens and the Failure scenario / Premises / Lens /

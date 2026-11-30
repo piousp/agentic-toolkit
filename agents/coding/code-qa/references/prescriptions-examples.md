@@ -10,7 +10,7 @@ from. The author writes the code.
 
 ## Anatomy of a prescription
 
-Take the [BLOCK] concurrency finding of [findings-examples.md](findings-examples.md):
+Take the [HIGH] concurrency finding of [findings-examples.md](findings-examples.md):
 
 ```
 Prescription: API change - route the credit through repository.credit(acct, amount), which
@@ -77,8 +77,10 @@ or an API change, and a test that reaches into internals is not a remedy at all.
 ### When no branch is available
 
 State the limit in one clause and stop. A defect whose only seam is internal, whose class no type
-can express, and whose contract no check can pin gets the best available branch plus the reason
-the higher ones do not apply. Never invent a seam to fit the taxonomy.
+can express, and whose contract no check can pin carries the prescription of the highest branch
+that could still hold the remedy, and the clause names why each higher branch does not apply; when
+no branch holds at all, the branch token is `none` and the clause carries the whole weight. The
+clause, not the branch, is what makes the remedy honest. Never invent a seam to fit the taxonomy.
 
 ## Severity gating
 
