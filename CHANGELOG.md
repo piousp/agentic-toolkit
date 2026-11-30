@@ -4,8 +4,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-11-30
 
+### Added
+
+- `agents/coding/code-qa/`: the behavior-bug hunter for one diff, with the lenses, the reporting discipline and the read-only integration-coverage assessment absorbed from the qa-adversary skill, plus a prescription half where every BLOCK or HIGH finding closes with the API change, deterministic check or regression test that prevents it.
+
 ### Changed
 
+- `agents/coding/code-reviewer/AGENT.md`: the [DO NOT] routes behavior-bug review to `code-qa`.
 - `skills/coding/pablo-coding-style/SKILL.md`: a comment that explains or justifies the implementation or the design is prohibited, with the stop-and-rethink procedure and the permitted cases.
 - `skills/coding/pablo-coding-style/references/principles/KISS.md`, `skills/coding/pablo-coding-style/references/fp/java.md`: the comment rule is the prohibition, not a tolerance for clever code or for a stream that explains itself in prose.
 - `agents/coding/code-implementer/AGENT.md`: the declared skill governs everything the contract does not claim, and S4 stops on a justification comment instead of writing it.

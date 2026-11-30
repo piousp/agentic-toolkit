@@ -7,9 +7,9 @@ description: >-
   verbatim evidence verified in the run, a coverage manifest and a verdict.
   Use for "code review checklist", "review my changes with the checklist",
   "checklist review of this diff" or "quality and style review of this diff".
-  [DO NOT] use for non-code checklists (deploy, release), bug hunting,
-  test-suite quality, or a full branch or PR review: one diff against this
-  checklist is the whole scope.
+  [DO NOT] use for non-code checklists (deploy, release), bug hunting (use
+  code-qa), test-suite quality, or a full branch or PR review: one diff
+  against this checklist is the whole scope.
 summary: Reviews one code diff against an absorbed checklist; findings carry verified evidence.
 tools: read, bash, grep, find, ls, codemode
 disallowedTools: subagent
