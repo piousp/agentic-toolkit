@@ -36,8 +36,12 @@ selector:
           targets: [<path:symbol | dir | "">], sealed: <manifest digest> }
 candidates: [...]      # mode: plan only
 conventions: ...       # mode: plan only
+references: <dir>      # mode: detect only: where the agent's own reference files live
 ```
 
+`references:` exists because a path relative to the prompt resolves against the target repository,
+not against the installation: detection cannot read its own law without it, and a detect dispatch
+that omits it is BLOCKED. Plan mode runs on the law written in the prompt and needs no directory.
 A dispatch with no `mode:` line, with a mode this agent does not have, or with both at once is
 `## BLOCKED`, and the `Missing:` line names which of the three it is.
 

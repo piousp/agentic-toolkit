@@ -104,7 +104,11 @@ plan echoes.
 
 Dispatch `refactor-planner` in `mode: detect` with the scope the freeze sealed: the branch, its spec
 or its granularity and targets, and its `sealed` value. The dispatch carries no `candidates`, and
-nothing else in it defines the scope.
+nothing else in it defines the scope. It also carries `references:`, the directory holding the
+agent's own reference files: resolve it once from where the agent is installed
+(`~/.pi/agent/agents/refactor-planner/references/`) and never guess a different one; when it is not
+there, ask the caller for the path and stop, because a detect dispatch without it comes back
+BLOCKED.
 
 Transcribe every `RF-n` row of the returned candidate block into
 `<artifacts-dir>/refactor-candidates.json`: a list of objects with four fields, `id`, `category`,

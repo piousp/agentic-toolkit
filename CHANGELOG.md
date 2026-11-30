@@ -42,6 +42,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`, `skills/coding/pablo-refactor/SKILL.md`: the dispatch names the directory the agent's own reference files live in, because a path relative to the prompt resolves against the target repository and detection could not read its law.
 - `agents/general/builder/AGENT.md`: the no-write claim describes the tools instead of an unenforceable guarantee, the description names its whole tool set, and the build report is one unbroken template.
 - `agents/general/worker/AGENT.md`: the deferred-server note matches how codemode reaches those tools, the lens failure emits `LENS_MISSING`, and the build, document and agent-name boundaries follow the catalog conventions.
 - `agents/general/builder/AGENT.md`: the build report admits the success exit code the tool does not expose and ties `Result` to the command's outcome.
