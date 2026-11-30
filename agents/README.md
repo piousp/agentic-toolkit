@@ -51,6 +51,7 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 |---|---|---|
 | [`code-implementer`](./coding/code-implementer/AGENT.md) | `coding` | Implements one planned step in a declared mode, with persisted evidence. |
 | [`code-planner`](./coding/code-planner/AGENT.md) | `coding` | Plans a change to code: decisions, contracts, test seams, ordered steps. |
+| [`code-qa`](./coding/code-qa/AGENT.md) | `coding` | Hunts behavior bugs in one diff; every BLOCK or HIGH finding carries its preventive fix. |
 | [`code-reviewer`](./coding/code-reviewer/AGENT.md) | `coding` | Reviews one code diff against an absorbed checklist; findings carry verified evidence. |
 | [`refactor-planner`](./coding/refactor-planner/AGENT.md) | `coding` | Plans a refactor from frozen candidates: dispositions, steps, evidence. |
 | [`analyst`](./general/analyst/AGENT.md) | `general` | Reviews an artifact against explicit criteria and labels every claim. |
