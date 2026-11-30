@@ -51,6 +51,7 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 |---|---|---|
 | [`code-implementer`](./coding/code-implementer/AGENT.md) | `coding` | Implements one planned step in a declared mode, with persisted evidence. |
 | [`code-planner`](./coding/code-planner/AGENT.md) | `coding` | Plans a change to code: decisions, contracts, test seams, ordered steps. |
+| [`code-reviewer`](./coding/code-reviewer/AGENT.md) | `coding` | Reviews one code diff against an absorbed checklist; findings carry verified evidence. |
 | [`refactor-planner`](./coding/refactor-planner/AGENT.md) | `coding` | Plans a refactor from frozen candidates: dispositions, steps, evidence. |
 | [`analyst`](./general/analyst/AGENT.md) | `general` | Reviews an artifact against explicit criteria and labels every claim. |
 | [`builder`](./general/builder/AGENT.md) | `general` | Runs one build, test or tooling command and reports its exit code. |
