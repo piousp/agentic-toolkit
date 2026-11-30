@@ -37,6 +37,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-refactor/`: the four-state refactor cycle as a published skill, with the `SKILL.md` driver that registers each transition and the `README.md` that documents the machine, the input documents each state needs and the transitions the script refuses.
 - `skills/coding/pablo-refactor/scripts/refactor_machine.py`, `tests/fixtures/pablo-refactor/`: the state-machine script that seals the scope and the candidate block and closes the plan only when its dispositions cover the selected rows, with its fixtures.
 - `atelier/README.md`: a reader-facing guide to the prototype, with a Mermaid diagram of the walk from `init` to the completed lifecycle and the refusals the guards record.
+- `atelier/docs/roadmap.md`: the gap between the goal and what runs today, and which of the pending items closes each part of it.
 
 ### Changed
 

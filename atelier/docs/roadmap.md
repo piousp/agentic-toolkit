@@ -2,6 +2,10 @@
 
 Pending work on the prototype, in order of value. The current state is in `handoff.md`, in this same directory.
 
+## The gap to the goal
+
+The goal is an initial prompt and a goal carried to an implemented, reviewed change: automated and autonomous in the work, deterministic and persistent in the state, auditable and verifiable in the record. What runs today starts where a person left off: a ticket written and approved by hand, a general agent for a worker, and one oracle per run. Item 1 makes the walk legible; the rest close the distance in the order that decides it — the skill that carries the cycle into the harness, the planner that emits the ticket instead of a person pasting JSON, the quality steps that widen the verdict beyond one check, and the seats a decision model can take.
+
 ## 1. `show --graph`: the graph on demand, with the current step highlighted
 
 Today `show` prints the run view as JSON. The missing piece is the state machine drawn, with the phase the run sits in and the transitions it already took marked apart from the ones that only exist in the document. Mermaid as text is a string derived from state and history, so the CLI needs no dependency for it; rendering to an image is the caller's step. Cheapest entry, and the one that most helps explain the system.
