@@ -2,6 +2,16 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-11-30
+
+### Added
+
+- `agents/coding/code-qa/`: the behavior-bug hunter for one diff, with the lenses, the reporting discipline and the read-only integration-coverage assessment absorbed from the qa-adversary skill, plus a prescription half where every BLOCK or HIGH finding closes with the API change, deterministic check or regression test that prevents it.
+
+### Changed
+
+- `agents/coding/code-reviewer/AGENT.md`: the [DO NOT] routes behavior-bug review to `code-qa`.
+
 ## 2026-11-29
 
 ### Added
