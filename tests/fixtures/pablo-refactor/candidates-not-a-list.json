@@ -1,0 +1,10 @@
+{
+  "candidates": [
+    {
+      "id": "RF-1",
+      "category": "duplication",
+      "priority": "P1",
+      "evidence": "scripts/check_links.py:41 walks the tree the way scripts/gen_index.py:73 does"
+    }
+  ]
+}

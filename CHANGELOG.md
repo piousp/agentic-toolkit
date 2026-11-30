@@ -7,6 +7,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `agents/coding/code-qa/`: the behavior-bug hunter for one diff, with the lenses, the reporting discipline and the read-only integration-coverage assessment absorbed from the qa-adversary skill, plus a prescription half where every BLOCK or HIGH finding closes with the API change, deterministic check or regression test that prevents it.
+- `skills/coding/pablo-refactor/`: the four-state refactor cycle as a published skill, with the `SKILL.md` driver that registers each transition and the `README.md` that documents the machine, the input documents each state needs and the transitions the script refuses.
+- `skills/coding/pablo-refactor/scripts/refactor_machine.py`, `tests/fixtures/pablo-refactor/`: the state-machine script that seals the scope and the candidate block and closes the plan only when its dispositions cover the selected rows, with its fixtures.
 
 ### Changed
 
@@ -16,6 +18,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-implementer/AGENT.md`: the declared skill governs everything the contract does not claim, and S4 stops on a justification comment instead of writing it.
 - `agents/coding/code-reviewer/AGENT.md`: a workaround or a justification comment is the finding, not the missing comment that would explain it.
 - `agents/coding/refactor-planner/`: the agent gains a `mode: detect` and `mode: plan` dispatch, the detection law moves into its `references/` with its TypeScript cues and its worked examples, and its prompt stops borrowing the phase vocabulary.
+- `tests/run_tests.sh`: gains one case per guard and per rejected transition of the refactor state machine.
 - `mcps/refactor-report/README.md`: the no-MCP shell recipes move in from the retired skill, and the phase section is rewritten around what the server measures and who runs each command.
 - `AGENTS.md`, `docs/conventions.md`: an artifact defines its own terms, and no `AGENT.md` or `SKILL.md` resolves one in `docs/`.
 - `README.md`, `agents/README.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `docs/roadmap.md`: the references to the deleted phase document and the vocabulary it defined are rewritten around the artifacts that remain.

@@ -1,0 +1,18 @@
+{
+  "test_framework": {
+    "value": "bash",
+    "evidence": "tests/run_tests.sh:1"
+  },
+  "test_layout_naming": {
+    "value": "tests/run_tests.sh",
+    "evidence": "tests/run_tests.sh:1"
+  },
+  "source_layout_naming": {
+    "value": "skills/<category>/<name>/scripts/<name>.py",
+    "evidence": "skills/coding/pablo-refactor/scripts/refactor_machine.py:1"
+  },
+  "full_suite_command": {
+    "value": "bash tests/run_tests.sh",
+    "evidence": "tests/run_tests.sh:1"
+  }
+}
