@@ -12,6 +12,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/README.md`, `agents/coding/README.md`: the diagram of the plan's flow moves to the coding category, redrawn with the ISO 5807 symbols and extended with the two read-only review passes, the fix dispatch and the refactor that follows the change.
 - `agents/coding/code-reviewer/AGENT.md`: the [DO NOT] routes behavior-bug review to `code-qa`.
 - `skills/coding/pablo-coding-style/SKILL.md`: a comment that explains or justifies the implementation or the design is prohibited, with the stop-and-rethink procedure and the permitted cases.
 - `skills/coding/pablo-coding-style/references/principles/KISS.md`, `skills/coding/pablo-coding-style/references/fp/java.md`: the comment rule is the prohibition, not a tolerance for clever code or for a stream that explains itself in prose.
