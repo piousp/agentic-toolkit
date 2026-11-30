@@ -1,0 +1,182 @@
+---
+name: pablo-refactor
+description: >-
+  Run the four-state refactor cycle — freeze, detect, select, plan — over one
+  declared scope and return the consolidated plan in the conversation. Use for
+  "what should I refactor here", "is a refactor worth it in this change", or any
+  ask that names a scope and wants its refactor candidates turned into a plan.
+  Drives the refactor-planner agent in its two modes and records every
+  transition with a state-machine script that seals the scope and the candidate
+  block and closes the plan only when its dispositions cover the sealed
+  selection exactly. Needs `skill:find-pi-session` to resolve the session
+  artifact directory, so install both. [DO NOT] use to apply a refactor, to
+  approve or execute plan steps, or when no scope can be declared.
+summary: "Freeze, detect, select, plan: the driver of the refactor cycle."
+---
+
+# pablo-refactor
+
+Drive one refactor cycle over one declared scope. Freeze the scope, seal the candidate block a
+detection run finds in it, record the partition a person draws over that block, and close the plan
+the agent writes from the selected rows. `refactor-planner` is dispatched twice, once in
+`mode: detect` and once in `mode: plan`; four transitions of the state machine sit around and
+between those two dispatches.
+
+The cycle returns the consolidated plan verbatim in the conversation. The plan is the deliverable,
+and it never lands in a file.
+
+## Session artifact directory
+
+Resolve the artifact directory once, at the start of the pass, with the script that
+`skill:find-pi-session` owns:
+
+```bash
+python3 <find-pi-session-dir>/scripts/find_pi_session.py --create
+```
+
+Use the printed path literally wherever `<artifacts-dir>` appears below; shell variables do not
+survive across tool calls. An exit `2` means the session is not known: report it and stop.
+
+## The machine
+
+The machine walks `freeze`, `detect`, `select`, `plan`, in that order, and a directory with no
+`refactor-state.json` holds the state before the first transition, `none`.
+
+| State | Recorded by | What it holds |
+|---|---|---|
+| `none` | no file | no cycle has started in this directory |
+| `freeze` | `freeze` | the sealed scope, its mode and the four `conventions` facts |
+| `detect` | `detect` | the sealed candidate block and its seal |
+| `select` | `select` | the partition a person drew: both halves, every sealed id in one of them |
+| `plan` | `plan` | one disposition per selected candidate; the cycle is closed |
+
+Read it with `status`, or with `status --json` for the whole document, which is where the
+`conventions` of a plan dispatch come back from. The state lives in
+`<artifacts-dir>/refactor-state.json`, and the script writes that file and nothing else.
+
+A **state** is the machine's; a **mode** is the agent's. `refactor-planner` has `mode: detect` and
+`mode: plan`; the machine has `freeze`, `detect`, `select` and `plan`. The two vocabularies never
+mix: a mode names a dispatch, a state names a recorded position.
+
+One cycle moves, in this order: `freeze`, the detection dispatch, `detect`, the human selection,
+`select`, the planning dispatch, `plan`.
+
+```bash
+python3 scripts/refactor_machine.py <artifacts-dir> status
+python3 scripts/refactor_machine.py <artifacts-dir> status --json
+```
+
+Exit `0` reports the state, `2` means the state file cannot be parsed.
+
+## freeze
+
+Declare exactly one selector branch, read off what the user asked, never both:
+
+- `diff`, when the user named a change: a branch, a commit range or a patch. Write the diff text to
+  `<artifacts-dir>/refactor-diff.patch`, name that file with `--diff-file`, and pass the spec the
+  user named in `--diff-spec`.
+- `area`, when the user named a place. `--granularity` takes `function`, `class`, `module` or
+  `repository`, and `--target` repeats once per target: `<path>:<symbol>` for `function` and `class`,
+  an existing path for `module` and `repository`. For `repository` the driver seals with `--target .`
+  and dispatches the target to the agent as `""`, the form its echo writes.
+
+Then produce the four `conventions` facts in `<artifacts-dir>/refactor-conventions.json`, each with
+`value` and `evidence` as `path:line`: `test_framework`, `test_layout_naming`,
+`source_layout_naming`, `full_suite_command`. Where a fact does not exist, its value is `none` and
+its evidence is the line that shows the absence. Read only manifests and tests for this: the facts
+describe how the repository is laid out and how its suite runs, and nothing else answers that.
+
+```bash
+python3 scripts/refactor_machine.py <artifacts-dir> freeze --mode diff \
+  --diff-spec <path | a..b | "current branch"> \
+  --diff-file <artifacts-dir>/refactor-diff.patch \
+  --conventions <artifacts-dir>/refactor-conventions.json
+
+python3 scripts/refactor_machine.py <artifacts-dir> freeze --mode area \
+  --granularity <function|class|module|repository> --target <target> [--target <target>...] \
+  --conventions <artifacts-dir>/refactor-conventions.json
+```
+
+Keep the `sealed` value it prints: it is the seal every later dispatch carries, and the seal the
+plan echoes.
+
+## detect
+
+Dispatch `refactor-planner` in `mode: detect` with the scope the freeze sealed: the branch, its spec
+or its granularity and targets, and its `sealed` value. The dispatch carries no `candidates`, and
+nothing else in it defines the scope. It also carries `references:`, the directory holding the
+agent's own reference files: resolve it once from where the agent is installed
+(`~/.pi/agent/agents/refactor-planner/references/`) and never guess a different one; when it is not
+there, ask the caller for the path and stop, because a detect dispatch without it comes back
+BLOCKED.
+
+Transcribe every `RF-n` row of the returned candidate block into
+`<artifacts-dir>/refactor-candidates.json`: a list of objects with four fields, `id`, `category`,
+`priority` and `evidence`. Copy the id, the category, the priority and the evidence as the report
+wrote them, one string of evidence per row. Invent no row, drop no row, reword no field: the seal
+covers the text you transcribe.
+
+```bash
+python3 scripts/refactor_machine.py <artifacts-dir> detect \
+  --candidates <artifacts-dir>/refactor-candidates.json
+```
+
+An empty block is a result like any other: `detect` accepts it, and the cycle still runs to `plan`.
+
+## select
+
+This is the human point of the cycle. Present the sealed candidate block as it came back, every
+`RF-n` with its category, its priority and its evidence, and wait for the person to choose. Choose
+nothing for them and read no silence as a choice.
+
+Record the complete partition in `<artifacts-dir>/refactor-selection.json`: both halves, `selected`
+and `not_selected`, with every sealed id in exactly one of them.
+
+```bash
+python3 scripts/refactor_machine.py <artifacts-dir> select \
+  --selection <artifacts-dir>/refactor-selection.json
+```
+
+When the choice changes, rewrite the file with the new partition and run `select` again: it runs
+from `detect` or from `select`, so a revised partition needs no new cycle.
+
+## plan
+
+Dispatch `refactor-planner` in `mode: plan` with the scope the freeze sealed, the candidates the
+selection kept, verbatim from the sealed block, and the `conventions` that `status --json` returns.
+
+Extract the plan's disposition manifest into `<artifacts-dir>/refactor-dispositions.json`: one row
+per selected candidate, carrying the `id`, the `category` and the `priority` copied from the sealed
+block and its `disposition`, `dispatched` or `deferred`.
+
+```bash
+python3 scripts/refactor_machine.py <artifacts-dir> plan \
+  --dispositions <artifacts-dir>/refactor-dispositions.json
+```
+
+Return the whole plan verbatim in the conversation, and never write it to disk. The machine records
+dispositions; the plan itself has one home, and that is the answer to the user.
+
+## Rejections
+
+A rejection is a stop, never a warning to carry forward.
+
+- Exit `1`: a guard was violated. Report the message the script printed, literally, correct the data
+  it names, the state, the conventions, the candidates, the partition or the dispositions, and run
+  the same command again. No later transition runs on a refused one.
+- Exit `2`: the invocation or the environment is wrong. Correct the command, the path or the
+  document it could not read, and run it again.
+
+## Never
+
+- Never detect, plan, measure or apply a refactor here. The detection law and the planning law live
+  in the agent that owns them, and this driver registers transitions and relays artifacts.
+- Never dispatch the agent before the transition that opens its run is registered: `freeze` before
+  a detection dispatch, `select` before a planning dispatch.
+- Never restate the detection or the planning law in this file: no category rows, no thresholds, no
+  filter rows, no plan steps, no seams.
+- Never choose for the person at `select`, and never treat a presented block as an accepted one.
+- Never write the plan to disk, and never edit the state file by hand: the script is its only
+  writer.
+- Never open a second cycle in one artifact directory. Archive `refactor-state.json` first, and let
+  `freeze` start the next cycle in a clean directory.

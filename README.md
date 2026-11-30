@@ -37,16 +37,17 @@ works too. `python3` 3.9 or newer runs the repository checks.
 
 Two readings of this catalog, by the kind of work:
 
-- The refactor phase, end to end:
-  [`docs/refactor-phase.md`](docs/refactor-phase.md) describes the freeze, the
-  six decision points and the gate, with one receipt per run. Its detection is
-  [the skill](skills/coding/refactor-identification/SKILL.md); its planning and
-  execution are the agents
-  [refactor-planner](agents/coding/refactor-planner/README.md) and
-  [code-implementer](agents/coding/code-implementer/README.md), and the numbers
-  it cites come from the server
-  [refactor-report](mcps/refactor-report/README.md) or, without it, from the
-  shell recipes of the skill.
+- The refactor cycle: the
+  [refactor-planner](agents/coding/refactor-planner/README.md) agent has two
+  modes, and a full cycle runs it twice. `mode: detect` turns a sealed diff or a
+  declared area into `RF-n` candidates, each with its evidence, its measure and
+  its priority; the caller selects among them and dispatches `mode: plan`, which
+  returns one disposition per candidate, the ordered steps with their test line
+  and their `verify:`, and the seams it proposes. Execution is
+  [code-implementer](agents/coding/code-implementer/README.md), one step per
+  dispatch, and the numbers a plan cites come from the sealed candidate rows or,
+  when a measurement is needed, from the server
+  [refactor-report](mcps/refactor-report/README.md) or its shell recipes.
 - The catalog as published: [`agents/README.md`](agents/README.md),
   [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
   index every artifact with its one-line summary.

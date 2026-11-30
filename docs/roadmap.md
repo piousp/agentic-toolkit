@@ -12,7 +12,7 @@ Exit criterion: a clone passes every check and one agent can be linked into a ha
 
 Each artifact is reviewed on its own: portability, frontmatter, and whether it still earns its place. Candidates from the previous repository:
 
-- Skills about writing and reviewing code: the philosophy, planning, test-first, simplification, review lenses (the refactor lens migrated as `refactor-identification`).
+- Skills about writing and reviewing code: the philosophy, planning, test-first, simplification, review lenses (the refactor lens migrated, and was later absorbed into `refactor-planner`).
 - Skills about authoring skills.
 - Agents: analyst, worker, scout, web scout, critical thinker.
 
@@ -74,7 +74,7 @@ Open questions to settle before designing it:
 
 Nothing is designed yet. It depends on phases 3 to 5 producing agents with stable contracts.
 
-The refactor phase documented in `docs/refactor-phase.md` is the first procedure of this kind: a freeze, six decision points and a gate, with a receipt per run.
+The refactor procedure served by `refactor-planner` in its two modes and by `code-implementer` is the first procedure of this kind: a frozen scope, detection and planning as two dispatches of one agent, the caller's selection and approval, and a closing check.
 
 ## Out of scope
 

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "RF-1",
+    "category": "duplication",
+    "priority": "P1",
+    "evidence": "scripts/check_links.py:41 walks the tree the way scripts/gen_index.py:73 does"
+  },
+  {
+    "id": "RF-2",
+    "category": "complexity",
+    "priority": "P2",
+    "evidence": "scripts/check_overlap.py:88 parses the response in one branch"
+  },
+  {
+    "id": "RF-3",
+    "category": "naming",
+    "priority": "P3",
+    "evidence": "scripts/check_changelog.py:52 names the parsed document `data`"
+  }
+]

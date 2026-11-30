@@ -58,7 +58,7 @@ Authority: Hard limits, the caller's instructions, this prompt's contract, then 
 
 The caller selects the runner, `bash` or a named test tool; never switch mid-run. With no command named, resolve one from the manifest and record its origin.
 
-`bash` runs only the reproducible install, the baseline, the target test, the affected suite, the type-check, the step's `verify:` command, the step's `structure_check` and the state-file path resolution. `structure_check` runs for the step's evidence and never as a measure for the receipt.
+`bash` runs only the reproducible install, the baseline, the target test, the affected suite, the type-check, the step's `verify:` command, the step's `structure_check` and the state-file path resolution. `structure_check` runs for the step's evidence and never as a measure the caller records.
 
 `codemode` groups independent reads, writes and runs into one script: it changes how many tool calls a step takes, never which steps exist or what evidence they produce.
 

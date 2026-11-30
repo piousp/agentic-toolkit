@@ -1,0 +1,5 @@
+[
+  {"id": "RF-1", "category": "duplication", "priority": "P1", "disposition": "dispatched"},
+  {"id": "RF-2", "category": "complexity", "priority": "P2", "disposition": "deferred"},
+  {"id": "RF-3", "category": "naming", "priority": "P3", "disposition": "deferred"}
+]
