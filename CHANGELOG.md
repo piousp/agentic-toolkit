@@ -36,6 +36,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-qa/`: the behavior-bug hunter for one diff, with the lenses, the reporting discipline and the read-only integration-coverage assessment absorbed from the qa-adversary skill, plus a prescription half where every BLOCK or HIGH finding closes with the API change, deterministic check or regression test that prevents it.
 - `skills/coding/pablo-refactor/`: the four-state refactor cycle as a published skill, with the `SKILL.md` driver that registers each transition and the `README.md` that documents the machine, the input documents each state needs and the transitions the script refuses.
 - `skills/coding/pablo-refactor/scripts/refactor_machine.py`, `tests/fixtures/pablo-refactor/`: the state-machine script that seals the scope and the candidate block and closes the plan only when its dispositions cover the selected rows, with its fixtures.
+- `atelier/README.md`: a reader-facing guide to the prototype, with a Mermaid diagram of the walk from `init` to the completed lifecycle and the refusals the guards record.
 
 ### Changed
 
