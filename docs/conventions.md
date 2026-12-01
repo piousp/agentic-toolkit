@@ -95,7 +95,7 @@ Tables between `<!-- GENERATED:BEGIN -->` and `<!-- GENERATED:END -->` come from
 | Skill | `skills/<category>/<name>/SKILL.md` | Yes, `SKILL.md` directories are found recursively |
 | Agent | `agents/<category>/<name>/AGENT.md` | No: agents are read one level deep, so they need a flattening step |
 
-`scripts/link_agents.sh` performs that step as a development helper. The installer that replaces it is planned in `docs/roadmap.md`.
+Both installers, `scripts/install.sh` and `scripts/install.ps1`, perform that step; see [`installation.md`](installation.md).
 
 ## Checks
 

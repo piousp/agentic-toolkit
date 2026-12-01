@@ -18,7 +18,7 @@ The `name` in the frontmatter equals the directory name. The category lives in t
 
 ## Discovery asymmetry
 
-Harnesses discover agents one level deep: `agents/<name>.md` or `agents/<name>/AGENT.md`. This repository nests them one level deeper, so an agent directory must be flattened before a harness sees it. `scripts/link_agents.sh` does that with symlinks and is a development helper; the real installer is on the roadmap. The category directory is never a discovery target.
+Harnesses discover agents one level deep: `agents/<name>.md` or `agents/<name>/AGENT.md`. This repository nests them one level deeper, so an agent directory must be flattened before a harness sees it. `scripts/install.sh` (Linux, macOS) and `scripts/install.ps1` (Windows) do that, linking or copying each agent directory to `<agents-dir>/<name>/`. The category directory is never a discovery target.
 
 Skills do not have this constraint: a `SKILL.md` is discovered recursively, so `skills/<category>/<name>/` works in place.
 

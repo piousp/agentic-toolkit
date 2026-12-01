@@ -833,5 +833,16 @@ else
 fi
 rm -rf "$artifacts"
 
+expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
+
+if command -v pwsh >/dev/null 2>&1; then
+  expect "installer scenarios: install.ps1" 0 tests/test_install.sh pwsh
+elif [ -n "${CI:-}" ]; then
+  echo "FAIL installer scenarios: install.ps1 (pwsh not found, required in CI)"
+  failed=$((failed + 1))
+else
+  echo "skip installer scenarios: install.ps1 (pwsh not found)"
+fi
+
 echo "tests: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

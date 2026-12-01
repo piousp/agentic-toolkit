@@ -2,6 +2,22 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-01
+
+### Added
+
+- `scripts/install.sh`, `scripts/install.ps1`: the installer for Linux and macOS (POSIX sh) and for Windows (PowerShell), one contract: installs agents, skills, the harness prompt and pi seed files into a pi or Claude Code directory, with --dry-run, --copy, --uninstall, --lang and --target, and a manifest that makes uninstall remove only what it installed.
+- `tests/test_install.sh`, `tests/fixtures/install/`: the installer scenarios for both implementations over a fixture repository.
+
+### Changed
+
+- `tests/run_tests.sh`: runs the installer scenarios, skipping the PowerShell ones when pwsh is missing outside CI and failing when it is missing in CI.
+- `docs/installation.md`, `docs/roadmap.md`, `agents/AGENTS.md`, `docs/conventions.md`: document the installer and mark Phase 7 done.
+
+### Removed
+
+- `scripts/link_agents.sh`: replaced by the installer.
+
 ## 2026-11-30
 
 ### Added
