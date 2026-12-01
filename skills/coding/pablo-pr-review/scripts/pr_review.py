@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""Mechanical steps of a pull request review, one work directory per round.
+
+Usage:
+  pr_review.py prepare <target> [--out-dir DIR] [--references DIR]
+  pr_review.py parse --agent <agent> <report>
+  pr_review.py collect|finalize|comments|render <work>
+
+Exit codes: 0 ok, 1 contract violated, 2 invocation or environment, 3 nothing to
+review, 4 an agent did not review.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import report_parsers
+import review_model
+import review_render
+
+PREFIX = "pr-review: "
+AGENTS = ("code-reviewer", "code-qa", "refactor-planner")
+MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior")
+ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items")
+COMMENTS_KEYS = ("status", "comments")
+RANGE = re.compile(r"(?P<base>\S+?)(?P<dots>\.\.\.?)(?P<head>\S+)")
+PULL_REQUEST = re.compile(r"https://(?P<host>[^/\s]+)/(?P<org>[^/\s]+)/(?P<repo>[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
+SLUG_NOISE = re.compile(r"[^A-Za-z0-9._-]+")
+THREADS_QUERY = (
+    "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){"
+    "reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved isOutdated "
+    "comments(first:100){nodes{databaseId}}}}}}}"
+)
+DEFAULT_OUT_DIR = ".pr-review"
+EPHEMERAL_ROOT = Path("/tmp/pi/session")
+DETECT_DISPATCH = """mode: detect
+selector:
+  diff: {{ mode: diff, diff: {diff}, sealed: {sealed} }}
+references: {references}
+"""
+
+
+DIFF_LINE = {"code-reviewer": "diff: ", "code-qa": "diff: ", "refactor-planner": "- Diff: "}
+
+
+class Guard(Exception):
+    """A violated guard: the message it prints and the exit code it earns."""
+
+    def __init__(self, message: str, code: int) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def run_git(args: list[str], cwd: Path) -> str:
+    """Return the stdout of one git command, byte-exact; a failure is exit 2."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Guard(f"git {' '.join(args)} failed", 2) from error
+    return done.stdout.decode("utf-8", "surrogateescape")
+
+
+def run_gh(args: list[str]) -> str:
+    """Return the stdout of one gh command; a failure is exit 2 with the first line gh wrote to stderr."""
+    try:
+        done = subprocess.run(["gh", *args], capture_output=True)
+    except OSError as error:
+        raise Guard(f"gh {args[0]} failed: {error}", 2) from error
+    if done.returncode != 0:
+        lines = done.stderr.decode("utf-8", "replace").splitlines()
+        raise Guard(lines[0] if lines else f"gh {args[0]} failed", 2)
+    return done.stdout.decode("utf-8", "surrogateescape")
+
+
+def range_head_sha(text: str, cwd: Path) -> str:
+    """Return the commit the range ends at; both of its ends must resolve."""
+    refused = Guard(f"not a pull request URL or a resolvable git range: {text}", 2)
+    target = RANGE.fullmatch(text)
+    if not target:
+        raise refused
+    try:
+        run_git(["rev-parse", "--verify", "--quiet", f"{target['base']}^{{commit}}"], cwd)
+        return run_git(["rev-parse", "--verify", "--quiet", f"{target['head']}^{{commit}}"], cwd).strip()
+    except Guard as error:
+        raise refused from error
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write UTF-8 text beside its destination, then replace it in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(handle, "wb") as stream:
+        stream.write(text.encode("utf-8", "surrogateescape"))
+    os.replace(temp, path)
+
+
+def write_json(path: Path, doc: dict[str, object]) -> None:
+    write_atomic(path, json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
+def digest(text: str) -> str:
+    """Return the sha256 of the text as it is written to disk."""
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def read_diff_files(diff: str) -> tuple[review_model.DiffFile, ...]:
+    try:
+        return review_model.diff_files(diff)
+    except ValueError as error:
+        raise Guard(str(error), 2) from error
+
+
+def references_dir(arg: str | None, environ: dict[str, str]) -> Path:
+    """The refactor-planner references, the argument else the installed agent's; detection.md must exist."""
+    agent_dir = environ.get("PI_CODING_AGENT_DIR") or str(Path.home() / ".pi" / "agent")
+    default = Path(agent_dir) / "agents" / "refactor-planner" / "references"
+    references = Path(os.path.abspath(arg or default))
+    if not (references / "detection.md").is_file():
+        raise Guard(f"references directory {references} has no detection.md", 2)
+    return references
+
+
+def resolve_out_dir(arg: str | None, environ: dict[str, str], cwd: Path) -> Path:
+    """The out-dir: the argument, else the pi session artifacts dir, else ./.pr-review."""
+    if arg:
+        return Path(os.path.abspath(arg))
+    if environ.get("PI_SESSION_FILE"):
+        session = Path(environ["PI_SESSION_FILE"])
+        return session.parent / f"{session.stem}.files"
+    if environ.get("PI_SESSION_ID"):
+        return EPHEMERAL_ROOT / environ["PI_SESSION_ID"]
+    return cwd / DEFAULT_OUT_DIR
+
+
+def recreate_work_dir(work: Path, slug: str) -> None:
+    """Empty the round's work dir, unless a manifest in it belongs to another target."""
+    manifest = work / "manifest.json"
+    if manifest.exists():
+        try:
+            held = json.loads(manifest.read_text(encoding="utf-8"))
+        except ValueError:
+            held = None
+        owner = held.get("slug") if isinstance(held, dict) else None
+        if owner != slug:
+            raise Guard(f"{work} holds the work of another target", 2)
+    shutil.rmtree(work, ignore_errors=True)
+
+
+def slugify(text: str) -> str:
+    return SLUG_NOISE.sub("-", text).strip("-")
+
+
+def previous_round(out_dir: Path, slug: str) -> tuple[int, dict] | None:
+    """The highest-numbered report of the target in the out-dir, with its front matter; work dirs never count."""
+    pattern = re.compile(re.escape(slug) + r"-r([0-9]+)\.md")
+    reports = []
+    for path in out_dir.iterdir() if out_dir.is_dir() else ():
+        found = pattern.fullmatch(path.name)
+        if found and path.is_file():
+            reports.append((int(found[1]), path))
+    if not reports:
+        return None
+    number, path = max(reports)
+    try:
+        return number, review_model.read_front_matter(read_text(path))
+    except ValueError as error:
+        raise Guard(f"{path}: {error}", 2) from error
+
+
+def print_no_change(number: int, front_matter: dict) -> None:
+    print(f"No changes since round r{number} (head {front_matter['head_sha'][:7]}).\n")
+    print(review_render.prior_table(review_model.status_rows(front_matter)))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Mechanical steps of a pull request review.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    prepare = commands.add_parser("prepare", help="write the work dir for a target")
+    prepare.add_argument("target")
+    prepare.add_argument("--out-dir")
+    prepare.add_argument("--references")
+
+    parse = commands.add_parser("parse", help="parse one agent report")
+    parse.add_argument("--agent", choices=AGENTS, required=True)
+    parse.add_argument("report")
+
+    for name in ("collect", "finalize", "comments", "render"):
+        commands.add_parser(name).add_argument("work")
+    return parser
+
+
+@dataclass(frozen=True)
+class Source:
+    """What a target names: its manifest entry, slug, head, diff and context."""
+
+    target: dict[str, object]
+    slug: str
+    head_sha: str
+    diff: str
+    context: dict[str, object]
+
+
+def range_source(text: str, cwd: Path) -> Source:
+    head_sha = range_head_sha(text, cwd)
+    repo = Path(run_git(["rev-parse", "--show-toplevel"], cwd).strip()).name
+    return Source(
+        {"kind": "range", "text": text, "repo": repo},
+        slugify(f"{repo}-{text}"),
+        head_sha,
+        run_git(["diff", "--no-color", "--no-ext-diff", text], cwd),
+        {"commits": run_git(["log", "--reverse", "--format=%s", text], cwd).splitlines()},
+    )
+
+
+def pull_request_source(url: str, found: re.Match[str]) -> Source:
+    target = {"kind": "pr", "text": url, **found.groupdict()}
+    target["number"] = int(found["number"])
+    try:
+        view = json.loads(run_gh(["pr", "view", url, "--json", "headRefOid,title,body"]))
+        head_sha, context = view["headRefOid"], {"title": view["title"], "body": view["body"] or ""}
+    except (ValueError, KeyError, TypeError) as error:
+        raise Guard(f"gh pr view returned an unreadable answer for {url}", 2) from error
+    slug = slugify(f"{found['org']}-{found['repo']}-pr{found['number']}")
+    return Source(target, slug, head_sha, run_gh(["pr", "diff", url, "--color", "never"]), context)
+
+
+def worktree_head(cwd: Path) -> str | None:
+    try:
+        return run_git(["rev-parse", "HEAD"], cwd).strip()
+    except Guard:
+        return None
+
+
+def prepare(args: argparse.Namespace) -> int:
+    cwd = Path(os.path.abspath(os.getcwd()))
+    found = PULL_REQUEST.fullmatch(args.target)
+    source = pull_request_source(args.target, found) if found else range_source(args.target, cwd)
+    head_sha, diff, slug = source.head_sha, source.diff, source.slug
+    if not diff:
+        print("No changes to review.")
+        return 3
+    out_dir = resolve_out_dir(args.out_dir, os.environ, cwd)
+    previous = previous_round(out_dir, slug)
+    if previous and previous[1]["head_sha"] == head_sha:
+        print_no_change(*previous)
+        return 3
+    round_number = previous[0] + 1 if previous else 1
+    work = out_dir / f"{slug}-r{round_number}.work"
+    references = references_dir(args.references, os.environ)
+    if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
+        write_atomic(out_dir / ".gitignore", "*\n")
+    if work.exists():
+        recreate_work_dir(work, slug)
+    write_atomic(work / "diff.patch", diff)
+    for agent in ("code-reviewer", "code-qa"):
+        write_atomic(work / "dispatch" / f"{agent}.txt", f"diff: {work / 'diff.patch'}\n")
+    write_atomic(
+        work / "dispatch" / "refactor-planner.txt",
+        DETECT_DISPATCH.format(diff=work / "diff.patch", sealed=digest(diff), references=references),
+    )
+    files = read_diff_files(diff)
+    checkout = worktree_head(cwd)
+    if checkout and checkout != head_sha:
+        print(f"{PREFIX}warning: working tree is at {checkout[:7]}, not the reviewed head {head_sha[:7]}", file=sys.stderr)
+    write_json(
+        work / "manifest.json",
+        {
+            "schema": "pablo-pr-review/manifest/v1",
+            "target": source.target,
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head_sha,
+            "worktree_head": checkout,
+            "diff": "diff.patch",
+            "sealed": digest(diff),
+            "references": str(references),
+            "files": [asdict(changed) for changed in files],
+            "typescript_files": review_model.typescript_files(files),
+            "context": source.context,
+            "prior": review_model.prior_set(previous[1]) if previous else [],
+        },
+    )
+    print(f"{PREFIX}prepared r{round_number}; work: {work}")
+    return 0
+
+
+def parse(args: argparse.Namespace) -> int:
+    if args.agent not in report_parsers.PARSERS:
+        raise Guard(f"parse --agent {args.agent} is not implemented", 2)
+    text = read_text(Path(args.report))
+    try:
+        parsed = report_parsers.parse_report(args.agent, text)
+    except report_parsers.ReportError as error:
+        raise Guard(f"{args.report}:{error.line}: {error.message}", 1) from error
+    print(json.dumps({"schema": report_parsers.SCHEMA, **asdict(parsed)}, indent=2, sort_keys=True, ensure_ascii=False))
+    if parsed.status != "reviewed":
+        print(f"{PREFIX}{args.agent} did not review: {parsed.detail}", file=sys.stderr)
+        return 4
+    return 0
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Guard(f"cannot read {path}: {error}", 2) from error
+
+
+def read_json(path: Path) -> object:
+    try:
+        return json.loads(read_text(path))
+    except ValueError as error:
+        raise Guard(f"cannot read {path}: {error}", 2) from error
+
+
+def read_object(path: Path, keys: tuple[str, ...]) -> dict[str, object]:
+    """A JSON file that must be an object holding every key the commands read from it."""
+    doc = read_json(path)
+    if not isinstance(doc, dict):
+        raise Guard(f"{path}: must be a JSON object", 2)
+    absent = [key for key in keys if key not in doc]
+    if absent:
+        raise Guard(f'{path}: missing key "{absent[0]}"', 2)
+    return doc
+
+
+def read_manifest(work: Path) -> dict[str, object]:
+    manifest = read_object(work / "manifest.json", MANIFEST_KEYS)
+    if not isinstance(manifest["diff"], str):
+        raise Guard(f"cannot read {work / 'manifest.json'}: it names no diff", 2)
+    return manifest
+
+
+def manifest_diff(work: Path, manifest: dict[str, object]) -> Path:
+    """The diff the manifest names; it must be a relative path that stays inside the work dir."""
+    named = Path(str(manifest["diff"]))
+    if named.is_absolute() or ".." in named.parts:
+        raise Guard(f"{work / 'manifest.json'}: diff must be a path inside the work dir: {named}", 1)
+    return work / named
+
+
+def refuse(messages: list[str], code: int) -> Guard:
+    """One guard whose message prints as several `pr-review:` lines."""
+    return Guard(f"\n{PREFIX}".join(messages), code)
+
+
+def handed_in_violations(work: Path, diff: Path, reports: dict[str, str], parsed: dict[str, report_parsers.Parsed]) -> list[str]:
+    """One line per report that does not name this work dir's diff as the diff it reviewed."""
+    expected = {
+        "code-reviewer": f"handed-in: {diff}",
+        "code-qa": f"handed-in: {diff}",
+        "refactor-planner": "caller-supplied",
+    }
+    problems = []
+    for agent in AGENTS:
+        if parsed[agent].diff_source != expected[agent]:
+            line = next(n for n, text in enumerate(reports[agent].splitlines(), start=1) if text.startswith(DIFF_LINE[agent]))
+            problems.append(
+                f"{work / f'{agent}.md'}:{line}: the report must review the handed-in diff: "
+                f"expected `{DIFF_LINE[agent]}{expected[agent]}`"
+            )
+    return problems
+
+
+def collect(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    reports = {agent: read_text(work / f"{agent}.md") for agent in AGENTS}
+    parsed, problems = {}, []
+    for agent, text in reports.items():
+        try:
+            parsed[agent] = report_parsers.parse_report(agent, text)
+        except report_parsers.ReportError as error:
+            problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
+    if problems:
+        raise refuse(problems, 1)
+    declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in AGENTS if parsed[agent].status != "reviewed"]
+    if declined:
+        raise refuse(declined, 4)
+    diff = manifest_diff(work, read_manifest(work))
+    problems = handed_in_violations(work, diff, reports, parsed)
+    if problems:
+        raise refuse(problems, 1)
+    files = read_diff_files(read_text(diff))
+    agents = {agent: {"status": one.status, "verdict": one.verdict, "summary": None} for agent, one in parsed.items()}
+    agents["refactor-planner"]["summary"] = review_model.refactor_summary(parsed["refactor-planner"].records)
+    if not review_model.typescript_files(files):
+        if parsed["refactor-planner"].records:
+            row = next(number for number, line in enumerate(reports["refactor-planner"].splitlines(), start=1) if "[RF-" in line)
+            raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no TypeScript file and the report still has rows", 1)
+        agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no TypeScript file in the diff)")
+    normalized = review_model.ordered(
+        review_model.normalize(tuple(r for agent in AGENTS for r in parsed[agent].records), files)
+    )
+    records = [asdict(record) for record in normalized]
+    groups = review_model.candidate_groups(normalized)
+    write_json(work / "records.json", {"schema": "pablo-pr-review/records/v1", "agents": agents, "records": records})
+    write_json(work / "groups.json", {"schema": "pablo-pr-review/groups/v1", "groups": [asdict(group) for group in groups]})
+    print(f"{PREFIX}collect ok; records: {len(records)}; groups: {len(groups)}")
+    return 0
+
+
+def read_merge(work: Path, groups: tuple[review_model.Group, ...]) -> dict:
+    path = work / "merge.json"
+    if not path.exists() and not groups:
+        return {"schema": review_model.MERGE_SCHEMA, "decisions": []}
+    if not path.exists():
+        raise Guard(f"groups.json holds {len(groups)} candidate groups: merge.json is required", 1)
+    return review_model.parse_merge(read_text(path))
+
+
+def finalize(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    records_doc = read_object(work / "records.json", ("agents", "records"))
+    records = tuple(review_model.record_of(doc) for doc in records_doc["records"])
+    groups = tuple(review_model.group_of(doc) for doc in read_object(work / "groups.json", ("groups",))["groups"])
+    try:
+        merge = read_merge(work, groups)
+        items = review_model.number(review_model.apply_merge(records, groups, merge))
+    except review_model.ContractError as error:
+        raise refuse(error.problems, 1) from error
+    outcome, counts = review_model.verdict(items)
+    manifest = read_manifest(work)
+    files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
+    node_list = review_model.nodes(files, items)
+    write_json(
+        work / "items.json",
+        {
+            "schema": "pablo-pr-review/items/v1",
+            "agents": records_doc["agents"],
+            "verdict": outcome,
+            "counts": counts,
+            "nodes": node_list,
+            "items": [asdict(item) for item in items],
+        },
+    )
+    write_json(work / "interpretation.template.json", review_model.template(items, node_list, manifest["prior"]))
+    print(f"{PREFIX}finalize ok; items: {len(items)}; verdict: {outcome}")
+    return 0
+
+
+def gh_pages(host: str, endpoint: str) -> list[dict]:
+    """Every object of a paginated gh api listing, pages joined."""
+    try:
+        return [raw for page in json.loads(run_gh(["api", "--hostname", host, "--paginate", "--slurp", endpoint])) for raw in page]
+    except (ValueError, TypeError) as error:
+        raise Guard(f"gh api {endpoint} returned unreadable JSON", 2) from error
+
+
+def fetch_thread_states(target: dict) -> dict[int, tuple[bool, bool]] | None:
+    """Thread flags per comment id, or None when the query fails or does not fit one page."""
+    try:
+        page = json.loads(
+            run_gh(
+                ["api", "--hostname", target["host"], "graphql", "-f", f"query={THREADS_QUERY}"]
+                + ["-F", f"o={target['org']}", "-F", f"r={target['repo']}", "-F", f"n={target['number']}"]
+            )
+        )
+        return review_model.thread_states(page)
+    except (Guard, ValueError, KeyError, TypeError):
+        return None
+
+
+def fetch_comments(target: dict, items: list[dict]) -> dict:
+    base = f"repos/{target['org']}/{target['repo']}"
+    number = target["number"]
+    inline = gh_pages(target["host"], f"{base}/pulls/{number}/comments")
+    reviews = gh_pages(target["host"], f"{base}/pulls/{number}/reviews")
+    issues = gh_pages(target["host"], f"{base}/issues/{number}/comments")
+    return review_model.comments_doc(inline, reviews, issues, fetch_thread_states(target), items)
+
+
+def comments(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    target = read_manifest(work)["target"]
+    if target["kind"] != "pr":
+        print(f"{PREFIX}comments not applicable (not a pull request)")
+        return 0
+    items = read_object(work / "items.json", ITEMS_KEYS)["items"]
+    try:
+        doc = fetch_comments(target, items)
+    except Guard as failure:
+        write_json(work / "comments.json", review_model.unchecked_comments_doc(str(failure)))
+        print(f"{PREFIX}comments not checked: {failure}")
+        return 0
+    write_json(work / "comments.json", doc)
+    print(f"{PREFIX}comments ok; comments: {len(doc['comments'])}")
+    return 0
+
+
+def render(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    items_doc = read_object(work / "items.json", ITEMS_KEYS)
+    interpretation, problems = review_render.parse_interpretation(read_text(work / "interpretation.json"))
+    if problems:
+        raise refuse(problems, 1)
+    comments = read_object(work / "comments.json", COMMENTS_KEYS) if (work / "comments.json").exists() else None
+    problems = review_render.validate_interpretation(
+        interpretation, items_doc, items_doc["nodes"], manifest["prior"], comments
+    )
+    if problems:
+        raise refuse(problems, 1)
+    try:
+        report = review_render.render_report(manifest, items_doc, interpretation, comments)
+    except review_render.RenderError as error:
+        raise refuse(error.problems, 1) from error
+    path = work.parent / f"{manifest['slug']}-r{manifest['round']}.md"
+    write_atomic(path, report)
+    print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
+    return 0
+
+
+COMMANDS = {"prepare": prepare, "parse": parse, "collect": collect, "finalize": finalize, "comments": comments, "render": render}
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command not in COMMANDS:
+        print(f"{PREFIX}{args.command} is not implemented", file=sys.stderr)
+        return 2
+    try:
+        return COMMANDS[args.command](args)
+    except Guard as guard:
+        print(f"{PREFIX}{guard}", file=sys.stderr)
+        return guard.code
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as error:
+        detail = " ".join(f"{type(error).__name__}: {error}".split())
+        print(f"{PREFIX}{args.command}: an input file has an unexpected shape ({detail})", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

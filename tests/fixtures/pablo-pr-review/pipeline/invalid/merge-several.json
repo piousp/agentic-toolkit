@@ -1,0 +1,8 @@
+{
+  "schema": "pablo-pr-review/merge/v1",
+  "decisions": [
+    {"group": "g3", "items": [["qa.F1", "qa.F3", "rf.RF-1"]], "reason": "qa.F1 and qa.F3 come from one agent."},
+    {"group": "g2", "items": [["qa.F2"]], "reason": "cr.F2 was left out of every subset."},
+    {"group": "g1", "items": [["qa.Q1", "qa.F9"], ["rf.RF-U1"]], "reason": "qa.F9 is no record of any group."}
+  ]
+}

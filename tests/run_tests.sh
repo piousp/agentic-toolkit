@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prove that each check fails when it should.
 #
-# Usage: tests/run_tests.sh
+# Usage: tests/run_tests.sh [REGEX]
+#   REGEX (grep -E, case-sensitive) selects the cases whose label matches; the rest are skipped.
 
 set -uo pipefail
 
@@ -11,10 +12,50 @@ cd "$ROOT" || exit 2
 
 passed=0
 failed=0
+skipped=0
+filter="${1:-}"
+if [ "$#" -gt 1 ]; then
+  echo "usage: tests/run_tests.sh [REGEX]" >&2
+  exit 2
+fi
+printf '' | grep -Eq -- "$filter"
+if [ "$?" -gt 1 ]; then
+  echo "invalid filter regex: $filter" >&2
+  exit 2
+fi
+
+# want <label>: true when no filter is given or the label matches it; a label that does not match is counted as skipped.
+want() {
+  [ -z "$filter" ] && return 0
+  printf '%s\n' "$1" | grep -Eq -- "$filter" && return 0
+  skipped=$((skipped + 1))
+  return 1
+}
+
+pass() {
+  want "$1" || return 0
+  echo "ok   $1"
+  passed=$((passed + 1))
+}
+
+# fail <label of the case> <text after FAIL>
+fail() {
+  want "$1" || return 0
+  echo "FAIL $2"
+  failed=$((failed + 1))
+}
+
+nf_log="$(mktemp)"
+command_not_found_handle() {
+  printf '%s\n' "$1" >> "$nf_log"
+  echo "run_tests.sh: $1: command not found" >&2
+  return 127
+}
 
 expect() {
   local label="$1" want="$2"
   shift 2
+  want "$label" || return 0
   local output status
   output="$("$@" 2>&1)"
   status=$?
@@ -27,6 +68,8 @@ expect() {
     failed=$((failed + 1))
   fi
 }
+
+# --- end of runner core ---
 
 expect "check_repo accepts valid fixtures" 0 python3 scripts/check_repo.py --root "$FIX/valid"
 expect "check_repo rejects broken fixtures" 1 python3 scripts/check_repo.py --root "$FIX/invalid"
@@ -43,11 +86,9 @@ for entry in AGENTS.md README.md scripts skills agents mcps; do cp -a "$ROOT/$en
 printf '\nA file may mention <!-- GENERATED:BEGIN --> in prose.\n' >> "$tmp/AGENTS.md"
 expect "gen_index ignores markers in prose" 0 python3 scripts/gen_index.py --root "$tmp"
 if grep -qx -- '- `agents/research/scout/AGENT.md`' "$tmp/AGENTS.md"; then
-  echo "ok   gen_index kept the real region"
-  passed=$((passed + 1))
+  pass "gen_index kept the real region"
 else
-  echo "FAIL gen_index lost the real region"
-  failed=$((failed + 1))
+  fail "gen_index kept the real region" "gen_index lost the real region"
 fi
 rm -rf "$tmp"
 
@@ -70,11 +111,9 @@ expect "check_overlap accepts distinct artifacts" 0 python3 scripts/check_overla
 
 out="$(python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/with-cost.json" skills/demo/demo-a/SKILL.md)"
 if printf '%s\n' "$out" | grep -q '^check_overlap: cost '; then
-  echo "ok   check_overlap prints the cost block"
-  passed=$((passed + 1))
+  pass "check_overlap prints the cost block"
 else
-  echo "FAIL check_overlap did not print the cost block"
-  failed=$((failed + 1))
+  fail "check_overlap prints the cost block" "check_overlap did not print the cost block"
 fi
 expect "check_overlap reads an exact tie as high" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/tie.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects an incomplete response" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/missing-answer.json" skills/demo/demo-a/SKILL.md
@@ -111,29 +150,23 @@ find_session="skills/pi-tooling/find-pi-session/scripts/find_pi_session.py"
 sess="$(mktemp -d)"
 out="$(PI_SESSION_ID=fixture PI_SESSION_FILE="$sess/s.jsonl" python3 "$find_session")"
 if [ "$out" = "$sess/s.files" ] && [ ! -e "$out" ]; then
-  echo "ok   find-pi-session resolves without creating"
-  passed=$((passed + 1))
+  pass "find-pi-session resolves without creating"
 else
-  echo "FAIL find-pi-session resolve: $out"
-  failed=$((failed + 1))
+  fail "find-pi-session resolves without creating" "find-pi-session resolve: $out"
 fi
 
 out="$(PI_SESSION_ID="fixture-$$" env -u PI_SESSION_FILE python3 "$find_session")"
 if [ "$out" = "/tmp/pi/session/fixture-$$" ] && [ ! -e "$out" ]; then
-  echo "ok   find-pi-session handles ephemeral sessions"
-  passed=$((passed + 1))
+  pass "find-pi-session handles ephemeral sessions"
 else
-  echo "FAIL find-pi-session ephemeral: $out"
-  failed=$((failed + 1))
+  fail "find-pi-session handles ephemeral sessions" "find-pi-session ephemeral: $out"
 fi
 
 PI_SESSION_ID=fixture PI_SESSION_FILE="$sess/s.jsonl" python3 "$find_session" --create >/dev/null
 if [ -d "$sess/s.files" ]; then
-  echo "ok   find-pi-session creates on request"
-  passed=$((passed + 1))
+  pass "find-pi-session creates on request"
 else
-  echo "FAIL find-pi-session --create did nothing"
-  failed=$((failed + 1))
+  fail "find-pi-session creates on request" "find-pi-session --create did nothing"
 fi
 
 expect "find-pi-session exits 2 outside pi" 2 env -u PI_SESSION_ID -u PI_SESSION_FILE python3 "$find_session"
@@ -146,21 +179,17 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" status 2>&1)"
 status=$?
 if [ "$status" -eq 0 ] && [ "$out" = "state: none" ]; then
-  echo "ok   refactor_machine status reports no machine in an empty directory"
-  passed=$((passed + 1))
+  pass "refactor_machine status reports no machine in an empty directory"
 else
-  echo "FAIL refactor_machine status on an empty directory: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine status reports no machine in an empty directory" "refactor_machine status on an empty directory: exit $status, output $out"
 fi
 
 out="$(python3 "$machine" "$artifacts" status --json 2>&1)"
 status=$?
 if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -q '"state": "none"'; then
-  echo "ok   refactor_machine status --json reports the state as JSON"
-  passed=$((passed + 1))
+  pass "refactor_machine status --json reports the state as JSON"
 else
-  echo "FAIL refactor_machine status --json on an empty directory: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine status --json reports the state as JSON" "refactor_machine status --json on an empty directory: exit $status, output $out"
 fi
 
 rm -rf "$artifacts"
@@ -170,11 +199,9 @@ printf 'not json\n' > "$corrupt/refactor-state.json"
 out="$(python3 "$machine" "$corrupt" status 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: cannot parse the state file '; then
-  echo "ok   refactor_machine rejects a corrupt state file"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a corrupt state file"
 else
-  echo "FAIL refactor_machine on a corrupt state file: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a corrupt state file" "refactor_machine on a corrupt state file: exit $status, output $out"
 fi
 rm -rf "$corrupt"
 
@@ -187,11 +214,9 @@ status=$?
 want="$(sha256sum "$diff_fixture" | cut -d' ' -f1)"
 sealed="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sealed"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 0 ] && [ "$sealed" = "$want" ]; then
-  echo "ok   refactor_machine freeze seals the diff branch"
-  passed=$((passed + 1))
+  pass "refactor_machine freeze seals the diff branch"
 else
-  echo "FAIL refactor_machine freeze on the diff branch: exit $status, sealed $sealed, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine freeze seals the diff branch" "refactor_machine freeze on the diff branch: exit $status, sealed $sealed, want $want, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -201,11 +226,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-02 --diff-file "$diff_fixture" --conventions "$conventions" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: a machine already exists in this directory (state: freeze)'; then
-  echo "ok   refactor_machine rejects a second machine in one directory"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a second machine in one directory"
 else
-  echo "FAIL refactor_machine second freeze: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a second machine in one directory" "refactor_machine second freeze: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -214,11 +237,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-01 --diff-file "$diff_fixture" --conventions "$conventions" --granularity module --target src 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: the exclusion is violated: pass exactly one selector branch, diff or area'; then
-  echo "ok   refactor_machine rejects both selector branches in one invocation"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects both selector branches in one invocation"
 else
-  echo "FAIL refactor_machine exclusion: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects both selector branches in one invocation" "refactor_machine exclusion: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -227,11 +248,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-01 --diff-file "$diff_fixture" --conventions "$FIX/pablo-refactor/conventions-missing-fact.json" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: conventions is missing the fact: full_suite_command$'; then
-  echo "ok   refactor_machine names the conventions fact that is missing"
-  passed=$((passed + 1))
+  pass "refactor_machine names the conventions fact that is missing"
 else
-  echo "FAIL refactor_machine conventions missing fact: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine names the conventions fact that is missing" "refactor_machine conventions missing fact: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -242,11 +261,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-01 --diff-file "$diff_fixture" --conventions "$bad/conventions.json" 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: invalid JSON in '; then
-  echo "ok   refactor_machine rejects an unreadable conventions document"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects an unreadable conventions document"
 else
-  echo "FAIL refactor_machine invalid conventions JSON: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects an unreadable conventions document" "refactor_machine invalid conventions JSON: exit $status, output $out"
 fi
 rm -rf "$bad" "$artifacts"
 
@@ -264,11 +281,9 @@ out="$(cd "$repo" && python3 "$ROOT/$machine" "$artifacts" freeze --mode area --
 status=$?
 sealed="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sealed"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 0 ] && [ "$sealed" = "$want" ]; then
-  echo "ok   refactor_machine freeze seals the area branch"
-  passed=$((passed + 1))
+  pass "refactor_machine freeze seals the area branch"
 else
-  echo "FAIL refactor_machine freeze on the area branch: exit $status, sealed $sealed, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine freeze seals the area branch" "refactor_machine freeze on the area branch: exit $status, sealed $sealed, want $want, output $out"
 fi
 rm -rf "$repo" "$artifacts"
 
@@ -278,11 +293,9 @@ artifacts="$(mktemp -d)"
 out="$(cd "$emptydir" && python3 "$ROOT/$machine" "$artifacts" freeze --mode area --granularity module --target nosuchdir --conventions "$conventions" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: selector target does not exist: nosuchdir$'; then
-  echo "ok   refactor_machine rejects an area target that does not exist"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects an area target that does not exist"
 else
-  echo "FAIL refactor_machine missing area target: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects an area target that does not exist" "refactor_machine missing area target: exit $status, output $out"
 fi
 rm -rf "$emptydir" "$artifacts"
 
@@ -291,11 +304,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode area --granularity function --target foo --conventions "$conventions" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: a function selector is <path>:<symbol>, got: foo$'; then
-  echo "ok   refactor_machine rejects a function target without a symbol"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a function target without a symbol"
 else
-  echo "FAIL refactor_machine function target shape: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a function target without a symbol" "refactor_machine function target shape: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -309,11 +320,9 @@ want="$(sha256sum "$candidates" | cut -d' ' -f1)"
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 seal="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["candidates_seal"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 0 ] && [ "$state" = "detect" ] && [ "$seal" = "$want" ]; then
-  echo "ok   refactor_machine detect seals the candidate block"
-  passed=$((passed + 1))
+  pass "refactor_machine detect seals the candidate block"
 else
-  echo "FAIL refactor_machine detect: exit $status, state $state, seal $seal, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine detect seals the candidate block" "refactor_machine detect: exit $status, state $state, seal $seal, want $want, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -324,11 +333,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$bad_row" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidates\[1\] is missing priority$'; then
-  echo "ok   refactor_machine names the candidate row and the field it lacks"
-  passed=$((passed + 1))
+  pass "refactor_machine names the candidate row and the field it lacks"
 else
-  echo "FAIL refactor_machine incomplete candidate row: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine names the candidate row and the field it lacks" "refactor_machine incomplete candidate row: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -339,11 +346,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$duplicate" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidate id RF-1 appears twice$'; then
-  echo "ok   refactor_machine rejects a repeated candidate id"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a repeated candidate id"
 else
-  echo "FAIL refactor_machine duplicate candidate id: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a repeated candidate id" "refactor_machine duplicate candidate id: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -352,11 +357,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" detect --candidates "$candidates" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: illegal transition: detect runs only from freeze, the machine is in none$'; then
-  echo "ok   refactor_machine rejects detect without a machine to move on"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects detect without a machine to move on"
 else
-  echo "FAIL refactor_machine detect without a machine: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects detect without a machine to move on" "refactor_machine detect without a machine: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -368,11 +371,9 @@ out="$(python3 "$machine" "$artifacts" detect --candidates "$empty" 2>&1)"
 status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 0 ] && [ "$state" = "detect" ]; then
-  echo "ok   refactor_machine detect accepts an empty candidate block"
-  passed=$((passed + 1))
+  pass "refactor_machine detect accepts an empty candidate block"
 else
-  echo "FAIL refactor_machine empty candidate block: exit $status, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine detect accepts an empty candidate block" "refactor_machine empty candidate block: exit $status, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -383,11 +384,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$not_a_list" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: the candidate block is not a list$'; then
-  echo "ok   refactor_machine rejects a candidate block that is not a list"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a candidate block that is not a list"
 else
-  echo "FAIL refactor_machine candidate block is not a list: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a candidate block that is not a list" "refactor_machine candidate block is not a list: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -398,11 +397,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$bad_id" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidates\[0\] carries id CAND-1, which is not RF-<n>$'; then
-  echo "ok   refactor_machine rejects a candidate id outside RF-<n>"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a candidate id outside RF-<n>"
 else
-  echo "FAIL refactor_machine candidate id shape: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a candidate id outside RF-<n>" "refactor_machine candidate id shape: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -413,11 +410,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$bad_priority" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidates\[1\] carries priority P4, which is not P1, P2 or P3$'; then
-  echo "ok   refactor_machine rejects a candidate priority outside P1, P2 and P3"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a candidate priority outside P1, P2 and P3"
 else
-  echo "FAIL refactor_machine candidate priority: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a candidate priority outside P1, P2 and P3" "refactor_machine candidate priority: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -428,11 +423,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$empty_category" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidates\[1\] carries an empty category$'; then
-  echo "ok   refactor_machine rejects an empty candidate category"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects an empty candidate category"
 else
-  echo "FAIL refactor_machine empty candidate category: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects an empty candidate category" "refactor_machine empty candidate category: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -443,11 +436,9 @@ python3 "$machine" "$artifacts" freeze --mode diff --diff-spec refactor/2026-01-
 out="$(python3 "$machine" "$artifacts" detect --candidates "$empty_evidence" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: candidates\[1\] carries an empty evidence$'; then
-  echo "ok   refactor_machine rejects empty candidate evidence"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects empty candidate evidence"
 else
-  echo "FAIL refactor_machine empty candidate evidence: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects empty candidate evidence" "refactor_machine empty candidate evidence: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -473,11 +464,9 @@ state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state
 recorded="$(halves "$artifacts/refactor-state.json" 2>/dev/null)"
 want="$(halves "$selection")"
 if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: select ok; state: select; selected: 2; not selected: 1$' && [ "$state" = "select" ] && [ "$recorded" = "$want" ]; then
-  echo "ok   refactor_machine select records the partition it was handed"
-  passed=$((passed + 1))
+  pass "refactor_machine select records the partition it was handed"
 else
-  echo "FAIL refactor_machine select: exit $status, state $state, recorded $recorded, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine select records the partition it was handed" "refactor_machine select: exit $status, state $state, recorded $recorded, want $want, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -489,11 +478,9 @@ out="$(python3 "$machine" "$artifacts" select --selection "$incomplete" 2>&1)"
 status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: the partition is incomplete: RF-2 is in neither half$' && [ "$state" = "detect" ]; then
-  echo "ok   refactor_machine rejects a partition that leaves a candidate out"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a partition that leaves a candidate out"
 else
-  echo "FAIL refactor_machine incomplete partition: exit $status, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a partition that leaves a candidate out" "refactor_machine incomplete partition: exit $status, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -504,11 +491,9 @@ seeded "$artifacts" "$candidates"
 out="$(python3 "$machine" "$artifacts" select --selection "$unknown" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: the selection names RF-9, which is not in the sealed block$'; then
-  echo "ok   refactor_machine rejects a selection that names an unsealed id"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a selection that names an unsealed id"
 else
-  echo "FAIL refactor_machine unsealed selection id: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a selection that names an unsealed id" "refactor_machine unsealed selection id: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -519,11 +504,9 @@ seeded "$artifacts" "$candidates"
 out="$(python3 "$machine" "$artifacts" select --selection "$both" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: RF-2 appears in both halves of the partition$'; then
-  echo "ok   refactor_machine rejects a candidate that sits in both halves"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a candidate that sits in both halves"
 else
-  echo "FAIL refactor_machine overlapping halves: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a candidate that sits in both halves" "refactor_machine overlapping halves: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -533,11 +516,9 @@ python3 "$machine" "$frozen" freeze --mode diff --diff-spec refactor/2026-01-01 
 out="$(python3 "$machine" "$frozen" select --selection "$selection" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: illegal transition: select runs only from detect or select, the machine is in freeze$'; then
-  echo "ok   refactor_machine rejects select on a frozen machine"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects select on a frozen machine"
 else
-  echo "FAIL refactor_machine select on a frozen machine: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects select on a frozen machine" "refactor_machine select on a frozen machine: exit $status, output $out"
 fi
 rm -rf "$frozen"
 
@@ -552,11 +533,9 @@ state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state
 recorded="$(halves "$artifacts/refactor-state.json" 2>/dev/null)"
 want="$(halves "$revised")"
 if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: select ok; state: select; selected: 1; not selected: 2$' && [ "$state" = "select" ] && [ "$recorded" = "$want" ]; then
-  echo "ok   refactor_machine replaces a recorded partition without a new cycle"
-  passed=$((passed + 1))
+  pass "refactor_machine replaces a recorded partition without a new cycle"
 else
-  echo "FAIL refactor_machine re-registered partition: exit $status, state $state, recorded $recorded, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine replaces a recorded partition without a new cycle" "refactor_machine re-registered partition: exit $status, state $state, recorded $recorded, want $want, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -570,11 +549,9 @@ state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state
 recorded="$(halves "$artifacts/refactor-state.json" 2>/dev/null)"
 want="$(halves "$none_selected")"
 if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: select ok; state: select; selected: 0; not selected: 3$' && [ "$state" = "select" ] && [ "$recorded" = "$want" ]; then
-  echo "ok   refactor_machine accepts a partition that selects nothing"
-  passed=$((passed + 1))
+  pass "refactor_machine accepts a partition that selects nothing"
 else
-  echo "FAIL refactor_machine empty selection: exit $status, state $state, recorded $recorded, want $want, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine accepts a partition that selects nothing" "refactor_machine empty selection: exit $status, state $state, recorded $recorded, want $want, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -589,11 +566,9 @@ state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state
 rows="$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["dispositions"], sort_keys=True))' "$artifacts/refactor-state.json" 2>/dev/null)"
 want_rows="$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), sort_keys=True))' "$dispositions")"
 if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: plan ok; state: plan; dispositions: 2; coverage: exact$' && [ "$state" = "plan" ] && [ "$rows" = "$want_rows" ]; then
-  echo "ok   refactor_machine plan records the dispositions of the selection"
-  passed=$((passed + 1))
+  pass "refactor_machine plan records the dispositions of the selection"
 else
-  echo "FAIL refactor_machine plan: exit $status, state $state, rows $rows, want $want_rows, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine plan records the dispositions of the selection" "refactor_machine plan: exit $status, state $state, rows $rows, want $want_rows, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -604,11 +579,9 @@ out="$(python3 "$machine" "$artifacts" plan --dispositions "$dispositions" 2>&1)
 status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: illegal transition: plan runs only from select, the machine is in detect; a registered selection is required before plan$' && [ "$state" = "detect" ]; then
-  echo "ok   refactor_machine rejects plan before a selection is recorded"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects plan before a selection is recorded"
 else
-  echo "FAIL refactor_machine plan without a selection: exit $status, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects plan before a selection is recorded" "refactor_machine plan without a selection: exit $status, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -621,11 +594,9 @@ out="$(python3 "$machine" "$artifacts" plan --dispositions "$missing_row" 2>&1)"
 status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: coverage mismatch: RF-2 has no disposition row$' && [ "$state" = "select" ]; then
-  echo "ok   refactor_machine rejects a selected candidate without a disposition row"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a selected candidate without a disposition row"
 else
-  echo "FAIL refactor_machine selected candidate without a row: exit $status, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a selected candidate without a disposition row" "refactor_machine selected candidate without a row: exit $status, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -637,11 +608,9 @@ python3 "$machine" "$artifacts" select --selection "$selection" >/dev/null 2>&1
 out="$(python3 "$machine" "$artifacts" plan --dispositions "$unselected_row" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: coverage mismatch: RF-3 is not a selected candidate$'; then
-  echo "ok   refactor_machine rejects a row for a candidate the selection left out"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a row for a candidate the selection left out"
 else
-  echo "FAIL refactor_machine row for an unselected candidate: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a row for a candidate the selection left out" "refactor_machine row for an unselected candidate: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -653,11 +622,9 @@ python3 "$machine" "$artifacts" select --selection "$selection" >/dev/null 2>&1
 out="$(python3 "$machine" "$artifacts" plan --dispositions "$bad_priority" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: coverage mismatch: RF-1 carries priority P2, the sealed block says P1$'; then
-  echo "ok   refactor_machine rejects a disposition row that contradicts the sealed priority"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a disposition row that contradicts the sealed priority"
 else
-  echo "FAIL refactor_machine contradictory priority: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a disposition row that contradicts the sealed priority" "refactor_machine contradictory priority: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -669,11 +636,9 @@ python3 "$machine" "$artifacts" select --selection "$selection" >/dev/null 2>&1
 out="$(python3 "$machine" "$artifacts" plan --dispositions "$bad_category" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: coverage mismatch: RF-1 carries category naming, the sealed block says duplication$'; then
-  echo "ok   refactor_machine rejects a disposition row that contradicts the sealed category"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a disposition row that contradicts the sealed category"
 else
-  echo "FAIL refactor_machine contradictory category: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a disposition row that contradicts the sealed category" "refactor_machine contradictory category: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -685,11 +650,9 @@ python3 "$machine" "$artifacts" select --selection "$selection" >/dev/null 2>&1
 out="$(python3 "$machine" "$artifacts" plan --dispositions "$bad_disposition" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: disposition for RF-1 is neither dispatched nor deferred$'; then
-  echo "ok   refactor_machine rejects a disposition outside dispatched and deferred"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a disposition outside dispatched and deferred"
 else
-  echo "FAIL refactor_machine unknown disposition: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a disposition outside dispatched and deferred" "refactor_machine unknown disposition: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -702,11 +665,9 @@ out="$(python3 "$machine" "$artifacts" plan --dispositions "$dispositions" 2>&1)
 status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -q '^refactor-machine: illegal transition: plan runs only from select, the machine is in plan$' && [ "$state" = "plan" ]; then
-  echo "ok   refactor_machine rejects a transition after plan"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a transition after plan"
 else
-  echo "FAIL refactor_machine transition after plan: exit $status, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a transition after plan" "refactor_machine transition after plan: exit $status, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -730,11 +691,9 @@ cycle_step plan --dispositions "$dispositions"
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 rows="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["dispositions"]))' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$codes" = "0000" ] && [ "$state" = "plan" ] && [ "$rows" = "2" ]; then
-  echo "ok   refactor_machine runs a whole cycle on one area"
-  passed=$((passed + 1))
+  pass "refactor_machine runs a whole cycle on one area"
 else
-  echo "FAIL refactor_machine full cycle: exit codes $codes, state $state, rows $rows"
-  failed=$((failed + 1))
+  fail "refactor_machine runs a whole cycle on one area" "refactor_machine full cycle: exit codes $codes, state $state, rows $rows"
 fi
 rm -rf "$repo" "$artifacts"
 
@@ -749,11 +708,9 @@ plan_out="$(python3 "$machine" "$artifacts" plan --dispositions "$empty_disposit
 plan_status=$?
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$select_status" -eq 0 ] && printf '%s\n' "$select_out" | grep -q '^refactor-machine: select ok; state: select; selected: 0; not selected: 0$' && [ "$plan_status" -eq 0 ] && printf '%s\n' "$plan_out" | grep -q '^refactor-machine: plan ok; state: plan; dispositions: 0; coverage: exact$' && [ "$state" = "plan" ]; then
-  echo "ok   refactor_machine closes a cycle that found nothing"
-  passed=$((passed + 1))
+  pass "refactor_machine closes a cycle that found nothing"
 else
-  echo "FAIL refactor_machine empty cycle: exit codes $select_status/$plan_status, state $state, output $select_out / $plan_out"
-  failed=$((failed + 1))
+  fail "refactor_machine closes a cycle that found nothing" "refactor_machine empty cycle: exit codes $select_status/$plan_status, state $state, output $select_out / $plan_out"
 fi
 rm -rf "$artifacts"
 
@@ -767,11 +724,9 @@ status=$?
 after="$(sha256sum "$artifacts/refactor-state.json" | cut -d' ' -f1)"
 state="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["state"])' "$artifacts/refactor-state.json" 2>/dev/null)"
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qx -F 'refactor-machine: illegal transition: detect runs only from freeze, the machine is in detect' && [ "$before" = "$after" ] && [ "$state" = "detect" ]; then
-  echo "ok   refactor_machine leaves the state untouched when detect is refused"
-  passed=$((passed + 1))
+  pass "refactor_machine leaves the state untouched when detect is refused"
 else
-  echo "FAIL refactor_machine refused detect: exit $status, before $before, after $after, state $state, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine leaves the state untouched when detect is refused" "refactor_machine refused detect: exit $status, before $before, after $after, state $state, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -782,11 +737,9 @@ missing="$artifacts/nosuch-selection.json"
 out="$(python3 "$machine" "$artifacts" select --selection "$missing" 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -qx -F "refactor-machine: cannot read $missing"; then
-  echo "ok   refactor_machine rejects a selection it cannot read"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a selection it cannot read"
 else
-  echo "FAIL refactor_machine unreadable selection: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a selection it cannot read" "refactor_machine unreadable selection: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -799,11 +752,9 @@ python3 "$machine" "$artifacts" select --selection "$selection" >/dev/null 2>&1
 out="$(python3 "$machine" "$artifacts" plan --dispositions "$garbage/dispositions.json" 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -qx -F "refactor-machine: invalid JSON in $garbage/dispositions.json"; then
-  echo "ok   refactor_machine rejects a dispositions document that is not JSON"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a dispositions document that is not JSON"
 else
-  echo "FAIL refactor_machine invalid dispositions JSON: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a dispositions document that is not JSON" "refactor_machine invalid dispositions JSON: exit $status, output $out"
 fi
 rm -rf "$garbage" "$artifacts"
 
@@ -813,11 +764,9 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode diff --conventions "$conventions" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qx -F 'refactor-machine: the diff branch is --diff-spec <spec> --diff-file <path>'; then
-  echo "ok   refactor_machine rejects a diff branch without its flags"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects a diff branch without its flags"
 else
-  echo "FAIL refactor_machine diff branch without its flags: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects a diff branch without its flags" "refactor_machine diff branch without its flags: exit $status, output $out"
 fi
 rm -rf "$artifacts"
 
@@ -825,24 +774,2094 @@ artifacts="$(mktemp -d)"
 out="$(python3 "$machine" "$artifacts" freeze --mode area --granularity module --conventions "$conventions" 2>&1)"
 status=$?
 if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qx -F 'refactor-machine: the area branch is --granularity <granularity> --target <target>'; then
-  echo "ok   refactor_machine rejects an area branch without its target"
-  passed=$((passed + 1))
+  pass "refactor_machine rejects an area branch without its target"
 else
-  echo "FAIL refactor_machine area branch without its target: exit $status, output $out"
-  failed=$((failed + 1))
+  fail "refactor_machine rejects an area branch without its target" "refactor_machine area branch without its target: exit $status, output $out"
 fi
 rm -rf "$artifacts"
+
+# pablo-pr-review prepare: a git range target.
+pr_review="$ROOT/skills/coding/pablo-pr-review/scripts/pr_review.py"
+pr_refs="$ROOT/agents/coding/refactor-planner/references"
+pr_field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$@" 2>/dev/null; }
+pr_report() {
+  local label="$1" ok="$2" detail="$3"
+  want "$label" || return 0
+  if [ "$ok" -eq 1 ]; then
+    echo "ok   $label"
+    passed=$((passed + 1))
+  else
+    echo "FAIL $label: $detail"
+    failed=$((failed + 1))
+  fi
+}
+pr_commit() {
+  GIT_AUTHOR_DATE="2024-01-01T00:00:00Z" GIT_COMMITTER_DATE="2024-01-01T00:00:00Z" \
+    git -C "$1" -c user.name=t -c user.email=t -c commit.gpgsign=false commit -qm "$2"
+}
+
+pr_root="$(mktemp -d)"
+pr_repo="$pr_root/widget"
+mkdir -p "$pr_repo/src"
+git -C "$pr_repo" init -q
+git -C "$pr_repo" symbolic-ref HEAD refs/heads/main
+printf 'export const a = 1;\n' > "$pr_repo/src/a.ts"
+git -C "$pr_repo" add -A
+pr_commit "$pr_repo" base
+git -C "$pr_repo" checkout -q -b feature
+printf 'export const a = 2;\n' > "$pr_repo/src/a.ts"
+git -C "$pr_repo" add -A
+pr_commit "$pr_repo" change
+
+pr_out="$pr_root/out"
+mkdir "$pr_out"
+pr_work="$pr_out/widget-main..feature-r1.work"
+out="$(cd "$pr_repo" && python3 "$pr_review" prepare main..feature --out-dir "$pr_out" --references "$pr_refs" 2>&1)"
+status=$?
+sealed="$(pr_field "$pr_work/manifest.json" sealed)"
+want="$(sha256sum "$pr_work/diff.patch" 2>/dev/null | cut -d' ' -f1)"
+pr_report "pablo-pr-review prepare: seals the range diff it writes" \
+  "$([ "$status" -eq 0 ] && [ -n "$want" ] && [ "$sealed" = "$want" ] && echo 1 || echo 0)" \
+  "exit $status, sealed '$sealed', want '$want', output $out"
+
+want="$(printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\n' "$pr_work" "$want" "$pr_refs")"
+got="$(cat "$pr_work/dispatch/refactor-planner.txt" 2>/dev/null)"
+pr_report "pablo-pr-review prepare: the refactor-planner dispatch carries the seal and the references dir" \
+  "$([ -n "$got" ] && [ "$got" = "$want" ] && echo 1 || echo 0)" \
+  "got '$got', want '$want'"
+
+printf 'diff: %s/diff.patch\n' "$pr_work" > "$pr_root/want-diff-only.txt"
+ok=1
+for agent in code-reviewer code-qa; do
+  cmp -s "$pr_root/want-diff-only.txt" "$pr_work/dispatch/$agent.txt" || ok=0
+done
+pr_report "pablo-pr-review prepare: code-reviewer and code-qa get only the diff path" "$ok" \
+  "dispatch files differ from $(cat "$pr_root/want-diff-only.txt")"
+
+pr_empty="$pr_root/empty"
+mkdir "$pr_empty"
+out="$(cd "$pr_repo" && python3 "$pr_review" prepare feature..feature --out-dir "$pr_empty" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: an empty range writes nothing" \
+  "$([ "$status" -eq 3 ] && [ "$out" = "No changes to review." ] && [ -z "$(ls -A "$pr_empty")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_empty")'"
+
+pr_refused="$pr_root/refused"
+mkdir "$pr_refused"
+out="$(cd "$pr_repo" && python3 "$pr_review" prepare nosuchref..feature --out-dir "$pr_refused" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: an unresolvable target is refused" \
+  "$([ "$status" -eq 2 ] && [[ "$out" == "pr-review: not a pull request URL or a resolvable git range"* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+pr_bare="$pr_root/bare-references"
+mkdir "$pr_bare" "$pr_root/bare-out"
+out="$(cd "$pr_repo" && python3 "$pr_review" prepare main..feature --out-dir "$pr_root/bare-out" --references "$pr_bare" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: references without detection.md are refused" \
+  "$([ "$status" -eq 2 ] && [[ "$out" == *detection.md* ]] && [ -z "$(ls -A "$pr_root/bare-out")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/bare-out")'"
+
+pr_ts="$pr_root/mixed"
+mkdir -p "$pr_ts"
+git -C "$pr_ts" init -q
+git -C "$pr_ts" symbolic-ref HEAD refs/heads/main
+printf 'a\n' > "$pr_ts/a.ts"
+printf 'b\n' > "$pr_ts/b.kt"
+printf 'c\n' > "$pr_ts/c.tsx"
+git -C "$pr_ts" add -A
+pr_commit "$pr_ts" base
+git -C "$pr_ts" checkout -q -b feature
+printf 'a2\n' > "$pr_ts/a.ts"
+printf 'b2\n' > "$pr_ts/b.kt"
+git -C "$pr_ts" rm -q c.tsx
+git -C "$pr_ts" add -A
+pr_commit "$pr_ts" change
+mkdir "$pr_root/mixed-out"
+out="$(cd "$pr_ts" && python3 "$pr_review" prepare main..feature --out-dir "$pr_root/mixed-out" --references "$pr_refs" 2>&1)"
+status=$?
+count="$(pr_field "$pr_root/mixed-out/mixed-main..feature-r1.work/manifest.json" typescript_files)"
+pr_report "pablo-pr-review prepare: only non-deleted TypeScript files count" \
+  "$([ "$status" -eq 0 ] && [ "$count" = 1 ] && echo 1 || echo 0)" \
+  "exit $status, typescript_files '$count', output $out"
+rm -rf "$pr_root"
+
+# pablo-pr-review parse: the code-qa report.
+pr_qa="$FIX/pablo-pr-review/reports/code-qa"
+pr_parse_root="$(mktemp -d)"
+# pr_record <parsed.json> <key> <field>: the field of one record, as sorted JSON.
+pr_record() {
+  python3 -c 'import json, sys
+doc = json.load(open(sys.argv[1]))
+found = [r for r in doc["records"] if r["key"] == sys.argv[2]]
+print(json.dumps(found[0][sys.argv[3]], sort_keys=True) if found else "missing")' "$@" 2>/dev/null
+}
+
+out="$(python3 "$pr_review" parse --agent code-qa "$pr_qa/valid.md" 2>"$pr_parse_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_parse_root/valid.json"
+keys="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' < "$pr_parse_root/valid.json" 2>/dev/null)"
+pr_report "pablo-pr-review parse code-qa: one record per finding, gap and question" \
+  "$([ "$status" -eq 0 ] && [ "$keys" = "qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2" ] && echo 1 || echo 0)" \
+  "exit $status, keys '$keys', stderr $(cat "$pr_parse_root/stderr")"
+
+want='an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order.'
+got="$(python3 -c 'import json, sys
+record = [r for r in json.load(open(sys.argv[1]))["records"] if r["key"] == "qa.F1"][0]
+print(dict(record["fields"]).get("Failure scenario", "missing"))' "$pr_parse_root/valid.json" 2>/dev/null)"
+pr_report "pablo-pr-review parse code-qa: wrapped label lines join" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(pr_record "$pr_parse_root/valid.json" qa.F1 locations)"
+pr_report "pablo-pr-review parse code-qa: a range keeps both ends" \
+  "$([ "$got" = '[{"end": 14, "path": "src/order.ts", "start": 10}]' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+wrapped="$pr_qa/invalid-wrapped-header.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$wrapped" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse code-qa: a wrapped header is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $wrapped:16: "* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+contradicted="$pr_qa/invalid-verdict.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$contradicted" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse code-qa: a verdict contradicting the findings is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $contradicted:35: "* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+shaped="$pr_qa/invalid-coverage.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$shaped" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse code-qa: the old coverage shape is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $shaped:27: "* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+declined="$pr_qa/diff-unavailable.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$declined" 2>"$pr_parse_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse code-qa: DIFF_UNAVAILABLE is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = diff_unavailable ] && [ "$(cat "$pr_parse_root/stderr")" = "pr-review: code-qa did not review: DIFF_UNAVAILABLE: /work/missing.patch" ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_parse_root/stderr")"
+
+empty="$pr_qa/valid-empty.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$empty" 2>&1)"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys
+records = json.load(sys.stdin)["records"]
+print(len(records), records[0]["key"], records[0]["severity"], records[0]["title"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse code-qa: an empty review with no suite gives one FYI" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '1 qa.C1 FYI No integration suite (searched: **/*.test.ts and **/*.spec.ts in this repository)' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got'"
+
+# pr_field_is <agent> <fixture> <root> <label> <record key> <field> <expected> <python edit of the text t>: the edited report parses and the field equals <expected>.
+pr_field_is() {
+  local agent="$1" fixture="$2" root="$3" label="$4" key="$5" field="$6" expected="$7" edit="$8" file out status got
+  want "pablo-pr-review parse $agent: $label" || return 0
+  file="$root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$fixture" "$file" "$edit"
+  out="$(python3 "$pr_review" parse --agent "$agent" "$file" 2>"$root/stderr")"
+  status=$?
+  got="$(printf '%s\n' "$out" | python3 -c 'import json, sys
+record = [r for r in json.load(sys.stdin)["records"] if r["key"] == sys.argv[1]][0]
+print(dict(record["fields"]).get(sys.argv[2], "missing"))' "$key" "$field" 2>/dev/null)"
+  pr_report "pablo-pr-review parse $agent: $label" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$expected" ] && echo 1 || echo 0)" \
+    "exit $status, got '$got', stderr $(cat "$root/stderr")"
+}
+
+# pr_qa_rejects <label> <fragment> <fixture> <python edit of the text t>: the edited report exits 1 with the rule named.
+pr_qa_rejects() {
+  local label="$1" fragment="$2" fixture="$3" edit="$4" file out status
+  want "pablo-pr-review parse code-qa: $label" || return 0
+  file="$pr_parse_root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_qa/$fixture" "$file" "$edit"
+  out="$(python3 "$pr_review" parse --agent code-qa "$file" 2>&1)"
+  status=$?
+  pr_report "pablo-pr-review parse code-qa: $label" \
+    "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $file:"[0-9]*": "*"$fragment"* ]] && echo 1 || echo 0)" \
+    "exit $status, output '$out'"
+}
+
+pr_qa_rejects "severity that is not non-increasing is rejected" "most severe" valid.md \
+  't = t.replace("1. [BLOCK]", "1. [LOW]")'
+pr_qa_rejects "finding numbering other than 1..n is rejected" "numbered 1..n" valid.md \
+  't = t.replace("2. [BLOCK]", "3. [BLOCK]")'
+pr_qa_rejects "a missing mandatory label is rejected" "lacks Premises" valid.md \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Premises: src/order.ts"))'
+pr_qa_rejects "an invalid Lens value is rejected" "Lens is one of" valid.md \
+  't = t.replace("Lens: data", "Lens: gravity")'
+pr_qa_rejects "a backwards range is rejected" "ends before it starts" valid.md \
+  't = t.replace("1. [BLOCK] src/order.ts:10-14:", "1. [BLOCK] src/order.ts:14-10:")'
+pr_qa_rejects "a missing Integration Coverage section is rejected" "expected the heading" valid.md \
+  'a = t.index("### Integration Coverage"); t = t[:a] + t[t.index("### Open Questions"):]'
+pr_qa_rejects "no integration suite with COVERED is rejected" "takes only NOT COVERED" valid.md \
+  't = t.replace("- src/pay.ts:30: COVERED", "- (no integration suite): COVERED")'
+pr_qa_rejects "a declined review followed by a section is rejected" "expected the heading" diff-unavailable.md \
+  't = t.replace("### Verdict", "### Integration Coverage\n- (no integration suite): NOT COVERED (x)\n\n### Verdict")'
+pr_qa_rejects "a declined review followed by a line is rejected" "stands alone" diff-unavailable.md \
+  't = t.replace("### Verdict", "one more line\n\n### Verdict")'
+
+python3 -c 'import sys; open(sys.argv[2], "wb").write(open(sys.argv[1], "rb").read().replace(b"\n", b"\r\n"))' "$pr_qa/valid.md" "$pr_parse_root/crlf.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$pr_parse_root/crlf.md" 2>&1)"
+status=$?
+same="$(python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" "$pr_qa/valid.md" "$pr_parse_root/crlf.md" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+import report_parsers
+lf = open(sys.argv[2], "rb").read().decode()
+crlf = open(sys.argv[3], "rb").read().decode()
+print("same" if crlf != lf and report_parsers.parse_report("code-qa", crlf) == report_parsers.parse_report("code-qa", lf) else "differ")
+PY
+)"
+pr_report "pablo-pr-review parse code-qa: CRLF input is accepted" \
+  "$([ "$status" -eq 0 ] && [ "$same" = same ] && echo 1 || echo 0)" \
+  "exit $status, module comparison '$same', output '$(printf '%s' "$out" | head -c 200)'"
+
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "a label with its text on the next lines joins them" qa.F1 "Failure scenario" "$want" \
+  't = t.replace("Failure scenario: an order", "Failure scenario:\n   an order")'
+
+pr_qa_rejects "a label with no text and no continuation line is rejected" "the label Failure scenario has no text" valid.md \
+  't = t.replace("   Failure scenario: two tests in one process set retries to 0 and 3; the later test reads the earlier value and asserts on the wrong number of calls.\n", "   Failure scenario:\n")'
+
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "a Lens value on the next line is accepted" qa.F1 Lens logic \
+  't = t.replace("Lens: data", "Lens:\n   logic")'
+pr_qa_rejects "a Lens value on the next line outside the vocabulary is rejected" "Lens is one of" valid.md \
+  't = t.replace("Lens: data", "Lens:\n   nonsense")'
+
+rm -rf "$pr_parse_root"
+
+# pablo-pr-review parse: the code-reviewer report.
+pr_cr="$FIX/pablo-pr-review/reports/code-reviewer"
+pr_cr_root="$(mktemp -d)"
+
+out="$(python3 "$pr_review" parse --agent code-reviewer "$pr_cr/valid.md" 2>"$pr_cr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_cr_root/valid.json"
+got="$(python3 -c 'import json, sys; print(",".join(r["severity"] for r in json.load(sys.stdin)["records"]))' < "$pr_cr_root/valid.json" 2>/dev/null)"
+pr_report "pablo-pr-review parse code-reviewer: tiers map to severities" \
+  "$([ "$status" -eq 0 ] && [ "$got" = "HIGH,HIGH,LOW,NIT,FYI,FYI,FYI,FYI" ] && echo 1 || echo 0)" \
+  "exit $status, severities '$got', stderr $(cat "$pr_cr_root/stderr")"
+
+got="$(pr_record "$pr_cr_root/valid.json" cr.F3 title)"
+pr_report "pablo-pr-review parse code-reviewer: an escaped pipe stays in its cell" \
+  "$([ "$got" = '"Branch a | b can be one lookup"' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(for key in cr.F1 cr.F7 cr.F6 cr.F5; do pr_record "$pr_cr_root/valid.json" "$key" locations; done | tr '\n' ' ')"
+want='[{"end": 7, "path": "src/other.ts", "start": 7}] [{"end": 24, "path": "src/order.ts", "start": 20}] [{"end": null, "path": "src/config.ts", "start": null}] [] '
+pr_report "pablo-pr-review parse code-reviewer: the four Location forms parse" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+miscounted="$pr_cr/invalid-counts.md"
+out="$(python3 "$pr_review" parse --agent code-reviewer "$miscounted" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse code-reviewer: a miscounted verdict is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $miscounted:69: "* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+unblocked="$pr_cr/invalid-missing-block.md"
+out="$(python3 "$pr_review" parse --agent code-reviewer "$unblocked" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse code-reviewer: a Major without its block is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $unblocked:25: F2 "* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+out="$(python3 "$pr_review" parse --agent code-reviewer "$pr_cr/valid-empty.md" 2>&1)"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["records"]))' 2>/dev/null)"
+pr_report "pablo-pr-review parse code-reviewer: No findings parses to no records" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 0 ] && echo 1 || echo 0)" \
+  "exit $status, records '$got'"
+
+declined="$pr_cr/no-changes.md"
+out="$(python3 "$pr_review" parse --agent code-reviewer "$declined" 2>"$pr_cr_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse code-reviewer: No changes to review is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = no_changes ] && [ "$(cat "$pr_cr_root/stderr")" = "pr-review: code-reviewer did not review: No changes to review." ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_cr_root/stderr")"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" "$ROOT/agents/coding/code-reviewer/AGENT.md" <<'PY' 2>&1
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import report_parsers
+lines = open(sys.argv[2], encoding="utf-8").read().split("\n")
+checklist = lines[lines.index("## Checklist"):lines.index("## Review communication")]
+headings = tuple(re.sub(r" \(.*\)$", "", line[len("### "):]) for line in checklist if line.startswith("### "))
+print("same" if headings == report_parsers.SECTIONS and len(headings) == 14 else f"differ {headings} {report_parsers.SECTIONS}")
+PY
+)"
+pr_report "pablo-pr-review parse code-reviewer: parser section names match the agent's checklist" \
+  "$([ "$got" = same ] && echo 1 || echo 0)" \
+  "$got"
+
+# pr_cr_rejects <label> <fragment> <python edit of the text t>: the edited valid.md exits 1 with the rule named.
+pr_cr_rejects() {
+  local label="$1" fragment="$2" edit="$3" file out status
+  want "pablo-pr-review parse code-reviewer: $label" || return 0
+  file="$pr_cr_root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_cr/valid.md" "$file" "$edit"
+  out="$(python3 "$pr_review" parse --agent code-reviewer "$file" 2>&1)"
+  status=$?
+  pr_report "pablo-pr-review parse code-reviewer: $label" \
+    "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $file:"[0-9]*": "*"$fragment"* ]] && echo 1 || echo 0)" \
+    "exit $status, output '$out'"
+}
+
+pr_cr_rejects "a tier out of order in the index is rejected" "tier order" \
+  't = t.replace("| F4 | Nit |", "| F4 | Blocker |")'
+pr_cr_rejects "finding numbering other than F1..Fn is rejected" "numbered F1..Fn" \
+  't = t.replace("| F2 | Major |", "| F3 | Major |")'
+pr_cr_rejects "an unknown Section is rejected" "the section is one of the 14" \
+  't = t.replace("| Nit |  | Naming clarity |", "| Nit |  | Naming |")'
+pr_cr_rejects "an unknown Tag is rejected" "the tag is empty or one of" \
+  't = t.replace("| Minor | KISS |", "| Minor | WET |")'
+pr_cr_rejects "a copied instruction line is rejected" "a block opens with" \
+  't = t.replace("\n#### F1 — Major — Design & Functionality\n", "\nOne row per finding, in tier order (Blocker, Major, Minor, Nit, Question, FYI),\n\n#### F1 — Major — Design & Functionality\n")'
+pr_cr_rejects "a block for a Nit row is rejected" "has a block but its row is a Nit" \
+  't = t.replace("### Coverage", "#### F4 — Nit — Naming clarity\n\n- Rule: Naming clarity, vague name\n\n### Coverage", 1)'
+pr_cr_rejects "more than one Data trailer is rejected" 'only one `Data:' \
+  't = t.rstrip("\n") + "\nData: a second trailer\n"'
+pr_cr_rejects "a missing diff header line is rejected" "header holds one" \
+  't = t.replace("diff: handed-in: /work/diff.patch\n", "")'
+
+printf 'DIFF_UNAVAILABLE: git diff exited 128\n' > "$pr_cr_root/unavailable.md"
+out="$(python3 "$pr_review" parse --agent code-reviewer "$pr_cr_root/unavailable.md" 2>"$pr_cr_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse code-reviewer: DIFF_UNAVAILABLE is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = diff_unavailable ] && [ "$(cat "$pr_cr_root/stderr")" = "pr-review: code-reviewer did not review: DIFF_UNAVAILABLE: git diff exited 128" ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_cr_root/stderr")"
+
+pr_field_is code-reviewer "$pr_cr/valid.md" "$pr_cr_root" "a bullet with its text on the next lines joins them" cr.F1 Evidence \
+  '`export function total(items)` at src/other.ts:7, read in this run' \
+  't = t.replace("- Evidence: `export function total(items)` at src/other.ts:7,", "- Evidence:\n  `export function total(items)`\n  at src/other.ts:7,")'
+
+pr_cr_rejects "a bullet with no text and no continuation line is rejected" "the label Impact has no text" \
+  't = t.replace("- Impact: every checkout call receives a total in the wrong currency\n", "- Impact:\n")'
+
+rm -rf "$pr_cr_root"
+
+# pablo-pr-review parse: the refactor-planner report.
+pr_rf="$FIX/pablo-pr-review/reports/refactor-planner"
+pr_rf_root="$(mktemp -d)"
+
+out="$(python3 "$pr_review" parse --agent refactor-planner "$pr_rf/valid.md" 2>"$pr_rf_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_rf_root/valid.json"
+got="$(python3 -c 'import json, sys; print(",".join(r["severity"] for r in json.load(sys.stdin)["records"]))' < "$pr_rf_root/valid.json" 2>/dev/null)"
+pr_report "pablo-pr-review parse refactor-planner: candidates become LOW, unresolved become QUESTION" \
+  "$([ "$status" -eq 0 ] && [ "$got" = "LOW,LOW,QUESTION" ] && echo 1 || echo 0)" \
+  "exit $status, severities '$got', stderr $(cat "$pr_rf_root/stderr")"
+
+got="$(pr_record "$pr_rf_root/valid.json" rf.RF-2 locations)"
+pr_report "pablo-pr-review parse refactor-planner: every anchored location is kept" \
+  "$([ "$got" = '[{"end": 4, "path": "src/a.ts", "start": 4}, {"end": 12, "path": "src/b.ts", "start": 9}]' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+out="$(python3 "$pr_review" parse --agent refactor-planner "$pr_rf/blocked-agent.md" 2>"$pr_rf_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse refactor-planner: the agent-shape BLOCKED is declined" \
+  "$([ "$status" -eq 4 ] && [ "$got" = blocked ] && [ "$(cat "$pr_rf_root/stderr")" = "pr-review: refactor-planner did not review: Missing: the selector's sealed value for \`diff\`" ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_rf_root/stderr")"
+
+out="$(python3 "$pr_review" parse --agent refactor-planner "$pr_rf/blocked-detect.md" 2>"$pr_rf_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-pr-review parse refactor-planner: the detection-shape BLOCKED is declined" \
+  "$([ "$status" -eq 4 ] && [ "$got" = blocked ] && [ "$(cat "$pr_rf_root/stderr")" = "pr-review: refactor-planner did not review: - git diff main...HEAD failed: fatal: bad revision 'main...HEAD'" ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_rf_root/stderr")"
+
+miscounted="$pr_rf/invalid-summary.md"
+out="$(python3 "$pr_review" parse --agent refactor-planner "$miscounted" 2>&1)"
+status=$?
+pr_report "pablo-pr-review parse refactor-planner: a Summary miscount is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "pr-review: $miscounted:33: "*"Summary counts differ"* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+out="$(python3 "$pr_review" parse --agent refactor-planner "$pr_rf/valid-none.md" 2>"$pr_rf_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; doc = json.load(sys.stdin); print(doc["status"], len(doc["records"]))' 2>/dev/null)"
+pr_report "pablo-pr-review parse refactor-planner: a report with no candidates parses to reviewed with zero records" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed 0' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_rf_root/stderr")"
+
+# pr_rf_variant <name> <label> <python statements over the line list L of valid.md> <line> <message>: the variant is rejected at that line with that message.
+pr_rf_variant() {
+  want "pablo-pr-review parse refactor-planner: $2" || return 0
+  local file="$pr_rf_root/variant-$1.md" variant_out variant_status
+  python3 - "$pr_rf/valid.md" "$file" "$3" <<'PY'
+import sys
+src, dst, code = sys.argv[1:]
+L = open(src).read().split("\n")
+exec(code)
+open(dst, "w").write("\n".join(L))
+PY
+  variant_out="$(python3 "$pr_review" parse --agent refactor-planner "$file" 2>&1)"
+  variant_status=$?
+  pr_report "pablo-pr-review parse refactor-planner: $2" \
+    "$([ "$variant_status" -eq 1 ] && [ "$variant_out" = "pr-review: $file:$4: $5" ] && echo 1 || echo 0)" \
+    "exit $variant_status, output '$variant_out'"
+}
+pr_rf_variant title "a title line that is not the Refactor Candidates heading is rejected" \
+  'L[0] = "# Refactor Candidates: feature/pay-totals"' 1 \
+  'the first line is `## Refactor Candidates: <context>`'
+pr_rf_variant scope-order "Scope bullets out of template order are rejected" \
+  'L[4], L[5] = L[5], L[4]' 5 \
+  'Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract'
+pr_rf_variant area "an Area line in a diff-mode Scope is rejected" \
+  'L[3] = "- Area: src/ | Base: main"' 4 \
+  'the Area line belongs to area mode; a diff-mode Scope opens with `- Diff:`'
+pr_rf_variant bullet-order "candidate bullets out of order are rejected" \
+  'L[11], L[12] = L[12], L[11]' 12 \
+  'a block holds the bullets Evidence, Anchored in scope, Gate, Refactor direction, in that order'
+pr_rf_variant anchor-token "a backticked token in Anchored in scope that is not a location is rejected" \
+  'L[12] = "- Anchored in scope: `src/pay.ts:30-32` and `InvoiceLine` (added hunk)"' 13 \
+  'every backticked token of Anchored in scope is `path:lines`, `InvoiceLine` is not'
+pr_rf_variant priority-basis "a Priority basis line is rejected in diff mode" \
+  'L.insert(16, "- Priority basis: two copies")' 17 \
+  'a diff-mode report has no Priority basis line'
+pr_rf_variant rf-numbering "candidates that skip an RF number are rejected" \
+  'L[17] = L[17].replace("[RF-2]", "[RF-3]")' 18 \
+  'candidates are numbered RF-1..RF-n, this one should be RF-2'
+pr_rf_variant rf-u-numbering "unresolved entries that skip an RF-U number are rejected" \
+  'L[24] = L[24].replace("[RF-U1]", "[RF-U2]")' 25 \
+  'unresolved entries are numbered RF-U1..RF-Un, this one should be RF-U1'
+pr_rf_variant none-alone "a (none) entry beside real entries is rejected" \
+  'L.insert(26, "- (none)")' 27 \
+  '`- (none)` stands alone'
+pr_rf_variant summary-trailing "a line after the Summary is rejected" \
+  'L.insert(len(L) - 1, "trailing prose")' 34 \
+  'nothing follows the Summary line'
+
+rm -rf "$pr_rf_root"
+
+# pablo-pr-review collect.
+pr_pipe="$FIX/pablo-pr-review/pipeline/acme-widget-pr12-r1.work"
+pr_c_root="$(mktemp -d)"
+# pr_work <name>: a copy of the pipeline work dir whose reports name its own diff; prints its path.
+pr_work() {
+  local dir="$pr_c_root/$1" file
+  mkdir -p "$dir"
+  cp "$pr_pipe"/manifest.json "$pr_pipe"/diff.patch "$dir"/
+  for file in code-reviewer code-qa refactor-planner; do
+    sed "s#@WORK@#$dir#g" "$pr_pipe/$file.md" > "$dir/$file.md"
+  done
+  echo "$dir"
+}
+
+dir="$(pr_work determinism)"
+PYTHONHASHSEED=1 python3 "$pr_review" collect "$dir" > "$pr_c_root/determinism.out1" 2>&1
+status1=$?
+cp "$dir/records.json" "$pr_c_root/records.1" 2>/dev/null
+cp "$dir/groups.json" "$pr_c_root/groups.1" 2>/dev/null
+PYTHONHASHSEED=2 python3 "$pr_review" collect "$dir" > "$pr_c_root/determinism.out2" 2>&1
+status2=$?
+pr_report "pablo-pr-review collect: records.json and groups.json are byte-identical across runs" \
+  "$([ "$status1" -eq 0 ] && [ "$status2" -eq 0 ] && cmp -s "$pr_c_root/records.1" "$dir/records.json" && cmp -s "$pr_c_root/groups.1" "$dir/groups.json" && echo 1 || echo 0)" \
+  "exit $status1/$status2, output $(cat "$pr_c_root/determinism.out1")"
+
+dir="$(pr_work basename)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/basename.out" 2>&1
+status=$?
+got="$(pr_record "$dir/records.json" cr.F2 locations)"
+pr_report "pablo-pr-review collect: a basename resolves to its diff path" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '[{"end": 12, "path": "src/order.ts", "start": 12}]' ] && echo 1 || echo 0)" \
+  "exit $status, locations '$got', output $(cat "$pr_c_root/basename.out")"
+
+# pr_group_of <groups.json> <key>: the member keys of the group holding the record, comma-joined, or none.
+pr_group_of() {
+  python3 -c 'import json, sys
+doc = json.load(open(sys.argv[1]))
+found = [[m["key"] for m in g["members"]] for g in doc["groups"] if sys.argv[2] in [m["key"] for m in g["members"]]]
+print(",".join(found[0]) if found else "none")' "$@" 2>/dev/null
+}
+
+dir="$(pr_work overlap)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/overlap.out" 2>&1
+status=$?
+got="$(pr_group_of "$dir/groups.json" qa.F2)"
+pr_report "pablo-pr-review collect: cross-agent overlap forms a group" \
+  "$([ "$status" -eq 0 ] && [[ ",$got," == *,cr.F2,* ]] && echo 1 || echo 0)" \
+  "exit $status, group of qa.F2 '$got', output $(cat "$pr_c_root/overlap.out")"
+
+dir="$(pr_work same-agent)"
+cp "$FIX/pablo-pr-review/reports/refactor-planner/valid-none.md" "$dir/refactor-planner.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/same-agent.out" 2>&1
+status=$?
+first="$(pr_group_of "$dir/groups.json" qa.F1)"
+third="$(pr_group_of "$dir/groups.json" qa.F3)"
+pr_report "pablo-pr-review collect: same-agent overlap never links" \
+  "$([ "$status" -eq 0 ] && [ "$first" = none ] && [ "$third" = none ] && echo 1 || echo 0)" \
+  "exit $status, group of qa.F1 '$first', of qa.F3 '$third', output $(cat "$pr_c_root/same-agent.out")"
+
+dir="$(pr_work adjacent)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/adjacent.out" 2>&1
+status=$?
+got="$(pr_group_of "$dir/groups.json" cr.F3)"
+pr_report "pablo-pr-review collect: adjacent ranges do not group" \
+  "$([ "$status" -eq 0 ] && [ "$got" = none ] && echo 1 || echo 0)" \
+  "exit $status, group of cr.F3 '$got', output $(cat "$pr_c_root/adjacent.out")"
+
+dir="$(pr_work gap)"
+sed 's#^- src/order.ts:10: PARTIAL#- src/order.ts:12: PARTIAL#' "$pr_pipe/code-qa.md" | sed "s#@WORK@#$dir#g" > "$dir/code-qa.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/gap.out" 2>&1
+status=$?
+gap="$(pr_group_of "$dir/groups.json" qa.C1)"
+mate="$(pr_group_of "$dir/groups.json" cr.F2)"
+pr_report "pablo-pr-review collect: a gap is never grouped" \
+  "$([ "$status" -eq 0 ] && [ "$gap" = none ] && [ "$mate" = qa.F2,cr.F2 ] && echo 1 || echo 0)" \
+  "exit $status, group of qa.C1 '$gap', of cr.F2 '$mate', output $(cat "$pr_c_root/gap.out")"
+
+dir="$(pr_work fyi)"
+sed 's#| Config vs Code | — |#| Config vs Code | src/pay.ts:31 |#' "$pr_pipe/code-reviewer.md" | sed "s#@WORK@#$dir#g" > "$dir/code-reviewer.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/fyi.out" 2>&1
+status=$?
+fyi="$(pr_group_of "$dir/groups.json" cr.F5)"
+mate="$(pr_group_of "$dir/groups.json" qa.F1)"
+pr_report "pablo-pr-review collect: an FYI is never grouped" \
+  "$([ "$status" -eq 0 ] && [ "$fyi" = none ] && [ "$mate" = qa.F1,rf.RF-1,qa.F3 ] && echo 1 || echo 0)" \
+  "exit $status, group of cr.F5 '$fyi', of qa.F1 '$mate', output $(cat "$pr_c_root/fyi.out")"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import candidate_groups
+
+def record(key, source, start, end):
+    return Record(key, source, key, "x", "LOW", key, (Location("src/a.ts", start, end),), (), None)
+
+def grouped(*records):
+    return [[member.key for member in group.members] for group in candidate_groups(records)]
+
+print(grouped(record("qa.F1", "code-qa", None, None), record("cr.F1", "code-reviewer", 3, 9)))
+print(grouped(record("qa.F1", "code-qa", None, None), record("cr.F1", "code-reviewer", None, None)))
+PY
+)"
+pr_report "pablo-pr-review collect: a whole-file location overlaps only another whole-file location" \
+  "$([ "$got" = "$(printf '[]\n[[%s]]' "'qa.F1', 'cr.F1'")" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+dir="$(pr_work demote)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/demote.out" 2>&1
+status=$?
+got="$(pr_record "$dir/records.json" cr.F1 severity) $(pr_record "$dir/records.json" cr.F1 demoted_from) $(pr_record "$dir/records.json" cr.F2 demoted_from)"
+pr_report "pablo-pr-review collect: a finding outside the diff becomes a question" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '"QUESTION" "HIGH" null' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/demote.out")"
+
+dir="$(pr_work ambiguous)"
+printf 'diff --git a/lib/order.ts b/lib/order.ts\nindex 1111111..2222222 100644\n--- a/lib/order.ts\n+++ b/lib/order.ts\n@@ -1 +1 @@\n-a\n+b\n' >> "$dir/diff.patch"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/ambiguous.out" 2>&1
+status=$?
+got="$(pr_record "$dir/records.json" cr.F2 locations) $(pr_record "$dir/records.json" cr.F1 locations)"
+pr_report "pablo-pr-review collect: a basename matching zero or two diff paths stays unresolved" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '[{"end": 12, "path": "order.ts", "start": 12}] [{"end": 7, "path": "src/other.ts", "start": 7}]' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/ambiguous.out")"
+
+# pr_agent_field <records.json> <agent> <field>: one field of an agent's entry.
+pr_agent_field() {
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["agents"][sys.argv[2]][sys.argv[3]])' "$@" 2>/dev/null
+}
+
+dir="$(pr_work kotlin)"
+cp "$FIX/pablo-pr-review/diffs/kotlin.patch" "$dir/diff.patch"
+cp "$FIX/pablo-pr-review/reports/refactor-planner/valid-none.md" "$dir/refactor-planner.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin.out" 2>&1
+status=$?
+got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
+pr_report "pablo-pr-review collect: no TypeScript means the refactor-planner is not applicable" \
+  "$([ "$status" -eq 0 ] && [ "$got" = not_applicable ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', output $(cat "$pr_c_root/kotlin.out")"
+
+dir="$(pr_work kotlin-rows)"
+cp "$FIX/pablo-pr-review/diffs/kotlin.patch" "$dir/diff.patch"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin-rows.out" 2>&1
+status=$?
+pr_report "pablo-pr-review collect: a refactor-planner row on a diff with no TypeScript is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$(cat "$pr_c_root/kotlin-rows.out")" == "pr-review: $dir/refactor-planner.md:11: "* ]] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/kotlin-rows.out")"
+
+dir="$(pr_work derived)"
+sed "s#^diff: handed-in: @WORK@/diff.patch#diff: derived: git diff main...HEAD#" "$pr_pipe/code-qa.md" > "$dir/code-qa.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/derived.out" 2>&1
+status=$?
+pr_report "pablo-pr-review collect: a derived-diff report is rejected" \
+  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/derived.out")" = "pr-review: $dir/code-qa.md:2: the report must review the handed-in diff: expected \`diff: handed-in: $dir/diff.patch\`" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/derived.out")"
+
+dir="$(pr_work malformed)"
+cp "$pr_cr/invalid-counts.md" "$dir/code-reviewer.md"
+cp "$pr_qa/invalid-verdict.md" "$dir/code-qa.md"
+cp "$pr_rf/invalid-summary.md" "$dir/refactor-planner.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/malformed.out" 2>&1
+status=$?
+pr_report "pablo-pr-review collect: one line per malformed report, in agent order" \
+  "$([ "$status" -eq 1 ] && [ "$(wc -l < "$pr_c_root/malformed.out")" -eq 3 ] && [ "$(cut -d: -f1-2 "$pr_c_root/malformed.out" | sed "s#$dir/##" | paste -sd, -)" = "pr-review: code-reviewer.md,pr-review: code-qa.md,pr-review: refactor-planner.md" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/malformed.out")"
+
+dir="$(pr_work declined)"
+cp "$pr_cr/no-changes.md" "$dir/code-reviewer.md"
+cp "$pr_rf/blocked-agent.md" "$dir/refactor-planner.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/declined.out" 2>&1
+status=$?
+want="$(printf 'pr-review: code-reviewer did not review: No changes to review.\npr-review: refactor-planner did not review: Missing: the selector'"'"'s sealed value for `diff`')"
+pr_report "pablo-pr-review collect: a declined review is exit 4" \
+  "$([ "$status" -eq 4 ] && [ "$(cat "$pr_c_root/declined.out")" = "$want" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/declined.out")"
+
+dir="$(pr_work renamed)"
+mv "$dir/diff.patch" "$dir/changes.patch"
+sed -i.bak 's#diff.patch#changes.patch#' "$dir/manifest.json" "$dir/code-reviewer.md" "$dir/code-qa.md" && rm "$dir"/*.bak
+python3 "$pr_review" collect "$dir" > "$pr_c_root/renamed.out" 2>&1
+status=$?
+pr_report "pablo-pr-review collect: the diff is the file the manifest names" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_record "$dir/records.json" cr.F2 locations)" = '[{"end": 12, "path": "src/order.ts", "start": 12}]' ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/renamed.out")"
+
+dir="$(pr_work unreadable)"
+rm "$dir/code-qa.md"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/unreadable.out" 2>&1
+status=$?
+pr_report "pablo-pr-review collect: a missing report is an environment error" \
+  "$([ "$status" -eq 2 ] && [[ "$(cat "$pr_c_root/unreadable.out")" == "pr-review: cannot read $dir/code-qa.md: "* ]] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/unreadable.out")"
+
+dir="$(pr_work summary)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/summary.out" 2>&1
+status=$?
+got="$(pr_agent_field "$dir/records.json" refactor-planner summary) | $(pr_agent_field "$dir/records.json" code-qa verdict) | $(pr_agent_field "$dir/records.json" code-reviewer verdict)"
+pr_report "pablo-pr-review collect: the refactor-planner summary counts candidates and unresolved" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '1 candidates, 1 unresolved | BLOCK | NEEDS WORK' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/summary.out")"
+
+got="$(pr_agent_field "$pr_c_root/kotlin/records.json" refactor-planner summary)"
+pr_report "pablo-pr-review collect: the not applicable refactor-planner says why" \
+  "$([ "$got" = 'not applicable (no TypeScript file in the diff)' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+dir="$(pr_work full)"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/full.out" 2>&1
+status=$?
+order="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(open(sys.argv[1]))["records"]))' "$dir/records.json")"
+numbered="$(python3 -c 'import json, sys; print(";".join(g["group"] + "=" + ",".join(m["key"] for m in g["members"]) for g in json.load(open(sys.argv[1]))["groups"]))' "$dir/groups.json")"
+pr_report "pablo-pr-review collect: the pipeline fixture matches EXPECTED.txt" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/full.out")" = 'pr-review: collect ok; records: 15; groups: 3' ] && [ "$order" = 'cr.F4,qa.Q1,rf.RF-U1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,rf.RF-1,qa.F3,qa.C3,qa.Q2,cr.F5,cr.D1' ] && [ "$numbered" = 'g1=qa.Q1,rf.RF-U1;g2=qa.F2,cr.F2;g3=qa.F1,rf.RF-1,qa.F3' ] && echo 1 || echo 0)" \
+  "exit $status, records '$order', groups '$numbered', output $(cat "$pr_c_root/full.out")"
+
+# pablo-pr-review finalize.
+pr_merge="$FIX/pablo-pr-review/pipeline/merge.json"
+# pr_collected <name> [merge.json]: a collected copy of the pipeline work dir, plus the merge file when given; prints its path.
+pr_collected() {
+  local dir
+  dir="$(pr_work "$1")"
+  python3 "$pr_review" collect "$dir" > /dev/null 2>&1
+  if [ -n "${2:-}" ]; then cp "$2" "$dir/merge.json"; fi
+  echo "$dir"
+}
+# pr_json <file> <python expression over doc>: the value of the expression, printed.
+pr_json() {
+  python3 -c 'import json, sys
+doc = json.load(open(sys.argv[1]))
+print(eval(sys.argv[2]))' "$@" 2>/dev/null
+}
+
+dir="$(pr_collected fin-ids "$pr_merge")"
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-ids.out" 2>&1
+status=$?
+got="$(pr_json "$dir/items.json" '",".join(item["id"] for item in doc["items"])')"
+pr_report "pablo-pr-review finalize: ids follow severity then location" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2' ] && echo 1 || echo 0)" \
+  "exit $status, ids '$got', output $(cat "$pr_c_root/fin-ids.out")"
+
+got="$(pr_json "$dir/items.json" 'doc["verdict"] + " " + ",".join(f"{k}={v}" for k, v in doc["counts"].items())')"
+pr_report "pablo-pr-review finalize: the verdict comes from final severities" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-ids.out")" = 'pr-review: finalize ok; items: 13; verdict: BLOCK' ] && [ "$got" = 'BLOCK BLOCK=1,FYI=2,GAP=2,HIGH=1,LOW=2,MEDIUM=0,NIT=1,QUESTION=4' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/fin-ids.out")"
+
+pr_inv="$FIX/pablo-pr-review/pipeline/invalid"
+# pr_rejected <label> <invalid merge file> <expected stderr, one line per violation>: finalize exits 1 with exactly those lines and writes nothing.
+pr_rejected() {
+  local label="$1" file="$2" want="$3" dir
+  want "pablo-pr-review finalize: $4" || return 0
+  dir="$(pr_collected "fin-$label" "$pr_inv/$file")"
+  python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-$label.out" 2>&1
+  status=$?
+  pr_report "pablo-pr-review finalize: $4" \
+    "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/fin-$label.out")" = "$want" ] && [ ! -e "$dir/items.json" ] && [ ! -e "$dir/interpretation.template.json" ] && echo 1 || echo 0)" \
+    "exit $status, output $(cat "$pr_c_root/fin-$label.out")"
+}
+
+# pr_no_groups <name>: a copy of the no-groups work dir; prints its path.
+pr_no_groups() {
+  mkdir -p "$pr_c_root/$1"
+  cp "$FIX"/pablo-pr-review/pipeline/no-groups.work/*.json "$pr_c_root/$1/"
+  echo "$pr_c_root/$1"
+}
+
+got="$(pr_json "$pr_c_root/fin-ids/items.json" '";".join(n["node"] + ":" + n["path"] + ":" + ",".join(n["ids"]) for n in doc["nodes"])')"
+pr_report "pablo-pr-review finalize: one node per non-deleted file lists the ids on it" \
+  "$([ "$got" = 'n1:src/new-util.ts:N1,Q1,Q2;n2:src/order.ts:H1,L1,G1;n3:src/pay.ts:B1,L2' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(pr_json "$pr_c_root/fin-ids/items.json" 'doc["agents"] == json.load(open(sys.argv[1].replace("/items.json", "/records.json")))["agents"]')"
+pr_report "pablo-pr-review finalize: items.json carries the agents of records.json" \
+  "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(pr_json "$pr_c_root/fin-ids/interpretation.template.json" 'doc == {
+    "schema": "pablo-pr-review/interpretation/v1",
+    "objectives": [],
+    "mermaid": {"nodes": {"n1": "", "n2": "", "n3": ""}, "edges": []},
+    "items": {i: {"explanation": "", "example": None, "draft": None, "existing_comment": None} for i in "B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4".split(",")},
+    "prior": [],
+}')"
+pr_report "pablo-pr-review finalize: the template lists every non-FYI id and node" \
+  "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+dir="$(pr_collected fin-prior "$pr_merge")"
+python3 - "$dir/manifest.json" <<'PY2'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["prior"] = [{"id": "r1:H1", "title": "Earlier title", "severity": "HIGH", "location": "src/a.ts:1"}]
+json.dump(doc, open(sys.argv[1], "w"))
+PY2
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-prior.out" 2>&1
+status=$?
+got="$(pr_json "$dir/interpretation.template.json" 'json.dumps(doc["prior"])')"
+pr_report "pablo-pr-review finalize: the template lists every prior item of the manifest" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '[{"current_id": null, "id": "r1:H1", "reason": null, "status": ""}]' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/fin-prior.out")"
+
+dir="$(pr_collected fin-unreadable "$pr_merge")"
+printf '{' > "$dir/records.json"
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-unreadable.out" 2>&1
+status=$?
+pr_report "pablo-pr-review finalize: a records.json that is not JSON is an environment error" \
+  "$([ "$status" -eq 2 ] && [[ "$(cat "$pr_c_root/fin-unreadable.out")" == "pr-review: cannot read $dir/records.json: "* ]] && [ ! -e "$dir/items.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/fin-unreadable.out")"
+
+for name in groups.json manifest.json; do
+  dir="$(pr_collected "fin-missing-$name" "$pr_merge")"
+  rm "$dir/$name"
+  python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-missing.out" 2>&1
+  status=$?
+  pr_report "pablo-pr-review finalize: a missing $name is an environment error" \
+    "$([ "$status" -eq 2 ] && [[ "$(cat "$pr_c_root/fin-missing.out")" == "pr-review: cannot read $dir/$name: "* ]] && [ ! -e "$dir/items.json" ] && echo 1 || echo 0)" \
+    "exit $status, output $(cat "$pr_c_root/fin-missing.out")"
+done
+
+got="$(pr_json "$pr_c_root/fin-ids/items.json" '"|".join(
+    i["severity"] + ";" + ",".join(i["sources"]) + ";" + i["location"] + ";" + ",".join(m["key"] for m in i["members"]) + ";" + i["title"]
+    for i in doc["items"] if i["id"] == "H1")')"
+want="$(pr_record "$pr_c_root/fin-ids/records.json" cr.F2 title | tr -d '"')"
+pr_report "pablo-pr-review finalize: a merged subset takes the highest severity and the lead title" \
+  "$([ "$got" = "HIGH;code-qa,code-reviewer;src/order.ts:12;qa.F2,cr.F2;$want" ] && echo 1 || echo 0)" \
+  "got '$got', want title '$want'"
+
+got="$(pr_json "$pr_c_root/fin-ids/items.json" '(
+    [i["locations"] for i in doc["items"] if i["id"] == "B1"]
+    == [[{"path": "src/pay.ts", "start": 30, "end": 30}, {"path": "src/pay.ts", "start": 30, "end": 32}, {"path": "src/pay.ts", "start": 44, "end": 44}]]
+    and [i["merge_reason"] for i in doc["items"] if i["id"] in ("B1", "L1")]
+    == ["The retry smell is the cause of the double charge; the logging gap is separate.", None]
+)')"
+pr_report "pablo-pr-review finalize: a merged item holds the sorted union of its locations and keeps the merge reason" \
+  "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import Group, apply_merge, number, verdict
+
+def record(key, source, severity, demoted=None):
+    return Record(key, source, key, "x", severity, key, (Location("src/a.ts", 3, 3),), (), demoted)
+
+def merged(first, second):
+    doc = {"schema": "pablo-pr-review/merge/v1", "decisions": [{"group": "g1", "items": [[first.key, second.key]], "reason": "same"}]}
+    return number(apply_merge((first, second), (Group("g1", (first, second)),), doc))[0]
+
+item = merged(record("cr.F1", "code-reviewer", "QUESTION", "HIGH"), record("rf.RF-U1", "refactor-planner", "QUESTION"))
+print(item.severity, item.demoted_from, item.title)
+item = merged(record("qa.F1", "code-qa", "LOW"), record("rf.RF-1", "refactor-planner", "LOW"))
+print(item.title, item.sources)
+only = lambda *names: verdict(tuple(number(tuple(
+    apply_merge(tuple(record(f"qa.F{n}", "code-qa", name) for n, name in enumerate(names)), (), {"schema": "pablo-pr-review/merge/v1", "decisions": []})
+))))[0]
+print(only("HIGH", "FYI"), only("MEDIUM", "FYI", "FYI"), only("FYI"), only("BLOCK", "HIGH"))
+PY
+)"
+pr_report "pablo-pr-review finalize: a merged item keeps the lead's demoted_from; the verdict ignores MEDIUM and FYI" \
+  "$([ "$got" = "$(printf 'QUESTION HIGH cr.F1\nqa.F1 (%s)\nNEEDS WORK PASS PASS BLOCK' "'code-qa', 'refactor-planner'")" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+pr_rejected several merge-several.json \
+  'pr-review: merge.json: g1: qa.F9 is not a member of g1
+pr-review: merge.json: g2: cr.F2 is in no subset
+pr-review: merge.json: g3: subset 1 holds more than one record of code-qa: qa.F1, qa.F3' \
+  "every violation is reported in one run, sorted"
+
+dir="$(pr_collected fin-fyi "$pr_merge")"
+python3 "$pr_review" finalize "$dir" > /dev/null 2>&1
+got="$(python3 -c 'import json, sys
+items = [i["id"] for i in json.load(open(sys.argv[1] + "/items.json"))["items"] if i["severity"] == "FYI"]
+template = json.load(open(sys.argv[1] + "/interpretation.template.json"))["items"]
+print(",".join(items), [i for i in items if i in template])' "$dir")"
+pr_report "pablo-pr-review finalize: FYI ids are in items.json and not in the template" \
+  "$([ "$got" = 'F1,F2 []' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+dir="$(pr_no_groups fin-nogroups-empty)"
+printf '{"schema": "pablo-pr-review/merge/v1", "decisions": []}\n' > "$dir/merge.json"
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-nogroups-empty.out" 2>&1
+status=$?
+pr_report "pablo-pr-review finalize: no groups and an empty merge.json is accepted" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-nogroups-empty.out")" = 'pr-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/fin-nogroups-empty.out")"
+
+dir_one="$(pr_collected fin-det1 "$pr_merge")"
+dir_two="$(pr_collected fin-det2 "$pr_merge")"
+PYTHONHASHSEED=1 python3 "$pr_review" finalize "$dir_one" > /dev/null 2>&1
+status1=$?
+PYTHONHASHSEED=2 python3 "$pr_review" finalize "$dir_two" > /dev/null 2>&1
+status2=$?
+pr_report "pablo-pr-review finalize: items.json and the template are byte-identical across hash seeds" \
+  "$([ "$status1" -eq 0 ] && [ "$status2" -eq 0 ] && cmp -s "$dir_one/items.json" "$dir_two/items.json" && cmp -s "$dir_one/interpretation.template.json" "$dir_two/interpretation.template.json" && echo 1 || echo 0)" \
+  "exit $status1/$status2"
+
+dir="$(pr_no_groups fin-nogroups)"
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-nogroups.out" 2>&1
+status=$?
+pr_report "pablo-pr-review finalize: no groups and no merge.json is accepted" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-nogroups.out")" = 'pr-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/fin-nogroups.out")"
+
+dir="$(pr_collected fin-nomerge)"
+python3 "$pr_review" finalize "$dir" > "$pr_c_root/fin-nomerge.out" 2>&1
+status=$?
+pr_report "pablo-pr-review finalize: groups without merge.json are rejected" \
+  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/fin-nomerge.out")" = 'pr-review: groups.json holds 3 candidate groups: merge.json is required' ] && [ ! -e "$dir/items.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/fin-nomerge.out")"
+
+pr_rejected missing-member merge-missing-member.json \
+  'pr-review: merge.json: g2: cr.F2 is in no subset' \
+  "a member left out is rejected"
+
+pr_rejected invented-key merge-invented-key.json \
+  'pr-review: merge.json: g2: qa.F9 is not a member of g2' \
+  "a key outside the group is rejected"
+
+pr_rejected same-source merge-same-source.json \
+  'pr-review: merge.json: g3: subset 1 holds more than one record of code-qa: qa.F1, qa.F3' \
+  "two records of one agent in a subset are rejected"
+
+pr_rejected two-subsets merge-two-subsets.json \
+  'pr-review: merge.json: g1: qa.Q1 is in two subsets' \
+  "a member in two subsets is rejected"
+
+pr_rejected empty-subset merge-empty-subset.json \
+  'pr-review: merge.json: g1: subset 3 is empty' \
+  "an empty subset is rejected"
+
+pr_rejected groups merge-groups.json \
+  'pr-review: merge.json: g1: decided twice
+pr-review: merge.json: g3: has no decision
+pr-review: merge.json: g9: unknown group' \
+  "a group with no decision, decided twice or unknown is rejected, all reported sorted"
+
+pr_rejected bad-reason merge-bad-reason.json \
+  'pr-review: merge.json: g1: reason must be one non-empty line
+pr-review: merge.json: g2: reason must be one non-empty line' \
+  "an empty or multi-line reason is rejected"
+
+pr_rejected top-level merge-top-level.json \
+  'pr-review: merge.json: schema must be "pablo-pr-review/merge/v1"
+pr-review: merge.json: unknown key notes' \
+  "a wrong schema or an unknown top-level key is rejected"
+
+pr_rejected no-decisions merge-no-decisions.json \
+  'pr-review: merge.json: missing key decisions' \
+  "a missing top-level key is rejected"
+
+pr_rejected shape merge-shape.json \
+  'pr-review: merge.json: decisions[1]: must be {"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}
+pr-review: merge.json: decisions[2]: must be {"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}
+pr-review: merge.json: g1: has no decision
+pr-review: merge.json: g2: has no decision' \
+  "a decision of the wrong shape is rejected"
+
+pr_rejected duplicate-keys merge-duplicate-keys.json \
+  'pr-review: merge.json: duplicate key "reason"' \
+  "a duplicate JSON object key is rejected"
+
+pr_rejected not-json merge-not-json.json \
+  'pr-review: merge.json: not valid JSON at line 3 column 1' \
+  "a merge.json that is not JSON is rejected"
+
+pr_rejected array merge-array.json \
+  'pr-review: merge.json: must be a JSON object' \
+  "a merge.json that is not an object is rejected"
+
+pr_rejected decisions-not-list merge-decisions-not-list.json \
+  'pr-review: merge.json: decisions must be a list' \
+  "decisions that are not a list are rejected"
+
+# pablo-pr-review render: the validation of interpretation.json.
+pr_r_base="$(pr_collected render-base "$pr_merge")"
+python3 "$pr_review" finalize "$pr_r_base" > /dev/null 2>&1
+cp "$pr_pipe"/interpretation.json "$pr_pipe"/comments.json "$pr_r_base"/
+# pr_render <name> <python statements over doc>: runs render on a copy of the base work dir whose interpretation.json the statements rewrite; sets $status, output in $pr_render_out.
+pr_render() {
+  local dir="$pr_c_root/render-$1/work"
+  mkdir -p "$pr_c_root/render-$1"
+  cp -R "$pr_r_base" "$dir"
+  python3 - "$dir/interpretation.json" "$2" <<'PY'
+import json, sys
+path, code = sys.argv[1:]
+doc = json.load(open(path))
+exec(code)
+json.dump(doc, open(path, "w"), indent=2)
+PY
+  python3 "$pr_review" render "$dir" > "$dir.out" 2>&1
+  status=$?
+  pr_render_out="$(cat "$dir.out")"
+}
+# pr_render_rejected <name> <label> <python statements> <expected output, one line per violation>: render exits 1 with exactly those lines and writes no report.
+pr_render_rejected() {
+  want "pablo-pr-review render: $2" || return 0
+  pr_render "$1" "$3"
+  pr_report "pablo-pr-review render: $2" \
+    "$([ "$status" -eq 1 ] && [ "$pr_render_out" = "$4" ] && [ ! -e "$pr_c_root/render-$1/acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+}
+
+# pr_render_accepted <name> <label> <python statements>: the interpretation passes validation, so render exits 0 and writes the report next to the work dir.
+pr_render_accepted() {
+  want "pablo-pr-review render: $2" || return 0
+  pr_render "$1" "$3"
+  pr_report "pablo-pr-review render: $2" \
+    "$([ "$status" -eq 0 ] && [ -f "$pr_c_root/render-$1/acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
+    "exit $status, output $pr_render_out"
+}
+
+# pr_validate <python statements over doc, items_doc, comments, prior, nodes>: the violations validate_interpretation reports on the base work dir after the statements run, one per line.
+pr_validate() {
+  python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" "$pr_r_base" "$1" <<'PY'
+import json, sys
+scripts, base, code = sys.argv[1:]
+sys.path.insert(0, scripts)
+import review_render
+doc = json.load(open(base + "/interpretation.json"))
+items_doc = json.load(open(base + "/items.json"))
+comments = json.load(open(base + "/comments.json"))
+prior = json.load(open(base + "/manifest.json"))["prior"]
+nodes = items_doc["nodes"]
+exec(code)
+print("\n".join(review_render.validate_interpretation(doc, items_doc, nodes, prior, comments)))
+PY
+}
+# pr_validate_is <name> <label> <python statements> <expected output>: the violations equal the expected lines exactly.
+pr_validate_is() {
+  want "pablo-pr-review render: $2" || return 0
+  got="$(pr_validate "$3" 2>&1)"
+  pr_report "pablo-pr-review render: $2" "$([ "$got" = "$4" ] && echo 1 || echo 0)" "got '$got'"
+}
+
+# pr_mermaid_is <label> <block, with \n for line breaks> <expected output>: the violations validate_mermaid reports, one per line.
+pr_mermaid_is() {
+  want "pablo-pr-review render: $1" || return 0
+  got="$(python3 - "$ROOT/skills/coding/pablo-pr-review/scripts" "$2" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+import review_render
+print("\n".join(review_render.validate_mermaid(sys.argv[2].replace("\\n", "\n"))))
+PY
+)"
+  pr_report "pablo-pr-review render: $1" "$([ "$got" = "$3" ] && echo 1 || echo 0)" "got '$got'"
+}
+
+# pr_render_raw <name> <label> <python expression over the interpretation.json text, assigned to text> <expected output>: render on a copy whose interpretation.json holds the rewritten text exits 1 with exactly the expected lines.
+pr_render_raw() {
+  want "pablo-pr-review render: $2" || return 0
+  local dir="$pr_c_root/render-$1/work"
+  mkdir -p "$pr_c_root/render-$1"
+  cp -R "$pr_r_base" "$dir"
+  python3 - "$dir/interpretation.json" "$3" <<'PY'
+import sys
+path, code = sys.argv[1:]
+text = open(path).read()
+exec(code)
+open(path, "w").write(text)
+PY
+  python3 "$pr_review" render "$dir" > "$dir.out" 2>&1
+  status=$?
+  pr_report "pablo-pr-review render: $2" \
+    "$([ "$status" -eq 1 ] && [ "$(cat "$dir.out")" = "$4" ] && echo 1 || echo 0)" \
+    "exit $status, output $(cat "$dir.out")"
+}
+
+pr_render_rejected missing-id "a missing id is rejected" \
+  'del doc["items"]["H1"]' \
+  'pr-review: interpretation.json: items: missing id H1'
+
+pr_render_rejected invented-id "an invented id is rejected" \
+  'doc["items"]["H9"] = doc["items"]["H1"]' \
+  'pr-review: interpretation.json: items: unknown id H9'
+
+pr_render_rejected em-dash "an em dash in a draft is rejected" \
+  'doc["items"]["B1"]["draft"] += "\u2014"' \
+  'pr-review: interpretation.json: items.B1.draft: contains an em dash (U+2014)'
+
+pr_render_rejected gap-draft "a draft on a GAP item is rejected" \
+  'doc["items"]["G1"]["draft"] = "Please add a test."' \
+  'pr-review: interpretation.json: items.G1.draft: must be null for GAP'
+
+pr_render_rejected hedge-block "a hedge in a BLOCK draft is rejected" \
+  'doc["items"]["B1"]["draft"] = doc["items"]["B1"]["draft"].replace("Could we create", "Maybe create")' \
+  'pr-review: interpretation.json: items.B1.draft: 1 hedge found (maybe), BLOCK allows 0'
+
+pr_render_rejected long-draft "a draft of 43 words is rejected" \
+  'doc["items"]["B1"]["draft"] += " now"' \
+  'pr-review: interpretation.json: items.B1.draft: 43 words outside code, the limit is 42'
+
+pr_render_accepted span-words "words inside an inline code span are not counted" \
+  'doc["items"]["B1"]["draft"] += " `one two three four five`"'
+
+pr_render_accepted block-words "words inside a fenced code block are not counted" \
+  'doc["items"]["L2"]["draft"] = "Maybe pass the retry count in as a parameter?\n```ts\n" + " ".join(["const x = 1;"] * 20) + "\n```"'
+
+pr_render_accepted span-hedge "a hedge word inside an inline code span is not counted" \
+  'doc["items"]["N1"]["draft"] = "Small one, maybe name `perhaps` roundedCents?"'
+
+pr_render_rejected nit-two-hedges "two hedges on a NIT draft are rejected" \
+  'doc["items"]["N1"]["draft"] = "Small one, maybe name `tmp` roundedCents, perhaps?"' \
+  'pr-review: interpretation.json: items.N1.draft: 2 hedges found (maybe, perhaps), NIT allows 1'
+
+pr_validate_is medium-two-hedges "two hedges on a MEDIUM draft are rejected" \
+  'next(i for i in items_doc["items"] if i["id"] == "B1")["severity"] = "MEDIUM"
+doc["items"]["B1"]["draft"] = doc["items"]["B1"]["draft"].replace("Could we", "Maybe we").replace("timeouts included", "perhaps included")' \
+  'interpretation.json: items.B1.draft: 2 hedges found (maybe, perhaps), MEDIUM allows 1'
+
+pr_validate_is medium-one-hedge "one hedge on a MEDIUM draft is accepted (written after the budget table landed)" \
+  'next(i for i in items_doc["items"] if i["id"] == "B1")["severity"] = "MEDIUM"
+doc["items"]["B1"]["draft"] = doc["items"]["B1"]["draft"].replace("Could we", "Maybe we")' \
+  ''
+
+pr_render_rejected two-prose-lines "a draft with a second prose line is rejected" \
+  'doc["items"]["H1"]["draft"] += "\nCould we rethrow?"' \
+  'pr-review: interpretation.json: items.H1.draft: must be one line of prose, optionally followed by one fenced code block and nothing else'
+
+pr_render_rejected text-after-block "text after the fenced block of a draft is rejected" \
+  'doc["items"]["L2"]["draft"] += "\nAnd one more thing."' \
+  'pr-review: interpretation.json: items.L2.draft: must be one line of prose, optionally followed by one fenced code block and nothing else'
+
+pr_render_rejected two-blocks "a draft with two fenced blocks is rejected" \
+  'doc["items"]["L2"]["draft"] += "\n```ts\nx\n```"' \
+  'pr-review: interpretation.json: items.L2.draft: must be one line of prose, optionally followed by one fenced code block and nothing else'
+
+pr_render_rejected block-several-locations "a fenced block on an item with several locations is rejected" \
+  'doc["items"]["B1"]["draft"] += "\n```ts\nx\n```"' \
+  'pr-review: interpretation.json: items.B1.draft: a fenced code block needs an item with exactly one location that carries a line'
+
+pr_render_rejected block-no-location "a fenced block on an item with no location is rejected" \
+  'doc["items"]["Q4"]["draft"] += "\n```ts\nx\n```"' \
+  'pr-review: interpretation.json: items.Q4.draft: a fenced code block needs an item with exactly one location that carries a line'
+
+pr_validate_is block-whole-file "a fenced block on an item with a whole-file location is rejected" \
+  'next(i for i in items_doc["items"] if i["id"] == "L2")["locations"] = [{"path": "src/pay.ts", "start": None, "end": None}]' \
+  'interpretation.json: items.L2.draft: a fenced code block needs an item with exactly one location that carries a line'
+
+pr_render_rejected unfetched-comment "an existing_comment id that comments.json does not hold is rejected" \
+  'doc["items"]["H1"]["existing_comment"] = 9999' \
+  'pr-review: interpretation.json: items.H1.existing_comment: comment id 9999 is not in comments.json'
+
+pr_render_rejected comments-absent "an existing_comment is rejected when comments.json is absent" \
+  'import os; os.remove(os.path.join(os.path.dirname(path), "comments.json"))' \
+  'pr-review: interpretation.json: items.H1.existing_comment: must be null when comments.json is absent or not checked'
+
+pr_validate_is comments-not-checked "an existing_comment is rejected when comments.json was not checked" \
+  'comments["status"] = "not_checked"; comments["comments"] = []' \
+  'interpretation.json: items.H1.existing_comment: must be null when comments.json is absent or not checked'
+
+pr_render_rejected no-plus-one "an already-raised draft must open with +1" \
+  'doc["items"]["H1"]["draft"] = "Could we rethrow after logging?"' \
+  'pr-review: interpretation.json: items.H1.draft: must start with "+1" when existing_comment is set'
+
+pr_render_rejected label-quote "a quote in a node label is rejected" \
+  'doc["mermaid"]["nodes"]["n1"] = "new \"rounding\" helper"' \
+  "pr-review: interpretation.json: mermaid.nodes.n1: label must be 1-60 characters from A-Za-z0-9 .,:/_()+=?!'-"
+
+pr_render_rejected edge-unknown-node "an edge to an unknown node is rejected" \
+  'doc["mermaid"]["edges"][0]["to"] = "n9"' \
+  'pr-review: interpretation.json: mermaid.edges[0]: unknown node n9'
+
+pr_render_rejected edge-self-loop "a self-loop edge is rejected" \
+  'doc["mermaid"]["edges"][0]["to"] = "n2"' \
+  'pr-review: interpretation.json: mermaid.edges[0]: self-loop on n2'
+
+pr_render_rejected edge-duplicate "a duplicate edge is rejected" \
+  'doc["mermaid"]["edges"].append(dict(doc["mermaid"]["edges"][0], label=None))' \
+  'pr-review: interpretation.json: mermaid.edges[2]: duplicate edge n2 -> n1'
+
+pr_render_rejected edge-label "a bad character in an edge label is rejected" \
+  'doc["mermaid"]["edges"][0]["label"] = "uses [x]"' \
+  "pr-review: interpretation.json: mermaid.edges[0].label: label must be null or 1-40 characters from A-Za-z0-9 .,:/_()+=?!'-"
+
+pr_render_rejected node-missing "a template node with no label is rejected" \
+  'del doc["mermaid"]["nodes"]["n3"]; doc["mermaid"]["edges"] = doc["mermaid"]["edges"][:1]' \
+  'pr-review: interpretation.json: mermaid.nodes: missing node n3'
+
+pr_render_rejected node-unknown "a label for a node outside the template is rejected" \
+  'doc["mermaid"]["nodes"]["n9"] = "extra"' \
+  'pr-review: interpretation.json: mermaid.nodes: unknown node n9'
+
+pr_mermaid_is "a flowchart of the three line shapes is a valid mermaid block" \
+  'flowchart LR\n  n1["src/a.ts: parse step (H1)"]\n  n2["src/b.ts: render step"]\n  n1 --> n2\n  n2 -->|uses| n1' \
+  ''
+
+pr_mermaid_is "a self-loop edge in a mermaid block is rejected" \
+  'flowchart LR\n  n1["src/a.ts: parse step"]\n  n1 --> n1' \
+  'mermaid: line 3: self-loop on n1'
+
+pr_mermaid_is "a duplicate edge in a mermaid block is rejected" \
+  'flowchart LR\n  n1["src/a.ts: parse step"]\n  n2["src/b.ts: render step"]\n  n1 --> n2\n  n1 -->|uses| n2' \
+  'mermaid: line 5: duplicate edge n1 -> n2'
+
+pr_mermaid_is "an edge end that no node line declares is rejected" \
+  'flowchart LR\n  n1["src/a.ts: parse step"]\n  n1 --> n2' \
+  'mermaid: line 3: node n2 is not declared'
+
+pr_mermaid_is "subgraph and end lines in a mermaid block are rejected" \
+  'flowchart LR\n  subgraph g\n  n1["src/a.ts: parse step"]\n  end' \
+  'mermaid: line 2: subgraph and end are not allowed
+mermaid: line 4: subgraph and end are not allowed'
+
+pr_mermaid_is "a node label with a raw quote in a mermaid block is rejected" \
+  'flowchart LR\n  n1["src/a.ts: say "hi""]' \
+  'mermaid: line 2: not a node line, an edge line or the flowchart line'
+
+pr_mermaid_is "a mermaid block that does not open with the flowchart line is rejected" \
+  'graph TD\n  n1["src/a.ts: parse step"]' \
+  'mermaid: line 1: must be "flowchart LR"'
+
+pr_render_raw duplicate-keys "a duplicate JSON key is rejected" \
+  'text = text.replace("\"prior\": [],", "\"prior\": [],\n  \"prior\": [],")' \
+  'pr-review: interpretation.json: $: duplicate key "prior"'
+
+pr_render_raw invalid-json "an interpretation.json that is not JSON is rejected" \
+  'text = "{"' \
+  'pr-review: interpretation.json: $: not valid JSON at line 1 column 2'
+
+pr_render_rejected top-unknown-key "an unknown top-level key is rejected" \
+  'doc["extra"] = 1' \
+  'pr-review: interpretation.json: $: unknown key "extra"'
+
+pr_render_rejected top-missing-key "a missing top-level key is rejected" \
+  'del doc["objectives"]' \
+  'pr-review: interpretation.json: $: missing key "objectives"'
+
+pr_render_rejected schema-value "a wrong schema value is rejected" \
+  'doc["schema"] = "pablo-pr-review/interpretation/v2"' \
+  'pr-review: interpretation.json: schema: must be "pablo-pr-review/interpretation/v1"'
+
+pr_render_rejected objectives-empty "an empty objectives list is rejected" \
+  'doc["objectives"] = []' \
+  'pr-review: interpretation.json: objectives: must be a non-empty list'
+
+pr_render_rejected objective-lines "an objective that is not one non-empty line is rejected" \
+  'doc["objectives"] = ["first line\nsecond line", "  "]' \
+  'pr-review: interpretation.json: objectives[0]: must be a single non-empty line
+pr-review: interpretation.json: objectives[1]: must be a single non-empty line'
+
+pr_render_rejected item-keys "an item with an unknown key or a missing key is rejected" \
+  'doc["items"]["H1"]["note"] = "x"; del doc["items"]["L1"]["example"]' \
+  'pr-review: interpretation.json: items.H1: unknown key "note"
+pr-review: interpretation.json: items.L1: missing key "example"'
+
+pr_render_rejected explanation-empty "an empty explanation is rejected" \
+  'doc["items"]["L1"]["explanation"] = "  "' \
+  'pr-review: interpretation.json: items.L1.explanation: must be a non-empty string'
+
+pr_render_rejected explanation-heading "an explanation line that starts with a heading mark is rejected" \
+  'doc["items"]["L1"]["explanation"] = "First line.\n# A heading"' \
+  'pr-review: interpretation.json: items.L1.explanation: must not have a line starting with "#"'
+
+pr_render_rejected explanation-fence "an explanation with a code fence is rejected" \
+  'doc["items"]["L1"]["explanation"] = "Use this:\n```\nx\n```"' \
+  'pr-review: interpretation.json: items.L1.explanation: must not contain a code fence'
+
+pr_render_rejected example-required "a BLOCK item without an example is rejected" \
+  'doc["items"]["B1"]["example"] = None' \
+  'pr-review: interpretation.json: items.B1.example: must be a non-empty string for BLOCK, HIGH and MEDIUM'
+
+pr_render_rejected example-type "an example that is neither a string nor null is rejected" \
+  'doc["items"]["L1"]["example"] = 5' \
+  'pr-review: interpretation.json: items.L1.example: must be a string or null'
+
+pr_render_rejected draft-missing "a null draft on a non-GAP item is rejected" \
+  'doc["items"]["Q4"]["draft"] = None' \
+  'pr-review: interpretation.json: items.Q4.draft: must be a non-empty string'
+
+pr_validate_is prior-missing "a prior item with no status row is rejected" \
+  'prior = [{"id": "r1:H1"}]; doc["prior"] = []' \
+  'interpretation.json: prior: missing id r1:H1'
+
+pr_validate_is prior-unknown "a prior row for an id the manifest does not list is rejected" \
+  'doc["prior"] = [{"id": "r1:H9", "status": "open", "reason": None, "current_id": None}]' \
+  'interpretation.json: prior: unknown id r1:H9'
+
+pr_validate_is prior-duplicate "a prior id given twice is rejected" \
+  'prior = [{"id": "r1:H1"}]; row = {"id": "r1:H1", "status": "open", "reason": None, "current_id": None}; doc["prior"] = [row, dict(row)]' \
+  'interpretation.json: prior: duplicate id r1:H1'
+
+pr_validate_is prior-current-id "a current_id that is not a non-FYI item, or on a row that is not open, is rejected" \
+  'prior = [{"id": "r1:H1"}, {"id": "r1:H2"}]
+doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": None, "current_id": "B1"}, {"id": "r1:H2", "status": "open", "reason": None, "current_id": "F1"}]' \
+  'interpretation.json: prior[0].current_id: only allowed with status open
+interpretation.json: prior[1].current_id: must be the id of a non-FYI item'
+
+pr_validate_is prior-status "a prior status outside open, resolved and outdated is rejected" \
+  'prior = [{"id": "r1:H1"}]
+doc["prior"] = [{"id": "r1:H1", "status": "fixed", "reason": None, "current_id": None}]' \
+  'interpretation.json: prior[0].status: must be open, resolved or outdated'
+
+pr_validate_is prior-covered "prior rows that cover the manifest ids exactly once are accepted (written after the rule landed)" \
+  'prior = [{"id": "r1:H1"}, {"id": "r1:B1"}]
+doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "fixed in the retry path", "current_id": None}, {"id": "r1:B1", "status": "open", "reason": None, "current_id": "B1"}]' \
+  ''
+
+pr_validate_is prior-keys "a prior row with an unknown or missing key is rejected" \
+  'doc["prior"] = [{"id": "r1:H9", "status": "open", "note": "x", "current_id": None}]' \
+  'interpretation.json: prior[0]: missing key "reason"
+interpretation.json: prior[0]: unknown key "note"'
+
+pr_validate_is prior-reason "a prior reason that is not one non-empty line or null is rejected" \
+  'prior = [{"id": "r1:H1"}]
+doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "two\nlines", "current_id": None}]' \
+  'interpretation.json: prior[0].reason: must be null or a single non-empty line'
+
+pr_render_rejected several-violations "several violations are all reported, sorted, one per line" \
+  'doc["items"]["H1"]["draft"] += "\u2014"; del doc["items"]["L1"]; doc["mermaid"]["nodes"]["n1"] = "a\"b"; doc["objectives"] = []' \
+  'pr-review: interpretation.json: items.H1.draft: contains an em dash (U+2014)
+pr-review: interpretation.json: items: missing id L1
+pr-review: interpretation.json: mermaid.nodes.n1: label must be 1-60 characters from A-Za-z0-9 .,:/_()+=?!'"'"'-
+pr-review: interpretation.json: objectives: must be a non-empty list'
+
+pr_validate_is item-not-object "an item that is not an object is rejected" \
+  'doc["items"]["H1"] = "text"' \
+  'interpretation.json: items.H1: must be an object'
+
+pr_validate_is mermaid-not-object "a mermaid section that is not an object is rejected" \
+  'doc["mermaid"] = []' \
+  'interpretation.json: mermaid: must be an object'
+
+pr_validate_is mermaid-nodes-not-object "mermaid nodes that are not an object are rejected" \
+  'doc["mermaid"]["nodes"] = ["n1"]' \
+  'interpretation.json: mermaid.nodes: must be an object'
+
+pr_validate_is mermaid-edges-not-list "mermaid edges that are not a list are rejected" \
+  'doc["mermaid"]["edges"] = {}' \
+  'interpretation.json: mermaid.edges: must be a list'
+
+pr_validate_is mermaid-edge-not-object "a mermaid edge that is not an object is rejected" \
+  'doc["mermaid"]["edges"].append("n1")' \
+  'interpretation.json: mermaid.edges[2]: must be an object'
+
+pr_validate_is prior-not-list "a prior section that is not a list is rejected" \
+  'doc["prior"] = {}' \
+  'interpretation.json: prior: must be a list'
+
+pr_validate_is prior-row-not-object "a prior row that is not an object is rejected" \
+  'doc["prior"] = ["r1:H1"]' \
+  'interpretation.json: prior[0]: must be an object'
+
+pr_validate_is inline-fence "a one-line draft with an inline code fence is rejected by the shape rule" \
+  'doc["items"]["L1"]["draft"] = "Use ```x``` here"' \
+  'interpretation.json: items.L1.draft: must be one line of prose, optionally followed by one fenced code block and nothing else'
+
+# pr_pipeline <parent> [seed]: a fresh copy of the pipeline fixture goes through collect, finalize and render under PYTHONHASHSEED=<seed>; the report lands in <parent>/acme-widget-pr12-r1.md and render's output in <parent>/render.out.
+pr_pipeline() {
+  local work="$1/w" file
+  mkdir -p "$work"
+  cp "$pr_pipe"/manifest.json "$pr_pipe"/diff.patch "$work"/
+  for file in code-reviewer code-qa refactor-planner; do
+    sed "s#@WORK@#$work#g" "$pr_pipe/$file.md" > "$work/$file.md"
+  done
+  cp "$pr_merge" "$work/merge.json"
+  env PYTHONHASHSEED="${2:-0}" python3 "$pr_review" collect "$work" > /dev/null 2>&1 &&
+    env PYTHONHASHSEED="${2:-0}" python3 "$pr_review" finalize "$work" > /dev/null 2>&1 &&
+    cp "$pr_pipe"/interpretation.json "$pr_pipe"/comments.json "$work"/ &&
+    env PYTHONHASHSEED="${2:-0}" python3 "$pr_review" render "$work" > "$1/render.out" 2>&1
+}
+
+pr_golden="$FIX/pablo-pr-review/pipeline/expected-report.md"
+pr_g="$pr_c_root/golden"
+pr_pipeline "$pr_g"
+status=$?
+pr_rep="$pr_g/acme-widget-pr12-r1.md"
+pr_report "pablo-pr-review render: the report equals the golden" \
+  "$([ "$status" -eq 0 ] && cmp -s "$pr_rep" "$pr_golden" && echo 1 || echo 0)" \
+  "exit $status, $(diff "$pr_golden" "$pr_rep" 2>&1 | head -10)"
+pr_report "pablo-pr-review render: the success line names the report and the verdict" \
+  "$([ "$(cat "$pr_g/render.out" 2>/dev/null)" = "pr-review: report $pr_rep; verdict: BLOCK" ] && echo 1 || echo 0)" \
+  "output $(cat "$pr_g/render.out" 2>/dev/null)"
+
+pr_d1="$(mktemp -d)"
+pr_d2="$(mktemp -d)"
+pr_pipeline "$pr_d1" 1
+status1=$?
+pr_pipeline "$pr_d2" 2
+status2=$?
+pr_report "pablo-pr-review render: two full runs are byte-identical" \
+  "$([ "$status1" -eq 0 ] && [ "$status2" -eq 0 ] && cmp -s "$pr_d1/acme-widget-pr12-r1.md" "$pr_d2/acme-widget-pr12-r1.md" && echo 1 || echo 0)" \
+  "exit $status1/$status2, $(diff "$pr_d1/acme-widget-pr12-r1.md" "$pr_d2/acme-widget-pr12-r1.md" 2>&1 | head -10)"
+rm -rf "$pr_d1" "$pr_d2"
+
+pr_has() { [ -f "$pr_rep" ] && grep -qxF -- "$1" "$pr_rep"; }
+pr_report "pablo-pr-review render: a pipe in a table cell is escaped" \
+  "$(pr_has '| L1 | LOW | src/order.ts:15 | code-reviewer | Branch a \| b can be one lookup |' && echo 1 || echo 0)" "line missing"
+pr_report "pablo-pr-review render: a demoted item prints the outside-the-diff line" \
+  "$(pr_has 'Outside the diff: reported as HIGH' && echo 1 || echo 0)" "line missing"
+pr_report "pablo-pr-review render: a draft with a code block renders as a quoted fenced block" \
+  "$([ "$(grep -cxF -- '> ```ts' "$pr_rep" 2>/dev/null)" = 1 ] && pr_has '> function retry(count: number): number {' && pr_has '> ```' && pr_has '> Draft comment: Maybe pass the retry count in as a parameter instead of reading the module variable?' && echo 1 || echo 0)" "block missing"
+pr_report "pablo-pr-review render: the already-raised line carries author, link and status" \
+  "$(pr_has 'Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, open)' && echo 1 || echo 0)" "line missing"
+pr_report "pablo-pr-review render: no working tree line when the worktree is at the reviewed head" \
+  "$([ -f "$pr_rep" ] && ! grep -q '^- Working tree' "$pr_rep" && echo 1 || echo 0)" "line present or no report"
+
+# pr_variant <name> <python statements over doc, items_doc, manifest, comments, work>: renders a copy of the base work dir after the statements rewrite its files (comments = None removes comments.json); sets $status, $pr_render_out and $pr_vrep, the report path.
+pr_variant() {
+  local dir="$pr_c_root/render-$1/work"
+  mkdir -p "$pr_c_root/render-$1"
+  cp -R "$pr_r_base" "$dir"
+  python3 - "$dir" "$2" <<'PY'
+import json, os, sys
+work, code = sys.argv[1:]
+def load(name):
+    with open(work + "/" + name) as stream:
+        return json.load(stream)
+doc, items_doc, manifest, comments = load("interpretation.json"), load("items.json"), load("manifest.json"), load("comments.json")
+exec(code)
+for name, value in (("interpretation.json", doc), ("items.json", items_doc), ("manifest.json", manifest), ("comments.json", comments)):
+    if value is None:
+        if os.path.exists(work + "/" + name):
+            os.remove(work + "/" + name)
+    else:
+        with open(work + "/" + name, "w") as stream:
+            json.dump(value, stream, indent=2)
+PY
+  python3 "$pr_review" render "$dir" > "$dir.out" 2>&1
+  status=$?
+  pr_render_out="$(cat "$dir.out")"
+  pr_vrep="$pr_c_root/render-$1/acme-widget-pr12-r1.md"
+}
+# pr_variant_has <name> <label> <python statements> <line>...: the report of the variant holds each line exactly once as a whole line.
+pr_variant_has() {
+  local name="$1" label="$2" code="$3" ok=1 line
+  shift 3
+  want "pablo-pr-review render: $label" || return 0
+  pr_variant "$name" "$code"
+  [ "$status" -eq 0 ] || ok=0
+  for line in "$@"; do
+    [ "$(grep -cxF -- "$line" "$pr_vrep" 2>/dev/null)" = 1 ] || ok=0
+  done
+  pr_report "pablo-pr-review render: $label" "$ok" "exit $status, output $pr_render_out"
+}
+# pr_variant_golden <name> <label> <python statements>: the report of the variant equals the golden.
+pr_variant_golden() {
+  want "pablo-pr-review render: $2" || return 0
+  pr_variant "$1" "$3"
+  pr_report "pablo-pr-review render: $2" \
+    "$([ "$status" -eq 0 ] && cmp -s "$pr_vrep" "$pr_golden" && echo 1 || echo 0)" \
+    "exit $status, $(diff "$pr_golden" "$pr_vrep" 2>&1 | head -10)"
+}
+
+pr_variant_has working-tree "the working tree line appears when the worktree is not at the reviewed head" \
+  'manifest["worktree_head"] = "fedcba9876543210fedcba9876543210fedcba98"' \
+  '- Working tree: fedcba9, not the reviewed head 0123456'
+
+pr_variant_has comments-not-checked "the existing comments line appears when the comments were not checked" \
+  'comments = {"schema": "pablo-pr-review/comments/v1", "status": "not_checked", "reason": "gh api failed", "resolved_state": False, "comments": [], "candidates": {}}
+doc["items"]["H1"]["existing_comment"] = None' \
+  '- Existing comments: not checked (gh api failed)'
+
+pr_variant_has only-fyi "a report with only FYI items says no findings and still lists them" \
+  'items_doc["items"] = [i for i in items_doc["items"] if i["severity"] == "FYI"]
+items_doc["counts"] = {k: (v if k == "FYI" else 0) for k, v in items_doc["counts"].items()}
+items_doc["verdict"] = "PASS"
+for node in items_doc["nodes"]:
+    node["ids"] = []
+doc["items"] = {}' \
+  'No findings.' \
+  '### FYI (not counted)' \
+  '- F1 —: A dependency version moved in the lockfile (code-reviewer)' \
+  '- Verdict: PASS (0 block, 0 high, 0 medium, 0 low, 0 nit, 0 gap, 0 question; FYI not counted: 2)'
+
+pr_variant_has prior-table "the prior rounds table and front matter carry the status of each prior item" \
+  'manifest["prior"] = [{"id": "r1:H1", "title": "The catch block returns an empty total", "severity": "HIGH", "location": "src/order.ts:12"}, {"id": "r1:B1", "title": "Retry | duplicates", "severity": "BLOCK", "location": "src/pay.ts:30"}]
+doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "rethrown in the catch block", "current_id": None}, {"id": "r1:B1", "status": "open", "reason": None, "current_id": "B1"}]' \
+  '## Prior rounds' \
+  '| Prior item | Title | Status |' \
+  '| r1:H1 | The catch block returns an empty total | resolved: rethrown in the catch block |' \
+  '| r1:B1 | Retry \| duplicates | open (now B1) |' \
+  'prior: [{"current_id": null, "id": "r1:H1", "reason": "rethrown in the catch block", "status": "resolved", "title": "The catch block returns an empty total"}, {"current_id": "B1", "id": "r1:B1", "reason": null, "status": "open", "title": "Retry | duplicates"}]'
+
+pr_variant_has agents-not-applicable "the agents line says refactor-planner is not applicable" \
+  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no TypeScript file in the diff)"' \
+  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no TypeScript file in the diff)'
+
+pr_variant_golden edges-reversed "edges are written sorted by node index whatever their order in the interpretation" \
+  'doc["mermaid"]["edges"].reverse()'
+
+pr_variant_golden items-reversed "items are written sorted by severity and id whatever their order in items.json" \
+  'items_doc["items"].reverse()'
+
+pr_variant_has quote-path "a double quote in a path is written as #quot; in the flowchart" \
+  'items_doc["nodes"][0]["path"] = "src/a\"b.ts"' \
+  '  n1["src/a#quot;b.ts: new rounding helper (N1, Q1, Q2)"]'
+
+pr_variant bad-block 'items_doc["nodes"][0]["path"] = "src/a\nb.ts"'
+pr_report "pablo-pr-review render: a rendered flowchart that fails validation exits 1 and writes no file" \
+  "$([ "$status" -eq 1 ] && printf '%s\n' "$pr_render_out" | head -n 1 | grep -q '^pr-review: mermaid: line ' && [ ! -e "$pr_vrep" ] && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+
+pr_variant no-items 'items_doc = None'
+pr_report "pablo-pr-review render: an unreadable items.json is an environment error and writes no file" \
+  "$([ "$status" -eq 2 ] && printf '%s\n' "$pr_render_out" | grep -q '^pr-review: cannot read ' && [ ! -e "$pr_vrep" ] && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+
+python3 "$pr_review" render "$pr_g/w" > /dev/null 2>&1
+status=$?
+pr_report "pablo-pr-review render: rendering the same round again overwrites the report" \
+  "$([ "$status" -eq 0 ] && cmp -s "$pr_rep" "$pr_golden" && [ "$(ls "$pr_g" | grep -c '\.md$')" = 1 ] && echo 1 || echo 0)" \
+  "exit $status"
+
+# pablo-pr-review render: wrongly shaped interpretation.json values are violations, never a traceback.
+T='pr-review: interpretation.json: '
+pr_render_rejected shape-edge-from "an edge without from is rejected" 'del doc["mermaid"]["edges"][0]["from"]' \
+  "${T}mermaid.edges[0]: missing key \"from\""
+pr_render_rejected shape-edge-to "an edge without to is rejected" 'del doc["mermaid"]["edges"][1]["to"]' \
+  "${T}mermaid.edges[1]: missing key \"to\""
+pr_render_rejected shape-edge-label "an edge without label is rejected" 'del doc["mermaid"]["edges"][0]["label"]' \
+  "${T}mermaid.edges[0]: missing key \"label\""
+pr_render_rejected shape-edge-end-type "an edge end that is not a string is rejected" 'doc["mermaid"]["edges"][0]["from"] = ["n2"]' \
+  "${T}mermaid.edges[0].from: must be a node id string"
+pr_render_rejected shape-edge-label-type "an edge label that is not a string is rejected" 'doc["mermaid"]["edges"][0]["label"] = 5' \
+  "${T}mermaid.edges[0].label: label must be null or 1-40 characters from A-Za-z0-9 .,:/_()+=?!'-"
+pr_render_rejected shape-mermaid-nodes "a mermaid object without nodes is rejected" 'del doc["mermaid"]["nodes"]' \
+  "${T}mermaid: missing key \"nodes\""
+pr_render_rejected shape-mermaid-edges "a mermaid object without edges is rejected" 'del doc["mermaid"]["edges"]' \
+  "${T}mermaid: missing key \"edges\""
+pr_render_rejected shape-node-label-type "a node label that is not a string is rejected" 'doc["mermaid"]["nodes"]["n1"] = 5' \
+  "${T}mermaid.nodes.n1: label must be 1-60 characters from A-Za-z0-9 .,:/_()+=?!'-"
+pr_render_rejected shape-items-type "items that is not an object is rejected" 'doc["items"] = ["B1"]' \
+  "${T}items: must be an object"
+pr_render_rejected shape-top-level "an interpretation that is not an object is rejected" 'doc = [doc]' \
+  "${T}\$: must be an object"
+pr_render_rejected shape-existing-comment-type "an existing_comment that is not an id is rejected" 'doc["items"]["H1"]["existing_comment"] = [9001]' \
+  "${T}items.H1.existing_comment: comment id [9001] is not in comments.json"
+pr_render_rejected shape-prior-id-type "a prior row whose id is not a string is rejected" 'doc["prior"] = [{"id": ["P1"], "status": "open", "reason": None, "current_id": None}]' \
+  "${T}prior[0].id: must be a string"
+pr_render_rejected shape-prior-current-id-type "a prior row whose current_id is not a string is rejected" 'doc["prior"] = [{"id": "P1", "status": "open", "reason": None, "current_id": ["H1"]}]' \
+  "$(printf '%s\n%s' "${T}prior: unknown id P1" "${T}prior[0].current_id: must be null or a string")"
+
+# pablo-pr-review rounds: the latest report of a target decides the round.
+pr_rr_root="$(mktemp -d)"
+pr_rr_repo="$pr_rr_root/widget"
+mkdir -p "$pr_rr_repo/src"
+git -C "$pr_rr_repo" init -q
+git -C "$pr_rr_repo" symbolic-ref HEAD refs/heads/main
+printf 'export const a = 1;\n' > "$pr_rr_repo/src/a.ts"
+git -C "$pr_rr_repo" add -A
+pr_commit "$pr_rr_repo" base
+git -C "$pr_rr_repo" checkout -q -b feature
+printf 'export const a = 2;\n' > "$pr_rr_repo/src/a.ts"
+git -C "$pr_rr_repo" add -A
+pr_commit "$pr_rr_repo" change
+pr_rr_base="$(git -C "$pr_rr_repo" rev-parse main)"
+pr_rr_head="$(git -C "$pr_rr_repo" rev-parse feature)"
+pr_rr_template="$FIX/pablo-pr-review/rounds/r1-template.md"
+# pr_rr_report <out-dir> <head sha> [round] [target]: the round-1 template as the report of that round and target, with that head.
+pr_rr_report() {
+  mkdir -p "$1"
+  sed -e "s#@HEAD@#$2#g" -e "s#^round: 1\$#round: ${3:-1}#" "$pr_rr_template" > "$1/widget-${4:-main..feature}-r${3:-1}.md"
+}
+# pr_rr_prepare <out-dir> [target]: runs prepare in the temp repo; sets $pr_rr_status, $pr_rr_stdout and $pr_rr_stderr.
+pr_rr_prepare() {
+  pr_rr_stdout="$(cd "$pr_rr_repo" && python3 "$pr_review" prepare "${2:-main..feature}" --out-dir "$1" --references "$pr_refs" 2> "$pr_rr_root/stderr")"
+  pr_rr_status=$?
+  pr_rr_stderr="$(cat "$pr_rr_root/stderr")"
+}
+
+pr_rr_report "$pr_rr_root/same" "$pr_rr_head"
+pr_rr_listing_before="$(cd "$pr_rr_root/same" && ls -R)"
+pr_rr_prepare "$pr_rr_root/same"
+pr_rr_listing_after="$(cd "$pr_rr_root/same" && ls -R)"
+pr_report "pablo-pr-review rounds: an unchanged head prints the no-change line and writes nothing" \
+  "$([ "$pr_rr_status" -eq 3 ] && [ "$(printf '%s\n' "$pr_rr_stdout" | sed -n 1p)" = "No changes since round r1 (head ${pr_rr_head:0:7})." ] && [ -z "$(printf '%s\n' "$pr_rr_stdout" | sed -n 2p)" ] && [ "$pr_rr_listing_before" = "$pr_rr_listing_after" ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stdout '$pr_rr_stdout', stderr '$pr_rr_stderr', listing before '$pr_rr_listing_before' after '$pr_rr_listing_after'"
+
+pr_rr_has() { printf '%s\n' "$pr_rr_stdout" | grep -qxF -- "$1"; }
+pr_report "pablo-pr-review rounds: the no-change table lists the round's items as open" \
+  "$(printf '%s\n' "$pr_rr_stdout" | sed -n 3,4p | paste -sd'~' - | grep -qxF -- '| Prior item | Title | Status |~|---|---|---|' && pr_rr_has '| r1:H1 | The catch block returns an empty total | open |' && pr_rr_has '| r1:L1 | Branch a \| b can be one lookup | open |' && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '| open |$')" = 11 ] && echo 1 || echo 0)" \
+  "stdout '$pr_rr_stdout'"
+
+pr_rr_r1_ids='r1:B1,r1:H1,r1:L1,r1:L2,r1:N1,r1:G1,r1:G2,r1:Q1,r1:Q2,r1:Q3,r1:Q4'
+pr_rr_ids='",".join(row["id"] for row in doc["prior"])'
+# pr_rr_opens <name> <head of the previous report> [target]: a round-1 report with that head, then prepare; sets the same variables as pr_rr_prepare and $pr_rr_manifest.
+pr_rr_opens() {
+  pr_rr_report "$pr_rr_root/$1" "$2" 1 "${3:-main..feature}"
+  pr_rr_prepare "$pr_rr_root/$1" "${3:-main..feature}"
+  pr_rr_manifest="$pr_rr_root/$1/widget-${3:-main..feature}-r2.work/manifest.json"
+}
+
+pr_rr_opens moved "$pr_rr_base"
+pr_report "pablo-pr-review rounds: a moved head opens round 2 with the prior items of round 1" \
+  "$([ "$pr_rr_status" -eq 0 ] && [ "$(pr_field "$pr_rr_manifest" round)" = 2 ] && [ "$(pr_json "$pr_rr_manifest" "$pr_rr_ids")" = "$pr_rr_r1_ids" ] && [ "$(pr_json "$pr_rr_manifest" 'doc["prior"][0]')" = "{'id': 'r1:B1', 'location': 'src/pay.ts:30-32', 'severity': 'BLOCK', 'title': 'a retry after a gateway timeout charges the card twice'}" ] && [ "$pr_rr_stdout" = "pr-review: prepared r2; work: $pr_rr_root/moved/widget-main..feature-r2.work" ] && [ -f "$pr_rr_root/moved/widget-main..feature-r1.md" ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stdout '$pr_rr_stdout', stderr '$pr_rr_stderr', manifest $(cat "$pr_rr_manifest" 2>&1 | head -5)"
+
+pr_rr_amended="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t GIT_AUTHOR_DATE='2024-01-01T00:00:00Z' GIT_COMMITTER_DATE='2024-01-01T00:00:00Z' git -C "$pr_rr_repo" commit-tree 'feature^{tree}' -p main -m amended)"
+git -C "$pr_rr_repo" branch amended "$pr_rr_amended"
+pr_rr_opens amended "$pr_rr_head" main..amended
+pr_rr_amended_ok="$([ "$pr_rr_status" -eq 0 ] && [ "$(pr_field "$pr_rr_manifest" head_sha)" = "$pr_rr_amended" ] && [ "$(pr_json "$pr_rr_manifest" "$pr_rr_ids")" = "$pr_rr_r1_ids" ] && [ -s "$(dirname "$pr_rr_manifest")/diff.patch" ] && echo 1 || echo 0)"
+pr_rr_opens unrelated 1111111111111111111111111111111111111111
+pr_report "pablo-pr-review rounds: a rebased or unrelated head reviews the full diff and carries the prior items" \
+  "$([ "$pr_rr_amended_ok" = 1 ] && [ "$pr_rr_status" -eq 0 ] && [ "$(pr_json "$pr_rr_manifest" "$pr_rr_ids")" = "$pr_rr_r1_ids" ] && [ -s "$(dirname "$pr_rr_manifest")/diff.patch" ] && echo 1 || echo 0)" \
+  "amended ok $pr_rr_amended_ok, unrelated exit $pr_rr_status, stderr '$pr_rr_stderr'"
+
+# pr_rr_refused <name> <label>: prepare over the out-dir <name> exits 2 naming the previous report and writes nothing.
+pr_rr_refused() {
+  local listing
+  listing="$(cd "$pr_rr_root/$1" && ls -R)"
+  pr_rr_prepare "$pr_rr_root/$1"
+  pr_report "pablo-pr-review rounds: $2" \
+    "$([ "$pr_rr_status" -eq 2 ] && [ -z "$pr_rr_stdout" ] && printf '%s\n' "$pr_rr_stderr" | grep -qF "pr-review: $pr_rr_root/$1/widget-main..feature-r1.md: " && [ "$listing" = "$(cd "$pr_rr_root/$1" && ls -R)" ] && echo 1 || echo 0)" \
+    "exit $pr_rr_status, stdout '$pr_rr_stdout', stderr '$pr_rr_stderr'"
+}
+mkdir "$pr_rr_root/no-front"
+printf 'not a report\n' > "$pr_rr_root/no-front/widget-main..feature-r1.md"
+pr_rr_refused no-front "a previous report with no front matter is refused"
+pr_rr_report "$pr_rr_root/bad-value" "$pr_rr_head"
+sed -i.bak 's#^head_sha: .*#head_sha: not json#' "$pr_rr_root/bad-value/widget-main..feature-r1.md"
+rm "$pr_rr_root/bad-value/widget-main..feature-r1.md.bak"
+pr_rr_refused bad-value "a previous report with a malformed front matter value is refused"
+
+pr_rr_report "$pr_rr_root/latest" "$pr_rr_head" 2
+pr_rr_report "$pr_rr_root/latest" "$pr_rr_base" 10
+mkdir "$pr_rr_root/latest/widget-main..feature-r12.work"
+pr_rr_prepare "$pr_rr_root/latest"
+pr_report "pablo-pr-review rounds: the latest round is the highest-numbered report and never a work dir" \
+  "$([ "$pr_rr_status" -eq 0 ] && [ "$pr_rr_stdout" = "pr-review: prepared r11; work: $pr_rr_root/latest/widget-main..feature-r11.work" ] && [ "$(pr_json "$pr_rr_root/latest/widget-main..feature-r11.work/manifest.json" '",".join(row["id"] for row in doc["prior"])')" = "$(printf '%s' "$pr_rr_r1_ids" | sed 's#r1:#r10:#g')" ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stdout '$pr_rr_stdout', stderr '$pr_rr_stderr'"
+
+# pr_rr_render <name> <python statements over doc>: renders round 2 from a copy of the finalized pipeline work dir with the round-2 manifest and interpretation fixtures, after the statements rewrite the interpretation; sets $pr_rr_status and $pr_rr_stderr, and $pr_rr_report_file, the report path.
+pr_rr_r2="$FIX/pablo-pr-review/rounds/acme-widget-pr12-r2.work"
+pr_rr_render() {
+  local dir="$pr_rr_root/render-$1/acme-widget-pr12-r2.work"
+  mkdir -p "$pr_rr_root/render-$1"
+  cp -R "$pr_r_base" "$dir"
+  cp "$pr_rr_r2/manifest.json" "$pr_rr_r2/interpretation.json" "$dir/"
+  python3 - "$dir/interpretation.json" "$2" <<'PY'
+import json, sys
+path, code = sys.argv[1:]
+doc = json.load(open(path))
+exec(code)
+json.dump(doc, open(path, "w"), indent=2)
+PY
+  python3 "$pr_review" render "$dir" > /dev/null 2> "$pr_rr_root/stderr"
+  pr_rr_status=$?
+  pr_rr_stderr="$(cat "$pr_rr_root/stderr")"
+  pr_rr_report_file="$pr_rr_root/render-$1/acme-widget-pr12-r2.md"
+}
+# pr_rr_front <report> <python expression over doc>: the value of the expression over the report's front matter, printed.
+pr_rr_front() {
+  python3 -c 'import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+doc = {}
+for line in lines[1 : lines.index("---", 1)]:
+    key, _, value = line.partition(": ")
+    doc[key] = json.loads(value)
+print(eval(sys.argv[2]))' "$@" 2>/dev/null
+}
+
+pr_rr_render missing 'doc["prior"] = [row for row in doc["prior"] if row["id"] != "r1:H1"]'
+pr_report "pablo-pr-review rounds: a prior item without a status is rejected" \
+  "$([ "$pr_rr_status" -eq 1 ] && [ "$pr_rr_stderr" = 'pr-review: interpretation.json: prior: missing id r1:H1' ] && [ ! -e "$pr_rr_report_file" ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stderr '$pr_rr_stderr'"
+
+pr_rr_render statuses 'pass'
+pr_rr_round2_head="$(pr_json "$pr_rr_r2/manifest.json" 'doc["head_sha"]')"
+pr_rr_has_line() { grep -qxF -- "$1" "$pr_rr_report_file"; }
+pr_report "pablo-pr-review rounds: the round-2 report carries the status table and the front matter head_sha" \
+  "$([ "$pr_rr_status" -eq 0 ] && pr_rr_has_line '| r1:H1 | The catch block returns an empty total | resolved: the catch block rethrows now |' && pr_rr_has_line '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' && pr_rr_has_line '| r1:L2 | the retry count is read from a mutable module variable | outdated: the retry code moved to another file |' && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["head_sha"]')" = "$pr_rr_round2_head" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["prior"][1]')" = "{'current_id': None, 'id': 'r1:H1', 'reason': 'the catch block rethrows now', 'status': 'resolved', 'title': 'The catch block returns an empty total'}" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'len(doc["prior"])')" = 11 ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stderr '$pr_rr_stderr'"
+
+# Round 1 to round 3 through the real commands: prepare opens round 2, render writes its report, the head stays or moves, prepare answers.
+pr_rr_report "$pr_rr_root/chain" "$pr_rr_base"
+pr_rr_prepare "$pr_rr_root/chain"
+pr_rr_open_status="$pr_rr_status"
+pr_rr_work2="$pr_rr_root/chain/widget-main..feature-r2.work"
+cp "$pr_r_base/items.json" "$pr_r_base/comments.json" "$pr_rr_work2/"
+cp "$pr_rr_r2/interpretation.json" "$pr_rr_work2/"
+python3 "$pr_review" render "$pr_rr_work2" > /dev/null 2> "$pr_rr_root/stderr"
+pr_rr_render_status=$?
+pr_rr_chain_stderr="$(cat "$pr_rr_root/stderr")"
+pr_rr_prepare "$pr_rr_root/chain"
+pr_rr_row() { printf '%s\n' "$pr_rr_stdout" | sed -n "$1p"; }
+pr_report "pablo-pr-review rounds: after round 2 the no-change table lists its items then its prior rows with their status" \
+  "$([ "$pr_rr_open_status" -eq 0 ] && [ "$pr_rr_render_status" -eq 0 ] && [ "$pr_rr_status" -eq 3 ] && [ "$(pr_rr_row 1)" = "No changes since round r2 (head ${pr_rr_head:0:7})." ] && [ "$(pr_rr_row 5)" = '| r2:B1 | a retry after a gateway timeout charges the card twice | open |' ] && [ "$(pr_rr_row 15)" = '| r2:Q4 | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner | open |' ] && [ "$(pr_rr_row 16)" = '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' ] && [ "$(pr_rr_row 17)" = '| r1:H1 | The catch block returns an empty total | resolved: the catch block rethrows now |' ] && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '^| r[12]:')" = 22 ] && echo 1 || echo 0)" \
+  "open $pr_rr_open_status, render $pr_rr_render_status '$pr_rr_chain_stderr', exit $pr_rr_status, stdout '$pr_rr_stdout'"
+
+printf 'export const a = 3;\n' > "$pr_rr_repo/src/a.ts"
+git -C "$pr_rr_repo" add -A
+pr_commit "$pr_rr_repo" again
+pr_rr_prepare "$pr_rr_root/chain"
+pr_rr_manifest="$pr_rr_root/chain/widget-main..feature-r3.work/manifest.json"
+pr_report "pablo-pr-review rounds: round 3 holds the items of round 2 and the rows of round 1 still open" \
+  "$([ "$pr_rr_status" -eq 0 ] && [ "$(pr_field "$pr_rr_manifest" round)" = 3 ] && [ "$(pr_json "$pr_rr_manifest" "$pr_rr_ids")" = "$(printf '%s' "$pr_rr_r1_ids,r1:L1" | sed 's#r1:#r2:#g; s#,r2:L1$#,r1:L1#')" ] && [ "$(pr_json "$pr_rr_manifest" 'doc["prior"][-1]["title"]')" = 'Branch a | b can be one lookup' ] && echo 1 || echo 0)" \
+  "exit $pr_rr_status, stderr '$pr_rr_stderr', ids '$(pr_json "$pr_rr_manifest" "$pr_rr_ids")'"
+
+rm -rf "$pr_rr_root"
+
+# pablo-pr-review prepare for a pull request, through the fake gh.
+pr_gh_dir="$FIX/pablo-pr-review/gh"
+pr_g_root="$(mktemp -d)"
+pr_g_repo="$pr_g_root/widget"
+mkdir -p "$pr_g_repo/src"
+git -C "$pr_g_repo" init -q
+git -C "$pr_g_repo" symbolic-ref HEAD refs/heads/main
+printf 'export const a = 1;\n' > "$pr_g_repo/src/a.ts"
+git -C "$pr_g_repo" add -A
+pr_commit "$pr_g_repo" base
+git -C "$pr_g_repo" checkout -q -b feature
+printf 'export const a = 2;\n' > "$pr_g_repo/src/a.ts"
+git -C "$pr_g_repo" add -A
+pr_commit "$pr_g_repo" change
+pr_g_wt="$(git -C "$pr_g_repo" rev-parse HEAD)"
+pr_g_url='https://git.example.test/acme/widget/pull/12'
+pr_g_head="$(pr_field "$pr_gh_dir/pr-view.json" headRefOid)"
+# pr_gh <command...>: runs the command with the fake gh first on PATH.
+pr_gh() { env PATH="$pr_gh_dir/bin:$PATH" "$@"; }
+
+pr_g_out="$pr_g_root/out"
+mkdir "$pr_g_out"
+out="$(cd "$pr_g_repo" && pr_gh python3 "$pr_review" prepare "$pr_g_url" --out-dir "$pr_g_out" --references "$pr_refs" 2> "$pr_g_root/stderr")"
+status=$?
+pr_g_stderr="$(cat "$pr_g_root/stderr")"
+pr_g_work="$pr_g_out/acme-widget-pr12-r1.work"
+want="pr acme widget 12 $pr_g_head Order totals and payment retries|Clamp discounts and retry payments."
+got="$(pr_json "$pr_g_work/manifest.json" 'doc["target"]["kind"] + " " + doc["target"]["org"] + " " + doc["target"]["repo"] + " " + str(doc["target"]["number"]) + " " + doc["head_sha"] + " " + doc["context"]["title"] + "|" + doc["context"]["body"]')"
+pr_report "pablo-pr-review prepare: a PR URL is fetched through gh" \
+  "$([ "$status" -eq 0 ] && [ "$out" = "pr-review: prepared r1; work: $pr_g_work" ] && cmp -s "$pr_g_work/diff.patch" "$pr_gh_dir/pr.diff" && [ "$got" = "$want" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', manifest '$got', want '$want', stderr '$pr_g_stderr'"
+
+want="pr-review: warning: working tree is at ${pr_g_wt:0:7}, not the reviewed head ${pr_g_head:0:7}"
+pr_report "pablo-pr-review prepare: a PR prepare warns when the working tree is not at the reviewed head" \
+  "$([ "$pr_g_stderr" = "$want" ] && [ "$(pr_field "$pr_g_work/manifest.json" worktree_head)" = "$pr_g_wt" ] && echo 1 || echo 0)" \
+  "stderr '$pr_g_stderr', want '$want', worktree_head '$(pr_field "$pr_g_work/manifest.json" worktree_head)'"
+
+pr_g_sess="$pr_g_root/sess"
+mkdir "$pr_g_sess"
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID PI_SESSION_FILE="$pr_g_sess/s.jsonl" python3 "$pr_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: inside pi the session dir is the default" \
+  "$([ "$status" -eq 0 ] && [ -f "$pr_g_sess/s.files/acme-widget-pr12-r1.work/manifest.json" ] && [ ! -e "$pr_g_repo/.pr-review" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', session dir holds '$(ls -A "$pr_g_sess")'"
+
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID -u PI_SESSION_FILE python3 "$pr_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: outside pi ./.pr-review/ is used and ignores itself" \
+  "$([ "$status" -eq 0 ] && [ -f "$pr_g_repo/.pr-review/acme-widget-pr12-r1.work/manifest.json" ] && [ "$(cat "$pr_g_repo/.pr-review/.gitignore" 2>/dev/null)" = '*' ] && [ -z "$(git -C "$pr_g_repo" status --porcelain)" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', .pr-review holds '$(ls -A "$pr_g_repo/.pr-review" 2>&1)', git status '$(git -C "$pr_g_repo" status --porcelain)'"
+
+mkdir "$pr_g_root/failed"
+out="$(cd "$pr_g_repo" && pr_gh env FAKE_GH_FAIL=1 python3 "$pr_review" prepare "$pr_g_url" --out-dir "$pr_g_root/failed" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-pr-review prepare: a gh failure is an environment error" \
+  "$([ "$status" -eq 2 ] && [ "$out" = 'pr-review: fake gh: simulated failure' ] && [ -z "$(ls -A "$pr_g_root/failed")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_g_root/failed")'"
+
+# pr_g_round <out-dir> <head sha> <round>: the round-1 template as the report of that round of the pull request.
+pr_g_round() {
+  mkdir -p "$1"
+  sed -e "s#@HEAD@#$2#g" -e "s#^round: 1\$#round: $3#" "$FIX/pablo-pr-review/rounds/r1-template.md" > "$1/acme-widget-pr12-r$3.md"
+}
+pr_g_round "$pr_g_root/same" "$pr_g_head" 1
+out="$(cd "$pr_g_repo" && pr_gh python3 "$pr_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" --references "$pr_refs" 2>/dev/null)"
+status=$?
+pr_report "pablo-pr-review prepare: a PR whose head is unchanged since the last round writes nothing" \
+  "$([ "$status" -eq 3 ] && [ "$(printf '%s\n' "$out" | sed -n 1p)" = "No changes since round r1 (head ${pr_g_head:0:7})." ] && [ "$(ls -A "$pr_g_root/same")" = 'acme-widget-pr12-r1.md' ] && echo 1 || echo 0)" \
+  "exit $status, stdout '$out', out-dir holds '$(ls -A "$pr_g_root/same")'"
+
+pr_g_round "$pr_g_root/moved" "ffffffffffffffffffffffffffffffffffffffff" 1
+out="$(cd "$pr_g_repo" && pr_gh python3 "$pr_review" prepare "$pr_g_url" --out-dir "$pr_g_root/moved" --references "$pr_refs" 2>&1)"
+status=$?
+got="$(pr_json "$pr_g_root/moved/acme-widget-pr12-r2.work/manifest.json" 'str(doc["round"]) + " " + str(len(doc["prior"]))')"
+pr_report "pablo-pr-review prepare: a PR whose head moved opens the next round with the prior items" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '2 11' ] && echo 1 || echo 0)" \
+  "exit $status, round and prior '$got', output '$out'"
+
+# pablo-pr-review comments, through the fake gh.
+pr_m_base="$(pr_collected comments-base "$pr_merge")"
+python3 "$pr_review" finalize "$pr_m_base" > /dev/null 2>&1
+# pr_m_copy <name>: a copy of the finalized pipeline work dir; prints its path.
+pr_m_copy() { cp -R "$pr_m_base" "$pr_c_root/$1"; echo "$pr_c_root/$1"; }
+# pr_comments <work> [VAR=value...]: runs comments with the fake gh; sets $status and $pr_m_out.
+pr_comments() {
+  local dir="$1"
+  shift
+  pr_m_out="$(pr_gh env "$@" python3 "$pr_review" comments "$dir" 2>&1)"
+  status=$?
+}
+
+pr_m_run="$(pr_m_copy comments-run)"
+pr_comments "$pr_m_run"
+pr_m_doc="$pr_m_run/comments.json"
+pr_report "pablo-pr-review comments: a comment 3 lines away is a candidate" \
+  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'pr-review: comments ok; comments: 9' ] && [ "$(pr_json "$pr_m_doc" '9002 in doc["candidates"]["H1"]')" = True ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', H1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H1"]')'"
+
+pr_report "pablo-pr-review comments: a comment 4 lines away is not a candidate" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["H1"]')" = False ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["L1"]')" = True ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', H1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H1"]')', L1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["L1"]')'"
+
+pr_m_fail="$(pr_m_copy comments-fail)"
+pr_comments "$pr_m_fail" FAKE_GH_FAIL=1
+got="$(pr_json "$pr_m_fail/comments.json" 'doc["status"] + "|" + doc["reason"] + "|" + str(len(doc["comments"])) + "|" + str(len(doc["candidates"]))')"
+pr_report "pablo-pr-review comments: a failed fetch records not checked" \
+  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'pr-review: comments not checked: fake gh: simulated failure' ] && [ "$got" = 'not_checked|fake gh: simulated failure|0|0' ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', comments.json '$got'"
+
+mkdir "$pr_g_root/range-out"
+(cd "$pr_g_repo" && pr_gh python3 "$pr_review" prepare main..feature --out-dir "$pr_g_root/range-out" --references "$pr_refs" > /dev/null 2>&1)
+pr_g_range="$pr_g_root/range-out/widget-main..feature-r1.work"
+pr_comments "$pr_g_range"
+pr_report "pablo-pr-review comments: a range target has no comments file" \
+  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'pr-review: comments not applicable (not a pull request)' ] && [ -f "$pr_g_range/manifest.json" ] && [ ! -e "$pr_g_range/comments.json" ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', work dir holds '$(ls -A "$pr_g_range" 2>&1)'"
+
+pr_m_whole="$(pr_m_copy comments-whole-file)"
+python3 - "$pr_m_whole/items.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+next(item for item in doc["items"] if item["id"] == "B1")["locations"] = [{"path": "src/pay.ts", "start": None, "end": None}]
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PY
+pr_comments "$pr_m_whole"
+pr_report "pablo-pr-review comments: a whole-file location matches every inline comment on the path" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_whole/comments.json" 'doc["candidates"]["B1"]')" = '[9004, 9007]' ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', B1 candidates '$(pr_json "$pr_m_whole/comments.json" 'doc["candidates"]["B1"]')'"
+
+pr_report "pablo-pr-review comments: an unlocated item gets no candidate" \
+  "$([ "$(pr_json "$pr_m_doc" 'doc["candidates"]["G2"]')" = '[]' ] && echo 1 || echo 0)" \
+  "G2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"].get("G2")')'"
+
+pr_report "pablo-pr-review comments: a comment on another path never matches" \
+  "$([ "$(pr_json "$pr_m_doc" 'any(c["id"] == 9005 for c in doc["comments"]) and not any(9005 in ids for ids in doc["candidates"].values())')" = True ] && echo 1 || echo 0)" \
+  "candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]')'"
+
+pr_report "pablo-pr-review comments: only the items other than FYI have candidates" \
+  "$([ "$(pr_json "$pr_m_doc" '",".join(sorted(doc["candidates"]))')" = 'B1,G1,G2,H1,L1,L2,N1,Q1,Q2,Q3,Q4' ] && echo 1 || echo 0)" \
+  "keys '$(pr_json "$pr_m_doc" '",".join(sorted(doc["candidates"]))')'"
+
+want='inline:9001,inline:9002,inline:9003,inline:9004,inline:9005,inline:9006,inline:9007,review:8001,issue:7001'
+got="$(pr_json "$pr_m_doc" '",".join(c["kind"] + ":" + str(c["id"]) for c in doc["comments"])')"
+pr_report "pablo-pr-review comments: comments are sorted by kind then id" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" "got '$got', want '$want'"
+
+want='True 9001=resolved,9002=open,9003=open,9004=outdated,9005=open,9006=resolved,9007=open'
+got="$(pr_json "$pr_m_doc" 'str(doc["resolved_state"]) + " " + ",".join(str(c["id"]) + "=" + c["status"] for c in doc["comments"] if c["kind"] == "inline")')"
+pr_report "pablo-pr-review comments: thread states map to resolved, outdated and open" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" "got '$got', want '$want'"
+
+pr_m_threads="$(pr_m_copy comments-no-threads)"
+pr_comments "$pr_m_threads" FAKE_GH_FAIL_THREADS=1
+want='checked False 9001=open,9004=outdated'
+got="$(pr_json "$pr_m_threads/comments.json" 'doc["status"] + " " + str(doc["resolved_state"]) + " " + ",".join(str(c["id"]) + "=" + c["status"] for c in doc["comments"] if c["id"] in (9001, 9004))')"
+pr_report "pablo-pr-review comments: without thread states no comment is resolved" \
+  "$([ "$status" -eq 0 ] && [ "$got" = "$want" ] && echo 1 || echo 0)" "exit $status, output '$pr_m_out', got '$got', want '$want'"
+
+want='[8001]'
+got="$(pr_json "$pr_m_doc" '[c["id"] for c in doc["comments"] if c["kind"] == "review"]')"
+pr_report "pablo-pr-review comments: a review with an empty body is skipped" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" "got '$got', want '$want'"
+
+cp "$pr_pipe/interpretation.json" "$pr_m_run/interpretation.json"
+out="$(python3 "$pr_review" render "$pr_m_run" 2>&1)"
+status=$?
+pr_report "pablo-pr-review comments: render accepts the comments file it produced" \
+  "$([ "$status" -eq 0 ] && grep -qxF 'Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, resolved)' "$pr_c_root/acme-widget-pr12-r1.md" && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+pr_m_seed1="$(pr_m_copy comments-seed1)"
+pr_m_seed2="$(pr_m_copy comments-seed2)"
+pr_comments "$pr_m_seed1" PYTHONHASHSEED=1
+pr_comments "$pr_m_seed2" PYTHONHASHSEED=2
+pr_report "pablo-pr-review comments: comments.json is byte-identical across hash seeds" \
+  "$([ -s "$pr_m_seed1/comments.json" ] && cmp -s "$pr_m_seed1/comments.json" "$pr_m_seed2/comments.json" && echo 1 || echo 0)" \
+  "files differ or are missing"
+# pablo-pr-review: an input file that is valid JSON of the wrong shape is a one-line error, never a traceback.
+# pr_cli_malformed <command> <label> <work dir> <exit> <message>: the command exits with that status and prints exactly the message.
+pr_cli_malformed() {
+  want "pablo-pr-review $1: $2" || return 0
+  local cli_out cli_status
+  cli_out="$(pr_gh python3 "$pr_review" "$1" "$3" 2>&1)"
+  cli_status=$?
+  pr_report "pablo-pr-review $1: $2" \
+    "$([ "$cli_status" -eq "$4" ] && [ "$cli_out" = "$5" ] && echo 1 || echo 0)" \
+    "exit $cli_status, output $cli_out"
+}
+
+dir="$(pr_work cli-manifest-list)"
+printf '[]\n' > "$dir/manifest.json"
+pr_cli_malformed collect "a manifest that is not an object is an input error" "$dir" 2 \
+  "pr-review: $dir/manifest.json: must be a JSON object"
+
+dir="$(pr_work cli-manifest-key)"
+printf '{"diff": "diff.patch"}\n' > "$dir/manifest.json"
+pr_cli_malformed collect "a manifest without a required key is an input error" "$dir" 2 \
+  "pr-review: $dir/manifest.json: missing key \"target\""
+
+# The reports name the outside diff as handed in, so only the manifest check can refuse it.
+for kind in dotdot absolute; do
+  dir="$(pr_work "cli-diff-outside-$kind")"
+  if [ "$kind" = dotdot ]; then
+    named=../outside.patch
+    outside="$dir/$named"
+    label="a manifest diff with .. is rejected"
+  else
+    named="$pr_c_root/absolute-outside.patch"
+    outside="$named"
+    label="a manifest diff with an absolute path is rejected"
+  fi
+  cp "$dir/diff.patch" "$pr_c_root/$(basename "$named")"
+  sed -i.bak "s#handed-in: $dir/diff.patch#handed-in: $outside#" "$dir/code-reviewer.md" "$dir/code-qa.md"
+  rm -f "$dir"/*.bak
+  python3 - "$dir/manifest.json" "$named" <<'PY'
+import json, sys
+path, named = sys.argv[1:]
+doc = json.load(open(path))
+doc["diff"] = named
+json.dump(doc, open(path, "w"))
+PY
+  pr_cli_malformed collect "$label" "$dir" 1 \
+    "pr-review: $dir/manifest.json: diff must be a path inside the work dir: $named"
+done
+
+dir="$(pr_collected cli-groups-list)"
+printf '[]\n' > "$dir/groups.json"
+pr_cli_malformed finalize "a groups.json that is not an object is an input error" "$dir" 2 \
+  "pr-review: $dir/groups.json: must be a JSON object"
+
+dir="$(pr_collected cli-records-key)"
+printf '{"agents": {}}\n' > "$dir/records.json"
+pr_cli_malformed finalize "a records.json without records is an input error" "$dir" 2 \
+  "pr-review: $dir/records.json: missing key \"records\""
+
+dir="$(pr_collected cli-records-shape)"
+python3 - "$dir/records.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path))
+doc["records"] = [1]
+json.dump(doc, open(path, "w"))
+PY
+if want "pablo-pr-review finalize: a record of the wrong shape is one input-error line"; then
+  out="$(python3 "$pr_review" finalize "$dir" 2>&1)"
+  status=$?
+  pr_report "pablo-pr-review finalize: a record of the wrong shape is one input-error line" \
+    "$([ "$status" -eq 2 ] && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 1 ] && [[ "$out" == "pr-review: finalize: an input file has an unexpected shape ("* ]] && echo 1 || echo 0)" \
+    "exit $status, output $out"
+fi
+
+dir="$(pr_m_copy cli-items-list)"
+printf '[]\n' > "$dir/items.json"
+pr_cli_malformed comments "an items.json that is not an object is an input error" "$dir" 2 \
+  "pr-review: $dir/items.json: must be a JSON object"
+
+dir="$(pr_m_copy cli-render-items)"
+cp "$pr_pipe/interpretation.json" "$dir/"
+printf '[]\n' > "$dir/items.json"
+pr_cli_malformed render "an items.json that is not an object is an input error" "$dir" 2 \
+  "pr-review: $dir/items.json: must be a JSON object"
+
+dir="$(pr_m_copy cli-render-comments)"
+cp "$pr_pipe/interpretation.json" "$dir/"
+printf '[]\n' > "$dir/comments.json"
+pr_cli_malformed render "a comments.json that is not an object is an input error" "$dir" 2 \
+  "pr-review: $dir/comments.json: must be a JSON object"
+
+if want "pablo-pr-review prepare: a manifest that is not an object does not hide the work dir of another target"; then
+  pr_cli_repo="$pr_c_root/cli-widget"
+  mkdir -p "$pr_cli_repo/src" "$pr_c_root/cli-out"
+  git -C "$pr_cli_repo" init -q
+  git -C "$pr_cli_repo" symbolic-ref HEAD refs/heads/main
+  printf 'export const a = 1;\n' > "$pr_cli_repo/src/a.ts"
+  git -C "$pr_cli_repo" add -A
+  pr_commit "$pr_cli_repo" base
+  git -C "$pr_cli_repo" checkout -q -b feature
+  printf 'export const a = 2;\n' > "$pr_cli_repo/src/a.ts"
+  git -C "$pr_cli_repo" add -A
+  pr_commit "$pr_cli_repo" change
+  pr_cli_work="$pr_c_root/cli-out/cli-widget-main..feature-r1.work"
+  mkdir -p "$pr_cli_work"
+  printf '[]\n' > "$pr_cli_work/manifest.json"
+  out="$(cd "$pr_cli_repo" && python3 "$pr_review" prepare main..feature --out-dir "$pr_c_root/cli-out" --references "$pr_refs" 2>&1)"
+  status=$?
+  pr_report "pablo-pr-review prepare: a manifest that is not an object does not hide the work dir of another target" \
+    "$([ "$status" -eq 2 ] && [ "$out" = "pr-review: $pr_cli_work holds the work of another target" ] && echo 1 || echo 0)" \
+    "exit $status, output $out"
+fi
+
+rm -rf "$pr_g_root"
+rm -rf "$pr_c_root"
+
+# run_tests filter: the runner core and summary run around synthetic cases, so each case stays fast.
+filter_dir="$(mktemp -d)"
+mkdir "$filter_dir/tests"
+{
+  sed -n '1,/^# --- end of runner core ---$/p' "$ROOT/tests/run_tests.sh"
+  cat <<'CASES'
+expect "pablo-pr-review finalize: ids follow severity then location" 0 true
+expect "pablo-pr-review finalize: a missing groups.json is an environment error" 0 touch "$FILTER_SENTINEL"
+pass "gen_index kept the real region"
+expect "check_repo accepts valid fixtures" 0 true
+CASES
+  sed -n '/^# --- summary ---$/,$p' "$ROOT/tests/run_tests.sh"
+} > "$filter_dir/tests/run_tests.sh"
+# filter_mini [REGEX]: runs the assembled runner; the sentinel file shows whether the touching case ran.
+filter_mini() {
+  FILTER_SENTINEL="$filter_dir/ran" bash "$filter_dir/tests/run_tests.sh" "$@" 2>&1
+}
+
+filter_one='^pablo-pr-review finalize: ids follow severity then location$'
+if want "run_tests filter: one label runs exactly that case"; then
+  out="$(filter_mini "$filter_one")"
+  status=$?
+  pr_report "run_tests filter: one label runs exactly that case" \
+    "$([ "$status" -eq 0 ] && [ "$out" = "$(printf 'ok   pablo-pr-review finalize: ids follow severity then location\ntests: 1 passed, 0 failed, 3 skipped (filter: %s)' "$filter_one")" ] && [ ! -e "$filter_dir/ran" ] && echo 1 || echo 0)" \
+    "exit $status, output $out"
+fi
+
+filter_none='^no such label$'
+if want "run_tests filter: a filter that matches nothing exits 1 with a message"; then
+  out="$(filter_mini "$filter_none")"
+  status=$?
+  pr_report "run_tests filter: a filter that matches nothing exits 1 with a message" \
+    "$([ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qxF "no case matched filter: $filter_none" && [ ! -e "$filter_dir/ran" ] && echo 1 || echo 0)" \
+    "exit $status, output $out"
+fi
+
+if want "run_tests filter: a filtered run accounts for every case of the unfiltered run"; then
+  out="$(filter_mini)"
+  status=$?
+  filtered="$(filter_mini "$filter_none" | sed -n 's/^tests: 0 passed, 0 failed, \([0-9][0-9]*\) skipped.*/\1/p')"
+  pr_report "run_tests filter: a filtered run accounts for every case of the unfiltered run" \
+    "$([ "$status" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = 'tests: 4 passed, 0 failed' ] && [ "$filtered" = 4 ] && [ -e "$filter_dir/ran" ] && echo 1 || echo 0)" \
+    "exit $status, unfiltered '$out', filtered total '$filtered'"
+fi
+rm -rf "$filter_dir"
+
+# pablo-pr-review agent-docs: the code-qa reference examples follow the parser grammar.
+pr_qa_refs="$ROOT/agents/coding/code-qa/references"
+pr_qa_ref_files=("$pr_qa_refs/findings-examples.md" "$pr_qa_refs/bad-findings-examples.md" "$pr_qa_refs/prescriptions-examples.md")
+# pr_docs_wrapped_headers <files>: one line per numbered finding header not followed by a blank line, a fence or a label.
+pr_docs_wrapped_headers() {
+  awk '
+    FNR == 1 { pending = 0 }
+    pending && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+(Failure scenario|Premises|Lens|Prescription): / { print FILENAME ":" pending ": the header continues on the next line" }
+    { pending = 0 }
+    /^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW)\] / { pending = FNR }
+  ' "$@"
+}
+# pr_docs_headers_without_location <file>: one line per header of a good example that does not carry a location and a defect.
+pr_docs_headers_without_location() {
+  grep -nE '^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW)\] ' "$1" | grep -vE '\] [^ |`:]+:[1-9][0-9]*(-[1-9][0-9]*)?: [^ ]'
+}
+# pr_docs_bad_coverage <files>: one line per coverage example that does not match the coverage grammar.
+pr_docs_bad_coverage() {
+  grep -nE ': (COVERED|PARTIAL|NOT COVERED) \(' "$@" |
+    grep -vE '^[^:]+:[0-9]+:- ([^ |`:()]+(:[1-9][0-9]*(-[1-9][0-9]*)?)?|\(other changed paths\)|\(no integration suite\)): (COVERED|PARTIAL|NOT COVERED) \(.+\)$'
+}
+# pr_docs_wrapped_questions <files>: one line per Open Question example that continues on an indented line.
+pr_docs_wrapped_questions() {
+  awk '
+    FNR == 1 { pending = 0 }
+    pending && $0 ~ /^[[:space:]]+[^[:space:]]/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+Prescription: / { print FILENAME ":" pending ": the Open Question continues on the next line" }
+    { pending = 0 }
+    /^ *- ([^ :]+:[0-9]+(-[0-9]+)?|\(no file\)) - / { pending = FNR }
+  ' "$@"
+}
+
+got="$(pr_docs_wrapped_headers "${pr_qa_ref_files[@]}"; pr_docs_headers_without_location "${pr_qa_ref_files[0]}")"
+pr_report "pablo-pr-review agent-docs: every code-qa example header is one line" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | wc -l | tr -d ' ') violations: $(printf '%s\n' "$got" | sed "s#$ROOT/##" | paste -sd ' ' -)"
+
+got="$(pr_docs_bad_coverage "${pr_qa_ref_files[@]}")"
+pr_report "pablo-pr-review agent-docs: every code-qa coverage example matches the grammar" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | wc -l | tr -d ' ') violations: $(printf '%s\n' "$got" | sed "s#$ROOT/##" | paste -sd ' ' -)"
+
+got="$(pr_docs_wrapped_questions "${pr_qa_ref_files[@]}")"
+pr_report "pablo-pr-review agent-docs: every code-qa Open Question example is one line" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | wc -l | tr -d ' ') violations: $(printf '%s\n' "$got" | sed "s#$ROOT/##" | paste -sd ' ' -)"
+
+# The example report is assembled from lines of the references: finding 1 of findings-examples.md, a coverage line and a doubt.
+pr_docs_root="$(mktemp -d)"
+{
+  printf '## Code QA: example\ndiff: handed-in: example.patch\n\n### Findings (most severe first)\n'
+  awk '$0 == "1. [BLOCK] services/orders/ShipmentService.kt:88: audit gate narrowed from OR to AND" { on = 1 } on && /^```/ { exit } on' "$pr_qa_refs/findings-examples.md"
+  printf '\n### Integration Coverage\n'
+  grep -E '^- services/notifications/Backoff\.kt:74: NOT COVERED \(' "$pr_qa_refs/findings-examples.md"
+  printf '\n### Open Questions / Doubts\n'
+  grep -E '^- services/sync/SyncJob\.kt:41 - ' "$pr_qa_refs/findings-examples.md"
+  printf '\n### Verdict: BLOCK\n'
+} > "$pr_docs_root/report.md"
+out="$(python3 "$pr_review" parse --agent code-qa "$pr_docs_root/report.md" 2>&1)"
+status=$?
+pr_report "pablo-pr-review agent-docs: the example reports parse" \
+  "$([ "$status" -eq 0 ] && echo 1 || echo 0)" \
+  "exit $status, output $out"
+rm -rf "$pr_docs_root"
 
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 
 if command -v pwsh >/dev/null 2>&1; then
   expect "installer scenarios: install.ps1" 0 tests/test_install.sh pwsh
 elif [ -n "${CI:-}" ]; then
-  echo "FAIL installer scenarios: install.ps1 (pwsh not found, required in CI)"
-  failed=$((failed + 1))
-else
+  fail "installer scenarios: install.ps1" "installer scenarios: install.ps1 (pwsh not found, required in CI)"
+elif want "installer scenarios: install.ps1"; then
   echo "skip installer scenarios: install.ps1 (pwsh not found)"
 fi
 
-echo "tests: $passed passed, $failed failed"
+# --- summary ---
+if [ -s "$nf_log" ]; then
+  while IFS= read -r name; do
+    echo "FAIL command not found: $name"
+    failed=$((failed + 1))
+  done < "$nf_log"
+fi
+rm -f "$nf_log"
+
+if [ -n "$filter" ]; then
+  echo "tests: $passed passed, $failed failed, $skipped skipped (filter: $filter)"
+  if [ $((passed + failed)) -eq 0 ]; then
+    echo "no case matched filter: $filter" >&2
+    exit 1
+  fi
+else
+  echo "tests: $passed passed, $failed failed"
+fi
 [ "$failed" -eq 0 ]
+

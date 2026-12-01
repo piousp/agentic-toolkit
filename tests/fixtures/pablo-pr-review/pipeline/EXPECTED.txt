@@ -1,0 +1,57 @@
+Expected results for pipeline/acme-widget-pr12-r1.work (derived in code step 5, consumed by steps 6 and 7).
+The reports carry the placeholder @WORK@ in their `diff: handed-in:` line: copy the work dir to a temp dir and
+replace @WORK@ with that dir's real path before running collect. merge.json, comments.json and
+interpretation.json do not exist yet: steps 6 and 7 create them.
+
+collect output
+  stdout: pr-review: collect ok; records: 15; groups: 3
+  agents: code-reviewer reviewed / NEEDS WORK / summary null
+          code-qa reviewed / BLOCK / summary null
+          refactor-planner reviewed / verdict null / summary "1 candidates, 1 unresolved"
+
+records.json order (severity after demotion; location after normalization)
+   1 cr.F4     NIT       src/new-util.ts:3
+   2 qa.Q1     QUESTION  src/new-util.ts:5
+   3 rf.RF-U1  QUESTION  src/new-util.ts:5
+   4 qa.C1     GAP       src/order.ts:10
+   5 qa.F2     MEDIUM    src/order.ts:10-14
+   6 cr.F2     HIGH      src/order.ts:12          (cited as order.ts:12)
+   7 cr.F3     LOW       src/order.ts:15          (adjacent to qa.F2, ungrouped)
+   8 cr.F1     QUESTION  src/other.ts:7           (demoted_from HIGH, outside the diff)
+   9 qa.F1     BLOCK     src/pay.ts:30-32
+  10 rf.RF-1   LOW       src/pay.ts:30-32, src/pay.ts:30, src/pay.ts:44
+  11 qa.F3     LOW       src/pay.ts:31-33
+  12 qa.C3     GAP       (no location)
+  13 qa.Q2     QUESTION  (no location)
+  14 cr.F5     FYI       (no location)
+  15 cr.D1     FYI       (no location)
+
+groups.json
+  g1: qa.Q1, rf.RF-U1
+  g2: qa.F2, cr.F2
+  g3: qa.F1, rf.RF-1, qa.F3     (qa.F1 and qa.F3 overlap but are linked only through rf.RF-1)
+
+merge.json to write in step 6 (one decision per group)
+  g1 [[qa.Q1], [rf.RF-U1]]
+  g2 [[qa.F2, cr.F2]]
+  g3 [[qa.F1, rf.RF-1], [qa.F3]]
+
+items after finalize (ids by severity, then the C10 sort key)
+  B1  BLOCK     lead qa.F1, sources code-qa, refactor-planner   src/pay.ts:30-32
+  H1  HIGH      lead cr.F2 (title is its Summary), sources code-qa, code-reviewer   primary src/order.ts:12
+  L1  LOW       cr.F3   src/order.ts:15
+  L2  LOW       qa.F3   src/pay.ts:31-33
+  N1  NIT       cr.F4   src/new-util.ts:3
+  G1  GAP       qa.C1   src/order.ts:10
+  G2  GAP       qa.C3   (no location)
+  Q1  QUESTION  qa.Q1   src/new-util.ts:5
+  Q2  QUESTION  rf.RF-U1   src/new-util.ts:5
+  Q3  QUESTION  cr.F1   src/other.ts:7 (demoted_from HIGH)
+  Q4  QUESTION  qa.Q2   (no location)
+  F1  FYI       cr.F5   (no location)
+  F2  FYI       cr.D1   (no location)
+  non-FYI ids: B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4 (11)
+  counts: BLOCK 1, HIGH 1, MEDIUM 0, LOW 2, NIT 1, GAP 2, QUESTION 4, FYI 2
+  verdict: BLOCK
+  nodes: n1 src/new-util.ts (N1, Q1, Q2); n2 src/order.ts (H1, L1, G1); n3 src/pay.ts (B1, L2)
+  docs/old.md is deleted, so it has no node; src/other.ts is not in the diff, so Q3 sits on no node.

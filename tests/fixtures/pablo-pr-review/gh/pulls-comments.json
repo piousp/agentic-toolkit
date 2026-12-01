@@ -1,0 +1,13 @@
+[
+  [
+    {"id": 9004, "path": "src/pay.ts", "line": null, "original_line": 31, "in_reply_to_id": null, "body": "Is the retry bounded?", "user": {"login": "asmith"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9004"},
+    {"id": 9001, "path": "src/order.ts", "line": 12, "original_line": 12, "in_reply_to_id": null, "body": "The catch block hides the failure and returns zero.", "user": {"login": "jdoe"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9001"},
+    {"id": 9003, "path": "src/order.ts", "line": 18, "original_line": 18, "in_reply_to_id": null, "body": "Four lines past the range.", "user": {"login": "jdoe"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9003"}
+  ],
+  [
+    {"id": 9007, "path": "src/pay.ts", "line": 90, "original_line": 90, "in_reply_to_id": null, "body": "Far from every finding.", "user": {"login": "asmith"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9007"},
+    {"id": 9002, "path": "src/order.ts", "line": 17, "original_line": 17, "in_reply_to_id": null, "body": "Three lines past the range.", "user": {"login": "jdoe"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9002"},
+    {"id": 9006, "path": "src/order.ts", "line": 12, "original_line": 12, "in_reply_to_id": 9001, "body": "Agreed.", "user": {"login": "asmith"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9006"},
+    {"id": 9005, "path": "docs/guide.md", "line": 12, "original_line": 12, "in_reply_to_id": null, "body": "Wrong file for every finding.", "user": {"login": "jdoe"}, "html_url": "https://git.example.test/acme/widget/pull/12#discussion_r9005"}
+  ]
+]

@@ -68,15 +68,12 @@ def syncPage(page):
 While `client` comes from an external library, its 5xx behavior is a premise outside scope,
 so the suspicion is a doubt:
 ```
-- services/sync/SyncJob.kt:41 - every transient 5xx ends the sync with no retry if fetch()
-  throws instead of returning FAILURE; does it? - read how the HTTP library is configured
-  to report 5xx (exception or status)
+- services/sync/SyncJob.kt:41 - every transient 5xx ends the sync with no retry if fetch() throws instead of returning FAILURE; does it? - read how the HTTP library is configured to report 5xx (exception or status)
 ```
 
 When `fetch()` is defined in the same repo and read (1 hop), it is a finding:
 ```
-2. [HIGH] services/sync/SyncJob.kt:41: retry branch checks a FAILURE value, 5xx errors
-   arrive as exceptions
+2. [HIGH] services/sync/SyncJob.kt:41: retry branch checks a FAILURE value, 5xx errors arrive as exceptions
    Failure scenario: syncPage(7) while the upstream answers 503; fetch() throws
    HttpServerError before line 42 runs, so retry(7) never fires → the job stops on its
    first transient error.
@@ -138,8 +135,7 @@ def gate(order):
 ```
 
 ```
-5. [HIGH] services/checkout/GeoGate.kt:112: sanction gate checks the ship country only, the
-   ticket's goal targets the billing country
+5. [HIGH] services/checkout/GeoGate.kt:112: sanction gate checks the ship country only, the ticket's goal targets the billing country
    Failure scenario: a customer billed in a sanctioned country (billing = IR) ships to the
    US (ship = US); GeoGate.kt:112 allows the order → a sanctioned customer completes the
    purchase the ticket exists to stop.
@@ -180,8 +176,7 @@ MEDIUM, not HIGH: the rule is inferred from the pre-change code, not quoted.
 Not a Finding: the ticket asks for the new multiplier, and no integration test exercises the
 changed line. It goes on the Integration Coverage line, naming the one missing assertion:
 ```
-- services/notifications/Backoff.kt:74 (retry multiplier 3 → 2): NOT COVERED (no test reads
-  retryDelay; missing: assert the 2nd retry waits 2× the first)
+- services/notifications/Backoff.kt:74: NOT COVERED (retry multiplier 3 → 2; no test reads retryDelay; missing: assert the 2nd retry waits 2× the first)
 ```
 Whether a unit test can fail is test-suite quality, not this lane; the missing assertion stays
 on the Integration Coverage line.
@@ -194,15 +189,12 @@ on the Integration Coverage line.
 
 Consumer in another repo: an Open Question, even after a read confirms it:
 ```
-- services/orders/OrderEvent.kt:33 - invoices lose their orderId after deploy if billing
-  binds OrderEvent by field name; does it? - billing-service repo, InvoiceMapper: cite the
-  "orderId" binding (the item stays a question)
+- services/orders/OrderEvent.kt:33 - invoices lose their orderId after deploy if billing binds OrderEvent by field name; does it? - billing-service repo, InvoiceMapper: cite the "orderId" binding (the item stays a question)
 ```
 
 Consumer in the same repo, read (1 hop): a finding:
 ```
-8. [BLOCK] services/orders/OrderEvent.kt:33: DTO field orderId renamed to id, the invoice
-   mapper still reads "orderId"
+8. [BLOCK] services/orders/OrderEvent.kt:33: DTO field orderId renamed to id, the invoice mapper still reads "orderId"
    Failure scenario: order 1042 is published as {"id": "1042"}; InvoiceMapper reads
    json["orderId"], gets null and stores the invoice with orderId = null → every invoice
    after deploy loses its order link.
@@ -225,8 +217,7 @@ def credit(acct, amount):
 ```
 
 ```
-9. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic
-   update
+9. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes and both write 150 → final balance 150 instead of 200, one
    credit lost.
@@ -255,7 +246,7 @@ def applyPayment(order):
     Premises: Charger.kt:63 (diff, key removed); Charger.kt:58 wraps applyPayment() in
     retry(maxAttempts = 3) on timeout (1 hop, read)
     Lens: concurrency
-    Prescription (MEDIUM, judgment): API change - charge() takes the idempotency key as a
+    Prescription: API change - charge() takes the idempotency key as a
       required parameter, so the call that drops it cannot compile.
 ```
 
@@ -270,8 +261,7 @@ def bestDeal(deals):
 ```
 
 ```
-11. [HIGH] services/pricing/DealPicker.kt:28: tie-breaker removed, the winning deal now
-    depends on input order
+11. [HIGH] services/pricing/DealPicker.kt:28: tie-breaker removed, the winning deal now depends on input order
     Failure scenario: deals A and B, both priced 10, arrive as [A, B] in one quote and
     [B, A] in the next; the stable sort keeps input order → the same input set wins A, then
     B, and the customer sees two different quotes.
@@ -312,8 +302,7 @@ def enrich(order):
 ```
 
 ```
-13. [HIGH] services/orders/Enricher.kt:90: empty-items guard removed, a partial upstream
-    response now crashes the order page
+13. [HIGH] services/orders/Enricher.kt:90: empty-items guard removed, a partial upstream response now crashes the order page
     Failure scenario: the catalog answers order 5531 with a body that has no items field;
     rows.items is null and withLines() dereferences it → the order page returns 500
     instead of the order without lines.
@@ -346,8 +335,7 @@ remedy is the owner's decision, not a mechanical fix.
 
 Operator dashboards live outside the repo, so the bigger impact stays a doubt:
 ```
-- services/ingest/Handler.kt:61 - dropped files vanish from any operator view that filters
-  on 404; does one exist? - read the ingest dashboard and alert queries for status 404
+- services/ingest/Handler.kt:61 - dropped files vanish from any operator view that filters on 404; does one exist? - read the ingest dashboard and alert queries for status 404
 ```
 
 ## Doubt vs finding
@@ -359,14 +347,11 @@ Suspicion: "the dedup guard may double-apply when a message is redelivered."
 
 - As a doubt (correct, no scenario yet):
   ```
-  - services/queue/QueueConsumer.kt:22 - a redelivered message is applied twice if the
-    dedup guard misses it; can redelivery reach this consumer? - read the ack order in
-    QueueConsumer.kt
+  - services/queue/QueueConsumer.kt:22 - a redelivered message is applied twice if the dedup guard misses it; can redelivery reach this consumer? - read the ack order in QueueConsumer.kt
   ```
 - Promoted to a finding (scenario found, premises read):
   ```
-  1. [MEDIUM] services/queue/QueueConsumer.kt:22: dedup guard keeps processed ids in memory
-     only
+  1. [MEDIUM] services/queue/QueueConsumer.kt:22: dedup guard keeps processed ids in memory only
      Failure scenario: the consumer restarts after apply(msg 314) but before the ack; the
      broker re-sends msg 314 and the empty in-memory set does not recognize it → the
      change is applied twice.

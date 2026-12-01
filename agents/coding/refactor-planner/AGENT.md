@@ -15,9 +15,9 @@ description: >-
   request, or for a run whose selector is not declared.
 summary: "Detects refactor candidates in a sealed scope, or plans from them."
 tools: read, grep, find, ls, bash, subagent
-timeoutMs: 1800000
+timeoutMs: 5400000
 systemPromptMode: replace
-thinking: max
+thinking: high
 inheritProjectContext: false
 inheritSkills: true
 skills: pablo-coding-style

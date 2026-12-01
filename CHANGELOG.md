@@ -8,11 +8,22 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `scripts/install.sh`, `scripts/install.ps1`: the installer for Linux and macOS (POSIX sh) and for Windows (PowerShell), one contract: installs agents, skills, the harness prompt and pi seed files into a pi or Claude Code directory, with --dry-run, --copy, --uninstall, --lang and --target, and a manifest that makes uninstall remove only what it installed.
 - `tests/test_install.sh`, `tests/fixtures/install/`: the installer scenarios for both implementations over a fixture repository.
+- `skills/coding/pablo-pr-review/`: the review of a pull request or commit range as a published skill, with the `SKILL.md` that runs code-reviewer, code-qa and refactor-planner on one diff and the references for its two JSON contracts and its draft comments.
+- `skills/coding/pablo-pr-review/scripts/` and `tests/fixtures/pablo-pr-review/`: the script that prepares the diff and the dispatches, parses the three reports strictly, deduplicates, numbers and renders the report, and tracks rounds, with its fixtures.
 
 ### Changed
 
 - `tests/run_tests.sh`: runs the installer scenarios, skipping the PowerShell ones when pwsh is missing outside CI and failing when it is missing in CI.
 - `docs/installation.md`, `docs/roadmap.md`, `agents/AGENTS.md`, `docs/conventions.md`: document the installer and mark Phase 7 done.
+- `agents/coding/code-reviewer/AGENT.md`: the report grammar is fixed for a parser: one of four Location forms per cell, `\|` for a literal pipe, `No findings.` for an empty index, the five counts on both verdict tokens, a one-line `DIFF_UNAVAILABLE: <path or ref>` and English format tokens.
+- `agents/coding/code-reviewer/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes.
+- `agents/coding/code-qa/AGENT.md`: finding headers, coverage lines and Open Questions take fixed one-line shapes, a `(no integration suite)` line replaces the free sentence, `DIFF_UNAVAILABLE` prints as one line under Findings, and the instructions inside the output template move below it.
+- `agents/coding/code-qa/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes.
+- `agents/coding/code-qa/AGENT.md`, `agents/coding/code-reviewer/AGENT.md`, `skills/coding/pablo-pr-review/scripts/report_parsers.py`: the code-qa and code-reviewer prompts and the pablo-pr-review parser accept a label or bullet value that starts on the line below its label, and reject a label with no value.
+- `agents/coding/refactor-planner/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes, for the dispatches of `skills/coding/pablo-refactor/` as well.
+- `tests/run_tests.sh`: gains the pablo-pr-review cases, a two-run determinism case included.
+- `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md` and `agents/coding/code-qa/references/prescriptions-examples.md`: wrapped example headers, coverage lines and Open Questions are joined into one line each, matching the template's one-line shapes.
+- `README.md`: Where to start gains the review of a change, from one diff to one report per round.
 
 ### Removed
 

@@ -1,0 +1,7 @@
+{"data": {"repository": {"pullRequest": {"reviewThreads": {
+  "pageInfo": {"hasNextPage": false, "endCursor": null},
+  "nodes": [
+    {"isResolved": false, "isOutdated": true, "comments": {"nodes": [{"databaseId": 9004}]}},
+    {"isResolved": true, "isOutdated": false, "comments": {"nodes": [{"databaseId": 9001}, {"databaseId": 9006}]}}
+  ]
+}}}}}
