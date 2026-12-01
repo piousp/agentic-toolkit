@@ -17,18 +17,17 @@
  *   or a model boundary is missing.
  *
  * The model boundaries are resolved per command, before the step that consults one
- * runs: only `advance --from implementation` (the worker), `advance --from verdict`
- * (the judge) and `resume` (a worker attempt that was cut off) read a pair from the
- * environment. The shell builds the model catalog a caller's process gets, and a
- * step that needs a pair blocks when it is missing or names a model the catalog
- * does not hold. A blocked command writes nothing, so a run is never started that
- * could not be walked.
+ * runs: `advance --from ticket` reads the planner's pair, `advance --from
+ * implementation` and `resume` (a worker attempt that was cut off) the worker's,
+ * and `advance --from verdict` the judge's. The shell builds the model catalog a
+ * caller's process gets, and a step that needs a pair blocks when it is missing or
+ * names a model the catalog does not hold. A blocked command writes nothing, so a
+ * run is never started that could not be walked.
  *
- * The commands that only read or write the record — `init`, `approve-ticket`,
- * `show` and `advance --from ticket` — resolve no pair and open no provider
- * configuration: a misconfigured model boundary must never make a run unreadable,
- * and an auditor must be able to read a run in an environment that holds no
- * credential.
+ * The commands that only read or write the record — `init`, `approve-goal` and
+ * `show` — resolve no pair and open no provider configuration: a misconfigured
+ * model boundary must never make a run unreadable, and an auditor must be able to
+ * read a run in an environment that holds no credential.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -43,10 +42,13 @@ import { checkCredential, loadCatalog } from "./catalog.ts";
 import type { Catalog } from "./catalog.ts";
 import type { CommandRequest, CommandResult, CommandRunner, GitResult, GitRunner } from "./guards.ts";
 import { createJudgeSeat } from "./judgeDriver.ts";
+import { PLANNER_SEAT, createPlannerSeat } from "./planner.ts";
+import type { PlannerSeat } from "./planner.ts";
+import { resolveSeatModel } from "./seats.ts";
 import {
   PipelineRefused,
   advance,
-  approveTicket,
+  approveGoal,
   initRun,
   resumeRun,
   showRun,
@@ -85,6 +87,7 @@ export interface CliSeams {
   readonly models?: Models;
   readonly worker?: WorkerFactory;
   readonly judge?: JudgeSeat;
+  readonly planner?: PlannerSeat;
   readonly git?: (workspace: string) => GitRunner;
   readonly runner?: (workspace: string) => CommandRunner;
   readonly clock?: () => string;
@@ -93,8 +96,8 @@ export interface CliSeams {
 
 export const USAGE = [
   "usage:",
-  "  init --store <file> --workspace <dir> --run <id> --ticket <file> --branch <name> --base <commit>",
-  "  approve-ticket --store <file> --workspace <dir> --approver <name>",
+  "  init --store <file> --workspace <dir> --run <id> --goal <file> --branch <name> --base <commit>",
+  "  approve-goal --store <file> --workspace <dir> --approver <name>",
   "  advance --store <file> --workspace <dir> --from <phase>",
   "  resume --store <file> --workspace <dir>",
   "  show --store <file> --workspace <dir>",
@@ -263,12 +266,14 @@ export function commandRunnerFor(workspace: string): CommandRunner {
 // --- The shell ---
 
 /**
- * The two model boundaries one command's step may consult: the catalog every
- * generation runs through, and the seat the judgements are consulted through.
+ * The model boundary one command's step may consult: the catalog every generation
+ * runs through, and the seats the judgements and the derivations are consulted
+ * through.
  */
 interface Boundary {
   readonly models: Models;
   readonly judge: JudgeSeat | undefined;
+  readonly planner: PlannerSeat | undefined;
 }
 
 /** A resolved boundary, or the detail of the boundary the environment cannot supply. */
@@ -276,23 +281,28 @@ type BoundaryResult =
   | { readonly ok: true; readonly value: Boundary }
   | { readonly ok: false; readonly detail: string };
 
-/** Which of the two seats the step a command names actually consults. */
+/** Which of the three seats the step a command names actually consults. */
 interface BoundaryNeed {
   readonly worker: boolean;
   readonly judge: boolean;
+  readonly planner: boolean;
 }
 
 /**
- * The seats a command's step consults, and no others: the implementation step runs
- * the worker, the verdict step consults the judge, and a resume picks up a worker
- * attempt. Every other command resolves nothing, so its step can neither block on
- * a pair nor read one.
+ * The seats a command's step consults, and no others: the ticket step consults the
+ * planner, the implementation step runs the worker, the verdict step consults the
+ * judge, and a resume picks up a worker attempt. Every other command resolves
+ * nothing, so its step can neither block on a pair nor read one.
  */
 function boundaryNeed(line: CommandLine): BoundaryNeed {
-  if (line.command === "resume") return { worker: true, judge: false };
-  if (line.command !== "advance") return { worker: false, judge: false };
+  if (line.command === "resume") return { worker: true, judge: false, planner: false };
+  if (line.command !== "advance") return { worker: false, judge: false, planner: false };
   const phase = namedPhase(line);
-  return { worker: phase === "implementation", judge: phase === "verdict" };
+  return {
+    worker: phase === "implementation",
+    judge: phase === "verdict",
+    planner: phase === "ticket",
+  };
 }
 
 /**
@@ -307,8 +317,8 @@ function catalogOf(seams: CliSeams): Catalog {
 }
 
 /**
- * Resolve the seats the step consults, and only those: the worker's pair, the
- * judge's, and the seat the judgements are consulted through.
+ * Resolve the seats the step consults, and only those: the worker's pair and the
+ * seat its attempts run through, the planner's, and the judge's.
  *
  * Each is resolved from the environment before the step runs, over a catalog the
  * shell builds for itself, so a pair the caller never configured blocks the command
@@ -319,12 +329,12 @@ function catalogOf(seams: CliSeams): Catalog {
  */
 function boundaryOf(line: CommandLine, seams: CliSeams): Promise<BoundaryResult> {
   const need = boundaryNeed(line);
-  if (!need.worker && !need.judge) {
+  if (!need.worker && !need.judge && !need.planner) {
     // A step that consults no model resolves no pair and opens no provider
     // configuration: a misconfigured catalog must never make a run unreadable.
     return Promise.resolve({
       ok: true,
-      value: { models: catalogOf(seams).models, judge: seams.judge },
+      value: { models: catalogOf(seams).models, judge: seams.judge, planner: seams.planner },
     });
   }
   return boundaryOver(line, seams, need);
@@ -373,6 +383,26 @@ async function boundaryOver(
       };
     }
   }
+  let planner: PlannerSeat | undefined = seams.planner;
+  if (need.planner) {
+    const pair = resolveSeatModel(environment, models, PLANNER_SEAT);
+    if (!pair.ok) {
+      return {
+        ok: false,
+        detail: pair.error[0]?.detail ?? "the planner's model is unavailable",
+      };
+    }
+    const credential = await checkCredential(catalog, pair.value.provider);
+    if (!credential.ok) {
+      return {
+        ok: false,
+        detail: credential.error[0]?.detail ?? "the planner's credential is unavailable",
+      };
+    }
+    const seated = await plannerSeatOf(line, seams, catalog);
+    if (!seated.ok) return { ok: false, detail: seated.detail };
+    planner = seated.value;
+  }
   let judge: JudgeSeat | undefined = seams.judge;
   if (need.judge) {
     const seated = await judgeSeatOf(line, seams, catalog);
@@ -386,7 +416,33 @@ async function boundaryOver(
       };
     }
   }
-  return { ok: true, value: { models, judge } };
+  return { ok: true, value: { models, judge, planner } };
+}
+
+/**
+ * The seat one run's tickets are derived through, or the detail of the boundary the
+ * environment cannot supply. A seat the caller supplied is its own answer and is
+ * never rebuilt here.
+ */
+async function plannerSeatOf(
+  line: CommandLine,
+  seams: CliSeams,
+  catalog: Catalog,
+): Promise<
+  { readonly ok: true; readonly value: PlannerSeat } | { readonly ok: false; readonly detail: string }
+> {
+  if (seams.planner !== undefined) return { ok: true, value: seams.planner };
+  const seat = createPlannerSeat({
+    environment: seams.environment ?? process.env,
+    models: catalog.models,
+    workspace: required(line, "workspace"),
+    store: required(line, "store"),
+    restartLimit: restartLimitOf(line),
+  });
+  if (!seat.ok) {
+    return { ok: false, detail: seat.error[0]?.detail ?? "the planner's model is unavailable" };
+  }
+  return { ok: true, value: seat.value };
 }
 
 /**
@@ -423,6 +479,7 @@ function pipelineOptions(
   const store = required(line, "store");
   const worker = seams.worker;
   const judge = boundary.judge;
+  const planner = boundary.planner;
   const clock = seams.clock;
   return {
     workspace,
@@ -434,6 +491,7 @@ function pipelineOptions(
     restartLimit: restartLimitOf(line),
     ...(worker === undefined ? {} : { worker }),
     ...(judge === undefined ? {} : { judge }),
+    ...(planner === undefined ? {} : { planner }),
     ...(clock === undefined ? {} : { clock }),
   };
 }
@@ -474,11 +532,11 @@ function validate(line: CommandLine): void {
   switch (line.command) {
     case "init":
       required(line, "run");
-      required(line, "ticket");
+      required(line, "goal");
       required(line, "branch");
       required(line, "base");
       break;
-    case "approve-ticket":
+    case "approve-goal":
       required(line, "approver");
       break;
     case "advance":
@@ -520,7 +578,11 @@ export async function main(
       // read-only projection: printing it writes nothing, and a reader needs no
       // model pair of its own to read a run.
       const view = await showRun(
-        pipelineOptions(line, seams, { models: catalogOf(seams).models, judge: seams.judge }),
+        pipelineOptions(line, seams, {
+          models: catalogOf(seams).models,
+          judge: seams.judge,
+          planner: seams.planner,
+        }),
       );
       if (view === null) {
         io.out("blocked phase=ticket the store holds no run");
@@ -562,13 +624,13 @@ async function step(
       const read = seams.readFile ?? ((path: string) => readFile(path, "utf8"));
       return await initRun(options, {
         runId: required(line, "run"),
-        request: await read(required(line, "ticket")),
+        request: await read(required(line, "goal")),
         expectedBranch: required(line, "branch"),
         baseCommit: required(line, "base"),
       });
     }
-    case "approve-ticket":
-      return await approveTicket(options, { approver: required(line, "approver") });
+    case "approve-goal":
+      return await approveGoal(options, { approver: required(line, "approver") });
     case "advance":
       return await advance(options, { from: phaseOf(line) });
     case "resume":

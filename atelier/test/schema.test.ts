@@ -1,18 +1,14 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { parseDerivedTicket, parseDiff, parseJudgeOutput, parseTicket } from "../src/schema.ts";
+import { parseDerivedTicket, parseDiff, parseJudgeOutput } from "../src/schema.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type { Result } from "../src/schema.ts";
 
 const KIB = 1024;
 
-const sha256 = (text: string): string =>
-  createHash("sha256").update(text, "utf8").digest("hex");
-
-const validTicket = {
-  schemaVersion: 1,
+/** The ticket fields the derivation hands back: the document without its schemaVersion. */
+const ticketFields = {
   id: "T-001",
   title: "Add greeting function",
   objective: "Add a greeting function to the public API.",
@@ -22,8 +18,7 @@ const validTicket = {
   check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 60_000 },
 };
 
-const ticketJson = (overrides: Record<string, unknown> = {}): string =>
-  JSON.stringify({ ...validTicket, ...overrides });
+const validTicket = { schemaVersion: 1, ...ticketFields };
 
 const judgeFinding = {
   area: "scope",
@@ -67,80 +62,75 @@ function expectRejected(result: Result<unknown>, code: DomainRejectionCode): voi
   );
 }
 
-// --- Behaviour 1: a valid ticket parses, sha256 bound to the raw text ---
+// --- Behaviour 1: a valid derived ticket parses ---
 
-test("a valid ticket parses into a typed Ticket", () => {
-  const raw = ticketJson();
-  const result = parseTicket(raw, sha256(raw));
+test("a valid derived ticket parses into a typed DerivedTicketDoc", () => {
+  const result = parseDerivedTicket(derivedJson());
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.deepEqual(result.value, {
-    id: "T-001",
-    title: "Add greeting function",
-    objective: "Add a greeting function to the public API.",
-    testIntent: "greeting() returns the expected string",
-    allowedPaths: ["src/greeting.ts"],
-    contextPaths: ["src/index.ts"],
-    check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 60_000 },
-  });
+  assert.deepEqual(
+    result.value,
+    { ...ticketFields, conventions },
+    "the document parses into its ticket fields and the four conventions it freezes",
+  );
 });
 
-test("a requestSha256 that does not match the raw ticket text is rejected", () => {
-  const raw = ticketJson();
-  expectRejected(parseTicket(raw, sha256("different text")), "TICKET_INVALID");
+test("a derived ticket without the ticket field title is rejected", () => {
+  const raw = JSON.stringify({ ...validTicket, conventions, title: undefined });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 // --- Behaviour 2: allowedPaths emptiness and duplicates ---
 
 test("an empty allowedPaths list is rejected", () => {
-  const raw = ticketJson({ allowedPaths: [] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: [] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("duplicate allowedPaths are rejected", () => {
-  const raw = ticketJson({ allowedPaths: ["src/a.ts", "src/a.ts"] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: ["src/a.ts", "src/a.ts"] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 // --- Behaviour 3: escaping paths ---
 
 test("a parent-directory escape in allowedPaths is rejected", () => {
-  const raw = ticketJson({ allowedPaths: ["../escape.ts"] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: ["../escape.ts"] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("a computed absolute escape in allowedPaths is rejected", () => {
-  const raw = ticketJson({ allowedPaths: ["src/../../escape.ts"] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: ["src/../../escape.ts"] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("an absolute allowedPath is rejected", () => {
-  const raw = ticketJson({ allowedPaths: ["/etc/passwd"] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: ["/etc/passwd"] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("a path inside .git is rejected", () => {
-  const raw = ticketJson({ allowedPaths: [".git/config"] });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ allowedPaths: [".git/config"] });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 // --- Behaviour 4: unknown fields and cwd ---
 
 test("an unknown top-level field is rejected", () => {
-  const raw = ticketJson({ extra: true });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ extra: true });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("an unknown field inside check is rejected", () => {
-  const raw = ticketJson({
+  const raw = derivedJson({
     check: { ...validTicket.check, shell: "/bin/bash" },
   });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 test("a cwd other than the repository root is rejected", () => {
-  const raw = ticketJson({ check: { ...validTicket.check, cwd: "src" } });
-  expectRejected(parseTicket(raw, sha256(raw)), "TICKET_INVALID");
+  const raw = derivedJson({ check: { ...validTicket.check, cwd: "src" } });
+  expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
 // --- Behaviour 5: each verdict parses with coherent findings ---
@@ -207,33 +197,31 @@ test("a finding path outside the diff is rejected", () => {
 
 // --- Behaviour 8: oversize evidence fails closed ---
 
-test("a raw ticket over 64 KiB is rejected", () => {
-  const raw = JSON.stringify({ ...validTicket, title: "x".repeat(65 * KIB) });
-  expectRejected(parseTicket(raw, sha256(raw)), "EVIDENCE_TOO_LARGE");
+test("a raw derived ticket over 64 KiB is rejected", () => {
+  const raw = derivedJson({ title: "x".repeat(65 * KIB) });
+  expectRejected(parseDerivedTicket(raw), "EVIDENCE_TOO_LARGE");
 });
 
-test("a raw ticket over 64 KiB in bytes but under in characters is rejected", () => {
-  const raw = JSON.stringify({
-    ...validTicket,
-    title: "é".repeat(40 * KIB),
-  });
+test("a raw derived ticket over 64 KiB in bytes but under in characters is rejected", () => {
+  const raw = derivedJson({ title: "é".repeat(40 * KIB) });
   assert.ok(raw.length < 64 * KIB, "character count must stay under the limit");
   assert.ok(
     Buffer.byteLength(raw, "utf8") > 64 * KIB,
     "byte count must exceed the limit",
   );
-  expectRejected(parseTicket(raw, sha256(raw)), "EVIDENCE_TOO_LARGE");
+  expectRejected(parseDerivedTicket(raw), "EVIDENCE_TOO_LARGE");
 });
 
-test("a raw ticket of exactly 64 KiB parses", () => {
-  const base = JSON.stringify(validTicket);
+test("a raw derived ticket of exactly 64 KiB parses", () => {
+  const base = JSON.stringify({ ...validTicket, conventions });
   const pad = 64 * KIB - Buffer.byteLength(base, "utf8");
   const raw = JSON.stringify({
     ...validTicket,
+    conventions,
     objective: validTicket.objective + "p".repeat(pad),
   });
   assert.equal(Buffer.byteLength(raw, "utf8"), 64 * KIB);
-  const result = parseTicket(raw, sha256(raw));
+  const result = parseDerivedTicket(raw);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.value.check.timeoutMs, 60_000);
@@ -259,14 +247,14 @@ test("a diff of exactly 256 KiB parses", () => {
 
 // --- Behaviour 9: schemaVersion fails closed ---
 
-test("a ticket with a schemaVersion other than 1 is rejected", () => {
-  const raw = ticketJson({ schemaVersion: 2 });
-  expectRejected(parseTicket(raw, sha256(raw)), "SCHEMA_UNSUPPORTED");
+test("a derived ticket with a schemaVersion other than 1 is rejected", () => {
+  const raw = derivedJson({ schemaVersion: 2 });
+  expectRejected(parseDerivedTicket(raw), "SCHEMA_UNSUPPORTED");
 });
 
-test("a ticket without a schemaVersion is rejected", () => {
-  const raw = ticketJson({ schemaVersion: undefined });
-  expectRejected(parseTicket(raw, sha256(raw)), "SCHEMA_UNSUPPORTED");
+test("a derived ticket without a schemaVersion is rejected", () => {
+  const raw = derivedJson({ schemaVersion: undefined });
+  expectRejected(parseDerivedTicket(raw), "SCHEMA_UNSUPPORTED");
 });
 
 test("a judge output with a schemaVersion other than 1 is rejected", () => {

@@ -16,7 +16,8 @@ import type {
   TransitionDecision,
   TransitionInput,
 } from "../src/machine.ts";
-import type { FinalVerdict, Phase, Result, Ticket } from "../src/schema.ts";
+import type { ContainmentResult, GoalProjection } from "../src/goal.ts";
+import type { DerivedTicketDoc, FinalVerdict, Phase, Result, Ticket } from "../src/schema.ts";
 
 const ticket: Ticket = {
   id: "T-001",
@@ -28,6 +29,26 @@ const ticket: Ticket = {
   check: { argv: ["node", "--test", "test/greeting.test.ts"], cwd: ".", timeoutMs: 60_000 },
 };
 
+/** The goal under decision: the area the approval covers and the check it names. */
+const goal: GoalProjection = {
+  areaScope: ["src/greeting.ts"],
+  check: ticket.check,
+};
+
+/** The newest derivation the store holds for that goal. */
+const derived: DerivedTicketDoc = {
+  ...ticket,
+  conventions: {
+    test_framework: { value: "node --test", evidence: "atelier/package.json:8" },
+    test_layout_naming: {
+      value: "test/<module>.test.ts",
+      evidence: "atelier/test/machine.test.ts:1",
+    },
+    source_layout_naming: { value: "src/<module>.ts", evidence: "atelier/src/machine.ts:1" },
+    full_suite_command: { value: "npm test", evidence: "atelier/package.json:8" },
+  },
+};
+
 const greenGuards: GuardResults = {
   baseline: "passed",
   implementation: { status: "passed" },
@@ -36,12 +57,12 @@ const greenGuards: GuardResults = {
 
 const artifactSha256 = "a".repeat(64);
 
-/** Approval bound to the artifact the decision concerns. */
+/** Approval bound to the goal the decision concerns. */
 const approved: HumanApproval = {
   status: "approved",
   approver: "human",
   approvedAt: "2026-01-01T00:00:00.000Z",
-  ticketSha256: artifactSha256,
+  goalSha256: artifactSha256,
 };
 
 const freshExecution = (): ExecutionState => ({
@@ -69,7 +90,9 @@ interface InputOverrides {
   execution?: ExecutionState;
   approval?: HumanApproval;
   guards?: GuardResults;
-  ticket?: Result<Ticket>;
+  goal?: Result<GoalProjection>;
+  derived?: DerivedTicketDoc | null;
+  containment?: ContainmentResult | null;
   verdict?: FinalVerdict | null;
 }
 
@@ -85,7 +108,9 @@ function makeInput(overrides: InputOverrides = {}): TransitionInput {
     execution: overrides.execution ?? freshExecution(),
     approval: overrides.approval ?? approved,
     guards: overrides.guards ?? greenGuards,
-    ticket: overrides.ticket ?? { ok: true, value: ticket },
+    goal: overrides.goal ?? { ok: true, value: goal },
+    derived: overrides.derived === undefined ? derived : overrides.derived,
+    containment: overrides.containment === undefined ? { ok: true } : overrides.containment,
     verdict: overrides.verdict ?? null,
     artifactSha256,
     createdAt: "2026-01-01T00:00:01.000Z",
@@ -132,16 +157,77 @@ test("an approved ticket with a green baseline advances ticket to implementation
   assert.equal(receipt.createdAt, "2026-01-01T00:00:01.000Z");
 });
 
-// --- Behaviour 2: an invalid ticket stays at ticket and is rejected ---
+// --- The ticket phase is decided over the approved goal (T20) ---
 
-test("an invalid ticket keeps the phase at ticket and returns a rejected receipt carrying the errors", () => {
+test("a goal-bound approval with the derivation inside the goal and a green baseline advances ticket to implementation", () => {
+  const input = makeInput({ requestId: "req-t20" });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "advance");
+  if (decision.kind !== "advance") return;
+  assert.equal(decision.next, "implementation");
+
+  const receipt = transitionReceipt(input, decision);
+  assert.equal(receipt.outcome, "advanced");
+  assert.equal(receipt.code, null);
+  assert.equal(
+    receipt.artifactSha256,
+    artifactSha256,
+    "the artifact under decision is the goal the approval is bound to",
+  );
+});
+
+// --- An approved goal with no derivation has nothing to execute (T21) ---
+
+test("an approved goal with no derived ticket is rejected with DERIVATION_PENDING and stays at ticket", () => {
+  const input = makeInput({ requestId: "req-t21", derived: null });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "reject");
+  if (decision.kind !== "reject") return;
+  assert.equal(decision.code, "DERIVATION_PENDING");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.from, "ticket");
+  assert.equal(decision.receipt.requested, "implementation");
+  assert.deepEqual(decision.receipt.paths, [], "the rejection blames no path");
+});
+
+// --- A derivation that reaches outside the goal is rejected (T22) ---
+
+test("a derived ticket that reaches outside the goal is rejected with TICKET_OUTSIDE_GOAL and names the paths", () => {
+  const input = makeInput({
+    requestId: "req-t22",
+    containment: {
+      ok: false,
+      reason: "pathOutsideGoal",
+      paths: ["src/other.ts", "docs/notes.md"],
+    },
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "reject");
+  if (decision.kind !== "reject") return;
+  assert.equal(decision.code, "TICKET_OUTSIDE_GOAL");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.from, "ticket");
+  assert.deepEqual(
+    decision.receipt.paths,
+    ["src/other.ts", "docs/notes.md"],
+    "the receipt names the paths the containment blamed",
+  );
+  assert.match(decision.receipt.reason, /outside the approved goal/);
+});
+
+// --- Behaviour 2: an invalid goal stays at ticket and is rejected ---
+
+test("an invalid goal keeps the phase at ticket and returns a rejected receipt carrying the errors", () => {
   const input = makeInput({
     requestId: "req-2",
-    ticket: {
+    goal: {
       ok: false,
       error: [
-        { code: "TICKET_INVALID", detail: "id must be a non-empty string" },
-        { code: "TICKET_INVALID", detail: "allowedPaths must not be empty" },
+        { code: "GOAL_INVALID", detail: "areaScope must not be empty" },
+        { code: "GOAL_INVALID", detail: "check.argv must not be empty" },
       ],
     },
   });
@@ -149,11 +235,11 @@ test("an invalid ticket keeps the phase at ticket and returns a rejected receipt
 
   assert.equal(decision.kind, "reject");
   if (decision.kind !== "reject") return;
-  assert.equal(decision.code, "TICKET_INVALID");
+  assert.equal(decision.code, "GOAL_INVALID");
   assert.equal(decision.receipt.outcome, "rejected");
   assert.equal(decision.receipt.from, "ticket");
-  assert.match(decision.receipt.reason, /id must be a non-empty string/);
-  assert.match(decision.receipt.reason, /allowedPaths must not be empty/);
+  assert.match(decision.receipt.reason, /areaScope must not be empty/);
+  assert.match(decision.receipt.reason, /check.argv must not be empty/);
 });
 
 // --- Behaviour 7: no advance out of ticket without a human approval ---
@@ -321,21 +407,21 @@ test("an approved ticket with a failed baseline is rejected with BASELINE_FAILED
   assert.equal(decision.receipt.requested, "implementation");
 });
 
-// --- Defect 2: the human approval is bound to the artifact hash ---
+// --- Defect 2: the human approval is bound to the goal hash ---
 
-test("an approval bound to another artifact hash is rejected with HUMAN_APPROVAL_REQUIRED and stays at ticket", () => {
+test("an approval bound to another goal hash is rejected with HUMAN_APPROVAL_REQUIRED and stays at ticket", () => {
   const mismatched = makeInput({
     requestId: "req-defect-2-mismatch",
     approval: {
       status: "approved",
       approver: "human",
       approvedAt: "2026-01-01T00:00:00.000Z",
-      ticketSha256: "b".repeat(64),
+      goalSha256: "b".repeat(64),
     },
   });
   const rejected = decideTransition(mismatched);
 
-  assert.equal(rejected.kind, "reject", "an approval for another artifact must not advance this ticket");
+  assert.equal(rejected.kind, "reject", "an approval for another goal must not advance this ticket");
   if (rejected.kind !== "reject") return;
   assert.equal(rejected.code, "HUMAN_APPROVAL_REQUIRED");
   assert.equal(rejected.receipt.outcome, "rejected");
@@ -344,7 +430,7 @@ test("an approval bound to another artifact hash is rejected with HUMAN_APPROVAL
   const matching = makeInput({ requestId: "req-defect-2-match" });
   const advanced = decideTransition(matching);
 
-  assert.equal(advanced.kind, "advance", "an approval carrying the artifact hash must advance");
+  assert.equal(advanced.kind, "advance", "an approval bound to the goal under decision must advance");
   if (advanced.kind !== "advance") return;
   assert.equal(advanced.next, "implementation");
 });

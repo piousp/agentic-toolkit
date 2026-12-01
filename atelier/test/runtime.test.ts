@@ -28,6 +28,7 @@ import {
   UnverifiedDurability,
   openProjection,
   openRuntime,
+  recordSeatCheck,
 } from "../src/runtime.ts";
 import type {
   AttemptAnswer,
@@ -39,7 +40,7 @@ import type {
   RuntimeView,
 } from "../src/runtime.ts";
 import { parseAttemptPolicy, parseRunDoc } from "../src/schema.ts";
-import type { DerivedTicketDoc, DocumentResult } from "../src/schema.ts";
+import type { DerivedTicketDoc, DocumentResult, RunCheckReceipt } from "../src/schema.ts";
 import type { DecisionDocument, DecisionScope } from "../src/decider.ts";
 import type { ReviewOutput } from "../src/review.ts";
 
@@ -1371,5 +1372,61 @@ test("the review, the decision, the plan and the candidates the seats produced a
     audited,
     storedView,
     "the audit reads the same artifacts from the read-only projection, in the same order",
+  );
+});
+
+/** The receipt of the check one seat ran, exactly as the runner reported it. */
+const SEAT_CHECK_RECEIPT: RunCheckReceipt = {
+  argv: ["npm", "test"],
+  cwd: ".",
+  startedAt: AT,
+  durationMs: 1200,
+  outcome: { kind: "exit", code: 0 },
+  stdout: "all tests passed",
+  stderr: "",
+};
+
+test("a seat check receipt is written through its own connection and the read-only projection reads it back", async (context) => {
+  const path = await throwawayStore(context);
+
+  const runtime = await openRuntime(path);
+  try {
+    const stored = await recordSeatCheck(path, { attempt: 1, receipt: SEAT_CHECK_RECEIPT });
+    assert.deepEqual(
+      stored,
+      { attempt: 1, receipt: SEAT_CHECK_RECEIPT },
+      "the writer reports the row it wrote, receipt included",
+    );
+    assert.deepEqual(
+      (await runtime.show()).seatChecks,
+      [stored],
+      "the view reads the seat check the store holds",
+    );
+
+    const repeated = await recordSeatCheck(path, {
+      attempt: 1,
+      receipt: { ...SEAT_CHECK_RECEIPT, stdout: "a second run" },
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    assert.ok(repeated instanceof DocumentRefused, "a second receipt for the same attempt is refused");
+    assert.equal(repeated.code, "STORE_INCONSISTENT", "the refusal is the store's own inconsistency");
+    assert.deepEqual(
+      (await runtime.show()).seatChecks,
+      [stored],
+      "a refused second write leaves the first receipt in place",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  const projection = await openProjection(path);
+  const audited = await projection.show();
+  await projection.close();
+  assert.deepEqual(
+    audited.seatChecks,
+    [{ attempt: 1, receipt: SEAT_CHECK_RECEIPT }],
+    "the audit reads the receipt the seat recorded, from the read-only projection",
   );
 });

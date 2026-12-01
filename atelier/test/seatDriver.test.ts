@@ -26,7 +26,7 @@ import {
   fauxText,
 } from "@earendil-works/pi-ai";
 import type { FauxContentBlock, Message, Models } from "@earendil-works/pi-ai";
-import { Harness, createRegistry } from "@earendil-works/pi-durable";
+import { Harness, createRegistry, defineTool } from "@earendil-works/pi-durable";
 import type { AgentChange, ToolRegistration } from "@earendil-works/pi-durable";
 import {
   createBashTool,
@@ -40,8 +40,8 @@ import { ATTEMPT_RESTART_LIMIT, openAttemptStore } from "../src/harness.ts";
 import type { AttemptSetup, HarnessOpener } from "../src/harness.ts";
 import { createSeatDriver } from "../src/seatDriver.ts";
 import type { SeatDriver } from "../src/seatDriver.ts";
-import { SEAT_TOOL_NAMES, createSearchTools } from "../src/seats.ts";
-import type { SeatReadScope } from "../src/seats.ts";
+import { SEAT_EXTENSION, SEAT_TOOL_NAMES, createSearchTools } from "../src/seats.ts";
+import type { SeatAnswerToolName, SeatReadScope } from "../src/seats.ts";
 import type { Result } from "../src/schema.ts";
 
 // --- The model client, as a recording double ---
@@ -167,6 +167,16 @@ function seatSurface(scope: SeatReadScope): readonly ToolRegistration[] {
   return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
 }
 
+/** The answer tool a seat that replies through one is offered, as a stand-in for the tool that step builds. */
+function deriveTicketTool(): ToolRegistration {
+  return defineTool({
+    name: "derive_ticket",
+    description: "Report the ticket this seat derived from the change it was given.",
+    parameters: { type: "object", additionalProperties: false, properties: {} },
+    execute: async () => ({ output: [{ type: "text", text: "derived" }] }),
+  });
+}
+
 /** The laws the instruction text states, kept as one string so a leak of it is assertable. */
 const INSTRUCTIONS = "review the change inside the workspace, and change nothing outside it";
 
@@ -216,6 +226,7 @@ function driverFor(
   model: RecordingModel,
   fixture: Workspace,
   open: HarnessOpener | undefined = undefined,
+  answerTool: SeatAnswerToolName | undefined = undefined,
 ): SeatDriver {
   const built: Result<SeatDriver> = createSeatDriver({
     seat: SEAT,
@@ -225,6 +236,7 @@ function driverFor(
     store: fixture.store,
     restartLimit: REVIEWER_RESTART_LIMIT,
     ...(open === undefined ? {} : { open }),
+    ...(answerTool === undefined ? {} : { answerTool }),
   });
   assert.equal(built.ok, true, "a seat configured with a pair the client holds yields a driver");
   if (!built.ok) throw new Error("the driver is built for a configured seat");
@@ -234,6 +246,10 @@ function driverFor(
 // --- Behaviour 1: the seat's pair, its root and its surface, never the change's ---
 
 const ANSWER = "SEAT-ANSWER";
+
+/** The one answer tool this build declares, and the answer a seat that uses it reports. */
+const ANSWER_TOOL = "derive_ticket";
+const ANSWERED = "SEAT-ANSWER-THROUGH-A-TOOL";
 
 test("a seat's conversation runs on the pair its own variables name and in the driver's workspace, with the instructions and the surface the change was given", async (context) => {
   const fixture = await workspace(context);
@@ -299,6 +315,38 @@ test("a seat's conversation runs on the pair its own variables name and in the d
     "a surface that names a shell is refused before any session is opened for it",
   );
   assert.equal(observed.opened.length, 1, "a refused surface opens no Harness at all");
+
+  const answering = observing();
+  const answered = driverFor(model, fixture, recordingOpener(answering), ANSWER_TOOL);
+  const answerTool = deriveTicketTool();
+  const answeredConversation = await answered.open({
+    ...seatChange(fixture),
+    tools: [...seatSurface(scopeOf(fixture)), answerTool],
+  });
+  model.answer([fauxText(ANSWERED)]);
+  assert.equal(
+    await answeredConversation.ask("# Review 2"),
+    ANSWERED,
+    "the seat answers through the surface it was given, answer tool included",
+  );
+
+  const answeredAgent = answering.setups[0]?.agent;
+  assert.deepEqual(
+    Array.isArray(answeredAgent?.tools)
+      ? (answeredAgent.tools as readonly ToolRegistration[]).map((tool) => tool.name)
+      : null,
+    [...SEAT_TOOL_NAMES, ANSWER_TOOL],
+    "a seat that answers through a tool is configured with the seven it was offered, the answer tool after the six",
+  );
+  assert.deepEqual(
+    declaredTools(model.requests[1] ?? []),
+    [...SEAT_TOOL_NAMES, ANSWER_TOOL],
+    "the model is offered the seven, the answer tool last, so the seat can answer through it",
+  );
+  assert.ok(
+    answering.setups[0]?.options.registry.snapshot().extension(SEAT_EXTENSION) !== undefined,
+    "the seven are installed as the closed seat extension, and as nothing else",
+  );
 
   const unconfigured = createSeatDriver({
     seat: SEAT,

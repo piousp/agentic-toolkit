@@ -20,7 +20,7 @@ import type {
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { createRegistry } from "@earendil-works/pi-durable";
+import { createRegistry, defineTool } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   createBashTool,
@@ -33,6 +33,7 @@ import type { ExecutionContext, ModelLibrary } from "../src/agents.ts";
 import { WorkerRefused } from "../src/agents.ts";
 import { DOMAIN_REJECTION_CODES } from "../src/codes.ts";
 import {
+  SEAT_ANSWER_TOOL_NAMES,
   SEAT_EXTENSION,
   SEAT_SEARCH_LIMITS,
   SEAT_TOOL_NAMES,
@@ -41,7 +42,7 @@ import {
   loadSeatPrompt,
   resolveSeatModel,
 } from "../src/seats.ts";
-import type { SeatReadScope } from "../src/seats.ts";
+import type { SeatAnswerToolName, SeatReadScope } from "../src/seats.ts";
 
 // --- Behaviour 1: the instructions a seat runs with are the document's body ---
 
@@ -186,7 +187,17 @@ function seatSurface(scope: SeatReadScope): readonly ToolRegistration[] {
 
 const SEAT_SCOPE: SeatReadScope = { workspace: "/workspace", readablePaths: ["src"] };
 
-test("a seat is offered its six tools and nothing else, and a surface that is partial, duplicated or foreign installs nothing", () => {
+/** The answer tool a seat that replies through one is offered, as a stand-in for the tool that step builds. */
+function deriveTicketTool(): ToolRegistration {
+  return defineTool({
+    name: "derive_ticket",
+    description: "Report the ticket this seat derived from the change it was given.",
+    parameters: { type: "object", additionalProperties: false, properties: {} },
+    execute: async () => ({ output: [{ type: "text", text: "derived" }] }),
+  });
+}
+
+test("a seat is offered its six tools and nothing else, a surface that is partial, duplicated or foreign installs nothing, and an answer tool from the closed list joins after the six only when the call declares it", () => {
   assert.deepEqual(
     [...SEAT_TOOL_NAMES],
     ["read", "write", "edit", "grep", "find", "ls"],
@@ -246,6 +257,117 @@ test("a seat is offered its six tools and nothing else, and a surface that is pa
     assert.match(refusedDuplicated.error[0]?.detail ?? "", /twice/);
   }
   assert.deepEqual(duplicated.snapshot().tools(), []);
+
+  const answerTool = deriveTicketTool();
+  const answered = createRegistry();
+  const installedWithAnswer = installSeatSurface(
+    answered,
+    [...seatSurface(SEAT_SCOPE), answerTool],
+    "derive_ticket",
+  );
+  assert.equal(installedWithAnswer.ok, true, "a seat that answers through a tool is staffed");
+  if (installedWithAnswer.ok) {
+    assert.deepEqual(
+      installedWithAnswer.value.map((tool) => tool.name),
+      [...SEAT_TOOL_NAMES, "derive_ticket"],
+      "the surface the seat is staffed with is the seven it was offered, in the order it offered them",
+    );
+  }
+  assert.deepEqual(
+    answered.snapshot().tools().map((entry) => entry.tool.name),
+    [...SEAT_TOOL_NAMES, "derive_ticket"],
+    "the registry holds the answer tool after the six, in the order the surface offered them",
+  );
+  assert.ok(
+    answered.snapshot().extension(SEAT_EXTENSION) !== undefined,
+    "the seven are installed as the one closed seat extension, and as nothing else",
+  );
+
+  const partialWithAnswer = createRegistry();
+  const refusedPartialWithAnswer = installSeatSurface(
+    partialWithAnswer,
+    [...seatSurface(SEAT_SCOPE).filter((tool) => tool.name !== "grep"), answerTool],
+    "derive_ticket",
+  );
+  assert.equal(
+    refusedPartialWithAnswer.ok,
+    false,
+    "the six are required whatever the answer tool, so a seat missing a search is not staffed",
+  );
+  if (!refusedPartialWithAnswer.ok) {
+    assert.equal(refusedPartialWithAnswer.error[0]?.code, "TOOL_REFUSED");
+    assert.match(refusedPartialWithAnswer.error[0]?.detail ?? "", /missing grep/);
+  }
+  assert.deepEqual(
+    partialWithAnswer.snapshot().tools(),
+    [],
+    "a refusal installs nothing at all, answer tool or not",
+  );
+
+  const declaredNotOffered = createRegistry();
+  const declaredWithoutOffer = installSeatSurface(
+    declaredNotOffered,
+    seatSurface(SEAT_SCOPE),
+    "derive_ticket",
+  );
+  assert.equal(
+    declaredWithoutOffer.ok,
+    false,
+    "an answer tool the call declares and the surface does not offer is refused",
+  );
+  if (!declaredWithoutOffer.ok) {
+    assert.equal(declaredWithoutOffer.error[0]?.code, "TOOL_REFUSED");
+    assert.match(declaredWithoutOffer.error[0]?.detail ?? "", /derive_ticket/);
+  }
+  assert.deepEqual(declaredNotOffered.snapshot().tools(), []);
+
+  const offeredNotDeclared = createRegistry();
+  const offeredWithoutDeclaration = installSeatSurface(offeredNotDeclared, [
+    ...seatSurface(SEAT_SCOPE),
+    answerTool,
+  ]);
+  assert.equal(
+    offeredWithoutDeclaration.ok,
+    false,
+    "an answer tool nobody declared is not part of the surface, even when the closed list names it",
+  );
+  if (!offeredWithoutDeclaration.ok) {
+    assert.equal(offeredWithoutDeclaration.error[0]?.code, "TOOL_REFUSED");
+    assert.match(offeredWithoutDeclaration.error[0]?.detail ?? "", /derive_ticket/);
+  }
+  assert.deepEqual(offeredNotDeclared.snapshot().tools(), []);
+
+  assert.deepEqual(
+    [...SEAT_ANSWER_TOOL_NAMES],
+    ["derive_ticket"],
+    "the closed answer list holds the name a step needed, and no other",
+  );
+  assert.equal(
+    (SEAT_ANSWER_TOOL_NAMES as readonly string[]).includes("bash"),
+    false,
+    "the shell has no name in the closed answer list",
+  );
+
+  const freeString = createRegistry();
+  const refusedFreeString = installSeatSurface(
+    freeString,
+    seatSurface(SEAT_SCOPE),
+    "bash" as unknown as SeatAnswerToolName,
+  );
+  assert.equal(
+    refusedFreeString.ok,
+    false,
+    "an answer tool outside the closed list is refused at runtime, so a cast reaches nothing",
+  );
+  if (!refusedFreeString.ok) {
+    assert.equal(refusedFreeString.error[0]?.code, "TOOL_REFUSED");
+    assert.match(
+      refusedFreeString.error[0]?.detail ?? "",
+      /derive_ticket/,
+      "the refusal names the closed answer list instead of the string it was handed",
+    );
+  }
+  assert.deepEqual(freeString.snapshot().tools(), []);
 });
 
 // --- Behaviour 5: a search reaches only what the seat may read, and says when it was cut ---

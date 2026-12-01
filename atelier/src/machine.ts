@@ -1,10 +1,11 @@
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
+import type { ContainmentResult, GoalProjection } from "./goal.ts";
 import type {
+  DerivedTicketDoc,
   FinalVerdict,
   GuardStatus,
   Phase,
   Result,
-  Ticket,
   ValidationError,
 } from "./schema.ts";
 
@@ -47,14 +48,14 @@ export interface ExecutionState {
 export type HumanApproval =
   | { status: "pending" }
   /**
-   * An approval is bound to the exact artifact it was granted for: the hash the
-   * approver saw. Nothing else binds it to the artifact under decision.
+   * An approval is bound to the exact goal it was granted for: the hash of the goal
+   * bytes the approver saw. Nothing else binds it to the goal under decision.
    */
   | {
       status: "approved";
       approver: string;
       approvedAt: string;
-      ticketSha256: string;
+      goalSha256: string;
     };
 
 /**
@@ -111,11 +112,15 @@ export interface TransitionInput {
   execution: ExecutionState;
   approval: HumanApproval;
   guards: GuardResults;
-  /** The validated ticket, or the parser errors that rejected it. */
-  ticket: Result<Ticket>;
+  /** The approved goal under decision, or the parser errors that rejected it. */
+  goal: Result<GoalProjection>;
+  /** The newest derivation the store holds, or null while none was frozen. */
+  derived: DerivedTicketDoc | null;
+  /** The derivation's containment verdict against the goal; null while unmeasured. */
+  containment: ContainmentResult | null;
   /** The judge verdict once the judge has answered; null while it has not. */
   verdict: FinalVerdict | null;
-  /** Identity of the artifact the request concerns, such as the sha256 of the ticket bytes. */
+  /** Identity of the artifact the request concerns, such as the sha256 of the goal bytes. */
   artifactSha256: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
   createdAt: string;
@@ -210,10 +215,6 @@ function decideTicket(input: TransitionInput): TransitionDecision {
     default:
       return assertNever(baseline);
   }
-  const ticket = input.ticket;
-  if (!ticket.ok) {
-    return rejectInvalidTicket(input, ticket.error);
-  }
   const approval = input.approval;
   switch (approval.status) {
     case "approved":
@@ -227,24 +228,63 @@ function decideTicket(input: TransitionInput): TransitionDecision {
     default:
       return assertNever(approval);
   }
-  if (approval.ticketSha256 !== input.artifactSha256) {
+  if (approval.goalSha256 !== input.artifactSha256) {
     return reject(
       input,
       "HUMAN_APPROVAL_REQUIRED",
-      `the human approval is bound to artifact ${approval.ticketSha256}, not to the artifact under decision ${input.artifactSha256}`,
+      `the human approval is bound to artifact ${approval.goalSha256}, not to the artifact under decision ${input.artifactSha256}`,
     );
+  }
+  const goal = input.goal;
+  if (!goal.ok) {
+    return rejectInvalidGoal(input, goal.error);
+  }
+  const derived = input.derived;
+  if (derived === null) {
+    return reject(
+      input,
+      "DERIVATION_PENDING",
+      "the approved goal has no derived ticket, so there is nothing to execute",
+    );
+  }
+  const containment = input.containment;
+  if (containment === null) {
+    return reject(
+      input,
+      "DERIVATION_PENDING",
+      "the derived ticket was never measured against the approved goal",
+    );
+  }
+  if (!containment.ok) {
+    switch (containment.reason) {
+      case "pathOutsideGoal":
+        return reject(
+          input,
+          "TICKET_OUTSIDE_GOAL",
+          `the derived ticket reaches outside the approved goal${describePaths(containment.paths)}`,
+          containment.paths,
+        );
+      case "checkMismatch":
+        return reject(
+          input,
+          "TICKET_OUTSIDE_GOAL",
+          "the derived ticket runs a check other than the one the approved goal names",
+        );
+      default:
+        return assertNever(containment);
+    }
   }
   return { kind: "advance", next: "implementation" };
 }
 
-/** Errors from the ticket parser travel into the receipt reason, verbatim. */
-function rejectInvalidTicket(
+/** Errors from the goal parser travel into the receipt reason, verbatim. */
+function rejectInvalidGoal(
   input: TransitionInput,
   errors: readonly ValidationError[],
 ): TransitionDecision {
   const first = errors[0];
-  const code = first === undefined ? "TICKET_INVALID" : first.code;
-  return reject(input, code, `ticket rejected: ${describeErrors(errors)}`);
+  const code = first === undefined ? "GOAL_INVALID" : first.code;
+  return reject(input, code, `goal rejected: ${describeErrors(errors)}`);
 }
 
 function decideImplementation(input: TransitionInput): TransitionDecision {

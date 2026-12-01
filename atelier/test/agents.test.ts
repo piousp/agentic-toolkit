@@ -30,9 +30,11 @@ import type {
   AttemptResult,
   ExecutionContext,
   ModelLibrary,
+  WorkerCheck,
   WorkerScope,
   WorkerSetup,
 } from "../src/agents.ts";
+import type { CheckReceipt } from "../src/guards.ts";
 import type { AttemptPolicyDoc, Ticket } from "../src/schema.ts";
 
 // --- The model client, as a recording double ---
@@ -252,12 +254,14 @@ async function twoAttempts(): Promise<{
     ticket: TICKET,
     previousDiff: null,
     refusal: null,
+    check: recordingCheck().check,
   });
   const second = await runAttempt(driver, SETUP, {
     policy: { ...POLICY, attempt: 2 },
     ticket: TICKET,
     previousDiff: PREVIOUS_DIFF,
     refusal: LAST_REFUSAL,
+    check: recordingCheck().check,
   });
   return {
     driver,
@@ -330,13 +334,65 @@ const SCOPE: WorkerScope = {
   writablePaths: ["src/greeting.ts"],
 };
 
-test("the worker is offered exactly file reading, file writing and file editing", async () => {
+/** The receipt the ticket's check left, exactly as the runner reported it. */
+const CHECK_RECEIPT: CheckReceipt = {
+  argv: ["npm", "test"],
+  cwd: ".",
+  startedAt: "2026-01-01T00:00:00.000Z",
+  durationMs: 1200,
+  outcome: { kind: "exit", code: 0 },
+  stdout: "all tests passed",
+  stderr: "one deprecation warning",
+};
+
+/** The ticket's check as the surface runs it: what it ran, and what it recorded. */
+interface RecordingCheck {
+  readonly check: WorkerCheck;
+  readonly runs: () => number;
+  readonly recorded: readonly CheckReceipt[];
+}
+
+function recordingCheck(receipt: CheckReceipt = CHECK_RECEIPT): RecordingCheck {
+  const recorded: CheckReceipt[] = [];
+  let runs = 0;
+  return {
+    recorded,
+    runs: () => runs,
+    check: {
+      check: TICKET.check,
+      async run(): Promise<CheckReceipt> {
+        runs += 1;
+        return receipt;
+      },
+      async record(value: CheckReceipt): Promise<void> {
+        recorded.push(value);
+      },
+    },
+  };
+}
+
+/** The text a tool result hands the model. */
+function resultText(
+  result: Awaited<ReturnType<ToolRegistration["execute"]>>,
+): string {
+  return (result.output ?? [])
+    .map((block) => (block.type === "text" ? block.text : ""))
+    .join("");
+}
+
+test("the worker is offered the files and the ticket's check, and nothing else", async () => {
   const registry = createRegistry();
-  const installed = installWorkerSurface(registry, createWorkerTools(SCOPE));
-  assert.equal(installed.ok, true);
+  const tools = createWorkerTools(SCOPE, recordingCheck().check);
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    ["read", "write", "edit", "run_check"],
+    "the closed set is the three file tools plus the ticket's check",
+  );
+  const installed = installWorkerSurface(registry, tools);
+  assert.equal(installed.ok, true, "a surface of the four is admitted");
   assert.deepEqual(
     registry.snapshot().tools().map((entry) => entry.tool.name),
-    ["read", "write", "edit"],
+    ["read", "write", "edit", "run_check"],
     "the registry holds the closed surface and no other tool",
   );
 
@@ -346,13 +402,19 @@ test("the worker is offered exactly file reading, file writing and file editing"
     ticket: TICKET,
     previousDiff: null,
     refusal: null,
+    check: recordingCheck().check,
   });
   const offered = driver.opened[0]?.agent.tools;
   assert.ok(Array.isArray(offered), "the attempt's agent is given its tools as an array");
   assert.deepEqual(
     (offered as readonly ToolRegistration[]).map((tool) => tool.name),
+    ["read", "write", "edit", "run_check"],
+    "the model is offered the files and the ticket's check, so the shell and the store stay out of reach",
+  );
+  assert.deepEqual(
+    createWorkerTools(SCOPE).map((tool) => tool.name),
     ["read", "write", "edit"],
-    "the model is offered the closed surface, so the shell and the store stay out of reach",
+    "a seat with no check to run is never offered a run_check tool",
   );
 });
 
@@ -408,6 +470,68 @@ test("a surface that names a tool twice is refused", () => {
   );
   assert.match(refused.error[0]?.detail ?? "", /twice/);
   assert.deepEqual(registry.snapshot().tools(), []);
+});
+
+/** The check tool of the surface, as a conversation's call would reach it. */
+function checkTool(check: WorkerCheck): ToolRegistration {
+  const tool = createWorkerTools(SCOPE, check).find(
+    (candidate) => candidate.name === "run_check",
+  );
+  assert.ok(tool !== undefined, "the worker surface has a run_check tool");
+  return tool;
+}
+
+/** The API a check tool call reaches, which runs no file system call of its own. */
+const NO_ENVIRONMENT = {} as unknown as ToolExecutionApi;
+
+test("the check tool runs the ticket's approved check and records the receipt it produced", async () => {
+  const recording = recordingCheck();
+  const tool = checkTool(recording.check);
+  const result = await tool.execute({}, NO_ENVIRONMENT, CONTEXT);
+  assert.equal(recording.runs(), 1, "the tool runs the ticket's check once");
+  assert.deepEqual(
+    recording.recorded,
+    [CHECK_RECEIPT],
+    "the receipt the run produced is the one the tool records",
+  );
+  const text = resultText(result);
+  assert.match(text, /outcome: exit 0/, "the model reads how the check ended");
+  assert.match(text, /exit code: 0/, "the model reads the exit code the receipt carries");
+  assert.match(text, /all tests passed/, "the model reads the stdout the receipt carries");
+  assert.match(text, /one deprecation warning/, "the model reads the stderr the receipt carries");
+});
+
+test("a run_check call naming another argv is refused with TOOL_REFUSED and runs and records nothing", async () => {
+  const recording = recordingCheck();
+  const tool = checkTool(recording.check);
+
+  const approved = await tool.execute(
+    { argv: TICKET.check.argv },
+    NO_ENVIRONMENT,
+    CONTEXT,
+  );
+  assert.equal(recording.runs(), 1, "the argv the ticket approved names the check the tool runs");
+  assert.match(resultText(approved), /exit code: 0/);
+
+  const refused = await tool
+    .execute({ argv: ["npm", "run", "lint"] }, NO_ENVIRONMENT, CONTEXT)
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  assert.ok(refused instanceof WorkerRefused, "a call naming another argv ends as a domain rejection");
+  assert.equal(refused.code, "TOOL_REFUSED", "the refusal is a tool refusal, not a check failure");
+  assert.match(
+    refused.message,
+    /npm test/,
+    "the refusal names the argv the ticket approved",
+  );
+  assert.equal(recording.runs(), 1, "a refused call runs nothing");
+  assert.deepEqual(
+    recording.recorded,
+    [CHECK_RECEIPT],
+    "a refused call records nothing",
+  );
 });
 
 // --- Behaviour 4: every read and write stays inside the workspace ---

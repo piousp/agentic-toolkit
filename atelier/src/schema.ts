@@ -324,44 +324,6 @@ function readTicketFields(
 }
 
 /**
- * Parse the raw ticket text (already read by the caller) into a typed Ticket.
- * The requestSha256 must match the sha256 of the raw text, binding the ticket
- * to the exact bytes that were approved.
- */
-export function parseTicket(raw: string, requestSha256: string): Result<Ticket> {
-  const size = byteSize(raw);
-  if (size > TICKET_MAX_BYTES) {
-    return failJson(
-      "EVIDENCE_TOO_LARGE",
-      `raw ticket is ${size} bytes, limit is ${TICKET_MAX_BYTES}`,
-    );
-  }
-  if (sha256Hex(raw) !== requestSha256) {
-    return failJson(
-      "TICKET_INVALID",
-      "requestSha256 does not match the sha256 of the raw ticket text",
-    );
-  }
-  const envelope = parseSchemaJson(raw, "TICKET_INVALID", "raw ticket");
-  if (!envelope.ok) return envelope;
-  const parsed = envelope.value;
-
-  const errors: ValidationError[] = [];
-  for (const key of unknownFields(parsed, TICKET_KEYS)) {
-    errors.push({ code: "TICKET_INVALID", detail: `unknown field: ${key}` });
-  }
-
-  const ticket = readTicketFields(parsed, errors);
-  if (errors.length > 0) {
-    return { ok: false, error: errors };
-  }
-  if (ticket === undefined) {
-    return failJson("TICKET_INVALID", "invalid ticket");
-  }
-  return { ok: true, value: ticket };
-}
-
-/**
  * Read the evidence of a convention fact: the repository path it was read from
  * and the line inside that path.
  */

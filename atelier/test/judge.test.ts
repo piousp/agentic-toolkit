@@ -501,7 +501,20 @@ function verdictPhase(): TransitionInput {
       implementation: { status: "passed" },
       objectiveRecheck: "passed",
     },
-    ticket: { ok: true, value: TICKET },
+    goal: { ok: true, value: { areaScope: ["src/greeting.ts"], check: TICKET.check } },
+    derived: {
+      ...TICKET,
+      conventions: {
+        test_framework: { value: "npm test", evidence: "atelier/package.json:8" },
+        test_layout_naming: {
+          value: "test/<module>.test.ts",
+          evidence: "atelier/test/judge.test.ts:1",
+        },
+        source_layout_naming: { value: "src/<module>.ts", evidence: "atelier/src/schema.ts:1" },
+        full_suite_command: { value: "npm test", evidence: "atelier/package.json:8" },
+      },
+    },
+    containment: { ok: true },
     verdict: null,
     artifactSha256: sha256Hex(PATCH),
     createdAt: "2026-01-01T00:00:00.000Z",

@@ -17,6 +17,7 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv, FileInfo } from "@earendil-works/pi-durable/env";
+import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import { WorkerRefused, resolveWorkerPath } from "./agents.ts";
@@ -118,6 +119,20 @@ export const SEAT_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls"] a
 /** One name of the closed surface. */
 export type SeatToolName = (typeof SEAT_TOOL_NAMES)[number];
 
+/**
+ * The closed list of answer tools: the one tool a seat that answers through a
+ * tool is offered, sister to SEAT_TOOL_NAMES.
+ *
+ * The six are offered to every seat. An answer tool is offered only by the call
+ * that declares one, and only from this list: a step adds its name here when that
+ * step needs it, so no free string can name a tool this build has not decided a
+ * seat may be offered.
+ */
+export const SEAT_ANSWER_TOOL_NAMES = ["derive_ticket"] as const;
+
+/** One name of the closed answer list. */
+export type SeatAnswerToolName = (typeof SEAT_ANSWER_TOOL_NAMES)[number];
+
 /** The name of the extension a seat's tools are installed as. */
 export const SEAT_EXTENSION = "atelier-seat";
 
@@ -133,16 +148,30 @@ export const SEAT_EXTENSION = "atelier-seat";
  * names one tool twice, because it offers nothing the closed set does not. Each
  * of those is a capability this build cannot hand over, not a schema it cannot
  * read. A refusal installs nothing.
+ *
+ * A call may declare the one answer tool its seat replies through, and only from
+ * the closed answer list: the tool joins the surface after the six, never in their
+ * place, and only when the call that opens the seat declares it. A name outside
+ * the list is refused like any other capability this build does not decide a seat
+ * may be offered, and so is a declaration the surface does not answer.
  */
 export function installSeatSurface(
   registry: Registry,
   candidates: readonly ToolRegistration[],
+  answerTool?: SeatAnswerToolName,
 ): Result<readonly ToolRegistration[]> {
   const closed: ReadonlySet<string> = new Set(SEAT_TOOL_NAMES);
+  const answers: ReadonlySet<string> = new Set(SEAT_ANSWER_TOOL_NAMES);
   const names = candidates.map((candidate) => candidate.name);
   const error: ValidationError[] = [];
+  if (answerTool !== undefined && !answers.has(answerTool)) {
+    error.push({
+      code: "TOOL_REFUSED",
+      detail: `${answerTool} is not an answer tool a seat may be offered, which is ${SEAT_ANSWER_TOOL_NAMES.join(", ")}`,
+    });
+  }
   for (const name of names) {
-    if (!closed.has(name)) {
+    if (!closed.has(name) && name !== answerTool) {
       error.push({
         code: "TOOL_REFUSED",
         detail: `${name} is not part of a seat's surface, which is ${SEAT_TOOL_NAMES.join(", ")}`,
@@ -156,6 +185,12 @@ export function installSeatSurface(
         detail: `a seat's surface is missing ${required}`,
       });
     }
+  }
+  if (answerTool !== undefined && !names.includes(answerTool)) {
+    error.push({
+      code: "TOOL_REFUSED",
+      detail: `the seat's surface does not offer the answer tool it declares: ${answerTool}`,
+    });
   }
   if (new Set(names).size !== names.length) {
     error.push({
@@ -219,6 +254,19 @@ const PATTERN_PARAMETERS = {
  */
 export function createSearchTools(scope: SeatReadScope): readonly ToolRegistration[] {
   return [grepTool(scope), findTool(scope), lsTool(scope)];
+}
+
+/**
+ * The tools every seat is offered, in the order the model is offered them: the
+ * three durable file tools, and the three searches the machine builds for the
+ * entries the seat may read.
+ *
+ * The names and the order are `SEAT_TOOL_NAMES`, so a caller that opens a seat
+ * offers the closed surface by building it here instead of assembling the six
+ * itself and hoping the two lists agree.
+ */
+export function createSeatTools(scope: SeatReadScope): readonly ToolRegistration[] {
+  return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
 }
 
 /** One search, resolved before a single file is read. */

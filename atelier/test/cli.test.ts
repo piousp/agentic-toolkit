@@ -6,7 +6,9 @@
  * subject: a case about one command replaces the model boundaries and the clock,
  * a case about the boundaries themselves lets the shell build them from the
  * environment it is handed, and the walk from init to verdict replaces neither the
- * worker driver nor the judge's seat, so both are the ones the shell builds.
+ * worker driver nor the judge's seat, so both are the ones the shell builds; the
+ * planner's seat is scripted there, because the walk asserts the two conversations
+ * the worker and the judge keep.
  */
 
 import assert from "node:assert/strict";
@@ -45,7 +47,10 @@ import { openAttemptStore } from "../src/harness.ts";
 import { VERDICT_TOOL } from "../src/judge.ts";
 import type { JudgeDriver } from "../src/judge.ts";
 import type { AttemptDriver } from "../src/agents.ts";
+import { PLANNER_SEAT } from "../src/planner.ts";
+import type { PlannerSeat } from "../src/planner.ts";
 import { openRuntime } from "../src/runtime.ts";
+import type { DerivedTicketDoc, Result, TicketCheck } from "../src/schema.ts";
 import type { JudgeSeat, WorkerFactory } from "../src/pipeline.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
@@ -90,7 +95,7 @@ async function writeRepoFile(root: string, path: string, content: string): Promi
 interface Fixture {
   readonly root: string;
   readonly store: string;
-  readonly ticket: string;
+  readonly goal: string;
   readonly baseCommit: string;
 }
 
@@ -98,21 +103,36 @@ const COMMITTED_GREETING = 'export const greeting = (): string => "hello";\n';
 const NEW_GREETING =
   'export const greeting = (name: string): string => `hello ${name}`;\n';
 
-function ticketText(): string {
-  return JSON.stringify({
-    schemaVersion: 1,
-    id: "T-001",
-    title: "Add a greeting function",
-    objective: "Expose greet(name) in the public API.",
-    testIntent: "greet returns a greeting for a name.",
-    allowedPaths: ["src/greeting.ts"],
-    contextPaths: ["src/index.ts"],
-    check: {
-      argv: [process.execPath, "-e", "process.exit(0)"],
-      cwd: ".",
-      timeoutMs: 20_000,
-    },
-  });
+/** The area the goal owns: the tree the derivation may reach into, and no other. */
+const GOAL_AREA = ["src"];
+
+/** The check the goal approves: the command the fixture already ran. */
+const GOAL_CHECK: TicketCheck = {
+  argv: [process.execPath, "-e", "process.exit(0)"],
+  cwd: ".",
+  timeoutMs: 20_000,
+};
+
+/** The prose the goal carries, and the literal every reading of the request is checked for. */
+const GOAL_PROSE =
+  "Expose greet(name) in the public API, and prove it with the check the projection names.";
+
+/**
+ * The goal document the run is started for: the prose a human reads, and exactly
+ * one `json projection` block naming the area the goal owns and the check that
+ * proves it.
+ */
+function goalText(): string {
+  return [
+    "# Goal: the greeting function",
+    "",
+    GOAL_PROSE,
+    "",
+    "```json projection",
+    JSON.stringify({ areaScope: [...GOAL_AREA], check: GOAL_CHECK }, null, 2),
+    "```",
+    "",
+  ].join("\n");
 }
 
 async function fixture(context: TestContext): Promise<Fixture> {
@@ -141,21 +161,26 @@ async function fixture(context: TestContext): Promise<Fixture> {
   );
   assert.equal(committed.status, 0, `git commit failed: ${committed.stderr}`);
   const head = await exec("git", ["rev-parse", "HEAD"], created);
-  const ticket = join(directory, "ticket.json");
-  await writeFile(ticket, ticketText(), "utf8");
+  const goal = join(directory, "goal.md");
+  await writeFile(goal, goalText(), "utf8");
   return {
     root: await realpath(created),
     store: join(directory, "store.sqlite"),
-    ticket,
+    goal,
     baseCommit: head.stdout.trim(),
   };
 }
 
 // --- The model boundaries, replaced ---
 
+/** The two variables the planner's pair is read from, named after the seat it belongs to. */
+const PLANNER_PROVIDER_VARIABLE = `${PLANNER_SEAT}_PROVIDER`;
+const PLANNER_MODEL_VARIABLE = `${PLANNER_SEAT}_MODEL`;
+
 /**
- * The model client the shell is handed, and an environment naming the four values
- * it reads the two pairs from: the catalog and the environment a caller configures.
+ * The model client the shell is handed, and an environment naming the six values
+ * it reads the three pairs from: the catalog and the environment a caller
+ * configures.
  */
 function modelSeams(): {
   readonly models: ReturnType<typeof createModels>;
@@ -172,6 +197,8 @@ function modelSeams(): {
       [WORKER_MODEL_VARIABLE]: pair.modelId,
       [JUDGE_PROVIDER]: pair.provider,
       [JUDGE_MODEL]: pair.modelId,
+      [PLANNER_PROVIDER_VARIABLE]: pair.provider,
+      [PLANNER_MODEL_VARIABLE]: pair.modelId,
     },
   };
 }
@@ -233,6 +260,38 @@ function scriptedJudge(verdict: "verified" | "partial"): JudgeSeat {
   return { model: { provider: "judge-provider", modelId: "judge-model" }, driver };
 }
 
+/**
+ * The ticket the scripted planner derives: the paths inside the goal's area, and
+ * the check the goal itself names, so the derivation is one the goal contains.
+ */
+const DERIVED_TICKET: DerivedTicketDoc = {
+  id: "T-001",
+  title: "Add a greeting function",
+  objective: "Expose greet(name) in the public API.",
+  testIntent: "greet returns a greeting for a name.",
+  allowedPaths: ["src/greeting.ts"],
+  contextPaths: ["src/index.ts"],
+  check: GOAL_CHECK,
+  conventions: {
+    test_framework: { value: "node --test", evidence: "package.json:6" },
+    test_layout_naming: { value: "test/<module>.test.ts", evidence: "test/cli.test.ts:1" },
+    source_layout_naming: { value: "src/<module>.ts", evidence: "src/cli.ts:1" },
+    full_suite_command: { value: "npm test", evidence: "package.json:6" },
+  },
+};
+
+/**
+ * The planner's seat, scripted the way the worker and the judge are: it answers
+ * with the one ticket the goal approves, so a case about another command is never
+ * a case about the derivation.
+ */
+function scriptedPlanner(): PlannerSeat {
+  return {
+    model: { provider: "planner-provider", modelId: "planner-model" },
+    derive: async (): Promise<Result<DerivedTicketDoc>> => ({ ok: true, value: DERIVED_TICKET }),
+  };
+}
+
 function seamsFor(
   worker: ScriptedWorker,
   judge: JudgeSeat,
@@ -243,6 +302,7 @@ function seamsFor(
     environment: model.environment,
     worker: worker.factory,
     judge,
+    planner: scriptedPlanner(),
     clock: () => AT,
   };
 }
@@ -323,8 +383,8 @@ test("a model pair the environment does not name blocks the step that consults i
     f.root,
     "--run",
     run,
-    "--ticket",
-    f.ticket,
+    "--goal",
+    f.goal,
     "--branch",
     "main",
     "--base",
@@ -423,7 +483,7 @@ test("a model pair the environment does not name blocks the step that consults i
 /** No configuration at all: not one `ATELIER_*` variable is named. */
 const NO_MODEL_VARIABLES: Readonly<Record<string, string>> = {};
 
-test("with no ATELIER_* variable at all, init, approve-ticket and show read and write the record and none of the three needs a model pair", async (context) => {
+test("with no ATELIER_* variable at all, init, approve-goal and show read and write the record and none of the three needs a model pair", async (context) => {
   const f = await fixture(context);
   const io = recording();
   // Neither a model client nor an environment is supplied beyond an empty one: the
@@ -431,7 +491,7 @@ test("with no ATELIER_* variable at all, init, approve-ticket and show read and 
   const seams: CliSeams = { environment: NO_MODEL_VARIABLES, clock: () => AT };
 
   const started = await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
@@ -442,11 +502,11 @@ test("with no ATELIER_* variable at all, init, approve-ticket and show read and 
   );
   assert.match(io.lines.at(-1) ?? "", /^initialised phase=ticket/);
 
-  const approved = await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  const approved = await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
   assert.equal(
     approved,
     EXIT_ADVANCED,
-    `approve-ticket records the approval without a model pair: ${io.lines.at(-1)}${io.errors.join(" ")}`,
+    `approve-goal records the approval without a model pair: ${io.lines.at(-1)}${io.errors.join(" ")}`,
   );
   assert.match(io.lines.at(-1) ?? "", /^approved/);
 
@@ -460,8 +520,8 @@ test("with no ATELIER_* variable at all, init, approve-ticket and show read and 
   assert.equal(view.phase, "ticket", "show prints the run the two commands left behind");
   assert.equal(view.approval?.approver, "pablo", "show prints the approval the record holds");
   assert.ok(
-    (view.request ?? "").includes('"id":"T-001"'),
-    "show prints the ticket the run was started on",
+    (view.request ?? "").includes(GOAL_PROSE),
+    "show prints the goal the run was started on",
   );
 
   // Not one of the three mentions the boundary it does not resolve.
@@ -472,7 +532,7 @@ test("with no ATELIER_* variable at all, init, approve-ticket and show read and 
     "no command that reads or writes the record reports a model boundary",
   );
   assert.equal(
-    /ATELIER_(WORKER|JUDGE)_(PROVIDER|MODEL)/.test(printed),
+    /ATELIER_(WORKER|JUDGE|PLANNER)_(PROVIDER|MODEL)/.test(printed),
     false,
     "no command that reads or writes the record asks for a model pair",
   );
@@ -486,7 +546,7 @@ test("the two advance steps that consult a model block with MODEL_UNAVAILABLE wh
   // The run on record is written with the four values a caller configures, so this
   // case observes the two advance steps alone, whatever init does with a pair.
   const started = await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seamsFor(scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]), scriptedJudge("verified")),
   );
@@ -639,6 +699,8 @@ test("a credential the configuration cannot resolve blocks the step, and a resol
     [PROVIDERS_FILE_VARIABLE]: providers,
     [WORKER_PROVIDER_VARIABLE]: CONFIGURED_PROVIDER,
     [WORKER_MODEL_VARIABLE]: CONFIGURED_MODEL,
+    [PLANNER_PROVIDER_VARIABLE]: CONFIGURED_PROVIDER,
+    [PLANNER_MODEL_VARIABLE]: CONFIGURED_MODEL,
   };
   const blockedStore = join(dirname(f.store), "unresolvable.sqlite");
 
@@ -668,15 +730,16 @@ test("a credential the configuration cannot resolve blocks the step, and a resol
   const seams: CliSeams = {
     environment: { ...pair, [CONFIGURED_TOKEN_VARIABLE]: CONFIGURED_SECRET },
     worker: worker.factory,
+    planner: scriptedPlanner(),
     clock: () => AT,
   };
   const started = await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
   assert.equal(started, EXIT_ADVANCED, `init: ${io.lines.at(-1)}${io.errors.join(" ")}`);
-  await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
   await main(["advance", ...storeFlags(f), "--from", "ticket"], io, seams);
   const advanced = await main(["advance", ...storeFlags(f), "--from", "implementation"], io, seams);
   assert.equal(advanced, EXIT_ADVANCED, `the resolved credential walks the step: ${io.lines.at(-1)}`);
@@ -758,10 +821,10 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     fauxAssistantMessage([fauxText(JUDGE_ANSWER)]),
   ]);
 
-  // Only the model client, the environment and the clock are supplied: the worker
-  // driver, the judge's seat, the git executor and the check executor are the ones
-  // the shell builds for itself, and the store is a file under the same throwaway
-  // directory as the repository.
+  // Only the model client, the environment, the planner's seat and the clock are
+  // supplied: the worker driver, the judge's seat, the git executor and the check
+  // executor are the ones the shell builds for itself, and the store is a file under
+  // the same throwaway directory as the repository.
   const seams: CliSeams = {
     models,
     environment: {
@@ -769,20 +832,23 @@ test("the shell walks a run end to end through the real Harness, over a real sto
       [WORKER_MODEL_VARIABLE]: worker.getModel().id,
       [JUDGE_PROVIDER]: judge.provider.id,
       [JUDGE_MODEL]: judge.getModel().id,
+      [PLANNER_PROVIDER_VARIABLE]: worker.provider.id,
+      [PLANNER_MODEL_VARIABLE]: worker.getModel().id,
     },
+    planner: scriptedPlanner(),
     clock: () => AT,
   };
 
   const started = await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
   assert.equal(started, EXIT_ADVANCED, `init: ${io.errors.join(" ")}${io.lines.at(-1)}`);
   assert.match(io.lines.at(-1) ?? "", /^initialised phase=ticket/);
 
-  const approved = await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
-  assert.equal(approved, EXIT_ADVANCED, `approve-ticket: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  const approved = await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  assert.equal(approved, EXIT_ADVANCED, `approve-goal: ${io.errors.join(" ")}${io.lines.at(-1)}`);
   assert.match(io.lines.at(-1) ?? "", /^approved/);
 
   const ticket = await main(["advance", ...storeFlags(f), "--from", "ticket"], io, seams);
@@ -827,13 +893,13 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     "the store holds the judgement the completion was decided on",
   );
   assert.ok(
-    (view.request ?? "").includes('"id":"T-001"'),
-    "the store holds the ticket the run was started on",
+    (view.request ?? "").includes(GOAL_PROSE),
+    "the store holds the goal the run was started on",
   );
   assert.equal(
     view.requestSha256,
     sha256Hex(view.request ?? ""),
-    "the hash on record is the hash of the ticket bytes the store holds",
+    "the hash on record is the hash of the goal bytes the store holds",
   );
   const attempt = view.attempts?.[0];
   assert.notEqual(attempt?.conversation, null, "the store names the worker's conversation");
@@ -949,7 +1015,7 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   const seams = seamsFor(worker, scriptedJudge("verified"));
 
   const started = await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
@@ -964,9 +1030,9 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   assert.equal(stale, EXIT_REFUSED, "a request for another phase is refused");
   assert.match(io.lines.at(-1) ?? "", /code=INVALID_TRANSITION/);
 
-  const approved = await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
-  assert.equal(approved, EXIT_ADVANCED, `approve-ticket: ${io.errors.join(" ")}`);
-  assert.match(io.lines.at(-1) ?? "", /^approved/, "approve-ticket says it recorded the approval");
+  const approved = await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  assert.equal(approved, EXIT_ADVANCED, `approve-goal: ${io.errors.join(" ")}`);
+  assert.match(io.lines.at(-1) ?? "", /^approved/, "approve-goal says it recorded the approval");
 
   const ticket = await main(["advance", ...storeFlags(f), "--from", "ticket"], io, seams);
   assert.equal(ticket, EXIT_ADVANCED);
@@ -990,7 +1056,7 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   assert.equal(view.verdict, "verified", "show reports the verdict it closed with");
 
   const again = await main(
-    ["init", ...storeFlags(f), "--run", "run-2", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-2", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
@@ -1010,11 +1076,11 @@ test("show prints the transitions and the receipts the store holds, so the recor
   const seams = seamsFor(worker, scriptedJudge("verified"));
 
   await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
-  await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
   await main(["advance", ...storeFlags(f), "--from", "ticket"], io, seams);
 
   const shown = await main(["show", ...storeFlags(f)], io, seams);
@@ -1062,15 +1128,254 @@ test("a run that completes without a passing verdict exits non-zero", async (con
   const seams = seamsFor(worker, scriptedJudge("partial"));
 
   await main(
-    ["init", ...storeFlags(f), "--run", "run-1", "--ticket", f.ticket, "--branch", "main", "--base", f.baseCommit],
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
     seams,
   );
-  await main(["approve-ticket", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
   await main(["advance", ...storeFlags(f), "--from", "ticket"], io, seams);
   await main(["advance", ...storeFlags(f), "--from", "implementation"], io, seams);
   const verdict = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, seams);
 
   assert.equal(verdict, EXIT_REFUSED, "a partial verdict is not a passing outcome");
   assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=partial/);
+});
+
+// --- The step's own commands: the run is started on a goal, and `--goal` is the flag ---
+
+test("init --goal starts a run from a goal document, and init --ticket is refused with the usage", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const seams: CliSeams = { environment: NO_MODEL_VARIABLES, clock: () => AT };
+
+  const started = await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    seams,
+  );
+  assert.equal(
+    started,
+    EXIT_ADVANCED,
+    `init starts a run from a goal: ${io.errors.join(" ")}${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^initialised phase=ticket/, "init says what it did");
+
+  const shown = await main(["show", ...storeFlags(f)], io, seams);
+  assert.equal(shown, EXIT_ADVANCED, "show reads the run init wrote");
+  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { request?: string };
+  assert.ok(
+    (view.request ?? "").includes(GOAL_PROSE),
+    "the run is bound to the goal bytes the command was pointed at",
+  );
+
+  const retiredStore = join(dirname(f.store), "retired.sqlite");
+  const retired = await main(
+    [
+      "init",
+      "--store",
+      retiredStore,
+      "--workspace",
+      f.root,
+      "--run",
+      "run-1",
+      "--ticket",
+      f.goal,
+      "--branch",
+      "main",
+      "--base",
+      f.baseCommit,
+    ],
+    io,
+    seams,
+  );
+  assert.equal(retired, EXIT_REFUSED, "init --ticket is refused, not walked");
+  assert.ok(io.errors.join("\n").includes(USAGE), "the refusal carries the usage");
+  assert.equal(
+    await storeExists(retiredStore),
+    false,
+    "a command line the shell cannot run writes nothing at all",
+  );
+});
+
+test("approve-goal records the approval with no model pair at all, and approve-ticket is refused with the usage and writes nothing", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const seams: CliSeams = { environment: NO_MODEL_VARIABLES, clock: () => AT };
+
+  const started = await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    seams,
+  );
+  assert.equal(
+    started,
+    EXIT_ADVANCED,
+    `init starts the run the gate approves: ${io.errors.join(" ")}${io.lines.at(-1)}`,
+  );
+
+  const approved = await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  assert.equal(
+    approved,
+    EXIT_ADVANCED,
+    `approve-goal records the approval without a model pair: ${io.lines.at(-1)}${io.errors.join(" ")}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^approved/);
+  assert.equal(
+    /MODEL_UNAVAILABLE/.test([...io.lines, ...io.errors].join("\n")),
+    false,
+    "approving a goal resolves no model pair",
+  );
+
+  const shown = await main(["show", ...storeFlags(f)], io, seams);
+  assert.equal(shown, EXIT_ADVANCED, "show reads the approval the gate recorded");
+  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { approval?: { approver?: string } | null };
+  assert.equal(view.approval?.approver, "pablo", "the record holds the approval approve-goal granted");
+
+  const recorded = await storeDigest(f.store);
+  const retiredStore = join(dirname(f.store), "retired.sqlite");
+  const retired = await main(
+    ["approve-ticket", "--store", retiredStore, "--workspace", f.root, "--approver", "pablo"],
+    io,
+    seams,
+  );
+  assert.equal(retired, EXIT_REFUSED, "approve-ticket is refused, not walked");
+  assert.ok(io.errors.join("\n").includes(USAGE), "the refusal carries the usage");
+  assert.equal(
+    await storeExists(retiredStore),
+    false,
+    "a command this shell cannot run opens no store",
+  );
+  assert.equal(await storeDigest(f.store), recorded, "a command this shell cannot run writes nothing to the record");
+});
+
+test("each phase resolves only the pairs its own step consults, so a phase whose pair is missing blocks before it writes", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const model = modelSeams();
+  const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
+
+  // The environment every seat is configured with, and three reductions of it: the
+  // pairs a phase does not consult are named in none of them.
+  const withoutPlanner = { ...model.environment };
+  delete withoutPlanner[PLANNER_PROVIDER_VARIABLE];
+  delete withoutPlanner[PLANNER_MODEL_VARIABLE];
+  const plannerOnly = { ...model.environment };
+  delete plannerOnly[WORKER_PROVIDER_VARIABLE];
+  delete plannerOnly[WORKER_MODEL_VARIABLE];
+  delete plannerOnly[JUDGE_PROVIDER];
+  delete plannerOnly[JUDGE_MODEL];
+  const workerOnly = { ...model.environment };
+  delete workerOnly[JUDGE_PROVIDER];
+  delete workerOnly[JUDGE_MODEL];
+  delete workerOnly[PLANNER_PROVIDER_VARIABLE];
+  delete workerOnly[PLANNER_MODEL_VARIABLE];
+
+  const started = await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    { models: model.models, environment: withoutPlanner, clock: () => AT },
+  );
+  assert.equal(started, EXIT_ADVANCED, `init resolves no pair: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  const approved = await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, {
+    models: model.models,
+    environment: withoutPlanner,
+    clock: () => AT,
+  });
+  assert.equal(approved, EXIT_ADVANCED, `approve-goal resolves no pair: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+
+  // The ticket phase consults the planner and no other seat: the worker's pair and
+  // the judge's are configured, and the step still blocks on the one it consults.
+  const atTicket = await storeDigest(f.store);
+  const unplanned = await main(["advance", ...storeFlags(f), "--from", "ticket"], io, {
+    models: model.models,
+    environment: withoutPlanner,
+    clock: () => AT,
+  });
+  assert.equal(
+    unplanned,
+    EXIT_BLOCKED,
+    `the ticket phase blocks on the planner's missing pair: ${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=ticket code=MODEL_UNAVAILABLE/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    new RegExp(PLANNER_MODEL_VARIABLE),
+    "the block names the pair the ticket phase consults",
+  );
+  assert.equal(await storeDigest(f.store), atTicket, "a blocked ticket phase writes nothing to the record");
+
+  // With the planner's pair configured the ticket phase derives and advances, and
+  // the seat is the scripted one: this case is about which pairs resolve, and the
+  // derivation itself is another case's subject.
+  const walked = await main(["advance", ...storeFlags(f), "--from", "ticket"], io, {
+    models: model.models,
+    environment: plannerOnly,
+    planner: scriptedPlanner(),
+    clock: () => AT,
+  });
+  assert.equal(
+    walked,
+    EXIT_ADVANCED,
+    `the ticket phase advances on the planner's pair: ${io.errors.join(" ")}${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^advanced phase=implementation/);
+
+  // The implementation phase consults the worker alone: the planner's pair is
+  // configured and the worker's is not, and the step blocks naming the worker.
+  const atImplementation = await storeDigest(f.store);
+  const unworked = await main(["advance", ...storeFlags(f), "--from", "implementation"], io, {
+    models: model.models,
+    environment: plannerOnly,
+    clock: () => AT,
+  });
+  assert.equal(
+    unworked,
+    EXIT_BLOCKED,
+    `the implementation phase blocks on the worker's missing pair: ${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=implementation code=MODEL_UNAVAILABLE/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    new RegExp(WORKER_MODEL_VARIABLE),
+    "the block names the pair the implementation phase consults",
+  );
+  assert.equal(
+    await storeDigest(f.store),
+    atImplementation,
+    "a blocked implementation phase writes nothing to the record",
+  );
+
+  const attempted = await main(["advance", ...storeFlags(f), "--from", "implementation"], io, {
+    models: model.models,
+    environment: workerOnly,
+    worker: worker.factory,
+    clock: () => AT,
+  });
+  assert.equal(
+    attempted,
+    EXIT_ADVANCED,
+    `the implementation phase advances on the worker's pair: ${io.errors.join(" ")}${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^advanced phase=verdict/);
+
+  // The verdict phase consults the judge alone: the worker's pair is configured and
+  // the judge's is not.
+  const atVerdict = await storeDigest(f.store);
+  const unjudged = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, {
+    models: model.models,
+    environment: workerOnly,
+    clock: () => AT,
+  });
+  assert.equal(
+    unjudged,
+    EXIT_BLOCKED,
+    `the verdict phase blocks on the judge's missing pair: ${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=verdict code=MODEL_UNAVAILABLE/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    new RegExp(JUDGE_MODEL),
+    "the block names the pair the verdict phase consults",
+  );
+  assert.equal(await storeDigest(f.store), atVerdict, "a blocked verdict phase writes nothing to the record");
 });

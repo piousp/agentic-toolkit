@@ -50,6 +50,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the run document carries its chain and its round, the run and the store that come before it, the baseline the round measured before its first attempt and the closed `disagreement` between the seat's check and the guard's measurement.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the six tables the seat artifacts live in, one row per version, the five writers `derive`, `recordReview`, `recordDecision`, `recordPlan` and `recordCandidates`, and the read-only projection that reads them beside the run.
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the refactor lane's two dispatch envelopes, the parser of the sealed candidate block with its unresolved rows kept apart, the priority partition that sends every P1 and P2 to the plan mode and every P3 to the decision seat, and the cycle count held inside the band of one and four, clamped only when the decision seat asks for more.
+- `atelier/src/seats.ts`, `atelier/src/seatDriver.ts`, `atelier/test/seats.test.ts`, `atelier/test/seatDriver.test.ts`: the seat surface admits exactly one answer tool from its own closed list beside the six it always requires, and `createSeatTools` builds those six.
+- `atelier/src/planner.ts`, `atelier/test/planner.test.ts`: the planner seat, whose one answer is the `derive_ticket` tool over the derived ticket's closed document, with the last refusal handed to it on the next attempt.
+- `atelier/src/agents.ts`, `atelier/src/runtime.ts`, `atelier/test/agents.test.ts`, `atelier/test/runtime.test.ts`: the `run_check` tool, which runs the ticket's approved check and nothing else, and the writer that records its receipt beside the attempt in `atelier_seat_check`.
 
 ### Changed
 
@@ -68,6 +71,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `README.md`, `AGENTS.md`, `agents/README.md`: the generated tables carry the new agent.
 - `skills/general/pablo-goal-discovery/SKILL.md`: `goal.md` carries exactly one `json projection` block with the area the goal owns and the command that decides the work, asked as frontier decisions in the round that defines success and declared as an assumption when no check can be named yet.
 - `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`: the human approval binds the goal hash it was granted for instead of the ticket hash, and a run creation names the chain and the place the run holds in it.
+- `atelier/src/machine.ts`, `atelier/src/codes.ts`, `atelier/test/machine.test.ts`, `atelier/test/codes.test.ts`: the machine decides the `ticket` phase over the approved goal — the approval bound to the goal hash, the derivation present and its containment valid — and the closed vocabulary gains `DERIVATION_PENDING` and `TICKET_OUTSIDE_GOAL`.
+- `atelier/src/pipeline.ts`, `atelier/src/schema.ts`, `atelier/src/planner.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/schema.test.ts`, `atelier/test/planner.test.ts`: `approveGoal` approves the goal over the check it declares, `advance --from ticket` derives through the planner seat and consumes `containTicket`'s verdict, the pipeline reads the newest derivation instead of the request, and `parseTicket` is retired with every rule it pinned moved to `parseDerivedTicket`.
+- `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `init --goal` and `approve-goal` replace `--ticket` and `approve-ticket`, and the `ticket` phase resolves the planner's pair and only that one.
 
 ### Removed
 

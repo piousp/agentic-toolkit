@@ -35,9 +35,16 @@ import { createEditTool, createReadTool, createWriteTool } from "@earendil-works
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import { evaluatePathPolicy } from "./guards.ts";
+import type { CheckReceipt } from "./guards.ts";
 
 import type { DomainRejectionCode } from "./codes.ts";
-import type { AttemptPolicyDoc, Result, Ticket, ValidationError } from "./schema.ts";
+import type {
+  AttemptPolicyDoc,
+  Result,
+  Ticket,
+  TicketCheck,
+  ValidationError,
+} from "./schema.ts";
 
 /** The variable the worker's provider is read from. */
 export const WORKER_PROVIDER_VARIABLE = "ATELIER_WORKER_PROVIDER";
@@ -141,13 +148,28 @@ export interface WorkerSetup {
 }
 
 /**
+ * What the worker's check tool runs, and where its receipt goes: the one check
+ * the ticket approved, the way to run it, and the way to record that it ran.
+ */
+export interface WorkerCheck {
+  /** The one check the ticket approved: its argv, run from the repository root. */
+  readonly check: TicketCheck;
+  /** Run that check, and only it. */
+  run(): Promise<CheckReceipt>;
+  /** Record the receipt of the run, so an audit reads it beside the attempt. */
+  record(receipt: CheckReceipt): Promise<void>;
+}
+
+/**
  * What one attempt is given: the policy the store admitted, the approved ticket,
- * and the artifacts of the attempts before it. A transcript is never one of
- * them.
+ * the ticket's check, and the artifacts of the attempts before it. A transcript
+ * is never one of them.
  */
 export interface AttemptTask {
   readonly policy: AttemptPolicyDoc;
   readonly ticket: Ticket;
+  /** The ticket's check, as the one tool of the surface runs it. */
+  readonly check: WorkerCheck;
   /** The diff the previous attempt produced, verbatim, when one exists. */
   readonly previousDiff: string | null;
   /** The last refusal, verbatim, when an attempt was refused. */
@@ -232,7 +254,7 @@ export function resumePrompt(policy: AttemptPolicyDoc): string {
 function attemptChange(setup: WorkerSetup, task: AttemptTask): AgentChange {
   return {
     model: setup.model,
-    tools: createWorkerTools(scopeOf(setup, task)),
+    tools: createWorkerTools(scopeOf(setup, task), task.check),
     instructions: WORKER_INSTRUCTIONS,
     cwd: setup.workspace,
   };
@@ -289,6 +311,19 @@ export const WORKER_TOOL_NAMES = ["read", "write", "edit"] as const;
 /** One name of the closed surface. */
 export type WorkerToolName = (typeof WORKER_TOOL_NAMES)[number];
 
+/**
+ * The closed list of the worker's check tools, sister to `WORKER_TOOL_NAMES`:
+ * the only tools of the surface that execute anything, and only the check the
+ * ticket approved.
+ */
+export const WORKER_CHECK_TOOL_NAMES = ["run_check"] as const;
+
+/** One name of the check surface. */
+export type WorkerCheckToolName = (typeof WORKER_CHECK_TOOL_NAMES)[number];
+
+/** The name the ticket's check is run through. */
+const CHECK_TOOL_NAME: WorkerCheckToolName = "run_check";
+
 /** The name of the extension the worker's tools are installed as. */
 export const WORKER_EXTENSION = "atelier-worker";
 
@@ -296,7 +331,7 @@ export const WORKER_EXTENSION = "atelier-worker";
 export const WORKER_INSTRUCTIONS =
   "You are implementing one approved ticket inside one workspace. \n" +
   "Change only the approved paths, and only through the read, write and edit tools.\n" +
-  "You have no shell, no code execution and no other agent: read the workspace, make the change, and answer with what you changed and why.\n" +
+  "You may run the ticket's check through the run_check tool, and that tool runs nothing else: there is no shell, no code execution and no other agent.\n" +
   "The objective checks run outside this conversation; you cannot pass or fail them yourself.";
 
 /**
@@ -312,13 +347,104 @@ export interface WorkerScope {
   readonly writablePaths: readonly string[];
 }
 
-/** The tools of the worker surface, in the order the model is offered them. */
-export function createWorkerTools(scope: WorkerScope): readonly ToolRegistration[] {
-  return [
+/**
+ * The tools of the worker surface, in the order the model is offered them: the
+ * three file tools, and the ticket's check when the surface has one to run.
+ */
+export function createWorkerTools(
+  scope: WorkerScope,
+  check?: WorkerCheck,
+): readonly ToolRegistration[] {
+  const files = [
     guardedTool(createReadTool(), "read", scope),
     guardedTool(createWriteTool(), "write", scope),
     guardedTool(createEditTool(), "write", scope),
   ];
+  return check === undefined ? files : [...files, checkTool(check)];
+}
+
+/**
+ * The parameter object of the check tool: a closed object holding one optional
+ * argv, so the model says which check it means instead of what to execute.
+ */
+const CHECK_TOOL_PARAMETERS = {
+  type: "object",
+  properties: {
+    argv: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "The approved check's argv, when you say which check you run; omit it to run the ticket's check",
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+/** The description the check tool is offered with. */
+const CHECK_TOOL_DESCRIPTION =
+  "Run the check the ticket approved, and nothing else: no other command, no shell, no other agent. " +
+  "Its receipt is recorded beside the attempt.";
+
+/**
+ * The tool that runs the ticket's check: it runs the approved check and records
+ * the receipt of that run, and a call naming another argv is refused before
+ * anything runs.
+ */
+function checkTool(check: WorkerCheck): ToolRegistration {
+  return defineTool({
+    name: CHECK_TOOL_NAME,
+    description: CHECK_TOOL_DESCRIPTION,
+    parameters: CHECK_TOOL_PARAMETERS,
+    execute: async (args) => {
+      const named = requestedArgv(args);
+      if (named !== undefined && !sameArgv(named, check.check.argv)) {
+        throw new WorkerRefused(
+          "TOOL_REFUSED",
+          `run_check runs the ticket's approved check (${check.check.argv.join(" ")}) and nothing else: ${named.join(" ")} is not it`,
+        );
+      }
+      const receipt = await check.run();
+      await check.record(receipt);
+      return { output: [{ type: "text", text: receiptText(receipt) }] };
+    },
+  });
+}
+
+/** The argv a call named for the check, or undefined when it named none. */
+function requestedArgv(args: unknown): readonly string[] | undefined {
+  const named = (args as { readonly argv?: readonly string[] }).argv;
+  return Array.isArray(named) ? named : undefined;
+}
+
+/** Whether two argv vectors name the same command, element for element. */
+function sameArgv(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((element, index) => element === right[index])
+  );
+}
+
+/** The receipt as one tool result: how the check ended, and what it printed. */
+function receiptText(receipt: CheckReceipt): string {
+  return [
+    `check: ${receipt.argv.join(" ")} from ${receipt.cwd}`,
+    `outcome: ${outcomeText(receipt.outcome)}`,
+    `exit code: ${receipt.outcome.kind === "exit" ? String(receipt.outcome.code) : "none"}`,
+    `stdout: ${receipt.stdout}`,
+    `stderr: ${receipt.stderr}`,
+  ].join("\n");
+}
+
+/** How a check ended, in the words the model reads. */
+function outcomeText(outcome: CheckReceipt["outcome"]): string {
+  switch (outcome.kind) {
+    case "exit":
+      return `exit ${outcome.code}`;
+    case "timeout":
+      return "timeout";
+    case "spawn_error":
+      return `spawn error: ${outcome.message}`;
+  }
 }
 
 /**
@@ -383,22 +509,27 @@ function guardedTool<TBase extends ToolRegistration>(
  * to declare for such a tool, so it cannot be part of an attempt. A partial
  * surface is refused the same way, because a worker missing its editor would be
  * told to change files with tools it was never given, and so is a surface that
- * names one tool twice, because it offers nothing the closed set does not. Each
- * of those is a capability this build cannot hand over, not a schema it cannot
+ * names one tool twice, because it offers nothing the closed set does not. The
+ * closed set is the three file tools always, plus the check tool when the
+ * surface offers one: a surface that runs no check is complete without it. Each
+ * refusal is a capability this build cannot hand over, not a schema it cannot
  * read. A refusal installs nothing.
  */
 export function installWorkerSurface(
   registry: Registry,
   candidates: readonly ToolRegistration[],
 ): Result<readonly ToolRegistration[]> {
-  const closed: ReadonlySet<string> = new Set(WORKER_TOOL_NAMES);
+  const closed: ReadonlySet<string> = new Set<string>([
+    ...WORKER_TOOL_NAMES,
+    ...WORKER_CHECK_TOOL_NAMES,
+  ]);
   const names = candidates.map((candidate) => candidate.name);
   const error: ValidationError[] = [];
   for (const name of names) {
     if (!closed.has(name)) {
       error.push({
         code: "TOOL_REFUSED",
-        detail: `${name} is not part of the worker's surface, which is ${WORKER_TOOL_NAMES.join(", ")}`,
+        detail: `${name} is not part of the worker's surface, which is ${WORKER_TOOL_NAMES.join(", ")} and, when the ticket has a check, ${WORKER_CHECK_TOOL_NAMES.join(", ")}`,
       });
     }
   }

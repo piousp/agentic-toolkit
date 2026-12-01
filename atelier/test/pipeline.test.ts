@@ -29,6 +29,7 @@ import type { AgentChange, ToolExecutionApi, ToolRegistration } from "@earendil-
 import { WORKER_MODEL_VARIABLE, WORKER_PROVIDER_VARIABLE } from "../src/agents.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { sha256Hex } from "../src/bytes.ts";
+import type { DomainRejectionCode } from "../src/codes.ts";
 import { evaluateWorkspace } from "../src/guards.ts";
 import type {
   CommandRequest,
@@ -44,10 +45,12 @@ import {
 } from "../src/harness.ts";
 import { JudgeRefused, VERDICT_TOOL } from "../src/judge.ts";
 import type { JudgeDriver } from "../src/judge.ts";
-import { advance, approveTicket, initRun, resumeRun, showRun } from "../src/pipeline.ts";
+import { advance, approveGoal, initRun, resumeRun, showRun } from "../src/pipeline.ts";
 import type { JudgeSeat, PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
+import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
 import { openProjection, openRuntime } from "../src/runtime.ts";
 import type { RuntimeView } from "../src/runtime.ts";
+import type { DerivedTicketDoc, Result, RunConventions } from "../src/schema.ts";
 
 // --- Fixtures: a real repository, a real store, throwaway directories ---
 
@@ -158,27 +161,73 @@ async function storedRun(f: Fixture): Promise<RuntimeView> {
   }
 }
 
-// --- The ticket the run is bound to ---
+// --- The goal the run is approved for, and the ticket derived from it ---
 
-/** The check the ticket names: green unless the case flips the fixture's switch. */
+/** The check the goal names: green unless the case flips the fixture's switch. */
 const CHECK_ARGV = [
   process.execPath,
   "-e",
   'process.exit(process.env.ATELIER_PIPELINE_CHECK === "red" ? 1 : 0)',
 ];
 
-function ticketText(overrides: Readonly<Record<string, unknown>> = {}): string {
-  return JSON.stringify({
-    schemaVersion: 1,
-    id: "T-001",
-    title: "Add a greeting function",
-    objective: "Expose greet(name) in the public API.",
-    testIntent: "greet returns a greeting for a name.",
-    allowedPaths: ["src/greeting.ts"],
-    contextPaths: ["src/index.ts"],
+/** The area the goal owns: the tree the derivation may reach into, and no other. */
+const GOAL_AREA = ["src"];
+
+/** The projection the standard goal declares: the area it owns and the check that proves it. */
+function projection(overrides: Readonly<Record<string, unknown>> = {}): {
+  areaScope: string[];
+  check: { argv: string[]; cwd: "."; timeoutMs: number };
+} {
+  return {
+    areaScope: [...GOAL_AREA],
     check: { argv: CHECK_ARGV, cwd: ".", timeoutMs: 20_000 },
     ...overrides,
-  });
+  } as { areaScope: string[]; check: { argv: string[]; cwd: "."; timeoutMs: number } };
+}
+
+/**
+ * The goal document the run is started for: the prose a human reads, and the one
+ * `json projection` block that names the area it owns and the check that proves it.
+ */
+function goalText(overrides: Readonly<Record<string, unknown>> = {}): string {
+  return [
+    "# Goal: the greeting function",
+    "",
+    "Expose greet(name) in the public API, and prove it with the check the goal names.",
+    "",
+    "```json projection",
+    JSON.stringify(projection(overrides), null, 2),
+    "```",
+    "",
+  ].join("\n");
+}
+
+/** The four repository conventions a derivation freezes, each with path:line evidence. */
+const CONVENTIONS: RunConventions = {
+  test_framework: { value: "node --test", evidence: "package.json:6" },
+  test_layout_naming: { value: "test/<module>.test.ts", evidence: "test/pipeline.test.ts:1" },
+  source_layout_naming: { value: "src/<module>.ts", evidence: "src/pipeline.ts:1" },
+  full_suite_command: { value: "npm test", evidence: "package.json:6" },
+};
+
+/**
+ * The ticket the standard derivation yields: paths inside the goal's area, and the
+ * check the goal itself names.
+ */
+const DERIVED_TICKET: DerivedTicketDoc = {
+  id: "T-001",
+  title: "Add a greeting function",
+  objective: "Expose greet(name) in the public API.",
+  testIntent: "greet returns a greeting for a name.",
+  allowedPaths: ["src/greeting.ts"],
+  contextPaths: ["src/index.ts"],
+  check: { argv: CHECK_ARGV, cwd: ".", timeoutMs: 20_000 },
+  conventions: CONVENTIONS,
+};
+
+/** The same derivation with the fields a case replaces. */
+function derivedTicket(overrides: Partial<DerivedTicketDoc> = {}): DerivedTicketDoc {
+  return { ...DERIVED_TICKET, ...overrides };
 }
 
 function initInput(f: Fixture, overrides: Readonly<Record<string, unknown>> = {}): {
@@ -189,7 +238,7 @@ function initInput(f: Fixture, overrides: Readonly<Record<string, unknown>> = {}
 } {
   return {
     runId: "run-1",
-    request: ticketText(),
+    request: goalText(),
     expectedBranch: "main",
     baseCommit: f.baseCommit,
     ...overrides,
@@ -392,6 +441,57 @@ const INVALID = {
   findings: [],
 };
 
+// --- The planner boundary: a seat that answers from a script ---
+
+/** What the planner answers one derivation with: a document, or the refusal it ends with. */
+type PlannerAnswer =
+  | { readonly document: DerivedTicketDoc }
+  | { readonly refuse: DomainRejectionCode; readonly detail: string };
+
+interface ScriptedPlanner {
+  readonly seat: PlannerSeat;
+  /** Every input the pipeline handed the planner, in order. */
+  readonly inputs: PlannerInput[];
+  next(answer: PlannerAnswer): void;
+}
+
+/** The derivation seat a case scripts, so what the pipeline asked it is readable. */
+function scriptedPlanner(): ScriptedPlanner {
+  const queued: PlannerAnswer[] = [];
+  const inputs: PlannerInput[] = [];
+  return {
+    seat: {
+      model: { provider: "planner-provider", modelId: "planner-model" },
+      async derive(input: PlannerInput): Promise<Result<DerivedTicketDoc>> {
+        inputs.push(input);
+        const answer = queued.shift();
+        if (answer === undefined) {
+          throw new Error("the planner was consulted without a scripted answer");
+        }
+        if ("refuse" in answer) {
+          return { ok: false, error: [{ code: answer.refuse, detail: answer.detail }] };
+        }
+        return { ok: true, value: answer.document };
+      },
+    },
+    inputs,
+    next(answer) {
+      queued.push(answer);
+    },
+  };
+}
+
+/**
+ * The planner the standard run is given: it derives the ticket the goal approves,
+ * every time. A case that asks about the derivation itself supplies a scripted one.
+ */
+function standardPlanner(): PlannerSeat {
+  return {
+    model: { provider: "planner-provider", modelId: "planner-model" },
+    derive: async (): Promise<Result<DerivedTicketDoc>> => ({ ok: true, value: DERIVED_TICKET }),
+  };
+}
+
 // --- The pipeline's options, and the run up to a phase ---
 
 function modelClient(): {
@@ -413,6 +513,7 @@ function modelClient(): {
 interface Seams {
   readonly worker: WorkerFactory;
   readonly judge?: JudgeSeat;
+  readonly planner?: PlannerSeat;
   readonly restartLimit?: number;
   readonly models?: Models;
   readonly environment?: Readonly<Record<string, string>>;
@@ -429,6 +530,7 @@ function pipelineOptions(f: Fixture, seams: Seams): PipelineOptions {
     models: seams.models ?? client.models,
     restartLimit: seams.restartLimit ?? RESTART_LIMIT,
     worker: seams.worker,
+    planner: seams.planner ?? standardPlanner(),
     ...(seams.judge === undefined ? {} : { judge: seams.judge }),
     clock: () => AT,
   };
@@ -449,8 +551,8 @@ async function toImplementation(
 ): Promise<void> {
   const started = await initRun(options, initInput(f, overrides));
   assert.equal(started.kind, "initialised", `init refused the run: ${started.reason}`);
-  const approved = await approveTicket(options, { approver: "pablo" });
-  assert.equal(approved.kind, "approved", `approve-ticket refused the run: ${approved.reason}`);
+  const approved = await approveGoal(options, { approver: "pablo" });
+  assert.equal(approved.kind, "approved", `approve-goal refused the run: ${approved.reason}`);
   const advanced = await advance(options, { from: "ticket" });
   assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
   assert.equal(advanced.phase, "implementation");
@@ -472,8 +574,8 @@ test("init records the workspace, the run branch and the base commit, and starts
   assert.equal(result.view?.status, "open", "the lifecycle is open");
   assert.equal(
     result.view?.requestSha256,
-    sha256Hex(ticketText()),
-    "the run is bound to the ticket bytes it was started for",
+    sha256Hex(goalText()),
+    "the run is bound to the goal bytes it was started for",
   );
 });
 
@@ -526,7 +628,7 @@ test("init creates the run with no attempt on record, so the first worker attemp
   assert.equal(started.phase, "ticket", "the created run starts in the ticket phase");
 
   worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
   await advance(options, { from: "ticket" });
   const advanced = await advance(options, { from: "implementation" });
   assert.equal(advanced.kind, "advanced", `the green attempt advances: ${advanced.reason}`);
@@ -540,38 +642,43 @@ test("init creates the run with no attempt on record, so the first worker attemp
   );
 });
 
-// --- Behaviour 2: approve-ticket is the human gate ---
+// --- Behaviour 2: approve-goal is the human gate ---
 
-test("approve-ticket records the approval bound to the ticket hash over a green baseline", async (context) => {
+test("approve-goal records the approval bound to the goal hash over a green baseline", async (context) => {
   const f = await fixture(context);
   const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
   await initRun(options, initInput(f));
 
-  const result = await approveTicket(options, { approver: "pablo" });
+  const result = await approveGoal(options, { approver: "pablo" });
 
-  assert.equal(result.kind, "approved", "a valid ticket over a green baseline is approved");
+  assert.equal(result.kind, "approved", "a valid goal over a green baseline is approved");
   assert.equal(result.phase, "ticket", "approving does not move the phase");
   assert.equal(result.view?.approval?.approver, "pablo");
   assert.equal(result.view?.approval?.approvedAt, AT);
   assert.equal(
     result.view?.approval?.goalSha256,
-    sha256Hex(ticketText()),
-    "the approval is bound to the hash of the ticket bytes it was granted for",
+    sha256Hex(goalText()),
+    "the approval is bound to the hash of the goal bytes it was granted for",
   );
   assert.deepEqual(
     result.view?.approval?.baseline.outcome,
     { kind: "exit", code: 0 },
     "the approval carries the baseline it was granted over",
   );
+  assert.deepEqual(
+    result.view?.approval?.baseline.argv,
+    CHECK_ARGV,
+    "the baseline it was granted over is the check the goal names",
+  );
 });
 
-test("approve-ticket records the approval in the run document, and a second approval for the run is refused", async (context) => {
+test("approve-goal records the approval in the run document, and a second approval for the run is refused", async (context) => {
   const f = await fixture(context);
   const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
   await initRun(options, initInput(f));
 
-  const approved = await approveTicket(options, { approver: "pablo" });
-  assert.equal(approved.kind, "approved", `a valid ticket over a green baseline is approved: ${approved.reason}`);
+  const approved = await approveGoal(options, { approver: "pablo" });
+  assert.equal(approved.kind, "approved", `a valid goal over a green baseline is approved: ${approved.reason}`);
 
   // The strict reader the store reads with accepts the document the approval lives in.
   const recorded = await storedRun(f);
@@ -580,8 +687,8 @@ test("approve-ticket records the approval in the run document, and a second appr
   assert.equal(approval?.approvedAt, AT, "the approval records the instant it was granted");
   assert.equal(
     approval?.goalSha256,
-    sha256Hex(ticketText()),
-    "the approval records the ticket hash it binds",
+    sha256Hex(goalText()),
+    "the approval records the goal hash it binds",
   );
   assert.deepEqual(
     approval?.baseline.outcome,
@@ -591,7 +698,7 @@ test("approve-ticket records the approval in the run document, and a second appr
   assert.deepEqual(approval?.baseline.argv, CHECK_ARGV, "the baseline names the check that ran");
 
   // One run holds one approval: a second one is refused instead of replacing it.
-  const second = await approveTicket(options, { approver: "otra" });
+  const second = await approveGoal(options, { approver: "otra" });
   assert.equal(second.kind, "refused", "a second approval for the same run is refused");
   assert.equal(second.code, "HUMAN_APPROVAL_REQUIRED", "the refusal names the gate that is closed");
   const after = await storedRun(f);
@@ -599,21 +706,31 @@ test("approve-ticket records the approval in the run document, and a second appr
   assert.equal(second.view?.refusal?.code, "HUMAN_APPROVAL_REQUIRED", "the refusal is recorded");
 });
 
-test("approve-ticket refuses an invalid ticket with its code and writes the refusal", async (context) => {
+test("approve-goal refuses a goal its projection parser rejects with the parser's own code and writes the refusal", async (context) => {
   const f = await fixture(context);
   const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
-  const invalid = ticketText({ allowedPaths: [] });
+  const invalid = [
+    "# Goal: the greeting function",
+    "",
+    "Expose greet(name) in the public API.",
+    "",
+  ].join("\n");
   await initRun(options, initInput(f, { request: invalid }));
 
-  const result = await approveTicket(options, { approver: "pablo" });
+  const result = await approveGoal(options, { approver: "pablo" });
 
-  assert.equal(result.kind, "refused", "an invalid ticket is not approved");
-  assert.equal(result.code, "TICKET_INVALID", "the refusal names the ticket's own code");
-  assert.equal(result.view?.refusal?.code, "TICKET_INVALID", "the refusal is written");
+  assert.equal(result.kind, "refused", "a goal with no projection block approves nothing");
+  assert.equal(result.code, "GOAL_INVALID", "the refusal names the parser's own code");
+  assert.equal(result.view?.refusal?.code, "GOAL_INVALID", "the refusal is written");
+  assert.match(
+    result.view?.refusal?.reason ?? "",
+    /carries exactly one json projection block/,
+    "the refusal carries the parser's detail verbatim",
+  );
   const recorded = await storedRun(f);
   assert.equal(
     recorded.run?.refusal?.code,
-    "TICKET_INVALID",
+    "GOAL_INVALID",
     "the refusal lives in the run document",
   );
   assert.equal(
@@ -622,17 +739,17 @@ test("approve-ticket refuses an invalid ticket with its code and writes the refu
     "the refusal names the phase it occurred in",
   );
   assert.equal(recorded.run?.refusal?.paths.length, 0, "the refusal carries the paths it blamed");
-  assert.equal(recorded.run?.approval, null, "no approval is recorded for an invalid ticket");
+  assert.equal(recorded.run?.approval, null, "no approval is recorded for a goal the parser rejects");
   assert.equal(result.phase, "ticket", "the phase does not move");
 });
 
-test("approve-ticket refuses a red baseline with BASELINE_FAILED and the phase does not move", async (context) => {
+test("approve-goal refuses a red baseline with BASELINE_FAILED and the phase does not move", async (context) => {
   const f = await fixture(context);
   f.check.state = "red";
   const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
   await initRun(options, initInput(f));
 
-  const result = await approveTicket(options, { approver: "pablo" });
+  const result = await approveGoal(options, { approver: "pablo" });
 
   assert.equal(result.kind, "refused", "a red baseline approves nothing");
   assert.equal(result.code, "BASELINE_FAILED");
@@ -648,7 +765,7 @@ test("advance refuses a phase the run is not in with INVALID_TRANSITION", async 
   const worker = scriptedWorker(f);
   const options = pipelineOptions(f, { worker: driverOf(worker) });
   await initRun(options, initInput(f));
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
 
   const result = await advance(options, { from: "verdict" });
 
@@ -663,7 +780,7 @@ test("advance executes one step and stops, without chaining the next one", async
   const worker = scriptedWorker(f);
   const options = pipelineOptions(f, { worker: driverOf(worker) });
   await initRun(options, initInput(f));
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
 
   const result = await advance(options, { from: "ticket" });
 
@@ -676,6 +793,88 @@ test("advance executes one step and stops, without chaining the next one", async
     0,
     "the ticket step admits no implementer attempt",
   );
+});
+
+// --- Behaviour 3b: the ticket phase derives the ticket, and then decides ---
+
+test("the ticket phase derives through the planner seat and advances when the derivation stays inside the goal", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const planner = scriptedPlanner();
+  planner.next({ document: DERIVED_TICKET });
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    planner: planner.seat,
+  });
+  await initRun(options, initInput(f));
+  await approveGoal(options, { approver: "pablo" });
+
+  const result = await advance(options, { from: "ticket" });
+
+  assert.equal(result.kind, "advanced", `the derived ticket advances the run: ${result.reason}`);
+  assert.equal(result.phase, "implementation", "the run reaches the phase the derivation earns");
+  assert.equal(planner.inputs.length, 1, "the planner is consulted exactly once");
+  assert.equal(
+    planner.inputs[0]?.goal,
+    goalText(),
+    "the planner is handed the goal the run is bound to, verbatim",
+  );
+  assert.deepEqual(
+    planner.inputs[0]?.projection,
+    projection(),
+    "the planner is handed the projection the goal declares",
+  );
+  const stored = await storedRun(f);
+  assert.deepEqual(
+    stored.tickets.map((entry) => entry.doc),
+    [DERIVED_TICKET],
+    "the derivation the planner answered is the one the store keeps",
+  );
+  assert.deepEqual(worker.conversations, [], "the ticket step runs no worker attempt");
+});
+
+// --- Behaviour 3c: a derivation outside the goal, and the refusal it hands the next one ---
+
+test("a derivation that reaches outside the approved goal records TICKET_OUTSIDE_GOAL, stays at ticket, and hands the refusal to the next derivation", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const planner = scriptedPlanner();
+  planner.next({ document: derivedTicket({ allowedPaths: ["docs/goal.md"] }) });
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    planner: planner.seat,
+  });
+  await initRun(options, initInput(f));
+  await approveGoal(options, { approver: "pablo" });
+
+  const refused = await advance(options, { from: "ticket" });
+
+  assert.equal(refused.kind, "refused", "a derivation outside the goal advances nothing");
+  assert.equal(refused.code, "TICKET_OUTSIDE_GOAL", "the refusal names the containment the machine measured");
+  assert.deepEqual(
+    refused.view?.refusal?.paths,
+    ["docs/goal.md"],
+    "the refusal records the paths it blamed",
+  );
+  assert.equal(refused.phase, "ticket", "the run stays at the derivation it has to redo");
+  assert.equal(
+    refused.view?.approval?.goalSha256,
+    sha256Hex(goalText()),
+    "the approval the run holds is bound to the goal, and a ticket outside it moves nothing",
+  );
+
+  planner.next({ document: DERIVED_TICKET });
+  const accepted = await advance(options, { from: "ticket" });
+
+  assert.equal(planner.inputs.length, 2, "the derivation the goal refused is derived again");
+  const handed = planner.inputs[1]?.refusal ?? "";
+  assert.ok(
+    handed.includes("reaches outside the approved goal"),
+    "the refused derivation is handed to the planner on the next attempt at the ticket",
+  );
+  assert.ok(handed.includes("docs/goal.md"), "the refusal names the paths the planner has to correct");
+  assert.equal(accepted.kind, "advanced", `the corrected derivation advances: ${accepted.reason}`);
+  assert.equal(accepted.phase, "implementation");
 });
 
 // --- Behaviour 4: the implementation step runs one attempt and judges it ---
@@ -793,7 +992,7 @@ test("a request that arrives while an attempt is in flight is refused and leaves
   const runtime = await openRuntime(f.store, { restartLimit: RESTART_LIMIT });
   await runtime.admit({
     runId: "run-1",
-    request: ticketText(),
+    request: goalText(),
     expectedBranch: "main",
     baseCommit: f.baseCommit,
     attempt: 1,
@@ -870,7 +1069,7 @@ async function diedAfterAnswer(f: Fixture, answer: string): Promise<void> {
   try {
     await runtime.admit({
       runId: "run-1",
-      request: ticketText(),
+      request: goalText(),
       expectedBranch: "main",
       baseCommit: f.baseCommit,
       attempt: 1,
@@ -1204,7 +1403,7 @@ test("the retry limit the harness is configured with is the one the run counts, 
   const runtime = await openRuntime(interrupted.store, { restartLimit: RESTART_LIMIT });
   await runtime.admit({
     runId: "run-1",
-    request: ticketText(),
+    request: goalText(),
     expectedBranch: "main",
     baseCommit: interrupted.baseCommit,
     attempt: 1,
@@ -1276,7 +1475,7 @@ test("show exposes the approval and the last refusal from the store alone, and n
   const worker = scriptedWorker(f);
   const options = pipelineOptions(f, { worker: driverOf(worker) });
   await initRun(options, initInput(f));
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
   await advance(options, { from: "ticket" });
   f.check.state = "red";
   worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
@@ -1370,7 +1569,7 @@ test("the view carries the transitions the run document holds, in order, with th
     "a newly created run shows the one transition that created it",
   );
 
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
   const advanced = await advance(options, { from: "ticket" });
   assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
 
@@ -1397,10 +1596,10 @@ test("the view carries the store's request receipts in commit order, each with t
   const f = await fixture(context);
   const options = pipelineOptions(f, { worker: driverOf(scriptedWorker(f)) });
   await initRun(options, initInput(f));
-  await approveTicket(options, { approver: "pablo" });
+  await approveGoal(options, { approver: "pablo" });
   // The second approval is refused, and the refusal is one committed transition
   // under its own request id: the store answers two requests, so it holds two rows.
-  const second = await approveTicket(options, { approver: "pablo" });
+  const second = await approveGoal(options, { approver: "pablo" });
   assert.equal(second.kind, "refused", `the second approval is refused: ${second.reason}`);
   const advanced = await advance(options, { from: "ticket" });
   assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
@@ -1410,7 +1609,7 @@ test("the view carries the store's request receipts in commit order, each with t
   assert.deepEqual(
     receipts,
     [
-      { requestId: "approve-ticket@1", revision: 2 },
+      { requestId: "approve-goal@1", revision: 2 },
       { requestId: "advance@2", revision: 3 },
     ],
     "every receipt the store holds appears once, in commit order, with the request id and the revision it produced",

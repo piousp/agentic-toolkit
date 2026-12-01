@@ -25,7 +25,7 @@
  *   that never ran a check has not passed it.
  *
  * The two artifacts the runtime's closed schema models live in the run document
- * itself, and nowhere else: the human approval, bound to the hash of the ticket
+ * itself, and nowhere else: the human approval, bound to the hash of the goal
  * bytes it was granted for and carrying the baseline it was granted over, and the
  * last refusal, with the closed code, the phase it occurred in, the reason and
  * the paths the machine reported. A retry is answered with that refusal and never
@@ -42,6 +42,8 @@ import { resolveWorkerModel, resumeAttempt, runAttempt } from "./agents.ts";
 import type { AttemptDriver, AttemptResult, AttemptTask, WorkerSetup } from "./agents.ts";
 import { sha256Hex } from "./bytes.ts";
 import type { DomainRejectionCode } from "./codes.ts";
+import { containTicket, parseGoalDoc } from "./goal.ts";
+import type { GoalProjection } from "./goal.ts";
 import {
   evaluateImplementation,
   evaluateWorkspace,
@@ -73,12 +75,15 @@ import type {
   TransitionInput,
   TransitionRejectionCode,
 } from "./machine.ts";
-import { openProjection, openRuntime } from "./runtime.ts";
+import { createPlannerSeat } from "./planner.ts";
+import type { PlannerSeat } from "./planner.ts";
+import { openProjection, openRuntime, recordSeatCheck } from "./runtime.ts";
 import type { AttemptAnswer, Judgement, Runtime, RuntimeView, VerdictRecord } from "./runtime.ts";
-import { PHASES, parseTicket } from "./schema.ts";
+import { PHASES } from "./schema.ts";
 import type {
   AttemptPolicyDoc,
   AttemptRole,
+  DerivedTicketDoc,
   FinalVerdict,
   Phase,
   Result,
@@ -162,11 +167,13 @@ export interface PipelineOptions {
   readonly worker?: WorkerFactory;
   /** The judge. Without one the run cannot complete, and the verdict step says so. */
   readonly judge?: JudgeSeat;
+  /** The planner. Without one the run derives through the seat built over its own boundaries. */
+  readonly planner?: PlannerSeat;
   /** Clock value the caller supplies: no step reads a clock of its own. */
   readonly clock?: () => string;
 }
 
-/** The human approval the run document holds, bound to the hash of the ticket bytes it was granted for. */
+/** The human approval the run document holds, bound to the hash of the goal bytes it was granted for. */
 export type ApprovalRecord = RunApproval;
 
 /** The last refusal the run document holds: its closed code and the phase it occurred in. */
@@ -263,7 +270,7 @@ export class PipelineRefused extends Error {
 
 export interface InitInput {
   readonly runId: string;
-  /** The ticket's raw bytes, verbatim: the run is bound to them. */
+  /** The goal document's raw bytes, verbatim: the run is bound to them. */
   readonly request: string;
   readonly expectedBranch: string;
   readonly baseCommit: string;
@@ -338,7 +345,7 @@ function approvalOf(state: RunState): HumanApproval {
     status: "approved",
     approver: approval.approver,
     approvedAt: approval.approvedAt,
-    ticketSha256: approval.goalSha256,
+    goalSha256: approval.goalSha256,
   };
 }
 
@@ -357,9 +364,27 @@ function recordedWorkspace(state: RunState): WorkspaceRecord {
   return { branch: state.run.expectedBranch, head: state.run.baseCommit };
 }
 
-/** The ticket the run is bound to, as the parsers read it. */
-function ticketOf(run: RunDoc): Result<Ticket> {
-  return parseTicket(run.request, run.requestSha256);
+/** The newest derivation the store holds, or the refusal a run with none earns. */
+function derivedOf(state: RunState): Result<DerivedTicketDoc> {
+  const newest = state.runtimeView.tickets.at(-1);
+  if (newest === undefined) {
+    return {
+      ok: false,
+      error: [
+        {
+          code: "DERIVATION_PENDING",
+          detail: "the approved goal has no derived ticket, so nothing is executed yet",
+        },
+      ],
+    };
+  }
+  return { ok: true, value: newest.doc };
+}
+
+/** Whether the derivation the store holds stays inside the goal and runs the check it names. */
+function containedIn(goal: GoalProjection, derived: DerivedTicketDoc): boolean {
+  const paths = [...derived.allowedPaths, ...derived.contextPaths];
+  return containTicket(goal, paths, derived.check).ok;
 }
 
 function describeErrors(errors: readonly ValidationError[]): string {
@@ -510,6 +535,16 @@ function machineInputOf(input: {
   readonly artifactSha256: string;
   readonly verdict: FinalVerdict | null;
 }): TransitionInput {
+  const goal = parseGoalDoc(input.state.run.request);
+  const derived = input.state.runtimeView.tickets.at(-1)?.doc ?? null;
+  const containment =
+    derived === null || !goal.ok
+      ? null
+      : containTicket(
+          { areaScope: goal.value.areaScope, check: goal.value.check },
+          [...derived.allowedPaths, ...derived.contextPaths],
+          derived.check,
+        );
   return {
     request: {
       requestId: `${input.from}@${input.state.run.revision}`,
@@ -521,7 +556,9 @@ function machineInputOf(input: {
     execution: executionOf(input.state),
     approval: approvalOf(input.state),
     guards: input.guards,
-    ticket: ticketOf(input.state.run),
+    goal,
+    derived,
+    containment,
     verdict: input.verdict,
     artifactSha256: input.artifactSha256,
     createdAt: input.at,
@@ -755,9 +792,9 @@ export async function initRun(
   });
 }
 
-// --- Approve-ticket: the human gate ---
+// --- Approve-goal: the human gate ---
 
-export async function approveTicket(
+export async function approveGoal(
   options: PipelineOptions,
   input: ApproveInput,
 ): Promise<StepResult> {
@@ -776,29 +813,29 @@ export async function approveTicket(
       runtime,
       state,
       refusalPlan(
-        "approve-ticket",
+        "approve-goal",
         "HUMAN_APPROVAL_REQUIRED",
-        `the run already holds the approval ${recorded.approver} granted at ${recorded.approvedAt} for ticket ${recorded.goalSha256}, so a second approval is refused`,
+        `the run already holds the approval ${recorded.approver} granted at ${recorded.approvedAt} for goal ${recorded.goalSha256}, so a second approval is refused`,
       ),
       at,
     );
   }
-  const ticket = ticketOf(state.run);
-  if (!ticket.ok) {
-    const first = ticket.error[0];
+  const goal = parseGoalDoc(state.run.request);
+  if (!goal.ok) {
+    const first = goal.error[0];
     return await record(
       options,
       runtime,
       state,
       refusalPlan(
-        "approve-ticket",
-        first?.code ?? "TICKET_INVALID",
-        `ticket rejected: ${describeErrors(ticket.error)}`,
+        "approve-goal",
+        first?.code ?? "GOAL_INVALID",
+        `goal rejected: ${describeErrors(goal.error)}`,
       ),
       at,
     );
   }
-  const baseline = await runCheck(ticket.value.check, options.runner);
+  const baseline = await runCheck(goal.value.check, options.runner);
   if (!baseline.ok) {
     const first = baseline.error[0];
     return await record(
@@ -806,7 +843,7 @@ export async function approveTicket(
       runtime,
       state,
       refusalPlan(
-        "approve-ticket",
+        "approve-goal",
         first?.code ?? "CHECK_FAILED",
         `the baseline check could not be recorded: ${first?.detail ?? "the parser named no defect"}`,
       ),
@@ -820,9 +857,9 @@ export async function approveTicket(
       runtime,
       state,
       refusalPlan(
-        "approve-ticket",
+        "approve-goal",
         "BASELINE_FAILED",
-        `the baseline check \`${baseline.value.argv.join(" ")}\` did not pass (${describeOutcome(outcome)}), so no ticket is approved`,
+        `the baseline check \`${baseline.value.argv.join(" ")}\` did not pass (${describeOutcome(outcome)}), so the goal is not approved`,
       ),
       at,
     );
@@ -843,7 +880,7 @@ export async function approveTicket(
     phase: after.phase,
     verdict: null,
     code: null,
-    reason: `${input.approver} approved ticket ${state.run.requestSha256} over a green baseline (${describeOutcome(outcome)})`,
+    reason: `${input.approver} approved goal ${state.run.requestSha256} over a green baseline (${describeOutcome(outcome)})`,
     view: await viewOf(after, options),
   };
   });
@@ -917,8 +954,10 @@ async function advanceTicket(
       at,
     );
   }
+  const current = await derivedRun(options, runtime, state);
+  if (!current.ok) return current.blocked;
   const input = machineInputOf({
-    state,
+    state: current.value,
     from,
     at,
     guards: {
@@ -926,35 +965,105 @@ async function advanceTicket(
       implementation: UNMEASURED_IMPLEMENTATION,
       objectiveRecheck: "failed",
     },
-    artifactSha256: state.run.requestSha256,
+    artifactSha256: current.value.run.requestSha256,
     verdict: null,
   });
-  return await record(options, runtime, state, planOf("advance", input, decideTransition(input)), at);
+  return await record(
+    options,
+    runtime,
+    current.value,
+    planOf("advance", input, decideTransition(input)),
+    at,
+  );
 }
 
 /**
- * What a step owes before it may consult a model: an unreadable ticket, or no
- * approval on record, is refused with its own code and no attempt is opened, and
- * a step that may proceed is handed the ticket it may act on.
+ * The state the ticket step decides from: the one it was handed while the store
+ * already holds a derivation the goal contains, and the state after one derivation
+ * otherwise, so a retry the goal refused derives again instead of re-deciding a
+ * ticket the goal does not contain.
+ */
+async function derivedRun(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+): Promise<{ readonly ok: true; readonly value: RunState } | { readonly ok: false; readonly blocked: StepResult }> {
+  const goal = parseGoalDoc(state.run.request);
+  if (!goal.ok) return { ok: true, value: state };
+  const stored = derivedOf(state);
+  if (stored.ok && containedIn(goal.value, stored.value)) return { ok: true, value: state };
+  const asked = await derivationOf(options, state, goal.value);
+  if (!asked.ok) {
+    return {
+      ok: false,
+      blocked: blocked(
+        state.phase,
+        asked.error[0]?.code ?? "DERIVATION_PENDING",
+        `the goal is not derived: ${describeErrors(asked.error)}`,
+        await viewOf(state, options),
+      ),
+    };
+  }
+  await runtime.derive({ ticket: asked.value });
+  const reread = await readState(runtime);
+  if (reread === null) {
+    throw new PipelineRefused("STORE_INCONSISTENT", "the store lost the run it just derived for");
+  }
+  return { ok: true, value: reread };
+}
+
+/** The planner's seat: the one the options name, or the real one over the run's boundaries. */
+function plannerSeatFor(options: PipelineOptions): Result<PlannerSeat> {
+  const supplied = options.planner;
+  if (supplied !== undefined) return { ok: true, value: supplied };
+  return createPlannerSeat({
+    environment: options.environment,
+    models: options.models,
+    workspace: options.workspace,
+    store: options.store,
+    restartLimit: options.restartLimit,
+  });
+}
+
+/** The derivation the step asks the planner for: the approved goal, the projection it declares, and the refusal the last one earned. */
+async function derivationOf(
+  options: PipelineOptions,
+  state: RunState,
+  projection: GoalProjection,
+): Promise<Result<DerivedTicketDoc>> {
+  const seat = plannerSeatFor(options);
+  if (!seat.ok) return seat;
+  return await seat.value.derive({
+    goal: state.run.request,
+    projection,
+    refusal: state.run.refusal?.reason ?? null,
+  });
+}
+
+/**
+ * What a step owes before it may consult a model: a run whose goal is approved but
+ * whose derivation the store does not hold, or no approval on record, is refused
+ * with its own code and no attempt is opened, and a step that may proceed is handed
+ * the derived ticket it may act on.
  */
 type Gate =
-  | { readonly ok: true; readonly ticket: Ticket }
+  | { readonly ok: true; readonly ticket: DerivedTicketDoc }
   | { readonly ok: false; readonly code: TransitionRejectionCode; readonly reason: string };
 
 function gateOf(state: RunState, noApproval: string): Gate {
-  const ticket = ticketOf(state.run);
-  if (!ticket.ok) {
-    const first = ticket.error[0];
+  const derived = derivedOf(state);
+  if (!derived.ok) {
+    const first = derived.error[0];
     return {
       ok: false,
-      code: first?.code ?? "TICKET_INVALID",
-      reason: `ticket rejected before any model is consulted: ${describeErrors(ticket.error)}`,
+      code: first?.code ?? "DERIVATION_PENDING",
+      reason: `no derivation before any model is consulted: ${describeErrors(derived.error)}`,
     };
   }
   if (state.run.approval === null) {
     return { ok: false, code: "HUMAN_APPROVAL_REQUIRED", reason: noApproval };
   }
-  return { ok: true, ticket: ticket.value };
+  return { ok: true, ticket: derived.value };
 }
 
 async function advanceImplementation(
@@ -1105,8 +1214,9 @@ function workerSetupOf(options: PipelineOptions, seat: WorkerSeat): WorkerSetup 
 }
 
 /**
- * What one attempt is handed: the policy the store admitted, the ticket, and the
- * artifacts of the attempts before it — never a transcript.
+ * What one attempt is handed: the policy the store admitted, the ticket with the
+ * check it approved, and the artifacts of the attempts before it — never a
+ * transcript.
  *
  * A fresh attempt and a resumed one are handed the same artifacts, so a resume
  * cannot be given less to work from than the attempt it continues.
@@ -1122,6 +1232,22 @@ async function attemptTaskOf(
     ticket,
     previousDiff: await measuredDiff(options, state),
     refusal: state.run.refusal === null ? null : state.run.refusal.reason,
+    check: {
+      check: ticket.check,
+      run: async () => {
+        const measured = await runCheck(ticket.check, options.runner);
+        if (measured.ok) return measured.value;
+        const first = measured.error[0];
+        throw new PipelineRefused(
+          first?.code ?? "CHECK_FAILED",
+          first?.detail ??
+            `the ticket's check ${ticket.check.argv.join(" ")} could not be measured`,
+        );
+      },
+      record: async (receipt) => {
+        await recordSeatCheck(options.store, { attempt: policy.attempt, receipt });
+      },
+    },
   };
 }
 

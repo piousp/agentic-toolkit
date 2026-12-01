@@ -247,6 +247,12 @@ export interface SeatCheckRecord {
   receipt: RunCheckReceipt;
 }
 
+/** What one seat check left: the attempt it ran for and the receipt of the check. */
+export interface SeatCheckRequest {
+  readonly attempt: number;
+  readonly receipt: RunCheckReceipt;
+}
+
 /** What one review asks the store for: the seat, the diff it answered and its document. */
 export interface RecordReviewRequest {
   seat: ReviewSeat;
@@ -455,6 +461,8 @@ export interface Runtime {
   recordPlan(request: RecordTextRequest): Promise<PlanRecord>;
   /** Record the candidates block the seat returned, verbatim, as a new version of it. */
   recordCandidates(request: RecordTextRequest): Promise<CandidatesRecord>;
+  /** Record the receipt of one seat check, insert-only: a second one for the attempt is refused. */
+  recordSeatCheck(request: SeatCheckRequest): Promise<SeatCheckRecord>;
   show(): Promise<RuntimeView>;
   close(): Promise<void>;
 }
@@ -1537,6 +1545,41 @@ async function writeCandidates(
   });
 }
 
+/**
+ * Record the receipt of one seat check for its attempt. The table is insert-only,
+ * the same way an answer is: a second receipt for an attempt is refused, so the
+ * one the check left is never replaced behind the back of the audit.
+ */
+async function writeSeatCheck(
+  db: SqliteDatabase,
+  request: SeatCheckRequest,
+): Promise<SeatCheckRecord> {
+  return db.transaction(async (transaction) => {
+    const stored = await transaction.get<{ attempt: number }>(
+      "SELECT attempt FROM atelier_seat_check WHERE attempt = ?",
+      request.attempt,
+    );
+    if (stored !== undefined) {
+      throw new DocumentRefused([
+        {
+          code: "STORE_INCONSISTENT",
+          detail: `attempt ${request.attempt} already has a check receipt, which is preserved`,
+        },
+      ]);
+    }
+    const doc = JSON.stringify(request.receipt);
+    await transaction.run(
+      "INSERT INTO atelier_seat_check (attempt, doc) VALUES (?, ?)",
+      request.attempt,
+      doc,
+    );
+    return {
+      attempt: request.attempt,
+      receipt: readStoredJson<RunCheckReceipt>(doc, "a seat check receipt"),
+    };
+  });
+}
+
 /** Every review the store holds, oldest version first, each read with the diff it answered. */
 async function readReviews(db: SqliteExecutor): Promise<ReviewRecord[]> {
   const rows = await db.all<{ version: number; diff: string; doc: string }>(
@@ -1613,6 +1656,7 @@ function runtimeOver(db: SqliteDatabase, restartLimit: number): Runtime {
     recordDecision: (request) => writeDecision(db, request),
     recordPlan: (request) => writePlan(db, request),
     recordCandidates: (request) => writeCandidates(db, request),
+    recordSeatCheck: (request) => writeSeatCheck(db, request),
     show: () => readView(db),
     close: closeOnce(db),
   };
@@ -1652,4 +1696,21 @@ export async function openRuntime(
 export async function openProjection(path: string): Promise<Projection> {
   const db = await openNodeSqliteDatabase(path, { mode: "read-only" });
   return { show: () => readView(db), close: closeOnce(db) };
+}
+
+/**
+ * Record one seat check receipt from its own connection: the tool that ran the
+ * check calls this while the run's runtime is open, and the table is
+ * insert-only, so WAL lets the two connections coexist.
+ */
+export async function recordSeatCheck(
+  store: string,
+  request: SeatCheckRequest,
+): Promise<SeatCheckRecord> {
+  const runtime = await openRuntime(store);
+  try {
+    return await runtime.recordSeatCheck(request);
+  } finally {
+    await runtime.close();
+  }
 }

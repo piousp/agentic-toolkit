@@ -43,6 +43,7 @@ import {
 } from "./harness.ts";
 import type { AttemptSetup, AttemptStore, HarnessOpener } from "./harness.ts";
 import { SEAT_TOOL_NAMES, installSeatSurface, resolveSeatModel } from "./seats.ts";
+import type { SeatAnswerToolName } from "./seats.ts";
 import type { Result, ValidationError } from "./schema.ts";
 
 /**
@@ -90,6 +91,12 @@ export interface SeatDriverOptions {
   readonly restartLimit: number;
   /** Where the resolved pair must exist. Default: the model client itself. */
   readonly library?: ModelLibrary;
+  /**
+   * The one answer tool this seat replies through, when it replies through a tool.
+   * A seat that answers in prose declares none. A seat that declares one offers its
+   * registration among the change's tools, and it is installed after the six.
+   */
+  readonly answerTool?: SeatAnswerToolName;
   /** How one conversation's Harness is opened. Default: a Harness over the run's store. */
   readonly open?: HarnessOpener;
   /** The cancellation context every Harness call takes. Default: `BACKGROUND_CONTEXT`. */
@@ -127,7 +134,7 @@ export function createSeatDriver(options: SeatDriverOptions): Result<SeatDriver>
        */
       async open(change: AgentChange): Promise<SeatConversation> {
         const registry = createRegistry();
-        const surface = installSeatSurface(registry, surfaceOf(change));
+        const surface = installSeatSurface(registry, surfaceOf(change), options.answerTool);
         if (!surface.ok) throw refusedSurface(surface.error);
         const agent: AgentChange = { ...change, model, cwd: workspace };
         const store = await openAttemptStore(options.store);
