@@ -76,8 +76,14 @@ at a time, [NEVER] ask a question whose prerequisite is unsettled.
 **Frontier filtering (ask vs. assume).** Only decisions that change scope
 (what gets built, which system/files are touched, what success means) enter
 the round. If the ask does not define success, [ALWAYS] ask what success
-means in the first round. Low-impact decisions (naming, format, defaults,
-ordering) are assumed and flagged as explicit assumptions in `goal.md`.
+means in the first round, and ask with it the two other scope decisions the
+goal cannot be approved without: the area of the repository the goal owns and
+the one command that decides whether the work passed. Both carry a
+recommendation like any other question. Neither is an implementation detail:
+the area is what the goal may write, and the check is the criterion that
+turns the work into a pass or a fail. Low-impact decisions (naming, format,
+defaults, ordering) are assumed and flagged as explicit assumptions in
+`goal.md`.
 
 **No progress.** If the frontier did not shrink, state that in the next header
 and propose closing the remainder with recommendations flagged as assumptions.
@@ -140,7 +146,7 @@ downstream questions wait; the rest proceed. Non-blocking by design.
 
 Write `<session-dir>/goal.md` with this structure:
 
-```markdown
+````markdown
 # Goal
 Status: confirmed
 Goal: <one sentence>
@@ -153,11 +159,49 @@ Assumptions:
 - <flagged low-impact decision>
 Success criteria:
 - <observable outcome>; verify: <how to observe it>
+
+```json projection
+{ "schemaVersion": 1, "areaScope": ["src/server"], "check": { "argv": ["npm", "test"], "cwd": ".", "timeoutMs": 600000 } }
 ```
+````
 
 Include 1-3 success criteria at outcome level. [NEVER] name implementation
-details or tests in them. Use the same `D<N>` identifiers in both files and
-`- none` for an empty list.
+details or tests in them, and [NEVER] write the check there: a criterion is a
+sentence a person audits, and the machine reads the area and the check from
+the projection block instead. Use the same `D<N>` identifiers in both files
+and `- none` for an empty list.
+
+### The projection block
+
+The block is the only part of `goal.md` that a machine parses, and it holds
+exactly five fields: `schemaVersion`, `areaScope`, `check.argv`, `check.cwd`
+and `check.timeoutMs`. [ALWAYS] write exactly one fence labelled
+`json projection`: a document with none, or with two, is not a goal, and the
+approval is refused rather than repaired.
+
+- `schemaVersion`: `1`.
+- `areaScope`: one or more paths relative to the repository root. A path is
+  inside the area when it equals an entry or starts with an entry and a `/`.
+  [NEVER] an empty list, a duplicate, an absolute path, a `..` segment or
+  anything under `.git`: the area is what the goal may write, so an area
+  drawn too narrowly refuses the goal's own work after approval.
+- `check.argv`: the command as its argument list, never a shell string.
+- `check.cwd`: always `.`, because the check runs from the repository root.
+- `check.timeoutMs`: a positive integer, in milliseconds.
+
+The projection sits apart from the success criteria because the two answer
+different readers. A criterion says what the finished work looks like, in the
+outcome language a person audits; a projection says where the work may happen
+and which single command decides that it happened. Merged, every criterion
+would have to carry a command, which is the implementation detail the
+criteria exist without.
+
+When the human cannot name a check yet, [ALWAYS] propose the command the
+repository already runs, taken from the project manifest or from the test
+runner the scan found, present it in the round, and flag it in `Assumptions`
+as chosen rather than confirmed. [NEVER] leave the block without a check, and
+[NEVER] write a command nobody is going to run: the approval runs it, so a
+check that does not exist approves nothing.
 
 Write `<session-dir>/decisions.md` with this structure:
 

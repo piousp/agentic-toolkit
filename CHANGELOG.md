@@ -63,6 +63,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `README.md`, `agents/README.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `docs/roadmap.md`: the references to the deleted phase document and the vocabulary it defined are rewritten around the artifacts that remain.
 - `atelier/test/codes.test.ts`: the pinned rejection vocabulary carries `GOAL_INVALID`.
 - `README.md`, `AGENTS.md`, `agents/README.md`: the generated tables carry the new agent.
+- `skills/general/pablo-goal-discovery/SKILL.md`: `goal.md` carries exactly one `json projection` block with the area the goal owns and the command that decides the work, asked as frontier decisions in the round that defines success and declared as an assumption when no check can be named yet.
 
 ### Removed
 
