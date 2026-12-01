@@ -1933,10 +1933,10 @@ test("a failed recheck never reaches the decision seat and records OBJECTIVE_REC
   assert.equal(result.phase, "verdict", "the run stays at verdict");
   assert.equal(result.view?.status, "open", "the lifecycle stays open");
   assert.deepEqual(decider.dispatches, [], "no decision seat is consulted over a failed check");
-  assert.equal(result.view?.judgement?.kind, "refused", "the refusal is recorded as the judgement");
   assert.equal(
-    result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
-    "OBJECTIVE_RECHECK_FAILED",
+    result.view?.judgement,
+    null,
+    "a refusal writes no judgement: the artifact it was recorded against is on its receipt",
   );
 });
 
@@ -1968,10 +1968,10 @@ test("a malformed decision document keeps the run at verdict with DECISION_INVAL
   assert.equal(result.view?.status, "open", "the lifecycle stays open");
   assert.equal(result.view?.refusal?.code, "DECISION_INVALID", "the refusal is written");
   assert.match(result.reason, /not valid JSON/, "the refusal carries the validator's detail");
-  assert.equal(result.view?.judgement?.kind, "refused");
   assert.equal(
-    result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
-    "DECISION_INVALID",
+    result.view?.judgement,
+    null,
+    "a refusal writes no judgement, so nothing closes the run here",
   );
   const refused = await storedRun(f);
   assert.equal(refused.decisions.length, 0, "a document that does not parse is not a decision");
@@ -2716,10 +2716,10 @@ test("the view carries the store's request receipts in commit order, each with t
   assert.deepEqual(
     receipts,
     [
-      { requestId: "approve-goal@1", revision: 2 },
-      { requestId: "advance@2", revision: 3 },
+      { requestId: "approve-goal@1", revision: 2, artifactSha256: goalSeal() },
+      { requestId: "advance@2", revision: 3, artifactSha256: goalSeal() },
     ],
-    "every receipt the store holds appears once, in commit order, with the request id and the revision it produced",
+    "every receipt the store holds appears once, in commit order, with the request id, the revision it produced and the artifact it was recorded against",
   );
   const recorded = (shown?.history ?? []).map((entry) => entry.revision);
   assert.deepEqual(
@@ -2764,12 +2764,151 @@ test("a reader that closes and reopens the store sees the same transitions and r
   assert.deepEqual(
     first?.receipts,
     [
-      { requestId: "advance@1", revision: 2 },
-      { requestId: "advance@2", revision: 3 },
+      { requestId: "advance@1", revision: 2, artifactSha256: goalSeal() },
+      { requestId: "advance@2", revision: 3, artifactSha256: goalSeal() },
     ],
-    "a reopened run holds the receipts the store answered, with their request ids and revisions",
+    "a reopened run holds the receipts the store answered, with their request ids, revisions and artifacts",
   );
   assert.deepEqual(second?.receipts, first?.receipts, "a second reader sees the same receipts");
+});
+
+// --- Behaviour 21a: every receipt keeps the artifact it was recorded against ---
+
+/**
+ * The hash of the goal the run was approved for, computed here from the document the
+ * test wrote: the artifact an unmeasured transition is recorded against.
+ */
+function goalSeal(): string {
+  return createHash("sha256").update(goalText(), "utf8").digest("hex");
+}
+
+/**
+ * The hash of the change the guards measure: the tracked diff against the base commit,
+ * rendered here by git instead of read back from the store.
+ */
+async function patchSeal(root: string, baseRef: string): Promise<string> {
+  const printed = await git(root, ["diff", "--no-color", "--no-ext-diff", baseRef]);
+  return createHash("sha256").update(printed.stdout, "utf8").digest("hex");
+}
+
+test("T21a-1: a committed transition's receipt carries the artifact its request named, and a fresh reader reads it back beside the request id and the revision", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await initRun(options, initInput(f));
+  await approveGoal(options, { approver: "pablo" });
+  const advanced = await advance(options, { from: "ticket" });
+  assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
+
+  const shown = await showRun(options);
+
+  assert.deepEqual(
+    shown?.receipts,
+    [{ requestId: "advance@1", revision: 2, artifactSha256: goalSeal() }],
+    "every receipt names the artifact its transition was recorded against, beside the request id and the revision it produced",
+  );
+});
+
+test("T21a-2: the advance out of verdict is recorded against the diff the decision seat judged", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
+
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+
+  const shown = await showRun(options);
+  const last = shown?.receipts.at(-1);
+
+  assert.equal(
+    last?.revision,
+    shown?.revision,
+    "the last receipt answers the transition the verdict step committed, at the revision the run holds",
+  );
+  assert.equal(
+    last?.artifactSha256,
+    await patchSeal(f.root, f.baseCommit),
+    "the receipt names the change the seat judged, and not the goal the run was approved for",
+  );
+  assert.notEqual(last?.artifactSha256, goalSeal(), "an advance that judged a diff is not recorded against the goal");
+});
+
+test("T21a-3: a refusal carries the artifact it measured on its own receipt, and writes no judgement of its own", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
+  f.check.state = "red";
+
+  const result = await advance(options, { from: "verdict" });
+  assert.equal(result.kind, "refused", `a failed recheck completes nothing: ${result.reason}`);
+  assert.equal(result.code, "OBJECTIVE_RECHECK_FAILED");
+
+  const shown = await showRun(options);
+  const last = shown?.receipts.at(-1);
+
+  assert.equal(
+    last?.revision,
+    shown?.revision,
+    "the refusal's receipt answers the transition it committed, at the revision the run holds",
+  );
+  assert.equal(
+    last?.artifactSha256,
+    await patchSeal(f.root, f.baseCommit),
+    "the receipt names the change the refusal was recorded against",
+  );
+  assert.equal(
+    shown?.judgement,
+    null,
+    "a refusal writes no judgement: only what closes a run writes one",
+  );
+});
+
+test("T21a-4: a refusal at verdict and the retry that closes the round both keep the artifact they were recorded against", async (context) => {
+  const decider = scriptedDecider([MALFORMED, { ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toVerdict(context, { decider, refactor: detection.seat });
+
+  const refused = await advance(options, { from: "verdict" });
+  assert.equal(refused.kind, "refused", `the malformed document closes nothing: ${refused.reason}`);
+  assert.equal(refused.code, "DECISION_INVALID");
+
+  const retried = await advance(options, { from: "verdict" });
+  assert.equal(retried.kind, "advanced", `the retry advances the run: ${retried.reason}`);
+
+  detection.next({ raw: NO_CANDIDATES });
+  const closed = await advance(options, { from: "refactor" });
+  assert.equal(closed.kind, "completed", `the round closes: ${closed.reason}`);
+
+  const shown = await showRun(options);
+  const receipts = shown?.receipts ?? [];
+  const change = await patchSeal(f.root, f.baseCommit);
+  const seal = await areaSeal(f.root, GOAL_AREA);
+  const refusalReceipt = receipts.find((receipt) => receipt.revision === refused.view?.revision);
+  const retryReceipt = receipts.find((receipt) => receipt.revision === retried.view?.revision);
+
+  assert.equal(
+    refusalReceipt?.artifactSha256,
+    change,
+    "the refusal's receipt keeps the change it was recorded against, after two transitions moved the run past it",
+  );
+  assert.equal(
+    retryReceipt?.artifactSha256,
+    change,
+    "the retry's receipt names the change the decision seat judged",
+  );
+  assert.equal(
+    shown?.judgement?.kind,
+    "verdict",
+    "the round closed on a judgement, and no refusal replaced it",
+  );
+  assert.equal(
+    shown?.judgement?.artifactSha256,
+    seal,
+    "the closing judgement names the artifact of the closure, not the artifact of the refusal",
+  );
+  assert.notEqual(
+    shown?.judgement?.artifactSha256,
+    refusalReceipt?.artifactSha256,
+    "the two artifacts are kept apart: the receipt of the refusal and the judgement of the closure",
+  );
 });
 
 // --- The pipeline imports from the machine only what it calls ---

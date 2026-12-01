@@ -119,10 +119,14 @@ const attemptRequest = (overrides: Partial<AttemptRequest> = {}): AttemptRequest
   ...overrides,
 });
 
+/** The artifact a transition of this file is recorded against, unless a case names its own. */
+const RECORDED_ARTIFACT_SHA256 = "e".repeat(64);
+
 /** A transition a caller decided on revision 1: the payload a retry repeats. */
 const advanceRequest = (overrides: Partial<CommitRequest> = {}): CommitRequest => ({
   requestId: "advance-1",
   expectedRevision: 1,
+  artifactSha256: RECORDED_ARTIFACT_SHA256,
   outcome: "advanced",
   execution: "running",
   at: AT,
@@ -615,6 +619,7 @@ test("a commit at a stale revision is refused and writes nothing, and the curren
     const committed = await runtime.commit({
       requestId: "advance-1",
       expectedRevision: 1,
+      artifactSha256: RECORDED_ARTIFACT_SHA256,
       outcome: "advanced",
       execution: "running",
       at: AT,
@@ -627,6 +632,7 @@ test("a commit at a stale revision is refused and writes nothing, and the curren
       runtime.commit({
         requestId: "advance-2",
         expectedRevision: 1,
+        artifactSha256: RECORDED_ARTIFACT_SHA256,
         outcome: "completed",
         execution: "idle",
         at: AT,
@@ -642,6 +648,7 @@ test("a commit at a stale revision is refused and writes nothing, and the curren
     const retried = await runtime.commit({
       requestId: "advance-2",
       expectedRevision: 2,
+      artifactSha256: RECORDED_ARTIFACT_SHA256,
       outcome: "completed",
       execution: "idle",
       at: AT,
@@ -1098,7 +1105,7 @@ test("a second process resuming an answered attempt continues the same conversat
 /** The hash of the artifact the judge judged: the store keeps it beside the verdict. */
 const JUDGED_ARTIFACT_SHA256 = "b".repeat(64);
 
-test("a completed verdict is recorded with the artifact it judged, and a refusal records only its code", async (context) => {
+test("a completed verdict is recorded with the artifact it judged, and a transition that closes nothing records none", async (context) => {
   const decidedPath = await throwawayStore(context);
   const decided = await openRuntime(decidedPath);
   try {
@@ -1106,6 +1113,7 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
     await decided.commit({
       requestId: "complete-1",
       expectedRevision: 1,
+      artifactSha256: RECORDED_ARTIFACT_SHA256,
       outcome: "completed",
       execution: "idle",
       at: AT,
@@ -1162,6 +1170,7 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
       refused.commit({
         requestId: "complete-1",
         expectedRevision: 1,
+        artifactSha256: RECORDED_ARTIFACT_SHA256,
         outcome: "advanced",
         execution: "running",
         at: AT,
@@ -1180,26 +1189,16 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
     await refused.commit({
       requestId: "complete-1",
       expectedRevision: 1,
+      artifactSha256: RECORDED_ARTIFACT_SHA256,
       outcome: "rejected",
       execution: "idle",
       at: AT,
-      judgement: {
-        kind: "refused",
-        code: "DECISION_INVALID",
-        artifactSha256: JUDGED_ARTIFACT_SHA256,
-      },
     });
     const view = await refused.show();
-    assert.deepEqual(
+    assert.equal(
       view.verdict,
-      {
-        schemaVersion: 1,
-        runId: "run-1",
-        kind: "refused",
-        code: "DECISION_INVALID",
-        artifactSha256: JUDGED_ARTIFACT_SHA256,
-      },
-      "a refusal records the code the decision document was refused with, and carries no verdict",
+      null,
+      "a transition that does not close the run records no judgement: the refusal's artifact is on its receipt",
     );
     assert.equal(view.run?.lifecycle.status, "open", "the phase stays at verdict");
     assert.deepEqual(view.run?.history.at(-1), {

@@ -314,14 +314,20 @@ export interface CommitRequest {
   requestId: string;
   /** The revision the caller read before deciding. */
   expectedRevision: number;
+  /**
+   * The artifact the transition is recorded against: the hash of the bytes the
+   * caller decided over. It is part of the request's payload, so a replay naming
+   * another artifact is a conflict and not a replay.
+   */
+  artifactSha256: string;
   /** What the transition did to the run. */
   outcome: RunOutcome;
   /** The execution the transition leaves the run in. */
   execution: RunExecution;
   /**
-   * The judgement this transition records, when it decides one. A verdict closes
-   * the run with that verdict; a refusal records its code and leaves the run
-   * open, so the phase stays where it was.
+   * The judgement this transition records, when it decides one. Only the transition
+   * that closes the run records one, so a judgement always arrives with
+   * outcome=completed; a refusal leaves the run open and records no judgement.
    */
   judgement?: Judgement;
   /**
@@ -373,32 +379,22 @@ export interface AttemptAnswer {
 }
 
 /**
- * The judgement one transition records: the verdict the judge gave, with the hash
- * of the artifact it judged, or the closed code a refused output earned. The two
- * are one union, so a refusal cannot carry a verdict and a verdict cannot carry a
- * code: the store records one or the other and never both.
+ * The judgement one transition records: the verdict the run closed on, with the hash
+ * of the artifact that closure was recorded against. Only the transition that closes
+ * a run records one, so a judgement always carries a verdict and the closure's own
+ * artifact; a refusal's artifact lives on the receipt of the transition that refused.
  */
-export type Judgement =
-  | {
-      readonly kind: "verdict";
-      /** The verdict that closes the run. */
-      readonly verdict: FinalVerdict;
-      /** The hash of the artifact the judge judged. */
-      readonly artifactSha256: string;
-    }
-  | {
-      readonly kind: "refused";
-      /** The closed code the judge output was refused with. */
-      readonly code: DomainRejectionCode;
-      /** The hash of the artifact the judge was asked about. */
-      readonly artifactSha256: string;
-    };
+export interface Judgement {
+  readonly kind: "verdict";
+  /** The verdict that closes the run. */
+  readonly verdict: FinalVerdict;
+  /** The hash of the artifact the closure was recorded against. */
+  readonly artifactSha256: string;
+}
 
 /**
  * The judgement the store holds for the run, as an audit reads it back: the
- * judgement one transition recorded, with the identity of the run it judged. The
- * record carries the same union the write takes, so a refused record has no
- * verdict field at all and a completed one has no code.
+ * judgement the closure recorded, with the identity of the run it closed.
  */
 export type VerdictRecord = Judgement & { readonly schemaVersion: 1; readonly runId: string };
 
@@ -510,7 +506,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS atelier_receipt (
      request_id TEXT PRIMARY KEY,
      fingerprint TEXT NOT NULL,
-     revision INTEGER NOT NULL
+     revision INTEGER NOT NULL,
+     artifact_sha256 TEXT NOT NULL
    ) STRICT`,
   `CREATE TABLE IF NOT EXISTS atelier_answer (
      attempt INTEGER PRIMARY KEY,
@@ -526,10 +523,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
    ) STRICT`,
   `CREATE TABLE IF NOT EXISTS atelier_verdict (
      run_id TEXT PRIMARY KEY,
-     verdict TEXT,
-     code TEXT,
-     artifact_sha256 TEXT NOT NULL,
-     CHECK ((verdict IS NULL) <> (code IS NULL))
+     verdict TEXT NOT NULL,
+     artifact_sha256 TEXT NOT NULL
    ) STRICT`,
   `CREATE TABLE IF NOT EXISTS atelier_ticket (
      version INTEGER PRIMARY KEY,
@@ -974,9 +969,10 @@ function receiptOf(run: RunDoc, requestId: string, revision: number): Receipt {
 }
 
 /**
- * Identity of the payload a request carries: the effect it asks the run for. The
- * revision it was decided on and the clock it arrived with stay out of it, so a
- * retry that arrives after a restart still names the same payload.
+ * Identity of the payload a request carries: the effect it asks the run for and the
+ * artifact it is recorded against. The revision it was decided on and the clock it
+ * arrived with stay out of it, so a retry that arrives after a restart still names
+ * the same payload.
  */
 function payloadFingerprint(request: CommitRequest): string {
   return sha256Hex(
@@ -984,6 +980,7 @@ function payloadFingerprint(request: CommitRequest): string {
       outcome: request.outcome,
       execution: request.execution,
       judgement: request.judgement ?? null,
+      artifactSha256: request.artifactSha256,
     }),
   );
 }
@@ -1011,25 +1008,17 @@ function readFinalVerdict(raw: string): FinalVerdict {
 
 /**
  * A judgement a request may record, checked against the transition it arrived
- * with: a verdict is the one that closes the run, and a refusal is one that
- * leaves it open. A request that contradicts itself writes nothing.
+ * with: the verdict of a closure, and nothing else, is what a judgement records.
+ * A request that contradicts itself writes nothing.
  */
 function requireJudgement(request: CommitRequest): void {
   const judgement = request.judgement;
   if (judgement === undefined) return;
-  if (judgement.kind === "verdict" && request.outcome !== "completed") {
+  if (request.outcome !== "completed") {
     throw new DocumentRefused([
       {
         code: "STORE_INCONSISTENT",
         detail: `a ${judgement.verdict} verdict closes the run, and the transition it arrived with is "${request.outcome}"`,
-      },
-    ]);
-  }
-  if (judgement.kind === "refused" && request.outcome === "completed") {
-    throw new DocumentRefused([
-      {
-        code: "STORE_INCONSISTENT",
-        detail: `a refusal records ${judgement.code} without closing the run, and the transition it arrived with is "completed"`,
       },
     ]);
   }
@@ -1054,10 +1043,10 @@ function requireDisagreement(request: CommitRequest): void {
 }
 
 /**
- * Record the judgement of one run. A verdict and its artifact hash are written
- * together, so the audit never finds one without the other; a refusal replaces
- * the record with its code and no verdict, because the phase it left open is
- * still waiting for one.
+ * Record the judgement of one run: the verdict it closed on and the artifact the
+ * closure was recorded against are written together, so the audit never finds one
+ * without the other. A judgement the store already holds is replaced by the closure
+ * that writes next, and no refusal ever writes one.
  */
 async function writeJudgement(
   db: SqliteExecutor,
@@ -1065,14 +1054,12 @@ async function writeJudgement(
   judgement: Judgement,
 ): Promise<void> {
   await db.run(
-    `INSERT INTO atelier_verdict (run_id, verdict, code, artifact_sha256) VALUES (?, ?, ?, ?)
+    `INSERT INTO atelier_verdict (run_id, verdict, artifact_sha256) VALUES (?, ?, ?)
      ON CONFLICT(run_id) DO UPDATE SET
        verdict = excluded.verdict,
-       code = excluded.code,
        artifact_sha256 = excluded.artifact_sha256`,
     runId,
-    judgement.kind === "verdict" ? judgement.verdict : null,
-    judgement.kind === "verdict" ? null : judgement.code,
+    judgement.verdict,
     judgement.artifactSha256,
   );
 }
@@ -1081,37 +1068,18 @@ async function writeJudgement(
 async function readVerdict(db: SqliteExecutor, runId: string): Promise<VerdictRecord | null> {
   const row = await db.get<{
     run_id: string;
-    verdict: string | null;
-    code: string | null;
+    verdict: string;
     artifact_sha256: string;
   }>(
-    "SELECT run_id, verdict, code, artifact_sha256 FROM atelier_verdict WHERE run_id = ?",
+    "SELECT run_id, verdict, artifact_sha256 FROM atelier_verdict WHERE run_id = ?",
     runId,
   );
   if (row === undefined) return null;
-  if (row.verdict !== null) {
-    return {
-      schemaVersion: 1,
-      runId: row.run_id,
-      kind: "verdict",
-      verdict: readFinalVerdict(row.verdict),
-      artifactSha256: row.artifact_sha256,
-    };
-  }
-  const code = readEndCode(row.code);
-  if (code === null) {
-    throw new DocumentRefused([
-      {
-        code: "STORE_INCONSISTENT",
-        detail: "the store holds a verdict row with neither a verdict nor a code",
-      },
-    ]);
-  }
   return {
     schemaVersion: 1,
     runId: row.run_id,
-    kind: "refused",
-    code,
+    kind: "verdict",
+    verdict: readFinalVerdict(row.verdict),
     artifactSha256: row.artifact_sha256,
   };
 }
@@ -1160,22 +1128,14 @@ async function commitTransition(
       transaction,
       nextRunDoc(
         previous,
-        judgement !== undefined && judgement.kind === "verdict"
-          ? {
-              outcome: request.outcome,
-              execution: request.execution,
-              at: request.at,
-              verdict: judgement.verdict,
-              refusal: request.refusal ?? null,
-              disagreement: request.disagreement ?? null,
-            }
-          : {
-              outcome: request.outcome,
-              execution: request.execution,
-              at: request.at,
-              refusal: request.refusal ?? null,
-              disagreement: request.disagreement ?? null,
-            },
+        {
+          outcome: request.outcome,
+          execution: request.execution,
+          at: request.at,
+          ...(judgement === undefined ? {} : { verdict: judgement.verdict }),
+          refusal: request.refusal ?? null,
+          disagreement: request.disagreement ?? null,
+        },
         revision,
       ),
     );
@@ -1183,10 +1143,11 @@ async function commitTransition(
       await writeJudgement(transaction, run.runId, judgement);
     }
     await transaction.run(
-      "INSERT INTO atelier_receipt (request_id, fingerprint, revision) VALUES (?, ?, ?)",
+      "INSERT INTO atelier_receipt (request_id, fingerprint, revision, artifact_sha256) VALUES (?, ?, ?, ?)",
       request.requestId,
       fingerprint,
       revision,
+      request.artifactSha256,
     );
     return receiptOf(run, request.requestId, revision);
   });

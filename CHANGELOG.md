@@ -72,6 +72,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `CHECK_DISAGREEMENT`, the code the run document records when the seat's own run of the check and the guard's measurement part ways.
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the refactor seat gains a plan dispatch, whose question is the lane's `mode: plan` envelope and whose one answer is the text verbatim beside the `## PLAN` or `## BLOCKED` discriminator the caller reads.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `RunCreation.baseline` writes the baseline a round measured before its first attempt into the run document, and a creation that measured none leaves it null.
+- `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `atelier_receipt` gains the artifact each transition was recorded against, `CommitRequest.artifactSha256` names it, `ReceiptView.artifactSha256` reads it back beside the request id and the revision, and the artifact joins the payload fingerprint so a replay naming another one is a conflict.
 
 ### Changed
 
@@ -105,6 +106,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceVerdict` consults the decision seat over the guarded diff and records one row per call before the transition it produced, appeals an escalation once to the stronger seat, keeps the run at verdict with `DECISION_INVALID` when a document does not parse and hands that refusal to the next dispatch, and blocks naming the seat that is not configured.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from verdict` resolves `ATELIER_DECIDER_*` and `ATELIER_DECIDER_STRONG_*` before the step runs, builds both seats with the run's `--restart-limit` and the published contract as their instructions, and blocks naming the pair or the contract it could not read.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `DECISION_PENDING`, `DECISION_INVALID` and `ESCALATION_EXHAUSTED`.
+- `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the judgement the store holds is written only by the transition that closes a run, so a refusal writes none and keeps the artifact it was recorded against on its own receipt, while the closing judgement keeps the artifact of the closure.
 
 ### Fixed
 
@@ -122,6 +124,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/judge.ts`, `atelier/src/judgeDriver.ts`, `atelier/test/judge.test.ts`, `atelier/test/judgeDriver.test.ts`: the judge and its driver, retired whole with the seat that now decides the verdict; the red objective recheck it owned is refused before any seat is consulted.
 - `atelier/src/schema.ts`, `atelier/test/schema.test.ts`: `JudgeOutput` and `parseJudgeOutput` are retired with the judge's document, and `JUDGE_OUTPUT_MAX_BYTES` stays in `atelier/src/bytes.ts` as the review document's cap.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: `JUDGE_PENDING` and `JUDGE_OUTPUT_INVALID` leave the closed vocabulary.
+- `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the `refused` member of `Judgement` leaves with the `atelier_verdict.code` column and the table check that used it, because a refusal has no judgement left to write and its code stays on the run document's refusal.
 
 ## 2026-11-29
 

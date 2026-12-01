@@ -228,13 +228,13 @@ export interface AttemptView {
 }
 
 /**
- * One receipt the store holds: the request id it answered and the revision that
- * request produced. The store's own row carries those two facts and nothing else,
- * so the view reports those two and invents no field the store never wrote.
+ * One receipt the store holds: the request id it answered, the revision that request
+ * produced and the artifact the transition it recorded was recorded against.
  */
 export interface ReceiptView {
   readonly requestId: string;
   readonly revision: number;
+  readonly artifactSha256: string;
 }
 
 /** The run as a caller reads it. */
@@ -264,11 +264,12 @@ export interface RunView {
   readonly history: readonly RunTransition[];
   /**
    * The receipts the store holds, in commit order: one per request id that
-   * passed the commit path, with the revision that request produced. A revision
-   * the store answered is a transition it holds, but the converse does not hold:
-   * creating the run, admitting an attempt and refusing one at its restart limit
-   * each record a transition without passing that path, so the receipts are the
-   * commits that passed it, not the whole history.
+   * passed the commit path, with the revision that request produced and the
+   * artifact its transition was recorded against. A revision the store answered is
+   * a transition it holds, but the converse does not hold: creating the run,
+   * admitting an attempt and refusing one at its restart limit each record a
+   * transition without passing that path, so the receipts are the commits that
+   * passed it, not the whole history.
    */
   readonly receipts: readonly ReceiptView[];
 }
@@ -480,10 +481,16 @@ function uniqueSorted(values: readonly string[]): string[] {
 async function receiptsOf(store: string): Promise<ReceiptView[]> {
   const db = await openNodeSqliteDatabase(store, { mode: "read-only" });
   try {
-    const rows = await db.all<{ request_id: string; revision: number }>(
-      "SELECT request_id, revision FROM atelier_receipt ORDER BY revision",
-    );
-    return rows.map((row) => ({ requestId: row.request_id, revision: row.revision }));
+    const rows = await db.all<{
+      request_id: string;
+      revision: number;
+      artifact_sha256: string;
+    }>("SELECT request_id, revision, artifact_sha256 FROM atelier_receipt ORDER BY revision");
+    return rows.map((row) => ({
+      requestId: row.request_id,
+      revision: row.revision,
+      artifactSha256: row.artifact_sha256,
+    }));
   } finally {
     await db.close();
   }
@@ -579,7 +586,10 @@ function refusal(
   return { kind: "refused", phase, verdict: null, code, reason, view };
 }
 
-/** One commit, decided: what it records, what it says and what it leaves behind. */
+/**
+ * One commit, decided: what it records, what it says, what it leaves behind and the
+ * artifact it was recorded against.
+ */
 interface Plan {
   readonly command: string;
   readonly outcome: RunOutcome;
@@ -587,6 +597,8 @@ interface Plan {
   readonly reason: string;
   readonly paths: readonly string[];
   readonly verdict: FinalVerdict | null;
+  /** The hash of the artifact this transition is recorded against. */
+  readonly artifactSha256: string;
   readonly judgement?: Judgement;
   readonly disagreement?: CheckDisagreement;
 }
@@ -646,6 +658,7 @@ function planOf(
         reason: receipt.reason,
         paths: [],
         verdict: null,
+        artifactSha256: input.artifactSha256,
       };
     case "complete":
       return {
@@ -655,6 +668,7 @@ function planOf(
         reason: receipt.reason,
         paths: [],
         verdict: decision.verdict,
+        artifactSha256: input.artifactSha256,
       };
     case "stay":
     case "reject":
@@ -665,6 +679,7 @@ function planOf(
         reason: receipt.reason,
         paths: receipt.paths,
         verdict: null,
+        artifactSha256: input.artifactSha256,
       };
     default:
       throw new PipelineRefused("STORE_INCONSISTENT", "the machine answered with no decision");
@@ -675,9 +690,10 @@ function refusalPlan(
   command: string,
   code: TransitionRejectionCode,
   reason: string,
+  artifactSha256: string,
   paths: readonly string[] = [],
 ): Plan {
-  return { command, outcome: "rejected", code, reason, paths, verdict: null };
+  return { command, outcome: "rejected", code, reason, paths, verdict: null, artifactSha256 };
 }
 
 /**
@@ -699,6 +715,7 @@ async function record(
   await runtime.commit({
     requestId: `${plan.command}@${state.run.revision}`,
     expectedRevision: state.run.revision,
+    artifactSha256: plan.artifactSha256,
     outcome: plan.outcome,
     execution,
     at,
@@ -883,6 +900,7 @@ export async function approveGoal(
         "approve-goal",
         "HUMAN_APPROVAL_REQUIRED",
         `the run already holds the approval ${recorded.approver} granted at ${recorded.approvedAt} for goal ${recorded.goalSha256}, so a second approval is refused`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -898,6 +916,7 @@ export async function approveGoal(
         "approve-goal",
         first?.code ?? "GOAL_INVALID",
         `goal rejected: ${describeErrors(goal.error)}`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -913,6 +932,7 @@ export async function approveGoal(
         "approve-goal",
         first?.code ?? "CHECK_FAILED",
         `the baseline check could not be recorded: ${first?.detail ?? "the parser named no defect"}`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -927,6 +947,7 @@ export async function approveGoal(
         "approve-goal",
         "BASELINE_FAILED",
         `the baseline check \`${baseline.value.argv.join(" ")}\` did not pass (${describeOutcome(outcome)}), so the goal is not approved`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -1022,6 +1043,7 @@ async function advanceTicket(
         "advance",
         "HUMAN_APPROVAL_REQUIRED",
         "the run holds no approval on record, so no baseline was measured and no ticket advances",
+        state.run.requestSha256,
       ),
       at,
     );
@@ -1155,7 +1177,7 @@ async function advanceImplementation(
       options,
       runtime,
       state,
-      refusalPlan("advance", gate.code, gate.reason),
+      refusalPlan("advance", gate.code, gate.reason, state.run.requestSha256),
       at,
     );
   }
@@ -1494,6 +1516,7 @@ async function fixAttempt(
         "advance",
         first?.code ?? "CHECK_FAILED",
         `the fix attempt left a diff the guards refuse: ${first?.detail ?? "the guards named no defect"}`,
+        current.run.requestSha256,
         first?.paths ?? [],
       ),
       at,
@@ -1532,7 +1555,7 @@ async function advanceReview(
       options,
       runtime,
       state,
-      refusalPlan("advance", gate.code, gate.reason),
+      refusalPlan("advance", gate.code, gate.reason, state.run.requestSha256),
       at,
     );
   }
@@ -1609,6 +1632,7 @@ async function advanceReview(
         "advance",
         first?.code ?? "SCHEMA_UNSUPPORTED",
         `the ${missing.seat} seat produced no review document: ${first?.detail ?? "the seat named no defect"}`,
+        current.run.requestSha256,
       ),
       at,
     );
@@ -1819,7 +1843,7 @@ async function advanceVerdict(
       options,
       runtime,
       state,
-      refusalPlan("advance", gate.code, gate.reason),
+      refusalPlan("advance", gate.code, gate.reason, state.run.requestSha256),
       at,
     );
   }
@@ -1849,7 +1873,6 @@ async function advanceVerdict(
         ...plan,
         code: measured.code,
         reason: `${plan.reason}: ${measured.detail}`,
-        judgement: { kind: "refused", code: measured.code, artifactSha256 },
       },
       at,
     );
@@ -2073,6 +2096,7 @@ async function cycleCountOf(
             "advance",
             "STORE_INCONSISTENT",
             `the chain ${state.run.chainId} holds no cycle count, so round ${state.run.round} runs on none`,
+            state.run.requestSha256,
           ),
           at,
         ),
@@ -2107,6 +2131,7 @@ async function cycleCountOf(
           "advance",
           "DECISION_INVALID",
           `the cycle count is no decision document: ${answered.error[0]?.detail ?? "the seat named no defect"}`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2123,6 +2148,7 @@ async function cycleCountOf(
           "advance",
           "DECISION_INVALID",
           `the decision seat answered a ${answered.value.decision} document, and the phase asked for a cycle count`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2166,6 +2192,7 @@ async function selectCandidates(
           "advance",
           "DECISION_INVALID",
           `the candidate selection is no decision document: ${answered.error[0]?.detail ?? "the seat named no defect"}`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2182,6 +2209,7 @@ async function selectCandidates(
           "advance",
           "DECISION_INVALID",
           `the decision seat answered a ${answered.value.decision} document, and the phase offered it ${offered.map((candidate) => candidate.id).join(", ")} to select from`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2223,6 +2251,7 @@ async function openSibling(
           "advance",
           first?.code ?? "CHECK_FAILED",
           `the baseline of round ${next} could not be measured: ${first?.detail ?? "the guard named no defect"}`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2240,6 +2269,7 @@ async function openSibling(
           "advance",
           "BASELINE_FAILED",
           `the baseline check \`${measured.value.argv.join(" ")}\` did not pass (${describeOutcome(outcome)}), so round ${next} does not open`,
+          state.run.requestSha256,
         ),
         at,
       ),
@@ -2358,7 +2388,7 @@ async function advanceRefactor(
       options,
       runtime,
       state,
-      refusalPlan("advance", gate.code, gate.reason),
+      refusalPlan("advance", gate.code, gate.reason, state.run.requestSha256),
       at,
     );
   }
@@ -2372,6 +2402,7 @@ async function advanceRefactor(
         "advance",
         "GOAL_INVALID",
         `the goal the run holds names no area to detect in: ${describeErrors(goal.error)}`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -2392,6 +2423,7 @@ async function advanceRefactor(
         "advance",
         first?.code ?? "WORKSPACE_MISMATCH",
         `the detection cannot be dispatched over the area the goal owns: ${first?.detail ?? "the dispatch named no defect"}`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -2416,6 +2448,7 @@ async function advanceRefactor(
         "advance",
         first?.code ?? "SCHEMA_UNSUPPORTED",
         `the detection seat produced no candidate block: ${first?.detail ?? "the seat named no defect"}`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -2433,6 +2466,7 @@ async function advanceRefactor(
         "advance",
         "STORE_INCONSISTENT",
         `the chain ${state.run.chainId} follows a store that holds no run, so round ${state.run.round} has no verdict to close with`,
+        state.run.requestSha256,
       ),
       at,
     );
@@ -2467,6 +2501,7 @@ async function advanceRefactor(
           "advance",
           first?.code ?? "SCHEMA_UNSUPPORTED",
           `the plan seat produced no plan: ${first?.detail ?? "the seat named no defect"}`,
+          state.run.requestSha256,
         ),
         at,
       );
@@ -2522,10 +2557,12 @@ async function refuseDecision(
     options,
     runtime,
     state,
-    {
-      ...refusalPlan("advance", code, `the decision seat's answer is not a decision document: ${detail}`),
-      judgement: { kind: "refused", code, artifactSha256 },
-    },
+    refusalPlan(
+      "advance",
+      code,
+      `the decision seat's answer is not a decision document: ${detail}`,
+      artifactSha256,
+    ),
     at,
   );
 }
@@ -2652,7 +2689,13 @@ async function continueAttempt(
     "the run holds no approval on record, so the interrupted attempt is not measured and not continued",
   );
   if (!gate.ok) {
-    return await record(options, runtime, state, refusalPlan("resume", gate.code, gate.reason), at);
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan("resume", gate.code, gate.reason, state.run.requestSha256),
+      at,
+    );
   }
   const seat = workerSeat(options);
   if (!seat.ok) {
@@ -2703,7 +2746,13 @@ async function applyStoredAnswer(
   at: string,
 ): Promise<StepResult> {
   if (!gate.ok) {
-    return await record(options, runtime, state, refusalPlan("resume", gate.code, gate.reason), at);
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan("resume", gate.code, gate.reason, state.run.requestSha256),
+      at,
+    );
   }
   if (evaluation === null) {
     throw new PipelineRefused(

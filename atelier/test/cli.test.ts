@@ -1510,7 +1510,7 @@ test("show prints the transitions and the receipts the store holds, so the recor
   assert.equal(shown, EXIT_ADVANCED, "show reads the run it prints");
   const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
     history?: { revision?: number; outcome?: string }[];
-    receipts?: { requestId?: string; revision?: number }[];
+    receipts?: { requestId?: string; revision?: number; artifactSha256?: string }[];
   };
   assert.deepEqual(
     printed.history?.map((entry) => entry.outcome),
@@ -1519,8 +1519,8 @@ test("show prints the transitions and the receipts the store holds, so the recor
   );
   assert.deepEqual(
     printed.receipts,
-    [{ requestId: "advance@1", revision: 2 }],
-    "the printed view carries the receipts the store holds, with their request ids and revisions",
+    [{ requestId: "advance@1", revision: 2, artifactSha256: sha256Hex(goalText()) }],
+    "the printed view carries the receipts the store holds, with their request ids, revisions and artifacts",
   );
 
   // A second reading process prints the same record: nothing is kept between reads.
