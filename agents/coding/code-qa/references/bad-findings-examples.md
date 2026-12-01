@@ -18,8 +18,7 @@ wrong output. No one can verify it and no one can fix from it.
 **Reported properly:** promote it with named inputs, or downgrade to a doubt if the scenario
 cannot be built:
 ```
-1. [HIGH] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a
-   free line
+1. [HIGH] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a free line
    Failure scenario: quantity = 0, unitPrice = 10; the removed `quantity < 1` check no
    longer fires, line 40 computes 0 * 10 = 0 and InvoiceBuilder bills a 0.00 line → a
    zero-quantity line reaches the invoice instead of being rejected.
@@ -44,8 +43,7 @@ feeling, not a defect; the agent explicitly bans hand-wavy "this might be slow" 
 **Reported properly:** drop it (no scenario means it is not a finding) or make the degradation
 path concrete with premises in the diff:
 ```
-2. [MEDIUM] services/ingest/Handler.kt:61: exponential backoff replaced by a fixed 200 ms
-   delay, the retry budget now lasts 2 s
+2. [MEDIUM] services/ingest/Handler.kt:61: exponential backoff replaced by a fixed 200 ms delay, the retry budget now lasts 2 s
    Failure scenario: the upstream is down for 30 s; with maxAttempts = 10 and a fixed
    200 ms delay each message exhausts its attempts after 2 s and is dead-lettered, where
    the removed 1-2-4-8-16 s backoff outlasted the outage.
@@ -81,8 +79,7 @@ agent forbids style comments: "If you catch yourself writing a style comment, de
 
 **Reported properly:** drop it. Keep it only if the size causes a reachable wrong output:
 ```
-4. [MEDIUM] services/orders/ShipmentService.kt:88: new early return skips the audit write
-   at line 120
+4. [MEDIUM] services/orders/ShipmentService.kt:88: new early return skips the audit write at line 120
    Failure scenario: an admin order from an external IP takes the early return at line 88,
    after ship() at line 85 and before the audit write at line 120 → the order ships with no
    audit record.
@@ -109,9 +106,7 @@ HIGH; this has neither.
 verdict NEEDS CLARIFICATION:
 ```
 ### Open Questions / Doubts
-- services/checkout/GeoGate.kt:112 - sanctioned customers can still buy if "sanctioned
-  customer" means the billing country; the gate keys on the ship country and the ticket
-  does not say which - ask the ticket owner which country defines a sanctioned customer
+- services/checkout/GeoGate.kt:112 - sanctioned customers can still buy if "sanctioned customer" means the billing country; the gate keys on the ship country and the ticket does not say which - ask the ticket owner which country defines a sanctioned customer
 ### Verdict: NEEDS CLARIFICATION
 ```
 
@@ -129,8 +124,7 @@ HIGH requires "wrong output for a traced consumer"; without one the severity is 
 the ticket asks for the new multiplier and the diff removes no assertion, it is not a
 Finding: report it on the Integration Coverage line, naming the one missing assertion:
 ```
-- services/notifications/Backoff.kt:74 (multiplier 3 → 2): NOT COVERED (missing: assert the
-  retry schedule)
+- services/notifications/Backoff.kt:74: NOT COVERED (multiplier 3 → 2; missing: assert the retry schedule)
 ```
 (see findings-examples.md #7 for the shape). When no ticket line covers the change, it is a
 deliberate behavior change: a MEDIUM finding written as "before → after: intended?".
@@ -150,9 +144,7 @@ the scenario cannot occur and the invariant is not checkable at this boundary.
 **Reported properly:** read the caller; if it fixes the order, the suspicion becomes residual
 risk, not a finding:
 ```
-- services/pricing/DealPicker.kt:28 - ties would pick a different deal if a caller fed deals
-  in varying order; the only caller, RankingService.kt:22 (read), sorts by score first -
-  grep other repos for bestDeal() callers
+- services/pricing/DealPicker.kt:28 - ties would pick a different deal if a caller fed deals in varying order; the only caller, RankingService.kt:22 (read), sorts by score first - grep other repos for bestDeal() callers
 ```
 (contrast with findings-examples.md #11, where the caller feeds unsorted input)
 
@@ -168,8 +160,7 @@ line, the author cannot find the defect and the reviewer cannot verify it.
 
 **Reported properly:**
 ```
-8. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic
-   update
+8. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes → final balance 150 instead of 200.
    Premises: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()

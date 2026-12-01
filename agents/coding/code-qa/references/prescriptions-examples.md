@@ -144,8 +144,7 @@ first, assert exactly that; if no source exists, the observation is a doubt, not
 
 **Bad:**
 ```
-- services/queue/QueueConsumer.kt:22 - a redelivered message may be applied twice; can
-  redelivery reach this consumer? - read the ack order in QueueConsumer.kt
+- services/queue/QueueConsumer.kt:22 - a redelivered message may be applied twice; can redelivery reach this consumer? - read the ack order in QueueConsumer.kt
   Prescription: regression test - assert the dedup guard survives a restart.
 ```
 

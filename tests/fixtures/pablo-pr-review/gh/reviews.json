@@ -1,0 +1,6 @@
+[
+  [
+    {"id": 8002, "state": "COMMENTED", "body": "", "user": {"login": "asmith"}, "html_url": "https://git.example.test/acme/widget/pull/12#pullrequestreview-8002"},
+    {"id": 8001, "state": "CHANGES_REQUESTED", "body": "The retry loop needs a bound.", "user": {"login": "jdoe"}, "html_url": "https://git.example.test/acme/widget/pull/12#pullrequestreview-8001"}
+  ]
+]

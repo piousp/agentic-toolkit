@@ -1,0 +1,51 @@
+diff --git a/docs/old.md b/docs/old.md
+deleted file mode 100644
+index 3b18e51..0000000
+--- a/docs/old.md
++++ /dev/null
+@@ -1,2 +0,0 @@
+-# Old notes
+-Superseded by the order guide.
+diff --git a/src/new-util.ts b/src/new-util.ts
+new file mode 100644
+index 0000000..8c7e5a6
+--- /dev/null
++++ b/src/new-util.ts
+@@ -0,0 +1,8 @@
++export function roundCents(value: number): number {
++  return Math.round(value * 100) / 100;
++}
++
++export function readItems(cart: Cart): Item[] {
++  return cart.items;
++}
++
+diff --git a/src/order.ts b/src/order.ts
+index 5d9f1c2..e4a7b03 100644
+--- a/src/order.ts
++++ b/src/order.ts
+@@ -8,9 +8,12 @@ export function applyDiscount(order: Order, code: Code): number {
+   const subtotal = sum(order.items);
+-  return subtotal;
++  try {
++    return subtotal - discountFor(code);
++  } catch (e) {
++    return 0;
++  }
+ }
+ 
+ export function label(order: Order): string {
++  return order.id;
+ }
+diff --git a/src/pay.ts b/src/pay.ts
+index 7a1b2c3..9f8e7d6 100644
+--- a/src/pay.ts
++++ b/src/pay.ts
+@@ -27,6 +27,9 @@ export async function charge(order: Order): Promise<Receipt> {
+   const gateway = connect();
++  for (let attempt = 0; attempt < retries; attempt++) {
++    const receipt = await gateway.charge(order.total, newRequestId());
++    if (receipt.ok) return receipt;
++  }
+   return failed(order);
+ }

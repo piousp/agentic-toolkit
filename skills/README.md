@@ -17,6 +17,7 @@ list below is generated from each `SKILL.md`; rules for adding one are in
 | Skill | Category | What it does |
 |---|---|---|
 | [`pablo-coding-style`](./coding/pablo-coding-style/SKILL.md) | `coding` | The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical edits. |
+| [`pablo-pr-review`](./coding/pablo-pr-review/SKILL.md) | `coding` | Reviews a PR or commit range with three agents and writes one report per round. |
 | [`pablo-refactor`](./coding/pablo-refactor/SKILL.md) | `coding` | Freeze, detect, select, plan: the driver of the refactor cycle. |
 | [`pablo-goal-discovery`](./general/pablo-goal-discovery/SKILL.md) | `general` | Turns a vague ask into a confirmed goal through numbered decisions. |
 | [`writing-agent-skills`](./general/writing-agent-skills/SKILL.md) | `general` | How to write, tighten and retire an agent skill, from frontmatter to tests. |
