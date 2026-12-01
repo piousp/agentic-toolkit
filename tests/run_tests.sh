@@ -957,6 +957,22 @@ pr_report "pablo-pr-review parse code-qa: an empty review with no suite gives on
   "$([ "$status" -eq 0 ] && [ "$got" = '1 qa.C1 FYI No integration suite (searched: **/*.test.ts and **/*.spec.ts in this repository)' ] && echo 1 || echo 0)" \
   "exit $status, got '$got'"
 
+# pr_field_is <agent> <fixture> <root> <label> <record key> <field> <expected> <python edit of the text t>: the edited report parses and the field equals <expected>.
+pr_field_is() {
+  local agent="$1" fixture="$2" root="$3" label="$4" key="$5" field="$6" expected="$7" edit="$8" file out status got
+  want "pablo-pr-review parse $agent: $label" || return 0
+  file="$root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$fixture" "$file" "$edit"
+  out="$(python3 "$pr_review" parse --agent "$agent" "$file" 2>"$root/stderr")"
+  status=$?
+  got="$(printf '%s\n' "$out" | python3 -c 'import json, sys
+record = [r for r in json.load(sys.stdin)["records"] if r["key"] == sys.argv[1]][0]
+print(dict(record["fields"]).get(sys.argv[2], "missing"))' "$key" "$field" 2>/dev/null)"
+  pr_report "pablo-pr-review parse $agent: $label" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$expected" ] && echo 1 || echo 0)" \
+    "exit $status, got '$got', stderr $(cat "$root/stderr")"
+}
+
 # pr_qa_rejects <label> <fragment> <fixture> <python edit of the text t>: the edited report exits 1 with the rule named.
 pr_qa_rejects() {
   local label="$1" fragment="$2" fixture="$3" edit="$4" file out status
@@ -1004,6 +1020,17 @@ PY
 pr_report "pablo-pr-review parse code-qa: CRLF input is accepted" \
   "$([ "$status" -eq 0 ] && [ "$same" = same ] && echo 1 || echo 0)" \
   "exit $status, module comparison '$same', output '$(printf '%s' "$out" | head -c 200)'"
+
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "a label with its text on the next lines joins them" qa.F1 "Failure scenario" "$want" \
+  't = t.replace("Failure scenario: an order", "Failure scenario:\n   an order")'
+
+pr_qa_rejects "a label with no text and no continuation line is rejected" "the label Failure scenario has no text" valid.md \
+  't = t.replace("   Failure scenario: two tests in one process set retries to 0 and 3; the later test reads the earlier value and asserts on the wrong number of calls.\n", "   Failure scenario:\n")'
+
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "a Lens value on the next line is accepted" qa.F1 Lens logic \
+  't = t.replace("Lens: data", "Lens:\n   logic")'
+pr_qa_rejects "a Lens value on the next line outside the vocabulary is rejected" "Lens is one of" valid.md \
+  't = t.replace("Lens: data", "Lens:\n   nonsense")'
 
 rm -rf "$pr_parse_root"
 
@@ -1110,6 +1137,13 @@ got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.
 pr_report "pablo-pr-review parse code-reviewer: DIFF_UNAVAILABLE is a declined review" \
   "$([ "$status" -eq 4 ] && [ "$got" = diff_unavailable ] && [ "$(cat "$pr_cr_root/stderr")" = "pr-review: code-reviewer did not review: DIFF_UNAVAILABLE: git diff exited 128" ] && echo 1 || echo 0)" \
   "exit $status, status '$got', stderr $(cat "$pr_cr_root/stderr")"
+
+pr_field_is code-reviewer "$pr_cr/valid.md" "$pr_cr_root" "a bullet with its text on the next lines joins them" cr.F1 Evidence \
+  '`export function total(items)` at src/other.ts:7, read in this run' \
+  't = t.replace("- Evidence: `export function total(items)` at src/other.ts:7,", "- Evidence:\n  `export function total(items)`\n  at src/other.ts:7,")'
+
+pr_cr_rejects "a bullet with no text and no continuation line is rejected" "the label Impact has no text" \
+  't = t.replace("- Impact: every checkout call receives a total in the wrong currency\n", "- Impact:\n")'
 
 rm -rf "$pr_cr_root"
 

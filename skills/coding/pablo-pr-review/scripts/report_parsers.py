@@ -215,12 +215,14 @@ def record(key: str, ref: str, agent_severity: str, severity: Severity, title: s
     return Record(key, "code-qa", ref, agent_severity, severity.name, title, where, fields, None)
 
 
-def finished_finding(header: Line, found: re.Match[str], fields: list[list[str]]) -> Record:
-    seen = {label for label, _ in fields}
+def finished_finding(header: Line, found: re.Match[str], fields: list[list]) -> Record:
+    seen = {label for label, _, _ in fields}
     required = [label for label in LABELS if label != "Prescription" or found["severity"] in BLOCKING]
     missing = [label for label in required if label not in seen]
     if missing:
         raise ReportError(header[0], f"finding {found['number']} lacks {', '.join(missing)}")
+    for label, text, number in fields:
+        check_text(number, label, text)
     return record(
         f"qa.F{found['number']}",
         f"#{found['number']}",
@@ -228,26 +230,31 @@ def finished_finding(header: Line, found: re.Match[str], fields: list[list[str]]
         Severity[found["severity"]],
         found["title"],
         locations_of(header[0], found["where"]),
-        tuple((label, text) for label, text in fields),
+        tuple((label, text) for label, text, _ in fields),
     )
 
 
-def add_label(number: int, labelled: re.Match[str], fields: list[list[str]]) -> None:
-    label, text = labelled["label"], labelled["text"] or ""
-    if fields and LABELS.index(label) <= LABELS.index(fields[-1][0]):
-        raise ReportError(number, f"the labels come once each, in the order {', '.join(LABELS)}")
+def check_text(number: int, label: str, text: str) -> None:
+    if not text:
+        raise ReportError(number, f"the label {label} has no text")
     if label == "Lens" and text not in LENSES:
         raise ReportError(number, f"Lens is one of {', '.join(LENSES)}")
     if label == "Prescription" and not QA_PRESCRIPTION.fullmatch(text):
         raise ReportError(number, "Prescription is `API change|deterministic check|regression test|none - <remedy>`")
-    fields.append([label, text])
+
+
+def add_label(number: int, labelled: re.Match[str], fields: list[list]) -> None:
+    label, text = labelled["label"], labelled["text"] or ""
+    if fields and LABELS.index(label) <= LABELS.index(fields[-1][0]):
+        raise ReportError(number, f"the labels come once each, in the order {', '.join(LABELS)}")
+    fields.append([label, text, number])
 
 
 def numbered_findings(body: list[Line]) -> list[Record]:
     findings: list[Record] = []
     header: Line | None = None
     found: re.Match[str] | None = None
-    fields: list[list[str]] = []
+    fields: list[list] = []
     for number, line in body:
         opened = QA_FINDING.fullmatch(line)
         if opened:
@@ -400,6 +407,10 @@ def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, lis
     def check(number: int) -> None:
         if blocks and [label for label, _ in list(blocks.values())[-1]] != list(BULLETS):
             raise ReportError(number, f"block {list(blocks)[-1]} holds the bullets {', '.join(BULLETS)}, in that order")
+        if blocks:
+            empty = [label for label, text in list(blocks.values())[-1] if not text]
+            if empty:
+                raise ReportError(number, f"block {list(blocks)[-1]}: the label {empty[0]} has no text")
 
     for number, line in body:
         opened = CR_BLOCK.fullmatch(line)
