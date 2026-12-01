@@ -90,13 +90,21 @@ import type {
 import { createPlannerSeat } from "./planner.ts";
 import type { PlannerSeat } from "./planner.ts";
 import { openProjection, openRuntime, recordSeatCheck } from "./runtime.ts";
-import type { AttemptAnswer, Judgement, Runtime, RuntimeView, VerdictRecord } from "./runtime.ts";
+import type {
+  AttemptAnswer,
+  Judgement,
+  Runtime,
+  RuntimeView,
+  SeatCheckRecord,
+  VerdictRecord,
+} from "./runtime.ts";
 import { severityRule } from "./review.ts";
 import type { ReviewOutput, ReviewSeat, SeatedReview, SeverityOutcome } from "./review.ts";
 import { PHASES } from "./schema.ts";
 import type {
   AttemptPolicyDoc,
   AttemptRole,
+  CheckDisagreement,
   DerivedTicketDoc,
   FinalVerdict,
   Phase,
@@ -568,6 +576,7 @@ interface Plan {
   readonly paths: readonly string[];
   readonly verdict: FinalVerdict | null;
   readonly judgement?: Judgement;
+  readonly disagreement?: CheckDisagreement;
 }
 
 function machineInputOf(input: {
@@ -684,6 +693,7 @@ async function record(
     execution,
     at,
     ...(judgement === undefined ? {} : { judgement }),
+    ...(plan.disagreement === undefined ? {} : { disagreement: plan.disagreement }),
     ...(plan.code === null
       ? {}
       : {
@@ -1209,6 +1219,30 @@ function measurementOf(
 }
 
 /**
+ * The disagreement one attempt leaves, or null when the two runs agree or one of
+ * them measured no check at all.
+ */
+function disagreementOf(
+  evaluation: ImplementationOutcome,
+  seatCheck: SeatCheckRecord | undefined,
+): CheckDisagreement | null {
+  const guard = evaluation.ok ? evaluation.value.ticketCheck : evaluation.evidence.ticketCheck;
+  if (guard === undefined || seatCheck === undefined) return null;
+  if (sameOutcome(seatCheck.receipt.outcome, guard.outcome)) return null;
+  return { code: "CHECK_DISAGREEMENT", seat: seatCheck.receipt.outcome, guard: guard.outcome };
+}
+
+/** Whether two runs of one check reported the same outcome. */
+function sameOutcome(left: CheckOutcome, right: CheckOutcome): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === "exit" && right.kind === "exit") return left.code === right.code;
+  if (left.kind === "spawn_error" && right.kind === "spawn_error") {
+    return left.message === right.message;
+  }
+  return true;
+}
+
+/**
  * Record the answer one attempt produced: measure what it left in the workspace,
  * store the answer with that evidence, and decide the transition the answer earns.
  *
@@ -1256,11 +1290,16 @@ async function completeAttempt(
     review: null,
     detection: null,
   });
+  const disagreement = disagreementOf(
+    evaluation,
+    current.runtimeView.seatChecks.find((entry) => entry.attempt === answered.attempt),
+  );
+  const plan = planOf("advance", input, decideTransition(input));
   return await record(
     options,
     runtime,
     current,
-    planOf("advance", input, decideTransition(input)),
+    disagreement === null ? plan : { ...plan, disagreement },
     at,
   );
 }

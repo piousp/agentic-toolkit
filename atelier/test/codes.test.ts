@@ -8,6 +8,7 @@ import { test } from "node:test";
 const DOMAIN_REJECTIONS = [
   "ATTEMPT_IN_FLIGHT",
   "BASELINE_FAILED",
+  "CHECK_DISAGREEMENT",
   "CHECK_FAILED",
   "CHECK_TIMEOUT",
   "DECISION_INVALID",

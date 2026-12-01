@@ -56,7 +56,7 @@ import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
 import type { RefactorDetectInput, RefactorSeat } from "../src/refactorLane.ts";
 import { parseCandidates } from "../src/refactorLane.ts";
 import type { RefactorDetection } from "../src/refactorLane.ts";
-import { openProjection, openRuntime } from "../src/runtime.ts";
+import { openProjection, openRuntime, recordSeatCheck } from "../src/runtime.ts";
 import type { RuntimeView } from "../src/runtime.ts";
 import type {
   ReviewFinding,
@@ -65,7 +65,12 @@ import type {
   ReviewSeat,
   SeatedReview,
 } from "../src/review.ts";
-import type { DerivedTicketDoc, Result, RunConventions } from "../src/schema.ts";
+import type {
+  DerivedTicketDoc,
+  Result,
+  RunCheckReceipt,
+  RunConventions,
+} from "../src/schema.ts";
 
 // --- Fixtures: a real repository, a real store, throwaway directories ---
 
@@ -1142,6 +1147,103 @@ test("an empty diff stays in implementation with EMPTY_DIFF", async (context) =>
   assert.equal(result.code, "EMPTY_DIFF");
   assert.equal(result.phase, "implementation");
   assert.equal(result.view?.refusal?.code, "EMPTY_DIFF");
+});
+
+// --- Behaviour 5: the seat's check and the guard's measurement, when they part ways ---
+
+/** The receipt one seat check leaves in the store, as the seat's own run of the check wrote it. */
+function seatReceipt(overrides: Partial<RunCheckReceipt> = {}): RunCheckReceipt {
+  return {
+    argv: [...CHECK_ARGV],
+    cwd: ".",
+    startedAt: AT,
+    durationMs: 12,
+    outcome: { kind: "exit", code: 0 },
+    stdout: "",
+    stderr: "",
+    ...overrides,
+  };
+}
+
+test("T51: an attempt whose seat check disagrees with the guard's measurement advances the round and records both outcomes under CHECK_DISAGREEMENT", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  await recordSeatCheck(f.store, {
+    attempt: 1,
+    receipt: seatReceipt({ outcome: { kind: "exit", code: 1 } }),
+  });
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "advanced", `the disagreement blocks nothing: ${result.reason}`);
+  assert.equal(result.phase, "review", "the round advances exactly as it would have");
+  assert.equal(result.view?.refusal, null, "a disagreement is recorded, never decided");
+  const recorded = await storedRun(f);
+  assert.deepEqual(
+    recorded.run?.disagreement,
+    {
+      code: "CHECK_DISAGREEMENT",
+      seat: { kind: "exit", code: 1 },
+      guard: { kind: "exit", code: 0 },
+    },
+    "the run document carries both outcomes under the closed code",
+  );
+  assert.equal(
+    recorded.seatChecks.length,
+    1,
+    "the seat's receipt is on record for the attempt the guard measured",
+  );
+});
+
+test("T51b: an attempt whose seat check agrees with the guard's measurement leaves the disagreement null", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  await recordSeatCheck(f.store, {
+    attempt: 1,
+    receipt: seatReceipt({
+      startedAt: "2025-12-31T23:59:59.000Z",
+      durationMs: 4000,
+      stdout: "the seat ran the same command first\n",
+    }),
+  });
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "advanced", `the agreeing attempt advances: ${result.reason}`);
+  assert.equal(result.phase, "review", "the round advances as it would have");
+  const recorded = await storedRun(f);
+  assert.equal(recorded.seatChecks.length, 1, "the seat's receipt is on record");
+  assert.equal(
+    recorded.run?.disagreement,
+    null,
+    "two runs that agree on the outcome leave no disagreement, empty or otherwise",
+  );
+});
+
+test("T51c: an attempt with no seat check on record leaves the disagreement null", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const options = pipelineOptions(f, { worker: driverOf(worker) });
+  await toImplementation(f, options);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+
+  const result = await advance(options, { from: "implementation" });
+
+  assert.equal(result.kind, "advanced", `the attempt advances: ${result.reason}`);
+  assert.equal(result.phase, "review", "the round advances as it would have");
+  const recorded = await storedRun(f);
+  assert.equal(recorded.seatChecks.length, 0, "the attempt ran no check of its own");
+  assert.equal(
+    recorded.run?.disagreement,
+    null,
+    "a guard measurement with no seat's run beside it disagrees with nothing",
+  );
 });
 
 test("the next attempt is handed the artifacts and the refusal, never the previous transcript", async (context) => {

@@ -25,6 +25,8 @@ export const DOMAIN_REJECTION_CODES = [
   "CHECK_FAILED",
   "CHECK_TIMEOUT",
   "EVIDENCE_TOO_LARGE",
+  // Recorded in the run document beside the transition, so it refuses nothing.
+  "CHECK_DISAGREEMENT",
   // Artifact validation, rejected by the parsers.
   "TICKET_INVALID",
   "GOAL_INVALID",

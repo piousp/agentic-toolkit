@@ -15,6 +15,7 @@ import { parseAttemptPolicy, parseDerivedTicket, parseRunDoc } from "./schema.ts
 import type {
   AttemptPolicyDoc,
   AttemptRole,
+  CheckDisagreement,
   DerivedTicketDoc,
   DocumentError,
   DocumentRejectionCode,
@@ -322,6 +323,11 @@ export interface CommitRequest {
    * the last refusal the run held; a transition that decides none clears it.
    */
   refusal?: RunRefusal;
+  /**
+   * The disagreement this transition records, when the seat's check and the
+   * guard's measurement parted ways. A transition that decides none clears it.
+   */
+  disagreement?: CheckDisagreement;
   /** Clock value supplied by the caller: this module never reads a clock. */
   at: string;
 }
@@ -895,6 +901,8 @@ function nextRunDoc(
     verdict?: FinalVerdict;
     /** The refusal the transition records, or null when it decides none. */
     refusal: RunRefusal | null;
+    /** The disagreement the transition records, or null when it decides none. */
+    disagreement: CheckDisagreement | null;
   },
   revision: number,
 ): RunDoc {
@@ -912,6 +920,7 @@ function nextRunDoc(
     lifecycle,
     execution: effect.execution,
     refusal: effect.refusal,
+    disagreement: effect.disagreement,
     revision,
     history: [...previous.history, transition],
   };
@@ -1021,6 +1030,24 @@ function requireJudgement(request: CommitRequest): void {
 }
 
 /**
+ * A disagreement a request may record: the run document keeps the disagreement
+ * between the seat's check and the guard's, and its code is the one that names
+ * it. A request that names another code writes nothing.
+ */
+function requireDisagreement(request: CommitRequest): void {
+  const disagreement = request.disagreement;
+  if (disagreement === undefined) return;
+  if (disagreement.code !== "CHECK_DISAGREEMENT") {
+    throw new DocumentRefused([
+      {
+        code: "STORE_INCONSISTENT",
+        detail: `a disagreement is recorded as CHECK_DISAGREEMENT, and the request names ${JSON.stringify(disagreement.code)}`,
+      },
+    ]);
+  }
+}
+
+/**
  * Record the judgement of one run. A verdict and its artifact hash are written
  * together, so the audit never finds one without the other; a refusal replaces
  * the record with its code and no verdict, because the phase it left open is
@@ -1094,6 +1121,7 @@ async function commitTransition(
   request: CommitRequest,
 ): Promise<Receipt> {
   requireJudgement(request);
+  requireDisagreement(request);
   return db.transaction(async (transaction) => {
     const previous = await readRun(transaction);
     if (previous === null) {
@@ -1133,12 +1161,14 @@ async function commitTransition(
               at: request.at,
               verdict: judgement.verdict,
               refusal: request.refusal ?? null,
+              disagreement: request.disagreement ?? null,
             }
           : {
               outcome: request.outcome,
               execution: request.execution,
               at: request.at,
               refusal: request.refusal ?? null,
+              disagreement: request.disagreement ?? null,
             },
         revision,
       ),
@@ -1276,6 +1306,7 @@ async function resumeRun(
           // Ending an attempt at its restart limit records the attempt's own code,
           // not a refusal: the last refusal the run holds stays where it was.
           refusal: run.refusal,
+          disagreement: run.disagreement,
         },
         revision,
       ),

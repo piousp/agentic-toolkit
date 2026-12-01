@@ -69,6 +69,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `decideRefactor` decides the refactor phase over the detection's gate, closing the run with the verdict the decision seat returned and keeping it with `ROUND_PENDING` while a round is about to open.
 - `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceRefactor`, which dispatches the detection over the run's own git runner, records the block the seat answered with, closes the chain when no candidate was found and stays for the round when one was.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from refactor` resolves the detection seat's pair and credential before the step runs, runs it on the published contract's body, and blocks on the missing pair while it has written nothing.
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `CHECK_DISAGREEMENT`, the code the run document records when the seat's own run of the check and the guard's measurement part ways.
 
 ### Changed
 
@@ -106,6 +107,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the area seal `detectionDispatch` carries is the sha256 manifest of the tracked files' bytes, one `<sha256>  <path>` line per file sorted by path, instead of the git blob ids of the index that `git ls-files -s` reports.
 - `atelier/src/seats.ts`, `atelier/src/agents.ts`, `atelier/test/seats.test.ts`, `atelier/test/seatDriver.test.ts`: the seat surface built its three file tools without the path policy, so a seat could read, write and edit any entry of the workspace, and it now builds them through the worker's `guardedTool` over an empty write scope, with `installSeatSurface` installing only a surface `createSeatTools` bounded.
 - `atelier/src/agents.ts`, `atelier/src/seats.ts`, `atelier/src/judge.ts`, `atelier/test/agents.test.ts`, `atelier/test/seats.test.ts`, `atelier/test/planner.test.ts`: a read entry was matched exactly against the file a tool named, so the planner's seat could open nothing below the area directory its goal owns, and the two accesses are now two branded scopes where reads are the subtree an entry names and writes are that entry exactly, resolved by one segment-boundary rule the searches share.
+- `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `CommitRequest` carries the disagreement a commit writes into the run document, and the implementation step compares the outcome the seat's check reported with the outcome the guard measured and records the difference under `CHECK_DISAGREEMENT` without blocking the round.
 
 ### Removed
 
