@@ -1,3 +1,10 @@
+import { fileURLToPath } from "node:url";
+
+import type { Models } from "@earendil-works/pi-ai";
+
+import type { HarnessOpener } from "./harness.ts";
+import { createSeatDriver } from "./seatDriver.ts";
+import { createSeatTools, loadSeatPrompt, resolveSeatModel } from "./seats.ts";
 import type { Result, ValidationError } from "./schema.ts";
 
 /** The two verdicts the decision seat can give; a run reaches it only when its guards are green. */
@@ -31,9 +38,103 @@ export interface DeciderDispatch {
   readonly scope: DecisionScope;
 }
 
+/** The closed list of engines a decision seat is answered by. */
+export type Engine = "chat" | "classifier";
+
+/** The engines, declared once, so a reader of a stored engine and its writer cannot disagree. */
+export const ENGINES: readonly Engine[] = ["chat", "classifier"];
+
+/** Whether a stored value names one of this build's engines. */
+export function isEngine(value: unknown): value is Engine {
+  return typeof value === "string" && (ENGINES as readonly string[]).includes(value);
+}
+
 /** The engine that answers a dispatch with one decision document. */
 export interface DeciderEngine {
+  /** The engine that produced a decision, as this build names it; no model writes it. */
+  readonly engine: Engine;
   decide(dispatch: DeciderDispatch): Promise<Result<DecisionDocument>>;
+}
+
+/** The environment prefix the ordinary decision seat's pair is named after. */
+export const DECIDER_SEAT = "ATELIER_DECIDER";
+
+/** The environment prefix the appeal seat's pair is named after. */
+export const DECIDER_STRONG_SEAT = "ATELIER_DECIDER_STRONG";
+
+/** The published contract of the decision seat, located from this module's own URL. */
+const DECIDER_CONTRACT = new URL("../../agents/coding/chain-decider/AGENT.md", import.meta.url);
+
+/** The contract's location as this repository names it, for a refusal to name the document it could not read. */
+const DECIDER_CONTRACT_PATH = "agents/coding/chain-decider/AGENT.md";
+
+/** What one chat engine is built from. */
+export interface ChatDeciderOptions {
+  /** The environment prefix the seat's pair is named after. */
+  readonly seat: string;
+  /** The instructions the seat runs with, which the chat engine answers as its contract. */
+  readonly instructions: string;
+  /** The environment variables the seat's pair is resolved from, and nothing else. */
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  /** The model client every conversation's generation runs through. */
+  readonly models: Models;
+  /** The workspace root: the directory the seat runs in and may not leave. */
+  readonly workspace: string;
+  /** The run's store: the file the seat's conversation is kept in. */
+  readonly store: string;
+  /** How many times one conversation may be cut off before the package ends it. */
+  readonly restartLimit: number;
+  /** How one conversation's Harness is opened. Default: over the run's store. */
+  readonly open?: HarnessOpener;
+}
+
+export async function loadDeciderInstructions(
+  read: (path: string) => Promise<string>,
+): Promise<Result<string>> {
+  let raw: string;
+  try {
+    raw = await read(fileURLToPath(DECIDER_CONTRACT));
+  } catch {
+    return fail(
+      `the decision seat's contract ${DECIDER_CONTRACT_PATH} cannot be read, so the seat has no instructions to run with`,
+    );
+  }
+  return loadSeatPrompt(raw);
+}
+
+export function createChatDeciderEngine(options: ChatDeciderOptions): Result<DeciderEngine> {
+  const resolved = resolveSeatModel(options.environment, options.models, options.seat);
+  if (!resolved.ok) return resolved;
+  const built = createSeatDriver({
+    seat: options.seat,
+    environment: options.environment,
+    models: options.models,
+    workspace: options.workspace,
+    store: options.store,
+    restartLimit: options.restartLimit,
+    ...(options.open === undefined ? {} : { open: options.open }),
+  });
+  if (!built.ok) return built;
+  const conversations = built.value;
+  const model = resolved.value;
+  const workspace = options.workspace;
+  const instructions = options.instructions;
+  return {
+    ok: true,
+    value: {
+      engine: "chat",
+      async decide(dispatch: DeciderDispatch): Promise<Result<DecisionDocument>> {
+        const conversation = await conversations.open({
+          model,
+          tools: createSeatTools({ workspace, readablePaths: [] }),
+          instructions,
+          cwd: workspace,
+        });
+        const reply = await conversation.ask(dispatch.prompt);
+        return parseDecisionDocument(reply, dispatch.scope);
+      },
+    },
+  };
 }
 
 const CODE = "SCHEMA_UNSUPPORTED";

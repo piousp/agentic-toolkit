@@ -483,7 +483,7 @@ async function approvedPath(
  * its argument schema stay the durable tool's, so the model is offered a file
  * tool it already knows how to call.
  */
-function guardedTool<TBase extends ToolRegistration>(
+export function guardedTool<TBase extends ToolRegistration>(
   base: TBase,
   access: "read" | "write",
   scope: WorkerScope,

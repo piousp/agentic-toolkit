@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -38,6 +38,7 @@ import {
   SEAT_SEARCH_LIMITS,
   SEAT_TOOL_NAMES,
   createSearchTools,
+  createSeatTools,
   installSeatSurface,
   loadSeatPrompt,
   resolveSeatModel,
@@ -180,11 +181,6 @@ test("a seat runs on the pair its own two variables name, and never on a substit
 
 // --- Behaviour 4: the closed surface of a seat, and what a refusal installs ---
 
-/** The files a seat is offered, as the durable package publishes them and as the machine builds them. */
-function seatSurface(scope: SeatReadScope): readonly ToolRegistration[] {
-  return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
-}
-
 const SEAT_SCOPE: SeatReadScope = { workspace: "/workspace", readablePaths: ["src"] };
 
 /** The answer tool a seat that replies through one is offered, as a stand-in for the tool that step builds. */
@@ -205,7 +201,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   );
 
   const registry = createRegistry();
-  const installed = installSeatSurface(registry, seatSurface(SEAT_SCOPE));
+  const installed = installSeatSurface(registry, createSeatTools(SEAT_SCOPE));
   assert.equal(installed.ok, true, "a seat given every tool of the closed set is staffed");
   assert.deepEqual(
     registry.snapshot().tools().map((entry) => entry.tool.name),
@@ -218,7 +214,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   );
 
   const foreign = createRegistry();
-  const refusedForeign = installSeatSurface(foreign, [...seatSurface(SEAT_SCOPE), createBashTool()]);
+  const refusedForeign = installSeatSurface(foreign, [...createSeatTools(SEAT_SCOPE), createBashTool()]);
   assert.equal(refusedForeign.ok, false, "the shell is not part of a seat's surface");
   if (!refusedForeign.ok) {
     assert.equal(
@@ -237,7 +233,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   const partial = createRegistry();
   const refusedPartial = installSeatSurface(
     partial,
-    seatSurface(SEAT_SCOPE).filter((tool) => tool.name !== "ls"),
+    createSeatTools(SEAT_SCOPE).filter((tool) => tool.name !== "ls"),
   );
   assert.equal(refusedPartial.ok, false, "a seat is offered all six tools or none");
   if (!refusedPartial.ok) {
@@ -247,7 +243,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   assert.deepEqual(partial.snapshot().tools(), []);
 
   const duplicated = createRegistry();
-  const surface = seatSurface(SEAT_SCOPE);
+  const surface = createSeatTools(SEAT_SCOPE);
   const [first] = surface;
   assert.ok(first !== undefined);
   const refusedDuplicated = installSeatSurface(duplicated, [...surface, first]);
@@ -262,7 +258,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   const answered = createRegistry();
   const installedWithAnswer = installSeatSurface(
     answered,
-    [...seatSurface(SEAT_SCOPE), answerTool],
+    [...createSeatTools(SEAT_SCOPE), answerTool],
     "derive_ticket",
   );
   assert.equal(installedWithAnswer.ok, true, "a seat that answers through a tool is staffed");
@@ -286,7 +282,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   const partialWithAnswer = createRegistry();
   const refusedPartialWithAnswer = installSeatSurface(
     partialWithAnswer,
-    [...seatSurface(SEAT_SCOPE).filter((tool) => tool.name !== "grep"), answerTool],
+    [...createSeatTools(SEAT_SCOPE).filter((tool) => tool.name !== "grep"), answerTool],
     "derive_ticket",
   );
   assert.equal(
@@ -307,7 +303,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   const declaredNotOffered = createRegistry();
   const declaredWithoutOffer = installSeatSurface(
     declaredNotOffered,
-    seatSurface(SEAT_SCOPE),
+    createSeatTools(SEAT_SCOPE),
     "derive_ticket",
   );
   assert.equal(
@@ -323,7 +319,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
 
   const offeredNotDeclared = createRegistry();
   const offeredWithoutDeclaration = installSeatSurface(offeredNotDeclared, [
-    ...seatSurface(SEAT_SCOPE),
+    ...createSeatTools(SEAT_SCOPE),
     answerTool,
   ]);
   assert.equal(
@@ -351,7 +347,7 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   const freeString = createRegistry();
   const refusedFreeString = installSeatSurface(
     freeString,
-    seatSurface(SEAT_SCOPE),
+    createSeatTools(SEAT_SCOPE),
     "bash" as unknown as SeatAnswerToolName,
   );
   assert.equal(
@@ -370,7 +366,46 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
   assert.deepEqual(freeString.snapshot().tools(), []);
 });
 
-// --- Behaviour 5: a search reaches only what the seat may read, and says when it was cut ---
+// --- Behaviour 5: a surface nobody bounded is not a seat's surface ---
+
+test("a surface assembled by hand is refused, naming the constructor that bounds a seat's tools", () => {
+  const raw: Readonly<Record<string, ToolRegistration>> = {
+    read: createReadTool(),
+    write: createWriteTool(),
+    edit: createEditTool(),
+  };
+  for (const [name, handBuilt] of Object.entries(raw)) {
+    const registry = createRegistry();
+    const assembled = createSeatTools(SEAT_SCOPE).map((tool) =>
+      tool.name === name ? handBuilt : tool,
+    );
+    const refused = installSeatSurface(registry, assembled);
+    assert.equal(refused.ok, false, `a raw ${name} tool is not part of a seat's surface`);
+    if (refused.ok) continue;
+    assert.equal(
+      refused.error[0]?.code,
+      "TOOL_REFUSED",
+      "a registration nobody bounded is a capability this build cannot hand over",
+    );
+    assert.match(
+      refused.error[0]?.detail ?? "",
+      new RegExp(name),
+      "the refusal names the tool it refused",
+    );
+    assert.match(
+      refused.error[0]?.detail ?? "",
+      /createSeatTools/,
+      "the refusal names the constructor the registration did not come from",
+    );
+    assert.deepEqual(
+      registry.snapshot().tools(),
+      [],
+      "a refused surface installs nothing at all",
+    );
+  }
+});
+
+// --- Behaviour 6: a search reaches only what the seat may read, and says when it was cut ---
 
 /** A workspace on disk holding what a seat may read, and entries it never may. */
 interface SearchWorkspace {
@@ -547,5 +582,115 @@ test("a seat's searches reach only the entries it may read, and a result a bound
     cut[cut.length - 1] ?? "",
     /^\[truncated: /,
     "a cut result ends with the line that says it was cut instead of a shorter list that looks complete",
+  );
+});
+
+/** One tool of a seat's surface, as a conversation's call would reach it. */
+function seatTool(
+  fixture: SearchWorkspace,
+  scope: SeatReadScope,
+  name: string,
+): { readonly tool: ToolRegistration; readonly api: ToolExecutionApi } {
+  const tool = createSeatTools(scope).find((candidate) => candidate.name === name);
+  assert.ok(tool !== undefined, `the seat's surface has a ${name} tool`);
+  return { tool, api: { env: fixture.env } as unknown as ToolExecutionApi };
+}
+
+// --- Behaviour 7: a seat's file tools are bounded by the entries it may read ---
+
+test("a seat's read is bounded by the entries it may read, so an entry inside them is returned and one outside them is refused", async (context) => {
+  const fixture = await searchWorkspace(context);
+  const scope: SeatReadScope = {
+    workspace: fixture.root,
+    readablePaths: ["src/greeting.ts"],
+  };
+  const { tool, api } = seatTool(fixture, scope, "read");
+
+  const inside = reported(await tool.execute({ path: "src/greeting.ts" }, api, CONTEXT));
+  assert.ok(
+    inside.includes(GREETING_FILE.trim()),
+    "a file an approved entry names is returned, so the guard narrows the surface without breaking it",
+  );
+
+  const outside: readonly [string, string][] = [
+    ["src/index.ts", "a file beside the approved entry that no entry names"],
+    ["notes.md", "a file inside the workspace that no entry names"],
+    [join(fixture.outside, "secret.ts"), "a file outside the workspace"],
+    ["../outside/secret.ts", "a path that steps out with .."],
+  ];
+  for (const [path, why] of outside) {
+    await assert.rejects(
+      () => tool.execute({ path }, api, CONTEXT),
+      (error: unknown) => error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+      `read: ${why} is refused with the code the worker's tools refuse an unapproved entry with`,
+    );
+  }
+});
+
+// --- Behaviour 8: a seat writes nothing, whatever path it names ---
+
+test("a seat's write and edit are refused for every path, because a seat writes nothing", async (context) => {
+  const fixture = await searchWorkspace(context);
+  const scope: SeatReadScope = {
+    workspace: fixture.root,
+    readablePaths: ["src/greeting.ts"],
+  };
+  const attempted: readonly {
+    readonly name: string;
+    readonly why: string;
+    readonly args: Readonly<Record<string, unknown>>;
+  }[] = [
+    {
+      name: "write",
+      why: "a new file beside the entry the seat may read",
+      args: { path: "src/new.ts", content: "export const added = 1;\n" },
+    },
+    {
+      name: "write",
+      why: "the entry the seat may read",
+      args: { path: "src/greeting.ts", content: "export const greet = (): string => 'hi';\n" },
+    },
+    {
+      name: "write",
+      why: "a file the workspace holds and no entry names",
+      args: { path: "notes.md", content: "written\n" },
+    },
+    {
+      name: "write",
+      why: "a file outside the workspace",
+      args: { path: join(fixture.outside, "secret.ts"), content: "written\n" },
+    },
+    {
+      name: "edit",
+      why: "the entry the seat may read",
+      args: { path: "src/greeting.ts", edits: [{ oldText: "hello", newText: "hi" }] },
+    },
+    {
+      name: "edit",
+      why: "a file the workspace holds and no entry names",
+      args: { path: "notes.md", edits: [{ oldText: "needle", newText: "pin" }] },
+    },
+  ];
+  for (const attemptedCall of attempted) {
+    const { tool, api } = seatTool(fixture, scope, attemptedCall.name);
+    await assert.rejects(
+      () => tool.execute(attemptedCall.args, api, CONTEXT),
+      (error: unknown) => error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+      `${attemptedCall.name}: ${attemptedCall.why} is refused with the code the worker's tools refuse an unapproved entry with`,
+    );
+  }
+  assert.equal(
+    await readFile(join(fixture.root, "src", "greeting.ts"), "utf8"),
+    GREETING_FILE,
+    "the file the seat tried to edit still holds what it held",
+  );
+  assert.equal(
+    await readFile(join(fixture.root, "notes.md"), "utf8"),
+    NOTES_FILE,
+    "the file the seat tried to overwrite still holds what it held",
+  );
+  await assert.rejects(
+    () => readFile(join(fixture.root, "src", "new.ts")),
+    "no file the seat tried to create exists",
   );
 });

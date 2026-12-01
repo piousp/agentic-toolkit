@@ -28,19 +28,14 @@ import {
 import type { FauxContentBlock, Message, Models } from "@earendil-works/pi-ai";
 import { Harness, createRegistry, defineTool } from "@earendil-works/pi-durable";
 import type { AgentChange, ToolRegistration } from "@earendil-works/pi-durable";
-import {
-  createBashTool,
-  createEditTool,
-  createReadTool,
-  createWriteTool,
-} from "@earendil-works/pi-durable/tools";
+import { createBashTool } from "@earendil-works/pi-durable/tools";
 
 import { WorkerRefused } from "../src/agents.ts";
 import { ATTEMPT_RESTART_LIMIT, openAttemptStore } from "../src/harness.ts";
 import type { AttemptSetup, HarnessOpener } from "../src/harness.ts";
 import { createSeatDriver } from "../src/seatDriver.ts";
 import type { SeatDriver } from "../src/seatDriver.ts";
-import { SEAT_EXTENSION, SEAT_TOOL_NAMES, createSearchTools } from "../src/seats.ts";
+import { SEAT_EXTENSION, SEAT_TOOL_NAMES, createSeatTools } from "../src/seats.ts";
 import type { SeatAnswerToolName, SeatReadScope } from "../src/seats.ts";
 import type { Result } from "../src/schema.ts";
 
@@ -162,11 +157,6 @@ const scopeOf = (fixture: Workspace): SeatReadScope => ({
   readablePaths: [NOTE, REVIEW],
 });
 
-/** The files a seat is offered, as the durable package publishes them and as the machine builds them. */
-function seatSurface(scope: SeatReadScope): readonly ToolRegistration[] {
-  return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
-}
-
 /** The answer tool a seat that replies through one is offered, as a stand-in for the tool that step builds. */
 function deriveTicketTool(): ToolRegistration {
   return defineTool({
@@ -188,7 +178,7 @@ const INSTRUCTIONS = "review the change inside the workspace, and change nothing
 function seatChange(fixture: Workspace): AgentChange {
   return {
     model: { provider: "pair-from-the-change", modelId: "pair-from-the-change" },
-    tools: seatSurface(scopeOf(fixture)),
+    tools: createSeatTools(scopeOf(fixture)),
     instructions: INSTRUCTIONS,
     cwd: fixture.elsewhere,
   };
@@ -309,7 +299,7 @@ test("a seat's conversation runs on the pair its own variables name and in the d
     () =>
       driver.open({
         ...seatChange(fixture),
-        tools: [...seatSurface(scopeOf(fixture)), createBashTool()],
+        tools: [...createSeatTools(scopeOf(fixture)), createBashTool()],
       }),
     (error: unknown) => error instanceof WorkerRefused && error.code === "TOOL_REFUSED",
     "a surface that names a shell is refused before any session is opened for it",
@@ -321,7 +311,7 @@ test("a seat's conversation runs on the pair its own variables name and in the d
   const answerTool = deriveTicketTool();
   const answeredConversation = await answered.open({
     ...seatChange(fixture),
-    tools: [...seatSurface(scopeOf(fixture)), answerTool],
+    tools: [...createSeatTools(scopeOf(fixture)), answerTool],
   });
   model.answer([fauxText(ANSWERED)]);
   assert.equal(

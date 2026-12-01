@@ -20,8 +20,8 @@ import type { ExecutionEnv, FileInfo } from "@earendil-works/pi-durable/env";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import { WorkerRefused, resolveWorkerPath } from "./agents.ts";
-import type { ExecutionContext, ModelLibrary } from "./agents.ts";
+import { WorkerRefused, guardedTool, resolveWorkerPath } from "./agents.ts";
+import type { ExecutionContext, ModelLibrary, WorkerScope } from "./agents.ts";
 import type { Result, ValidationError } from "./schema.ts";
 
 /** The delimiter that opens and closes a document's frontmatter block. */
@@ -137,6 +137,12 @@ export type SeatAnswerToolName = (typeof SEAT_ANSWER_TOOL_NAMES)[number];
 export const SEAT_EXTENSION = "atelier-seat";
 
 /**
+ * The registrations `createSeatTools` built, by identity. A seat surface holds
+ * these six, and the answer tool beside them only when its call declares one.
+ */
+const BOUND_TO_SEAT: WeakSet<ToolRegistration> = new WeakSet();
+
+/**
  * Install the seat's tools, and nothing but them.
  *
  * The surface is checked against the closed set before anything is installed, so
@@ -148,6 +154,11 @@ export const SEAT_EXTENSION = "atelier-seat";
  * names one tool twice, because it offers nothing the closed set does not. Each
  * of those is a capability this build cannot hand over, not a schema it cannot
  * read. A refusal installs nothing.
+ *
+ * A candidate of the closed surface this build did not build itself is refused as
+ * well, because only `createSeatTools` puts the seat's path policy in front of a
+ * file tool: a registration assembled by hand is a tool nothing bounds, whatever
+ * its name says.
  *
  * A call may declare the one answer tool its seat replies through, and only from
  * the closed answer list: the tool joins the surface after the six, never in their
@@ -178,6 +189,14 @@ export function installSeatSurface(
       });
     }
   }
+  for (const candidate of candidates) {
+    if (closed.has(candidate.name) && !BOUND_TO_SEAT.has(candidate)) {
+      error.push({
+        code: "TOOL_REFUSED",
+        detail: `${candidate.name} was not built by createSeatTools, so nothing bounds it to the entries the seat may read`,
+      });
+    }
+  }
   for (const required of SEAT_TOOL_NAMES) {
     if (!names.includes(required)) {
       error.push({
@@ -205,8 +224,9 @@ export function installSeatSurface(
 
 /**
  * What a seat may read, and where: the workspace root, and the entries the
- * attempt policy approved. There is no writable entry here, because a search
- * reads and changes nothing.
+ * attempt policy approved. There is no writable entry here, because a seat writes
+ * nothing: the write and edit tools are built over an empty write scope, so a
+ * seat's call cannot write anywhere, whatever path it names.
  */
 export interface SeatReadScope {
   /** The workspace root, canonical: nothing outside it is reachable. */
@@ -259,14 +279,28 @@ export function createSearchTools(scope: SeatReadScope): readonly ToolRegistrati
 /**
  * The tools every seat is offered, in the order the model is offered them: the
  * three durable file tools, and the three searches the machine builds for the
- * entries the seat may read.
+ * entries the seat may read. Each file tool is built through `guardedTool`, so the
+ * seat's policy resolves its path before the tool sees one, and the six this
+ * function returns are the only registrations a seat surface may hold.
  *
  * The names and the order are `SEAT_TOOL_NAMES`, so a caller that opens a seat
  * offers the closed surface by building it here instead of assembling the six
  * itself and hoping the two lists agree.
  */
 export function createSeatTools(scope: SeatReadScope): readonly ToolRegistration[] {
-  return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
+  const bounds: WorkerScope = {
+    workspace: scope.workspace,
+    readablePaths: scope.readablePaths,
+    writablePaths: [],
+  };
+  const surface: readonly ToolRegistration[] = [
+    guardedTool(createReadTool(), "read", bounds),
+    guardedTool(createWriteTool(), "write", bounds),
+    guardedTool(createEditTool(), "write", bounds),
+    ...createSearchTools(scope),
+  ];
+  for (const tool of surface) BOUND_TO_SEAT.add(tool);
+  return surface;
 }
 
 /** One search, resolved before a single file is read. */

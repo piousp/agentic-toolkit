@@ -61,6 +61,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from review` resolves the worker's pair and both review seats' pairs before the step runs, and blocks on the missing one while it has written nothing.
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: a review pass reads the ticket's allowed and context paths, and an answer tool refuses another seat's document with `SCHEMA_UNSUPPORTED` naming both seats.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `REVIEW_BLOCKED`.
+- `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision seat's chat engine, which resolves the pair its own prefix names, runs the published `chain-decider` contract as its instructions, answers one dispatch in one conversation over the closed seat surface with no answer tool, and parses the reply with the one decision validator beside the closed `Engine` vocabulary.
 
 ### Changed
 
@@ -91,6 +92,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Fixed
 
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the area seal `detectionDispatch` carries is the sha256 manifest of the tracked files' bytes, one `<sha256>  <path>` line per file sorted by path, instead of the git blob ids of the index that `git ls-files -s` reports.
+- `atelier/src/seats.ts`, `atelier/src/agents.ts`, `atelier/test/seats.test.ts`, `atelier/test/seatDriver.test.ts`: the seat surface built its three file tools without the path policy, so a seat could read, write and edit any entry of the workspace, and it now builds them through the worker's `guardedTool` over an empty write scope, with `installSeatSurface` installing only a surface `createSeatTools` bounded.
 
 ### Removed
 
