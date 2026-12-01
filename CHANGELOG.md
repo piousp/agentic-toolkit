@@ -38,6 +38,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-refactor/scripts/refactor_machine.py`, `tests/fixtures/pablo-refactor/`: the state-machine script that seals the scope and the candidate block and closes the plan only when its dispositions cover the selected rows, with its fixtures.
 - `atelier/README.md`: a reader-facing guide to the prototype, with a Mermaid diagram of the walk from `init` to the completed lifecycle and the refusals the guards record.
 - `atelier/docs/roadmap.md`: the gap between the goal and what runs today, and which of the pending items closes each part of it.
+- `agents/coding/chain-decider/`: the decision seat of a supervised chain, with its four closed answer shapes, a verdict, a candidate selection, a cycle count and an escalation.
+- `atelier/src/seats.ts`, `atelier/test/seats.test.ts`: the seat adapter, where a seat's instructions are the body of an `AGENT.md` and its model comes from the two variables named after the seat.
+- `atelier/src/goal.ts`, `atelier/test/goal.test.ts`, `atelier/src/bytes.ts`, `atelier/src/codes.ts`: the goal document and its `json projection` block, with the goal size cap and the `GOAL_INVALID` rejection.
 
 ### Changed
 
@@ -52,6 +55,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `mcps/refactor-report/README.md`: the no-MCP shell recipes move in from the retired skill, and the phase section is rewritten around what the server measures and who runs each command.
 - `AGENTS.md`, `docs/conventions.md`: an artifact defines its own terms, and no `AGENT.md` or `SKILL.md` resolves one in `docs/`.
 - `README.md`, `agents/README.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `docs/roadmap.md`: the references to the deleted phase document and the vocabulary it defined are rewritten around the artifacts that remain.
+- `atelier/test/codes.test.ts`: the pinned rejection vocabulary carries `GOAL_INVALID`.
+- `README.md`, `AGENTS.md`, `agents/README.md`: the generated tables carry the new agent.
 
 ### Removed
 

@@ -23,6 +23,7 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 <!-- GENERATED:BEGIN -->
 | Agent | Category | What it does |
 |---|---|---|
+| [`chain-decider`](./coding/chain-decider/AGENT.md) | `coding` | Decides what no guard reaches in a supervised chain, in one closed JSON answer. |
 | [`code-implementer`](./coding/code-implementer/AGENT.md) | `coding` | Implements one planned step in a declared mode, with persisted evidence. |
 | [`code-planner`](./coding/code-planner/AGENT.md) | `coding` | Plans a change to code: decisions, contracts, test seams, ordered steps. |
 | [`code-qa`](./coding/code-qa/AGENT.md) | `coding` | Hunts behavior bugs in one diff; every BLOCK or HIGH finding carries its preventive fix. |

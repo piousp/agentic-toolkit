@@ -9,6 +9,9 @@ import { createHash } from "node:crypto";
 /** A raw ticket counts against this limit; one byte more fails closed. */
 export const TICKET_MAX_BYTES = 64 * 1024;
 
+/** One goal document counts against this limit; one byte more fails closed. */
+export const GOAL_MAX_BYTES = 128 * 1024;
+
 /** A rendered diff counts against this limit; one byte more fails closed. */
 export const DIFF_MAX_BYTES = 256 * 1024;
 

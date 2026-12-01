@@ -67,6 +67,7 @@ tests/run_tests.sh
 ## Index
 
 <!-- GENERATED:BEGIN -->
+- `agents/coding/chain-decider/AGENT.md`
 - `agents/coding/code-implementer/AGENT.md`
 - `agents/coding/code-planner/AGENT.md`
 - `agents/coding/code-qa/AGENT.md`

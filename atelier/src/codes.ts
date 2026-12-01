@@ -27,6 +27,7 @@ export const DOMAIN_REJECTION_CODES = [
   "EVIDENCE_TOO_LARGE",
   // Artifact validation, rejected by the parsers.
   "TICKET_INVALID",
+  "GOAL_INVALID",
   "JUDGE_OUTPUT_INVALID",
   "SCHEMA_UNSUPPORTED",
   // Worker tool boundaries, refused by the tool layer.

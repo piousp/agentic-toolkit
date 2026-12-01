@@ -26,7 +26,7 @@ works too. `python3` 3.9 or newer runs the repository checks.
 <!-- GENERATED:BEGIN -->
 | Category | Agents | Skills |
 |---|---|---|
-| `coding` | 5 | 3 |
+| `coding` | 6 | 2 |
 | `general` | 4 | 2 |
 | `pi-tooling` | 0 | 1 |
 | `research` | 2 | 0 |
@@ -35,7 +35,7 @@ works too. `python3` 3.9 or newer runs the repository checks.
 
 ## Where to start
 
-Three readings of this catalog, by the kind of work:
+Two readings of this catalog, by the kind of work:
 
 - The refactor cycle: the
   [refactor-planner](agents/coding/refactor-planner/README.md) agent has two
@@ -51,16 +51,6 @@ Three readings of this catalog, by the kind of work:
 - The catalog as published: [`agents/README.md`](agents/README.md),
   [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
   index every artifact with its one-line summary.
-- The review of a change:
-  [pablo-pr-review](skills/coding/pablo-pr-review/SKILL.md) takes a pull request
-  URL or a commit range, hands the same diff to
-  [code-reviewer](agents/coding/code-reviewer/AGENT.md),
-  [code-qa](agents/coding/code-qa/AGENT.md) and
-  [refactor-planner](agents/coding/refactor-planner/README.md) in `mode: detect`,
-  and turns the three reports into one report file per round: a verdict, a
-  flowchart of the changed files, the merged findings with an explanation and a
-  draft comment each. Scripts do every mechanical step, so two runs over the
-  same reports write the same file.
 
 ## Install
 
