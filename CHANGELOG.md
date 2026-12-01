@@ -18,7 +18,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-reviewer/AGENT.md`: the report grammar is fixed for a parser: one of four Location forms per cell, `\|` for a literal pipe, `No findings.` for an empty index, the five counts on both verdict tokens, a one-line `DIFF_UNAVAILABLE: <path or ref>` and English format tokens.
 - `agents/coding/code-reviewer/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes.
 - `agents/coding/code-qa/AGENT.md`: finding headers, coverage lines and Open Questions take fixed one-line shapes, a `(no integration suite)` line replaces the free sentence, `DIFF_UNAVAILABLE` prints as one line under Findings, and the instructions inside the output template move below it.
-- `agents/coding/code-qa/AGENT.md`: the timeout rises from 30 to 90 minutes, with thinking kept at max.
+- `agents/coding/code-qa/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes.
+- `agents/coding/code-qa/AGENT.md`, `agents/coding/code-reviewer/AGENT.md`, `skills/coding/pablo-pr-review/scripts/report_parsers.py`: the code-qa and code-reviewer prompts and the pablo-pr-review parser accept a label or bullet value that starts on the line below its label, and reject a label with no value.
 - `agents/coding/refactor-planner/AGENT.md`: thinking drops from max to high and the timeout rises from 30 to 90 minutes, for the dispatches of `skills/coding/pablo-refactor/` as well.
 - `tests/run_tests.sh`: gains the pablo-pr-review cases, a two-run determinism case included.
 - `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md` and `agents/coding/code-qa/references/prescriptions-examples.md`: wrapped example headers, coverage lines and Open Questions are joined into one line each, matching the template's one-line shapes.

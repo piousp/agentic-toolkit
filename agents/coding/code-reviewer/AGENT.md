@@ -451,6 +451,7 @@ section's name appears in its findings' rows. Keep the report scannable: one row
   file) or `—` (no single file). The path is repository-relative, as the diff names it, with no
   spaces and no backticks.
 - A literal pipe inside a cell is written `\|`.
+- A bullet's value may start on the line below its label: the bullet line holds `- <Label>:` alone (Rule, Evidence, Trigger, Impact, Fix or Gate) and the value follows on lines indented by two spaces or more. A bullet with no value anywhere is an error.
 - No findings: `### Findings` holds the single line `No findings.` instead of the table and the
   blocks. Coverage and the verdict still print.
 - Verdict: NEEDS WORK iff the report lists at least one Blocker or Major; Minor, Nit, Question and
