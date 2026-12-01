@@ -74,6 +74,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `RunCreation.baseline` writes the baseline a round measured before its first attempt into the run document, and a creation that measured none leaves it null.
 - `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `atelier_receipt` gains the artifact each transition was recorded against, `CommitRequest.artifactSha256` names it, `ReceiptView.artifactSha256` reads it back beside the request id and the revision, and the artifact joins the payload fingerprint so a replay naming another one is a conflict.
 - `atelier/src/chain.ts`, `atelier/src/pipeline.ts`, `atelier/src/cli.ts`, `atelier/test/chain.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the chain view carries, per round, the artifact the decision seat judged and the seal the round closed with, plus the reason the record gives for the chain stopping there, and `show` prints that chain view as its whole output.
+- `skills/coding/atelier/SKILL.md`, `skills/coding/atelier/README.md`: the skill that wraps the atelier command line, carrying the goal the discovery pass writes, stopping at the human approval gate, walking the five phases by their three exit codes and closing on the chain view.
 
 ### Changed
 
