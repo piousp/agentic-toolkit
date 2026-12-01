@@ -1634,6 +1634,7 @@ test("a round still blocked with the fix budget spent completes the run failed w
 async function toVerdict(
   context: TestContext,
   seams: Omit<Seams, "worker">,
+  overrides: Readonly<Record<string, unknown>> = {},
 ): Promise<{
   readonly f: Fixture;
   readonly options: PipelineOptions;
@@ -1641,7 +1642,7 @@ async function toVerdict(
   const f = await fixture(context);
   const worker = scriptedWorker(f);
   const options = pipelineOptions(f, { worker: driverOf(worker), ...seams });
-  await toReview(f, options, worker);
+  await toReview(f, options, worker, overrides);
   const reviewed = await advance(options, { from: "review" });
   assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
   return { f, options };
@@ -1931,6 +1932,60 @@ test("a detection seat that produced no candidate block keeps the run at refacto
   const stored = await storedRun(f);
   assert.equal(stored.candidates.length, 0, "no block is recorded for an answer that is not one");
   assert.equal(stored.run?.refusal?.phase, "refactor");
+});
+
+// --- T18b: the refactor step fails closed on the boundaries it already has ---
+
+test("T18b-3: a refactor step with no detection seat is blocked with MODEL_UNAVAILABLE naming ATELIER_REFACTOR and writes nothing", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+  const before = await storedRun(f);
+
+  const { refactor: omitted, ...withoutDetection } = options;
+  assert.notEqual(omitted, undefined, "the standard run staffs the detection seat, so removing it is the case");
+  const blocked = await advance(withoutDetection, { from: "refactor" });
+
+  assert.equal(blocked.kind, "blocked", `a round nobody can staff opens nothing: ${blocked.reason}`);
+  assert.equal(blocked.code, "MODEL_UNAVAILABLE");
+  assert.match(blocked.reason, /ATELIER_REFACTOR/, "the block names the seat it does not hold");
+  assert.equal(blocked.phase, "refactor", "the phase stays where the round opens");
+
+  const after = await storedRun(f);
+  assert.equal(after.run?.revision, before.run?.revision, "a block writes nothing to the store");
+  assert.deepEqual(after.run?.history, before.run?.history, "no transition is recorded");
+  assert.equal(after.run?.refusal, null, "no refusal is recorded for a step that could not run");
+  assert.equal(after.candidates.length, 0, "no candidates block is recorded");
+  assert.equal(after.run?.lifecycle.status, "open", "the lifecycle stays open");
+});
+
+test("T18b-4: a detection whose git cannot list the area is refused with WORKSPACE_MISMATCH, and records no candidates block", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toVerdict(
+    context,
+    { decider, refactor: detection.seat },
+    { request: goalText({ areaScope: [...GOAL_AREA, ":(bad)"] }) },
+  );
+
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+  assert.equal(verdict.phase, "refactor");
+
+  const refused = await advance(options, { from: "refactor" });
+
+  assert.equal(refused.kind, "refused", `a list git cannot produce closes nothing: ${refused.reason}`);
+  assert.equal(refused.code, "WORKSPACE_MISMATCH", "the code is the one the dispatch reports");
+  assert.equal(refused.phase, "refactor", "the phase stays where the round opens");
+  assert.equal(refused.view?.refusal?.code, "WORKSPACE_MISMATCH", "the refusal is on record");
+  assert.equal(refused.view?.refusal?.phase, "refactor");
+  assert.equal(refused.view?.status, "open", "the lifecycle stays open");
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.length, 0, "no candidates block is recorded");
+  assert.equal(stored.run?.history.at(-1)?.outcome, "rejected", "the phase recorded a refusal and did not move");
+  assert.equal(detection.inputs.length, 0, "no envelope was rendered, so no seat is consulted");
 });
 
 test("an escalation with no appeal seat is blocked with MODEL_UNAVAILABLE naming the appeal seat", async (context) => {

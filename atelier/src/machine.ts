@@ -479,7 +479,7 @@ function decideRefactor(input: TransitionInput): TransitionDecision {
       return stay(
         input,
         "ROUND_PENDING",
-        `the refactor round is about to open with ${detection.candidates.join(", ")}, and the round belongs to the chain step`,
+        `a refactor round is about to open with ${detection.candidates.join(", ")}, and no round was opened`,
       );
     default:
       return assertNever(detection);

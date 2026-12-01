@@ -29,7 +29,7 @@ import {
   planDispatch,
 } from "../src/refactorLane.ts";
 import type { RefactorSeat } from "../src/refactorLane.ts";
-import { SEAT_TOOL_NAMES } from "../src/seats.ts";
+import { SEAT_TOOL_NAMES, loadSeatPrompt } from "../src/seats.ts";
 import type { Result, RunConventions } from "../src/schema.ts";
 
 // --- Fixtures: a worktree of real files, a git that lists its tracked paths, and the area the goal declared ---
@@ -661,5 +661,43 @@ test("a detection answer the parser rejects ends with SCHEMA_UNSUPPORTED naming 
     detected.error[0]?.detail ?? "",
     /blocked form/,
     "the refusal names the defect it read",
+  );
+});
+
+// --- T18b: the instructions loader fails closed on what it was handed ---
+
+test("T18b-5: a contract the reader cannot produce is refused as SCHEMA_UNSUPPORTED naming the document, and an unterminated frontmatter keeps loadSeatPrompt's code and detail", async () => {
+  const unreadable = await loadRefactorInstructions(async (path) => {
+    throw new Error(`EACCES: permission denied, open '${path}'`);
+  });
+
+  assert.equal(unreadable.ok, false, "a contract that cannot be read yields no instructions");
+  if (unreadable.ok) return;
+  const missing = unreadable.error[0];
+  assert.equal(missing?.code, "SCHEMA_UNSUPPORTED");
+  assert.match(
+    missing?.detail ?? "",
+    /agents\/coding\/refactor-planner\/AGENT\.md/,
+    "the refusal names the contract it could not read",
+  );
+
+  const unterminated = "---\nname: refactor-planner\ndescription: detection\n\n# Refactor\n";
+  const expected = loadSeatPrompt(unterminated);
+  assert.equal(expected.ok, false, "the case rests on loadSeatPrompt refusing this document");
+  if (expected.ok) return;
+
+  const refused = await loadRefactorInstructions(async () => unterminated);
+
+  assert.equal(refused.ok, false, "a document whose frontmatter never closes yields no instructions");
+  if (refused.ok) return;
+  assert.equal(
+    refused.error[0]?.code,
+    expected.error[0]?.code,
+    "the loader keeps the code loadSeatPrompt answered with",
+  );
+  assert.equal(
+    refused.error[0]?.detail,
+    expected.error[0]?.detail,
+    "the loader keeps the detail loadSeatPrompt answered with",
   );
 });

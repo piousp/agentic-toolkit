@@ -663,6 +663,65 @@ test("a document other than a verdict at the refactor phase is rejected with DEC
   }
 });
 
+// --- T18b: the refactor phase fails closed on the branches it already has ---
+
+test("T18b-1: a closed gate with no decision document keeps the run at refactor with DECISION_PENDING", () => {
+  const input = makeInput({
+    requestId: "req-t18b-1",
+    phase: "refactor",
+    from: "refactor",
+    requested: "completed",
+    execution: attemptsAfter("refactor", 0),
+    detection: CLOSED_GATE,
+    decision: null,
+  });
+
+  const decision = decideOrFail(input);
+
+  assert.equal(decision.kind, "stay", "a verdict nobody returned closes nothing");
+  if (decision.kind !== "stay") return;
+  assert.equal(decision.receipt.code, "DECISION_PENDING");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.from, "refactor", "the phase does not move");
+  assert.equal(decision.receipt.requested, "completed");
+  assert.equal(input.status.status, "open", "the lifecycle stays open");
+  assert.match(decision.receipt.reason, /has not answered/);
+});
+
+test("T18b-2: an escalate document at the refactor phase is rejected with DECISION_INVALID and completes nothing", () => {
+  const escalated: DecisionDocument = {
+    decision: "escalate",
+    reason: "the change reaches a risk this seat cannot weigh",
+  };
+
+  for (const document of [escalated, ...foreignDocuments]) {
+    const input = makeInput({
+      requestId: `req-t18b-2-${document.decision}`,
+      phase: "refactor",
+      from: "refactor",
+      requested: "completed",
+      execution: attemptsAfter("refactor", 0),
+      detection: CLOSED_GATE,
+      decision: document,
+    });
+
+    const decision = decideOrFail(input);
+
+    assert.notEqual(decision.kind, "complete", `a ${document.decision} document closes nothing`);
+    assert.equal(decision.kind, "reject", `a ${document.decision} document is rejected`);
+    if (decision.kind !== "reject") return;
+    assert.equal(decision.code, "DECISION_INVALID");
+    assert.equal(decision.receipt.outcome, "rejected");
+    assert.equal(decision.receipt.from, "refactor", "the phase does not move");
+    assert.equal(decision.receipt.requested, "completed");
+    assert.equal(input.status.status, "open", "the lifecycle stays open");
+    assert.ok(
+      decision.receipt.reason.includes(document.decision),
+      `the refusal names the ${document.decision} shape the phase did not ask for`,
+    );
+  }
+});
+
 // --- Behaviour 6: a stale request is an invalid transition ---
 
 test("advancing out of verdict while the phase is ticket is an invalid transition", () => {
