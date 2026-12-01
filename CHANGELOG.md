@@ -70,9 +70,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceRefactor`, which dispatches the detection over the run's own git runner, records the block the seat answered with, closes the chain when no candidate was found and stays for the round when one was.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from refactor` resolves the detection seat's pair and credential before the step runs, runs it on the published contract's body, and blocks on the missing pair while it has written nothing.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `CHECK_DISAGREEMENT`, the code the run document records when the seat's own run of the check and the guard's measurement part ways.
+- `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the refactor seat gains a plan dispatch, whose question is the lane's `mode: plan` envelope and whose one answer is the text verbatim beside the `## PLAN` or `## BLOCKED` discriminator the caller reads.
+- `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `RunCreation.baseline` writes the baseline a round measured before its first attempt into the run document, and a creation that measured none leaves it null.
 
 ### Changed
 
+- `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceRefactor` closes the round it measured and opens the one that follows as its own run in a sibling store, asking the cycle count once in round 1, planning the P1 and P2 rows, offering the P3 ids to the decision seat, and measuring a fresh baseline before the new run inherits the approval and the derivation of the round that closed.
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `decideRefactor` completes on the verdict the decision seat returned and decides nothing about the round, because whether a sibling round opens is the pipeline's business.
 - `atelier/src/machine.ts`, `atelier/test/machine.test.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`, `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: the verdict phase advances to `refactor` on a verdict document instead of closing the lifecycle, records no closing judgement, and the run closes at the refactor phase with the decision row the verdict step wrote.
 - `agents/README.md`, `agents/coding/README.md`: the diagram of the plan's flow moves to the coding category, redrawn with the ISO 5807 symbols and extended with the two read-only review passes, the fix dispatch and the refactor that follows the change.
 - `agents/coding/code-reviewer/AGENT.md`: the [DO NOT] routes behavior-bug review to `code-qa`.
@@ -111,6 +115,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Removed
 
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: `ROUND_PENDING` leaves the closed vocabulary, because a run whose round opens closes with its verdict instead of standing at the phase.
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `DetectionGate` and `TransitionInput.detection` are retired with the branch they decided, and the doc comment that said the round belongs to the chain step goes with them.
 - `skills/coding/refactor-identification/`: absorbed into the `detect` mode of `refactor-planner`, with its law, its cues and its examples now in the agent's references.
 - `docs/refactor-phase.md`: deleted with its gate, its rounds and its receipt, as each artifact now carries its own terms.
 - `atelier/src/judge.ts`, `atelier/src/judgeDriver.ts`, `atelier/test/judge.test.ts`, `atelier/test/judgeDriver.test.ts`: the judge and its driver, retired whole with the seat that now decides the verdict; the red objective recheck it owned is refused before any seat is consulted.

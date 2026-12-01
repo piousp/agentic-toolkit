@@ -320,9 +320,9 @@ export interface CycleCount {
   readonly clamped: boolean;
 }
 
-/** The band a cycle count may fall in, both bounds included. */
-const CYCLE_FLOOR = 1;
-const CYCLE_CEILING = 4;
+/** The band a cycle count may fall in, both bounds included: the one declaration of the chain's budget. */
+export const CYCLE_FLOOR = 1;
+export const CYCLE_CEILING = 4;
 
 /**
  * The cycle count the caller may run, read inside the band the run still has.
@@ -407,10 +407,26 @@ export interface RefactorDetection {
   readonly parsed: ParsedCandidates;
 }
 
-/** The detection's seat: the model it runs on and the one way it answers. */
+/** What one plan is asked: the lane's `mode: plan` envelope and the entries the seat may read. */
+export interface RefactorPlanInput {
+  readonly prompt: string;
+  readonly areaScope: readonly string[];
+}
+
+/**
+ * What one plan answered: the text verbatim, and the one fact the caller reads in it.
+ * The text is what the run persists, so a plan is never summarized on its way in.
+ */
+export interface RefactorPlan {
+  readonly raw: string;
+  readonly status: "planned" | "blocked";
+}
+
+/** The detection's seat: the model it runs on and the two ways it answers. */
 export interface RefactorSeat {
   readonly model: ModelRef;
   detect(input: RefactorDetectInput): Promise<Result<RefactorDetection>>;
+  plan(input: RefactorPlanInput): Promise<Result<RefactorPlan>>;
 }
 
 /** What the shell hands the detection's seat. */
@@ -451,6 +467,25 @@ function refuseInstructions(detail: string): Result<never> {
   return { ok: false, error: [{ code: "SCHEMA_UNSUPPORTED", detail }] };
 }
 
+/** The `mode: plan` heading a plan opens with, and the heading that refuses the round. */
+const PLAN_HEADING = /^##\s+PLAN\b/;
+
+/** Whether one plan text plans the round or refuses to, read from its opening heading alone. */
+function planStatusOf(raw: string): RefactorPlan["status"] | null {
+  for (const line of raw.split("\n")) {
+    if (BLOCKED_HEADING.test(line)) return "blocked";
+    if (PLAN_HEADING.test(line)) return "planned";
+  }
+  return null;
+}
+
+/** The refusal a plan that is neither of the two forms earns. */
+function refusePlan(raw: string): Result<never> {
+  return refuseCandidates(
+    `the plan seat's answer carries neither a "## PLAN" nor a "## BLOCKED" heading: ${raw.split("\n")[0] ?? "no line"}`,
+  );
+}
+
 /**
  * Build the detection's seat, or refuse it.
  *
@@ -478,21 +513,31 @@ export function createRefactorSeat(options: RefactorSeatOptions): Result<Refacto
   const model = resolved.value;
   const workspace = options.workspace;
   const instructions = options.instructions;
+  /** One question, in a conversation of its own over the entries the area the goal owns names. */
+  const ask = async (input: RefactorDetectInput): Promise<string> => {
+    const conversation = await conversations.open({
+      model,
+      tools: createSeatTools({ workspace, readablePaths: input.areaScope }),
+      instructions,
+      cwd: workspace,
+    });
+    return await conversation.ask(input.prompt);
+  };
   return {
     ok: true,
     value: {
       model,
       async detect(input: RefactorDetectInput): Promise<Result<RefactorDetection>> {
-        const conversation = await conversations.open({
-          model,
-          tools: createSeatTools({ workspace, readablePaths: input.areaScope }),
-          instructions,
-          cwd: workspace,
-        });
-        const raw = await conversation.ask(input.prompt);
+        const raw = await ask(input);
         const parsed = parseCandidates(raw);
         if (!parsed.ok) return parsed;
         return { ok: true, value: { raw, parsed: parsed.value } };
+      },
+      async plan(input: RefactorPlanInput): Promise<Result<RefactorPlan>> {
+        const raw = await ask(input);
+        const status = planStatusOf(raw);
+        if (status === null) return refusePlan(raw);
+        return { ok: true, value: { raw, status } };
       },
     },
   };

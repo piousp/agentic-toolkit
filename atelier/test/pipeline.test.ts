@@ -30,6 +30,7 @@ import type { AgentChange } from "@earendil-works/pi-durable";
 import { WORKER_MODEL_VARIABLE, WORKER_PROVIDER_VARIABLE } from "../src/agents.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { sha256Hex } from "../src/bytes.ts";
+import { nextStorePath } from "../src/chain.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type {
   DeciderDispatch,
@@ -53,7 +54,12 @@ import {
 import { advance, approveGoal, initRun, resumeRun, showRun } from "../src/pipeline.ts";
 import type { PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
 import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
-import type { RefactorDetectInput, RefactorSeat } from "../src/refactorLane.ts";
+import type {
+  RefactorDetectInput,
+  RefactorPlan,
+  RefactorPlanInput,
+  RefactorSeat,
+} from "../src/refactorLane.ts";
 import { parseCandidates } from "../src/refactorLane.ts";
 import type { RefactorDetection } from "../src/refactorLane.ts";
 import { openProjection, openRuntime, recordSeatCheck } from "../src/runtime.ts";
@@ -165,7 +171,9 @@ async function fixture(context: TestContext): Promise<Fixture> {
   const head = await git(created, ["rev-parse", "HEAD"]);
   return {
     root: await realpath(created),
-    store: join(directory, "store.sqlite"),
+    // The chain's own layout: each round's store is a sibling directory of the one
+    // before it, so a round that opens writes beside the store it closes.
+    store: join(directory, "chain", "round-1", "store.sqlite"),
     baseCommit: head.stdout.trim(),
     check: { state: "green" },
   };
@@ -173,7 +181,12 @@ async function fixture(context: TestContext): Promise<Fixture> {
 
 /** What the store holds, read through the read-only projection: the store, and no other file. */
 async function storedRun(f: Fixture): Promise<RuntimeView> {
-  const projection = await openProjection(f.store);
+  return await storedRunAt(f.store);
+}
+
+/** The state any store holds, read through the read-only projection over that store. */
+async function storedRunAt(store: string): Promise<RuntimeView> {
+  const projection = await openProjection(store);
   try {
     return await projection.show();
   } finally {
@@ -512,17 +525,27 @@ type DetectionAnswer =
   | { readonly raw: string }
   | { readonly refuse: DomainRejectionCode; readonly detail: string };
 
+/** What the plan seat answers one plan dispatch with: the text and what it is, or the refusal it ends with. */
+type PlanAnswer =
+  | { readonly raw: string; readonly status: "planned" | "blocked" }
+  | { readonly refuse: DomainRejectionCode; readonly detail: string };
+
 interface ScriptedDetection {
   readonly seat: RefactorSeat;
   /** Every dispatch the pipeline handed the seat, in order. */
   readonly inputs: RefactorDetectInput[];
+  /** Every plan dispatch the pipeline handed the seat, in order. */
+  readonly plans: RefactorPlanInput[];
   next(answer: DetectionAnswer): void;
+  nextPlan(answer: PlanAnswer): void;
 }
 
 /** The detection seat a case scripts, so what the pipeline asked it is readable. */
 function scriptedDetection(): ScriptedDetection {
   const queued: DetectionAnswer[] = [];
+  const queuedPlans: PlanAnswer[] = [];
   const inputs: RefactorDetectInput[] = [];
+  const plans: RefactorPlanInput[] = [];
   return {
     seat: {
       model: { provider: "detect-provider", modelId: "detect-model" },
@@ -539,10 +562,25 @@ function scriptedDetection(): ScriptedDetection {
         if (!parsed.ok) return parsed;
         return { ok: true, value: { raw: answer.raw, parsed: parsed.value } };
       },
+      async plan(input: RefactorPlanInput): Promise<Result<RefactorPlan>> {
+        plans.push(input);
+        const answer = queuedPlans.shift();
+        if (answer === undefined) {
+          throw new Error("the plan seat was consulted without a scripted answer");
+        }
+        if ("refuse" in answer) {
+          return { ok: false, error: [{ code: answer.refuse, detail: answer.detail }] };
+        }
+        return { ok: true, value: { raw: answer.raw, status: answer.status } };
+      },
     },
     inputs,
+    plans,
     next(answer) {
       queued.push(answer);
+    },
+    nextPlan(answer) {
+      queuedPlans.push(answer);
     },
   };
 }
@@ -585,7 +623,78 @@ const ONE_CANDIDATE = [
   "",
 ].join("\n");
 
-/** The detection the standard run is given: it found nothing, so the chain closes. */
+/** The row of a candidate the plan decides: it travels with RF-1 to the plan seat. */
+const RF2_ROW = [
+  "#### [RF-2] A3 Duplication: P2",
+  "- Evidence: `src/greeting.ts:1` (the same template literal is written twice)",
+  "- Refactor direction: one function renders both",
+].join("\n");
+
+/** The row of a candidate only the decision seat weighs: P3 never reaches the plan. */
+const RF3_ROW = [
+  "#### [RF-3] A4 Naming: P3",
+  "- Evidence: `src/greeting.ts:1` (the constant names a value it does not hold)",
+  "- Refactor direction: name it after what it holds",
+].join("\n");
+
+/** The block a detection answers with when it found one candidate of each priority. */
+const MIXED_CANDIDATES = [
+  "## Refactor Candidates: src",
+  "",
+  "### Scope",
+  "- Area: module src | Targets: 1 | Manifest: 4a1f0c2e",
+  "",
+  "### Findings",
+  "",
+  RF1_ROW,
+  "",
+  RF2_ROW,
+  "",
+  RF3_ROW,
+  "",
+  "### Summary: 3 candidates (1 P1, 1 P2, 1 P3), 0 unresolved, 0 filtered out",
+  "",
+].join("\n");
+
+/** The text a plan seat that accepts the round answers with, verbatim. */
+const PLANNED_TEXT = [
+  "## PLAN",
+  "",
+  "- Step 1: let the type that owns the state guard it, over `src/greeting.ts`.",
+  "- Verify: `node --test`.",
+  "",
+].join("\n");
+
+/** The text a plan seat that cannot plan the round answers with, verbatim. */
+const BLOCKED_TEXT = [
+  "## BLOCKED",
+  "",
+  "- Missing: the reference the round would need to name the module boundary",
+  "",
+].join("\n");
+
+/** The count a decision seat answers the chain with when two rounds fit its budget. */
+const CYCLES_TWO: DecisionDocument = {
+  decision: "cycles",
+  count: 2,
+  summary: "two rounds hold the change and the follow-up it earns",
+};
+
+/** The count that spends the chain's budget in round 1. */
+const CYCLES_ONE: DecisionDocument = {
+  decision: "cycles",
+  count: 1,
+  summary: "one round is the whole of the work",
+};
+
+/** The selection a decision seat answers the P3 it was offered with. */
+const SELECTION_RF3: DecisionDocument = {
+  decision: "selection",
+  selected: ["RF-3"],
+  summary: "the naming row is the one worth a round",
+};
+
+/** The detection the standard run is given: it found nothing, so the chain closes and nothing is planned. */
 function quietDetection(): RefactorSeat {
   return {
     model: { provider: "detect-provider", modelId: "detect-model" },
@@ -593,6 +702,9 @@ function quietDetection(): RefactorSeat {
       const parsed = parseCandidates(NO_CANDIDATES);
       if (!parsed.ok) throw new Error("the quiet detection's own block does not parse");
       return { ok: true, value: { raw: NO_CANDIDATES, parsed: parsed.value } };
+    },
+    plan: async (): Promise<Result<RefactorPlan>> => {
+      throw new Error("a detection that found no candidate plans no round");
     },
   };
 }
@@ -1740,6 +1852,7 @@ async function toVerdict(
 ): Promise<{
   readonly f: Fixture;
   readonly options: PipelineOptions;
+  readonly worker: ScriptedWorker;
 }> {
   const f = await fixture(context);
   const worker = scriptedWorker(f);
@@ -1747,7 +1860,24 @@ async function toVerdict(
   await toReview(f, options, worker, overrides);
   const reviewed = await advance(options, { from: "review" });
   assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
-  return { f, options };
+  return { f, options, worker };
+}
+
+/** The run walked to the refactor phase over the verdict the seat returned, ready for its round. */
+async function toRefactor(
+  context: TestContext,
+  seams: Omit<Seams, "worker">,
+  overrides: Readonly<Record<string, unknown>> = {},
+): Promise<{
+  readonly f: Fixture;
+  readonly options: PipelineOptions;
+  readonly worker: ScriptedWorker;
+}> {
+  const walked = await toVerdict(context, seams, overrides);
+  const verdict = await advance(walked.options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+  assert.equal(verdict.phase, "refactor", "the round the detection measures is next");
+  return walked;
 }
 
 test("T46: a verified decision document advances the run to refactor, with one row carrying the engine the seat answered under", async (context) => {
@@ -1918,7 +2048,7 @@ test("a verdict phase with no decision seat is blocked with MODEL_UNAVAILABLE na
   assert.equal((await storedRun(f)).run?.revision, before, "a blocked step writes nothing");
 });
 
-// --- The refactor phase: the detection gate closes the chain or opens a round (T48) ---
+// --- The refactor phase: the round the detection measures closes the run (T48) ---
 
 /**
  * The seal the detection's selector carries: one line per tracked file of the area, sorted by path,
@@ -1974,6 +2104,17 @@ test("T48: a detection that found no candidate completes the run with the decisi
     1,
     "the round closes with the row the verdict phase wrote: no second seat is consulted",
   );
+  assert.equal(
+    decider.dispatches.length,
+    1,
+    "the decision seat is asked for the verdict and nothing else",
+  );
+  assert.deepEqual(
+    decider.dispatches[0]?.scope,
+    {},
+    "no band is offered: a chain with no candidate spends no call on a cycle count",
+  );
+  assert.equal(detection.plans.length, 0, "a chain with no candidate plans no round");
   assert.equal(stored.attempts.length, 1, "the chain closes there: no second round ran");
   assert.equal(stored.run?.lifecycle.status, "completed");
   assert.equal(stored.run?.history.at(-1)?.outcome, "completed");
@@ -1984,31 +2125,6 @@ test("T48: a detection that found no candidate completes the run with the decisi
     (detection.inputs[0]?.prompt ?? "").includes("mode: detect"),
     "with the lane's detect envelope and nothing invented",
   );
-});
-
-test("a detection that found a candidate records the block verbatim and keeps the run at refactor with ROUND_PENDING", async (context) => {
-  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
-  const detection = scriptedDetection();
-  const { f, options } = await toVerdict(context, { decider, refactor: detection.seat });
-
-  const verdict = await advance(options, { from: "verdict" });
-  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
-
-  detection.next({ raw: ONE_CANDIDATE });
-  const opening = await advance(options, { from: "refactor" });
-
-  assert.equal(opening.kind, "refused", "a round about to open closes nothing");
-  assert.equal(opening.code, "ROUND_PENDING");
-  assert.equal(opening.phase, "refactor", "the phase stays where the round opens");
-  assert.equal(opening.view?.status, "open", "the lifecycle stays open");
-  assert.equal(opening.view?.refusal?.code, "ROUND_PENDING", "the refusal is on record");
-  assert.match(opening.reason, /RF-1/, "the refusal names the candidate the round is about");
-
-  const stored = await storedRun(f);
-  assert.equal(stored.candidates.length, 1, "the block is on record even though the round did not close");
-  assert.equal(stored.candidates[0]?.text, ONE_CANDIDATE, "byte for byte, as the seat answered it");
-  assert.equal(stored.run?.lifecycle.status, "open", "no verdict closed the run");
-  assert.equal(stored.run?.history.at(-1)?.outcome, "rejected", "the phase recorded a refusal and did not move");
 });
 
 test("a detection seat that produced no candidate block keeps the run at refactor with SCHEMA_UNSUPPORTED and records no block", async (context) => {
@@ -2034,6 +2150,267 @@ test("a detection seat that produced no candidate block keeps the run at refacto
   const stored = await storedRun(f);
   assert.equal(stored.candidates.length, 0, "no block is recorded for an answer that is not one");
   assert.equal(stored.run?.refusal?.phase, "refactor");
+});
+
+// --- T49 and T50: the round that follows is born from the round that closes ---
+
+/** The store the round after `round` lives in: the chain's own arithmetic, not a path a case invents. */
+function siblingStore(f: Fixture, round: number): string {
+  return nextStorePath(f.store, round);
+}
+
+test("T49: the block splits, the plan and the decision seat each get their rows, and the sibling store holds a run linked to the round that closed", async (context) => {
+  const decider = scriptedDecider([
+    { ok: true, value: VERIFIED },
+    { ok: true, value: CYCLES_TWO },
+    { ok: true, value: SELECTION_RF3 },
+  ]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: MIXED_CANDIDATES });
+  detection.nextPlan({ raw: PLANNED_TEXT, status: "planned" });
+
+  const opened = await advance(options, { from: "refactor" });
+
+  assert.equal(opened.kind, "completed", `the round opens and this run closes: ${opened.reason}`);
+  assert.equal(opened.verdict, "verified", "the run closes with the verdict the decision seat returned");
+  assert.equal(opened.code, null, "a closure never carries a code");
+  assert.equal(opened.phase, "refactor", "the run closes where the round opened");
+  assert.match(opened.reason, /sibling/, "the closure states the round that opened beside it");
+
+  // P1 and P2 reach the plan seat with their blocks and the ticket's conventions.
+  assert.equal(detection.plans.length, 1, "the plan seat is asked once");
+  const planPrompt = detection.plans[0]?.prompt ?? "";
+  assert.ok(planPrompt.startsWith("mode: plan"), "the envelope is the lane's plan mode");
+  assert.ok(planPrompt.includes(RF1_ROW), "the P1 row travels byte for byte");
+  assert.ok(planPrompt.includes(RF2_ROW), "the P2 row travels byte for byte");
+  assert.equal(planPrompt.includes("[RF-3]"), false, "the P3 row never reaches the plan");
+  assert.deepEqual(detection.plans[0]?.areaScope, GOAL_AREA, "the seat reads the area the goal owns");
+  for (const [name, fact] of Object.entries(CONVENTIONS)) {
+    assert.ok(
+      planPrompt.includes(`${name}: "${fact.value}" (evidence: ${fact.evidence})`),
+      `the plan is handed the convention ${name} with its evidence`,
+    );
+  }
+
+  // P3 reaches the decision seat as an offered-id selection.
+  assert.equal(decider.dispatches.length, 3, "the verdict, the count and the selection");
+  assert.deepEqual(
+    decider.dispatches[1]?.scope,
+    { band: { floor: 1, ceiling: 4 } },
+    "the count is asked inside the band of one and four",
+  );
+  assert.deepEqual(
+    decider.dispatches[2]?.scope,
+    { offeredIds: ["RF-3"] },
+    "the decision seat is offered the P3 ids and nothing else",
+  );
+  assert.ok(
+    (decider.dispatches[2]?.prompt ?? "").includes(RF3_ROW),
+    "the P3 row travels to the seat that weighs it",
+  );
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.at(-1)?.text, MIXED_CANDIDATES, "the block is on record verbatim");
+  assert.equal(stored.plans.at(-1)?.text, PLANNED_TEXT, "the plan is on record verbatim");
+  assert.deepEqual(
+    stored.decisions.map((row) => row.document.decision),
+    ["verdict", "cycles", "selection"],
+    "each call left its row, with the shape it answered",
+  );
+  assert.equal(stored.run?.lifecycle.status, "completed", "the round that closed is on record as closed");
+  assert.equal(stored.run?.history.at(-1)?.outcome, "completed");
+
+  // The round that follows: its own store, linked to the round that closed.
+  const next = await storedRunAt(siblingStore(f, 1));
+  assert.equal(next.run?.round, 2, "the sibling holds round 2");
+  assert.equal(next.run?.chainId, stored.run?.chainId, "of the same chain");
+  assert.equal(next.run?.previousRunId, stored.run?.runId, "linked to the run that closed");
+  assert.equal(next.run?.previousStore, f.store, "and to the store it closed in");
+  assert.equal(next.run?.request, stored.run?.request, "the goal bytes did not change");
+  assert.equal(next.run?.requestSha256, stored.run?.requestSha256, "nor did their hash");
+  assert.equal(next.run?.expectedBranch, stored.run?.expectedBranch, "the branch the run started on");
+  assert.equal(next.run?.baseCommit, stored.run?.baseCommit, "and the commit it started at");
+  assert.equal(next.run?.lifecycle.status, "open", "the new round starts open");
+  assert.equal(next.run?.execution, "idle");
+  assert.equal(next.attempts.length, 0, "no attempt is fabricated for the round that is born");
+
+  // The baseline was measured fresh, before the run that walks it exists.
+  const baseline = next.run?.baseline;
+  assert.notEqual(baseline, null, "the new round carries the baseline it was opened over");
+  assert.deepEqual(baseline?.argv, CHECK_ARGV, "the baseline is the check the goal declares");
+  assert.equal(baseline?.cwd, f.root, "measured in the workspace the run works in");
+  assert.deepEqual(baseline?.outcome, { kind: "exit", code: 0 }, "and it is green");
+
+  // The approval and the derivation are inherited, not bought again.
+  assert.deepEqual(
+    next.run?.approval,
+    {
+      approver: "pablo",
+      approvedAt: AT,
+      goalSha256: stored.run?.requestSha256,
+      baseline,
+    },
+    "the approval is inherited over this round's baseline",
+  );
+  assert.deepEqual(
+    next.tickets.map((ticket) => ticket.doc),
+    [DERIVED_TICKET],
+    "the derivation the goal already earned travels to the round that follows",
+  );
+  assert.equal(next.decisions.length, 0, "the new round has asked no seat anything yet");
+});
+
+test("the cycle count is asked once: a two-round chain records one cycles row and no later round asks again", async (context) => {
+  const decider = scriptedDecider([
+    { ok: true, value: VERIFIED },
+    { ok: true, value: CYCLES_TWO },
+    { ok: true, value: VERIFIED },
+  ]);
+  const detection = scriptedDetection();
+  const { f, options, worker } = await toRefactor(context, {
+    decider,
+    refactor: detection.seat,
+  });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  detection.nextPlan({ raw: PLANNED_TEXT, status: "planned" });
+  const first = await advance(options, { from: "refactor" });
+  assert.equal(first.kind, "completed", `round 1 opens round 2: ${first.reason}`);
+
+  // The round that follows is its own run: it walks the phases from the ticket
+  // again, over the approval and the derivation it inherited.
+  const second = { ...options, store: siblingStore(f, 1) };
+  const ticket = await advance(second, { from: "ticket" });
+  assert.equal(ticket.kind, "advanced", `round 2 walks out of ticket: ${ticket.reason}`);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  const implemented = await advance(second, { from: "implementation" });
+  assert.equal(implemented.kind, "advanced", `round 2 implements: ${implemented.reason}`);
+  const reviewed = await advance(second, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `round 2 reviews: ${reviewed.reason}`);
+  const judged = await advance(second, { from: "verdict" });
+  assert.equal(judged.kind, "advanced", `round 2 is judged: ${judged.reason}`);
+
+  detection.next({ raw: ONE_CANDIDATE });
+  const closing = await advance(second, { from: "refactor" });
+
+  assert.equal(closing.kind, "completed", `round 2 closes the chain: ${closing.reason}`);
+  assert.equal(closing.verdict, "verified", "the verdict the chain already holds closes it");
+  assert.equal(closing.code, null, "a closure never carries a code");
+  assert.equal(closing.phase, "refactor");
+
+  const counted = decider.dispatches.filter((dispatch) => dispatch.scope.band !== undefined);
+  assert.equal(counted.length, 1, "the count is asked exactly once, in round 1");
+  assert.equal(decider.dispatches.length, 3, "two verdicts and the one count: nothing else is asked");
+
+  const roundOne = await storedRun(f);
+  assert.equal(
+    roundOne.decisions.filter((row) => row.document.decision === "cycles").length,
+    1,
+    "round 1's store holds the one cycles row of the chain",
+  );
+
+  const roundTwo = await storedRunAt(siblingStore(f, 1));
+  assert.equal(
+    roundTwo.decisions.filter((row) => row.document.decision === "cycles").length,
+    0,
+    "round 2 reads the count through the chain and records no row of its own",
+  );
+  assert.equal(roundTwo.candidates.at(-1)?.text, ONE_CANDIDATE, "round 2 records its own block");
+  assert.equal(roundTwo.run?.lifecycle.status, "completed", "round 2 closes the chain");
+  assert.equal(roundTwo.plans.length, 0, "no round 3 is planned: the budget is spent");
+  await assert.rejects(
+    access(siblingStore(f, 2)),
+    (error: unknown) => (error as { code?: string }).code === "ENOENT",
+    "no round 3 is born",
+  );
+});
+
+test("a cycle count of one spends the budget: no sibling round follows round 1, and the candidate block stays on record", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }, { ok: true, value: CYCLES_ONE }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  const closed = await advance(options, { from: "refactor" });
+
+  assert.equal(closed.kind, "completed", `the chain closes with its verdict: ${closed.reason}`);
+  assert.equal(closed.verdict, "verified");
+  assert.equal(closed.code, null, "a closure never carries a code");
+  assert.equal(closed.phase, "refactor", "the run closes where it stood");
+  assert.equal(detection.plans.length, 0, "a spent budget plans no round");
+
+  await assert.rejects(
+    access(siblingStore(f, 1)),
+    (error: unknown) => (error as { code?: string }).code === "ENOENT",
+    "no sibling store is created",
+  );
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.at(-1)?.text, ONE_CANDIDATE, "the candidate block stays on record");
+  assert.equal(stored.plans.length, 0, "no plan is on record");
+  assert.equal(stored.run?.lifecycle.status, "completed", "the chain closed");
+  assert.deepEqual(stored.run?.lifecycle, { status: "completed", verdict: "verified" });
+});
+
+test("a blocked plan closes the chain with the verdict it already has, the text verbatim and no sibling round", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }, { ok: true, value: CYCLES_TWO }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  detection.nextPlan({ raw: BLOCKED_TEXT, status: "blocked" });
+  const closed = await advance(options, { from: "refactor" });
+
+  assert.equal(closed.kind, "completed", `a refusal to plan closes the chain: ${closed.reason}`);
+  assert.equal(closed.verdict, "verified", "with the verdict the decision seat already returned");
+  assert.equal(closed.code, null, "a refusal to plan carries no code");
+
+  const stored = await storedRun(f);
+  assert.equal(stored.plans.at(-1)?.text, BLOCKED_TEXT, "the blocked plan is on record verbatim");
+  assert.equal(stored.candidates.at(-1)?.text, ONE_CANDIDATE, "beside the block that provoked it");
+  assert.equal(stored.run?.lifecycle.status, "completed");
+  await assert.rejects(
+    access(siblingStore(f, 1)),
+    (error: unknown) => (error as { code?: string }).code === "ENOENT",
+    "a chain that cannot plan opens no round",
+  );
+});
+
+test("T50: a red baseline before the sibling round is created is a recorded BASELINE_FAILED, and no sibling store exists", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }, { ok: true, value: CYCLES_TWO }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  detection.nextPlan({ raw: PLANNED_TEXT, status: "planned" });
+  f.check.state = "red";
+
+  const refused = await advance(options, { from: "refactor" });
+
+  assert.equal(refused.kind, "refused", `a red baseline opens no round: ${refused.reason}`);
+  assert.equal(refused.code, "BASELINE_FAILED", "the code is the guard's own");
+  assert.equal(refused.phase, "refactor", "the phase stays where the round would open");
+  assert.equal(refused.view?.refusal?.code, "BASELINE_FAILED", "the refusal is on record");
+  assert.equal(refused.view?.refusal?.phase, "refactor");
+  assert.equal(refused.view?.status, "open", "a baseline that did not pass opens no round either");
+
+  await assert.rejects(
+    access(siblingStore(f, 1)),
+    (error: unknown) => (error as { code?: string }).code === "ENOENT",
+    "no sibling store is created",
+  );
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.at(-1)?.text, ONE_CANDIDATE, "the block stays on record");
+  assert.equal(stored.plans.at(-1)?.text, PLANNED_TEXT, "the plan is on record before the round opens");
+  assert.equal(stored.run?.lifecycle.status, "open", "the chain did not close on a baseline that is red");
+  assert.equal(
+    stored.run?.history.at(-1)?.outcome,
+    "rejected",
+    "the phase recorded the refusal and did not move",
+  );
 });
 
 // --- T18b: the refactor step fails closed on the boundaries it already has ---

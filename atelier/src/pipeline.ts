@@ -33,7 +33,8 @@
  * with a transcript, and a reader needs no file beside the store to find either.
  */
 
-import { stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
@@ -42,6 +43,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { resolveWorkerModel, resumeAttempt, runAttempt } from "./agents.ts";
 import type { AttemptDriver, AttemptResult, AttemptTask, WorkerSetup } from "./agents.ts";
 import { sha256Hex } from "./bytes.ts";
+import { nextStorePath, runDocOf } from "./chain.ts";
 import type { DomainRejectionCode } from "./codes.ts";
 import { containTicket, parseGoalDoc } from "./goal.ts";
 import type { GoalProjection } from "./goal.ts";
@@ -66,8 +68,17 @@ import {
   DECIDER_SEAT,
   DECIDER_STRONG_SEAT,
 } from "./decider.ts";
-import { REFACTOR_REFERENCES, REFACTOR_SEAT, detectionDispatch } from "./refactorLane.ts";
-import type { RefactorSeat } from "./refactorLane.ts";
+import {
+  CYCLE_CEILING,
+  CYCLE_FLOOR,
+  REFACTOR_REFERENCES,
+  REFACTOR_SEAT,
+  cycleBand,
+  detectionDispatch,
+  partitionCandidates,
+  planDispatch,
+} from "./refactorLane.ts";
+import type { Candidate, RefactorSeat } from "./refactorLane.ts";
 import type {
   DeciderDispatch,
   DeciderEngine,
@@ -77,7 +88,6 @@ import { decideTransition, transitionReceipt } from "./machine.ts";
 import { REVIEW_FIX_ATTEMPTS } from "./machine.ts";
 import type {
   AttemptRef,
-  DetectionGate,
   ExecutionState,
   GuardResults,
   HumanApproval,
@@ -92,6 +102,7 @@ import type { PlannerSeat } from "./planner.ts";
 import { openProjection, openRuntime, recordSeatCheck } from "./runtime.ts";
 import type {
   AttemptAnswer,
+  DecisionRecord,
   Judgement,
   Runtime,
   RuntimeView,
@@ -116,6 +127,7 @@ import type {
   RunRefusal,
   RunTransition,
   Ticket,
+  TicketCheck,
   ValidationError,
 } from "./schema.ts";
 
@@ -587,7 +599,6 @@ function machineInputOf(input: {
   readonly artifactSha256: string;
   readonly decision: DecisionDocument | null;
   readonly review: SeverityOutcome | null;
-  readonly detection: DetectionGate | null;
 }): TransitionInput {
   const goal = parseGoalDoc(input.state.run.request);
   const derived = input.state.runtimeView.tickets.at(-1)?.doc ?? null;
@@ -615,7 +626,6 @@ function machineInputOf(input: {
     containment,
     decision: input.decision,
     review: input.review,
-    detection: input.detection,
     artifactSha256: input.artifactSha256,
     createdAt: input.at,
   };
@@ -966,7 +976,6 @@ export async function advance(
     artifactSha256: state.run.requestSha256,
     decision: null,
     review: null,
-    detection: null,
   });
   const currency = decideTransition(probe);
   if (currency.kind !== "advance" && currency.kind !== "complete") {
@@ -1031,7 +1040,6 @@ async function advanceTicket(
     artifactSha256: current.value.run.requestSha256,
     decision: null,
     review: null,
-    detection: null,
   });
   return await record(
     options,
@@ -1112,7 +1120,7 @@ async function derivationOf(
  * the derived ticket it may act on.
  */
 type Gate =
-  | { readonly ok: true; readonly ticket: DerivedTicketDoc }
+  | { readonly ok: true; readonly ticket: DerivedTicketDoc; readonly approval: RunApproval }
   | { readonly ok: false; readonly code: TransitionRejectionCode; readonly reason: string };
 
 function gateOf(state: RunState, noApproval: string): Gate {
@@ -1128,7 +1136,7 @@ function gateOf(state: RunState, noApproval: string): Gate {
   if (state.run.approval === null) {
     return { ok: false, code: "HUMAN_APPROVAL_REQUIRED", reason: noApproval };
   }
-  return { ok: true, ticket: derived.value };
+  return { ok: true, ticket: derived.value, approval: state.run.approval };
 }
 
 async function advanceImplementation(
@@ -1288,7 +1296,6 @@ async function completeAttempt(
     artifactSha256: measured.artifactSha256,
     decision: null,
     review: null,
-    detection: null,
   });
   const disagreement = disagreementOf(
     evaluation,
@@ -1561,7 +1568,6 @@ async function advanceReview(
       artifactSha256: current.run.requestSha256,
       decision: null,
       review: null,
-      detection: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
     return await record(
@@ -1619,7 +1625,6 @@ async function advanceReview(
     artifactSha256: diff.sha256,
     decision: null,
     review: severityRule(documents),
-    detection: null,
   });
   const decision = decideTransition(input);
   const plan = planOf("advance", input, decision);
@@ -1834,7 +1839,6 @@ async function advanceVerdict(
       artifactSha256,
       decision: null,
       review: null,
-      detection: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
     return await record(
@@ -1925,24 +1929,418 @@ async function advanceVerdict(
     artifactSha256: measured.diff.sha256,
     decision: document,
     review: null,
-    detection: null,
   });
   const decision = decideTransition(input);
   return await record(options, runtime, state, planOf("advance", input, decision), at);
 }
 
+// --- The refactor phase: the round this run closes, and the round that follows ---
+
+/** The band a chain's cycle count must fall in, offered to the decision seat once, in round 1. */
+const CYCLE_BAND = { floor: CYCLE_FLOOR, ceiling: CYCLE_CEILING };
+
 /**
- * The refactor phase: the detection over the area the goal owns, and the gate it
- * measures.
+ * The decision rows the chain behind this store holds, round 1 first: this run's
+ * own rows and those of every store its `previousStore` link walks back through,
+ * each read through the read-only projection of the store that keeps it.
  *
- * The phase walks the refactor lane the plan already has: the detect envelope over
- * the run's own git runner, one read-only seat that answers with the candidate
- * block, and the parser that reads it. The block is recorded verbatim whether it
- * carried candidates or none, so the round's material is on record even when the
- * round never opens. A detection that found nothing closes the run with the
- * document the decision seat already returned; a candidate the detection found
- * leaves the phase where it stands, because the round it opens belongs to the
- * chain step.
+ * Null when a store the chain follows holds no run: the count and the verdict of a
+ * round are the chain's, and a chain that cannot be walked has neither.
+ */
+async function chainDecisions(
+  options: PipelineOptions,
+  state: RunState,
+): Promise<DecisionRecord[] | null> {
+  const stores: string[] = [];
+  let current: string | null = options.store;
+  while (current !== null) {
+    const run = await runDocOf(current);
+    if (run === null) return null;
+    stores.push(current);
+    current = run.previousStore;
+  }
+  const rows: DecisionRecord[] = [];
+  for (const path of stores.reverse()) {
+    const projection = await openProjection(path);
+    try {
+      rows.push(...(await projection.show()).decisions);
+    } finally {
+      await projection.close();
+    }
+  }
+  return rows;
+}
+
+/** The newest decision document of one shape the rows hold, or null when no seat answered that shape. */
+function newestDecision(
+  rows: readonly DecisionRecord[],
+  shape: DecisionDocument["decision"],
+): DecisionDocument | null {
+  let found: DecisionDocument | null = null;
+  for (const row of rows) {
+    if (row.document.decision === shape) found = row.document;
+  }
+  return found;
+}
+
+/** The text the cycle-count dispatch carries: the goal, the round the run holds and the band. */
+function cyclesPrompt(state: RunState, found: readonly Candidate[]): string {
+  return [
+    "# Cycle count",
+    "",
+    "## Goal",
+    "",
+    state.run.request,
+    "",
+    "## Round",
+    "",
+    `This run walks round ${state.run.round} of chain ${state.run.chainId}.`,
+    "",
+    "## The candidates detection found",
+    "",
+    ...found.map((candidate) => `- ${candidate.id} (${candidate.category}, ${candidate.priority})`),
+    "",
+    "## The band",
+    "",
+    `Answer with a count between ${CYCLE_BAND.floor} and ${CYCLE_BAND.ceiling}, both bounds included: the count covers the whole chain and is decided once.`,
+    "",
+    "## The one way to answer",
+    "",
+    'Answer with one JSON document as text and nothing else: `{"decision": "cycles", "count": <integer>, "summary": "..."}`. It offers no id, so a selection is a document this dispatch did not ask for.',
+    "",
+  ].join("\n");
+}
+
+/** The text the P3 dispatch carries: the rows only the decision seat weighs, and the ids on offer. */
+function selectionPrompt(state: RunState, offered: readonly Candidate[]): string {
+  return [
+    "# Candidate selection",
+    "",
+    "## Goal",
+    "",
+    state.run.request,
+    "",
+    "## The candidates only this seat weighs",
+    "",
+    ...offered.map((candidate) => `${candidate.block}\n`),
+    "## The ids on offer",
+    "",
+    ...offered.map((candidate) => `- ${candidate.id}`),
+    "",
+    "## The one way to answer",
+    "",
+    `Answer with one JSON document as text and nothing else: \`{"decision": "selection", "selected": [<ids>], "summary": "..."}\`, naming only the ${offered.length} id(s) offered above.`,
+    "",
+  ].join("\n");
+}
+
+/** What one step that may open a round answered: the store it created, or the result that ended the step. */
+type Opening =
+  | { readonly ok: true; readonly store: string }
+  | { readonly ok: false; readonly result: StepResult };
+
+/** What the count one chain runs answered: the count, or the result that ended the step. */
+type Counted =
+  | { readonly ok: true; readonly count: number }
+  | { readonly ok: false; readonly result: StepResult };
+
+/**
+ * The count the chain runs, decided once.
+ *
+ * Round 1 asks the decision seat inside the band and records the row with the
+ * engine that answered it. Every later round reads round 1's row through the
+ * chain and asks nothing: a moving ceiling is not auditable, and a chain that
+ * cannot produce the row has no count to run a round on.
+ */
+async function cycleCountOf(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  rows: readonly DecisionRecord[],
+  found: readonly Candidate[],
+  at: string,
+): Promise<Counted> {
+  if (state.run.round > 1) {
+    const row = newestDecision(rows, "cycles");
+    if (row === null || row.decision !== "cycles") {
+      return {
+        ok: false,
+        result: await record(
+          options,
+          runtime,
+          state,
+          refusalPlan(
+            "advance",
+            "STORE_INCONSISTENT",
+            `the chain ${state.run.chainId} holds no cycle count, so round ${state.run.round} runs on none`,
+          ),
+          at,
+        ),
+      };
+    }
+    return { ok: true, count: row.count };
+  }
+  const seat = options.decider;
+  if (seat === undefined) {
+    return {
+      ok: false,
+      result: blocked(
+        "refactor",
+        "MODEL_UNAVAILABLE",
+        `no decision seat is configured for ${DECIDER_SEAT}, so the chain has no cycle count`,
+        await viewOf(state, options),
+      ),
+    };
+  }
+  const answered = await consultDecider(runtime, seat, {
+    prompt: cyclesPrompt(state, found),
+    scope: { band: { ...CYCLE_BAND } },
+  });
+  if (!answered.ok) {
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          "DECISION_INVALID",
+          `the cycle count is no decision document: ${answered.error[0]?.detail ?? "the seat named no defect"}`,
+        ),
+        at,
+      ),
+    };
+  }
+  if (answered.value.decision !== "cycles") {
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          "DECISION_INVALID",
+          `the decision seat answered a ${answered.value.decision} document, and the phase asked for a cycle count`,
+        ),
+        at,
+      ),
+    };
+  }
+  return { ok: true, count: answered.value.count };
+}
+
+/** The P3 rows offered to the decision seat, recorded with the engine that answered them. */
+async function selectCandidates(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  offered: readonly Candidate[],
+  at: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: StepResult }> {
+  const seat = options.decider;
+  if (seat === undefined) {
+    return {
+      ok: false,
+      result: blocked(
+        "refactor",
+        "MODEL_UNAVAILABLE",
+        `no decision seat is configured for ${DECIDER_SEAT}, so the ${offered.length} P3 candidate(s) cannot be offered`,
+        await viewOf(state, options),
+      ),
+    };
+  }
+  const answered = await consultDecider(runtime, seat, {
+    prompt: selectionPrompt(state, offered),
+    scope: { offeredIds: offered.map((candidate) => candidate.id) },
+  });
+  if (!answered.ok) {
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          "DECISION_INVALID",
+          `the candidate selection is no decision document: ${answered.error[0]?.detail ?? "the seat named no defect"}`,
+        ),
+        at,
+      ),
+    };
+  }
+  if (answered.value.decision !== "selection") {
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          "DECISION_INVALID",
+          `the decision seat answered a ${answered.value.decision} document, and the phase offered it ${offered.map((candidate) => candidate.id).join(", ")} to select from`,
+        ),
+        at,
+      ),
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * The round that follows: a fresh measurement of the goal's check, the sibling
+ * store that measurement buys, and the run that walks it.
+ *
+ * The next round's run carries the chain the closed round belongs to, the link
+ * back to it, the same goal bytes and hash, the same branch and base commit, the
+ * baseline just measured, the approval the goal was already granted — inherited,
+ * because the approval binds the goal bytes and they did not change — and the
+ * derivation the goal already earned, so the new round pays no planner call for
+ * a ticket the goal already has.
+ */
+async function openSibling(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  gate: { readonly ticket: DerivedTicketDoc; readonly approval: RunApproval },
+  check: TicketCheck,
+  at: string,
+): Promise<Opening> {
+  const next = state.run.round + 1;
+  const measured = await runCheck(check, options.runner);
+  if (!measured.ok) {
+    const first = measured.error[0];
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          first?.code ?? "CHECK_FAILED",
+          `the baseline of round ${next} could not be measured: ${first?.detail ?? "the guard named no defect"}`,
+        ),
+        at,
+      ),
+    };
+  }
+  const outcome = measured.value.outcome;
+  if (!(outcome.kind === "exit" && outcome.code === 0)) {
+    return {
+      ok: false,
+      result: await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          "BASELINE_FAILED",
+          `the baseline check \`${measured.value.argv.join(" ")}\` did not pass (${describeOutcome(outcome)}), so round ${next} does not open`,
+        ),
+        at,
+      ),
+    };
+  }
+  const approval = gate.approval;
+  const store = nextStorePath(options.store, state.run.round);
+  await mkdir(dirname(store), { recursive: true });
+  const runId = `${state.run.runId}-round-${next}`;
+  const opened = await openRuntime(store, { restartLimit: options.restartLimit });
+  try {
+    await opened.create({
+      runId,
+      chainId: state.run.chainId,
+      round: next,
+      previousRunId: state.run.runId,
+      previousStore: options.store,
+      request: state.run.request,
+      requestSha256: state.run.requestSha256,
+      expectedBranch: state.run.expectedBranch,
+      baseCommit: state.run.baseCommit,
+      baseline: measured.value,
+      at,
+    });
+    await opened.approve({
+      runId,
+      approver: approval.approver,
+      approvedAt: approval.approvedAt,
+      goalSha256: approval.goalSha256,
+      baseline: measured.value,
+    });
+    await opened.derive({ ticket: gate.ticket });
+  } finally {
+    await opened.close();
+  }
+  return { ok: true, store };
+}
+
+/**
+ * Close the round: the machine decides the completion over the verdict the chain
+ * already holds, and the closure records it. A round whose sibling was created
+ * says so, because the round opened as the sibling and this run keeps no record
+ * of it: the next run's own document names the round it follows.
+ */
+async function closeRound(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  from: Phase,
+  at: string,
+  sealed: string,
+  document: DecisionDocument | null,
+  sibling: string | null,
+): Promise<StepResult> {
+  const input = machineInputOf({
+    state,
+    from,
+    at,
+    guards: {
+      baseline: "passed",
+      implementation: UNMEASURED_IMPLEMENTATION,
+      objectiveRecheck: "passed",
+    },
+    artifactSha256: sealed,
+    decision: document,
+    review: null,
+  });
+  const decision = decideTransition(input);
+  const plan = planOf("advance", input, decision);
+  if (decision.kind !== "complete") {
+    return await record(options, runtime, state, plan, at);
+  }
+  const reason =
+    sibling === null
+      ? plan.reason
+      : `${plan.reason}, and round ${state.run.round + 1} opened as the sibling store ${sibling}`;
+  return await record(
+    options,
+    runtime,
+    state,
+    {
+      ...plan,
+      reason,
+      judgement: { kind: "verdict", verdict: decision.verdict, artifactSha256: sealed },
+    },
+    at,
+  );
+}
+
+/**
+ * The refactor phase: the detection over the area the goal owns, the round this
+ * run closes, and the round that follows it.
+ *
+ * The block the detect seat answered with is recorded verbatim whether it carried
+ * candidates or none. A detection that found nothing closes the run with the
+ * verdict the decision seat already returned. A candidate spends the part of the
+ * chain's cycle budget this run still holds: with nothing left the run closes here
+ * with that verdict and the block stays on record, and while a round remains the
+ * P1 and P2 rows reach the plan seat, the P3 ids reach the decision seat, a fresh
+ * baseline is measured, and the sibling round's run is created before this one
+ * completes.
  */
 async function advanceRefactor(
   options: PipelineOptions,
@@ -2024,43 +2422,67 @@ async function advanceRefactor(
   }
   await runtime.recordCandidates({ text: detected.value.raw });
   const found = detected.value.parsed.candidates;
-  const detection: DetectionGate =
-    found.length === 0
-      ? { status: "closed" }
-      : { status: "open", candidates: found.map((candidate) => candidate.id) };
-  const input = machineInputOf({
-    state,
-    from,
-    at,
-    guards: {
-      baseline: "passed",
-      implementation: UNMEASURED_IMPLEMENTATION,
-      objectiveRecheck: "passed",
-    },
-    artifactSha256: dispatched.value.selector.sealed,
-    decision: state.runtimeView.decisions.at(-1)?.document ?? null,
-    review: null,
-    detection,
-  });
-  const decision = decideTransition(input);
-  const plan = planOf("advance", input, decision);
-  if (decision.kind !== "complete") {
-    return await record(options, runtime, state, plan, at);
+  const sealed = dispatched.value.selector.sealed;
+  const rows = await chainDecisions(options, state);
+  if (rows === null) {
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan(
+        "advance",
+        "STORE_INCONSISTENT",
+        `the chain ${state.run.chainId} follows a store that holds no run, so round ${state.run.round} has no verdict to close with`,
+      ),
+      at,
+    );
   }
-  return await record(
-    options,
-    runtime,
-    state,
-    {
-      ...plan,
-      judgement: {
-        kind: "verdict",
-        verdict: decision.verdict,
-        artifactSha256: dispatched.value.selector.sealed,
-      },
-    },
-    at,
-  );
+  const verdict = newestDecision(rows, "verdict");
+  if (found.length === 0) {
+    return await closeRound(options, runtime, state, from, at, sealed, verdict, null);
+  }
+  const counted = await cycleCountOf(options, runtime, state, rows, found, at);
+  if (!counted.ok) return counted.result;
+  const band = cycleBand(counted.count, counted.count - state.run.round);
+  if (band.count === 0) {
+    return await closeRound(options, runtime, state, from, at, sealed, verdict, null);
+  }
+  const partition = partitionCandidates(found);
+  if (partition.plan.length > 0) {
+    const planned = await seat.plan({
+      prompt: planDispatch({
+        selector: dispatched.value.selector,
+        candidates: partition.plan,
+        conventions: gate.ticket.conventions,
+      }),
+      areaScope,
+    });
+    if (!planned.ok) {
+      const first = planned.error[0];
+      return await record(
+        options,
+        runtime,
+        state,
+        refusalPlan(
+          "advance",
+          first?.code ?? "SCHEMA_UNSUPPORTED",
+          `the plan seat produced no plan: ${first?.detail ?? "the seat named no defect"}`,
+        ),
+        at,
+      );
+    }
+    await runtime.recordPlan({ text: planned.value.raw });
+    if (planned.value.status === "blocked") {
+      return await closeRound(options, runtime, state, from, at, sealed, verdict, null);
+    }
+  }
+  if (partition.decider.length > 0) {
+    const chosen = await selectCandidates(options, runtime, state, partition.decider, at);
+    if (!chosen.ok) return chosen.result;
+  }
+  const opening = await openSibling(options, runtime, state, gate, goal.value.check, at);
+  if (!opening.ok) return opening.result;
+  return await closeRound(options, runtime, state, from, at, sealed, verdict, opening.store);
 }
 
 /**
@@ -2302,7 +2724,6 @@ async function applyStoredAnswer(
     artifactSha256: measured.artifactSha256,
     decision: null,
     review: null,
-    detection: null,
   });
   return await record(options, runtime, state, planOf("resume", input, decideTransition(input)), at);
 }

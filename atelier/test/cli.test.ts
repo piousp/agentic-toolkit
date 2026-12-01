@@ -49,7 +49,7 @@ import { ATTEMPT_RESTART_LIMIT, openAttemptStore } from "../src/harness.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { PLANNER_SEAT } from "../src/planner.ts";
 import { REFACTOR_SEAT, parseCandidates } from "../src/refactorLane.ts";
-import type { RefactorDetection, RefactorSeat } from "../src/refactorLane.ts";
+import type { RefactorDetection, RefactorPlan, RefactorSeat } from "../src/refactorLane.ts";
 import type { PlannerSeat } from "../src/planner.ts";
 import { QA_SEAT, REVIEWER_SEAT, REVIEW_TOOL } from "../src/review.ts";
 import type { ReviewFinding, ReviewOutput, ReviewSeat, SeatedReview } from "../src/review.ts";
@@ -350,6 +350,9 @@ function scriptedDetection(): RefactorSeat {
       const parsed = parseCandidates(NO_CANDIDATES);
       if (!parsed.ok) throw new Error("the scripted block does not parse");
       return { ok: true, value: { raw: NO_CANDIDATES, parsed: parsed.value } };
+    },
+    plan: async (): Promise<Result<RefactorPlan>> => {
+      throw new Error("a detection that found no candidate plans no round");
     },
   };
 }

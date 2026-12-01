@@ -23,7 +23,8 @@
  * the qa's — `advance --from verdict` both decision seats' — the ordinary one and
  * the appeal the escalation is handed to — and `advance --from refactor` the
  * detection seat's, whose instructions are the published refactor planner's
- * contract. The shell builds the model catalog a caller's process gets, and a step
+ * contract, and the ordinary decision seat's, which a candidate detected hands the
+ * cycle count and the P3 selection. The shell builds the model catalog a caller's process gets, and a step
  * that needs a pair blocks when it is missing or names a model the catalog does not
  * hold. A blocked command writes nothing, so a run is never started that could not
  * be walked.
@@ -340,8 +341,8 @@ const NO_SEAT: BoundaryNeed = {
  * The seats a command's step consults, and no others: the ticket step consults the
  * planner, the implementation step runs the worker, the review step runs the fix
  * attempt the round may open and consults both review seats, the verdict step
- * consults both decision seats, the refactor step consults the detection seat, and
- * a resume picks up a worker attempt. Every other command resolves nothing, so its
+ * consults both decision seats, the refactor step consults the detection seat and
+ * the ordinary decision seat, and a resume picks up a worker attempt. Every other command resolves nothing, so its
  * step can neither block on a pair nor read one.
  */
 function boundaryNeed(line: CommandLine): BoundaryNeed {
@@ -349,7 +350,7 @@ function boundaryNeed(line: CommandLine): BoundaryNeed {
   if (line.command !== "advance") return NO_SEAT;
   const phase = namedPhase(line);
   if (phase === "review") return { ...NO_SEAT, worker: true, reviewer: true, qa: true };
-  if (phase === "refactor") return { ...NO_SEAT, refactor: true };
+  if (phase === "refactor") return { ...NO_SEAT, refactor: true, decider: true };
   return {
     ...NO_SEAT,
     worker: phase === "implementation",

@@ -151,6 +151,12 @@ export interface RunCreation {
   requestSha256: string;
   expectedBranch: string;
   baseCommit: string;
+  /**
+   * The baseline this round measured before its first attempt, exactly as the check
+   * ran. A creation that measured none leaves it null: the round has no baseline on
+   * record and no attempt of it reads as green.
+   */
+  baseline?: RunCheckReceipt;
   /** Clock value supplied by the caller: this module never reads a clock. */
   at: string;
 }
@@ -753,7 +759,7 @@ function createdRunDoc(request: RunCreation): RunDoc {
     baseCommit: request.baseCommit,
     lifecycle: { status: "open" },
     execution: "idle",
-    baseline: null,
+    baseline: request.baseline ?? null,
     approval: null,
     refusal: null,
     disagreement: null,

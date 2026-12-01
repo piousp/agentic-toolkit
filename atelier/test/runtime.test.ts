@@ -330,6 +330,35 @@ test("a created run refuses a request whose sha256 does not match its bytes, and
   }
 });
 
+test("a creation that measured the round's baseline writes it into the run document, and a creation without one leaves it null", async (context) => {
+  const path = await throwawayStore(context);
+  const runtime = await openRuntime(path);
+  try {
+    const created = await runtime.create(creationDoc({ baseline: RECEIPT }));
+    assert.deepEqual(
+      created.baseline,
+      RECEIPT,
+      "the baseline the round measured is the document the creation writes",
+    );
+    assert.deepEqual(
+      (await runtime.show()).run?.baseline,
+      RECEIPT,
+      "the store holds the baseline the round measured before its first attempt",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  const plainPath = await throwawayStore(context);
+  const plain = await openRuntime(plainPath);
+  try {
+    const created = await plain.create(creationDoc());
+    assert.equal(created.baseline, null, "a creation that measured no baseline leaves it null");
+  } finally {
+    await plain.close();
+  }
+});
+
 // --- Behaviour 15: the run document carries the approval it was granted ---
 
 /** The approval a run document holds, as the store writes it. */
@@ -411,7 +440,7 @@ test("a run document whose refusal names no phase this build walks is rejected",
 // --- Behaviour 17: the run document carries its place in the chain, the round's baseline and the disagreement ---
 
 /** One check exactly as it ran: the baseline a round measures before its first attempt. */
-const RECEIPT = {
+const RECEIPT: RunCheckReceipt = {
   argv: ["node", "--test"],
   cwd: "workspace",
   startedAt: AT,

@@ -8,7 +8,6 @@ import {
   transitionReceipt,
 } from "../src/machine.ts";
 import type {
-  DetectionGate,
   ExecutionState,
   GuardResults,
   HumanApproval,
@@ -100,7 +99,6 @@ interface InputOverrides {
   containment?: ContainmentResult | null;
   decision?: DecisionDocument | null;
   review?: SeverityOutcome | null;
-  detection?: DetectionGate | null;
 }
 
 function makeInput(overrides: InputOverrides = {}): TransitionInput {
@@ -120,7 +118,6 @@ function makeInput(overrides: InputOverrides = {}): TransitionInput {
     containment: overrides.containment === undefined ? { ok: true } : overrides.containment,
     decision: overrides.decision ?? null,
     review: overrides.review ?? null,
-    detection: overrides.detection ?? null,
     artifactSha256,
     createdAt: "2026-01-01T00:00:01.000Z",
   };
@@ -559,83 +556,33 @@ test("a document the verdict phase did not ask for is rejected with DECISION_INV
   }
 });
 
-// --- T27: the refactor phase is decided over the gate the detection measured ---
+// --- T27: the refactor phase completes with the verdict the decision seat returned ---
 
-/** The gate a case hands the refactor phase: closed when detection found nothing. */
-const CLOSED_GATE: DetectionGate = { status: "closed" };
-
-/** The gate of a detection that found candidates: open, with the ids it found. */
-const openGate = (coincidences: readonly string[]): DetectionGate => ({
-  status: "open",
-  candidates: [...coincidences],
-});
-
-test("T27: a closed gate completes the run with the decision seat's verdict, and an unmeasured or open gate keeps the phase at refactor with ROUND_PENDING", () => {
+test("T27: the refactor phase completes the run with the verdict the decision seat returned, whatever the round found", () => {
   for (const verdict of decisionVerdicts) {
-    const against = makeInput({
-      requestId: `req-t27-closed-${verdict}`,
+    const input = makeInput({
+      requestId: `req-t27-${verdict}`,
       phase: "refactor",
       from: "refactor",
       requested: "completed",
       execution: attemptsAfter("refactor", 0),
-      detection: CLOSED_GATE,
       decision: verdictDocument(verdict),
     });
-    const decision = decideOrFail(against);
+    const decision = decideOrFail(input);
 
     assert.equal(
       decision.kind,
       "complete",
-      `a closed gate closes the run with the verdict the seat returned, for ${verdict}`,
+      `the round closes with the verdict the seat returned, for ${verdict}`,
     );
     if (decision.kind !== "complete") return;
     assert.equal(decision.verdict, verdict);
     assert.equal(decision.code, null, "a model never closes a run with a code");
-    const receipt = transitionReceipt(against, decision);
+    const receipt = transitionReceipt(input, decision);
     assert.equal(receipt.outcome, "completed");
     assert.equal(receipt.from, "refactor");
     assert.equal(receipt.requested, "completed");
     assert.match(receipt.reason, /refactor round/, "the reason names the round that closed");
-  }
-
-  const unmeasured = makeInput({
-    requestId: "req-t27-unmeasured",
-    phase: "refactor",
-    from: "refactor",
-    requested: "completed",
-    execution: attemptsAfter("refactor", 0),
-    detection: null,
-    decision: verdictDocument("verified"),
-  });
-  const pending = decideOrFail(unmeasured);
-
-  assert.equal(pending.kind, "stay", "a gate nobody measured closes nothing");
-  if (pending.kind !== "stay") return;
-  assert.equal(pending.receipt.code, "ROUND_PENDING", "a round about to open is no completion");
-  assert.equal(pending.receipt.outcome, "rejected");
-  assert.equal(pending.receipt.from, "refactor", "the phase does not move");
-  assert.match(pending.receipt.reason, /has not answered/, "the refusal names what is missing");
-
-  const open = makeInput({
-    requestId: "req-t27-open",
-    phase: "refactor",
-    from: "refactor",
-    requested: "completed",
-    execution: attemptsAfter("refactor", 0),
-    detection: openGate(["RF-1", "RF-3"]),
-    decision: verdictDocument("verified"),
-  });
-  const opening = decideOrFail(open);
-
-  assert.equal(opening.kind, "stay", "a gate the detection left open closes nothing");
-  if (opening.kind !== "stay") return;
-  assert.equal(opening.receipt.code, "ROUND_PENDING", "the round that opens is no completion either");
-  assert.equal(opening.receipt.from, "refactor");
-  for (const id of ["RF-1", "RF-3"]) {
-    assert.ok(
-      opening.receipt.reason.includes(id),
-      `the refusal names the candidate ${id} the round is about`,
-    );
   }
 });
 
@@ -647,7 +594,6 @@ test("a document other than a verdict at the refactor phase is rejected with DEC
       from: "refactor",
       requested: "completed",
       execution: attemptsAfter("refactor", 0),
-      detection: CLOSED_GATE,
       decision: document,
     });
     const decision = decideOrFail(input);
@@ -672,7 +618,6 @@ test("T18b-1: a closed gate with no decision document keeps the run at refactor 
     from: "refactor",
     requested: "completed",
     execution: attemptsAfter("refactor", 0),
-    detection: CLOSED_GATE,
     decision: null,
   });
 
@@ -701,7 +646,6 @@ test("T18b-2: an escalate document at the refactor phase is rejected with DECISI
       from: "refactor",
       requested: "completed",
       execution: attemptsAfter("refactor", 0),
-      detection: CLOSED_GATE,
       decision: document,
     });
 

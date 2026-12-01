@@ -126,15 +126,6 @@ export type TransitionDecision =
   | { kind: "stay"; receipt: TransitionReceipt }
   | { kind: "reject"; code: TransitionRejectionCode; receipt: TransitionReceipt };
 
-/**
- * The gate detection measured over the area the goal owns: closed when it found no
- * candidate above the threshold, open with the ids it found, and null while no
- * detection answered. A gate nobody measured never reads as closed.
- */
-export type DetectionGate =
-  | { status: "closed" }
-  | { status: "open"; candidates: readonly string[] };
-
 export interface TransitionInput {
   request: TransitionRequest;
   /** Phase the lifecycle is in right now, as persisted. */
@@ -156,11 +147,6 @@ export interface TransitionInput {
    * no round measured one: a gate nobody measured never reads as clean.
    */
   review: SeverityOutcome | null;
-  /**
-   * The gate the detection measured over the area the goal owns, or null while no
-   * detection answered: a round about to open is no completion.
-   */
-  detection: DetectionGate | null;
   /** Identity of the artifact the request concerns, such as the sha256 of the goal bytes. */
   artifactSha256: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
@@ -452,13 +438,13 @@ function decideVerdict(input: TransitionInput): TransitionDecision {
 }
 
 /**
- * The refactor phase: the gate detection measured, and the round it opens.
+ * The refactor phase: the round it closes, and the verdict it closes with.
  *
- * The phase closes the lifecycle with the decision seat's verdict, and only when
- * the detection found nothing to refactor: a candidate the detection found is a
- * round the chain step owns, so the phase stays and the refusal names the ids.
- * The verdict is the decision seat's own document, the one that advanced the run
- * out of the verdict phase, so no second judgement is invented here.
+ * The phase completes the lifecycle with the decision seat's verdict, whatever the
+ * detection found: a candidate opens a sibling round the pipeline creates before
+ * this run commits its closure, and this run closes either way. The verdict is the
+ * decision seat's own document, the one that advanced the run out of the verdict
+ * phase, so no second judgement is invented here.
  */
 function decideRefactor(input: TransitionInput): TransitionDecision {
   if (input.request.requested !== "completed") {
@@ -467,22 +453,6 @@ function decideRefactor(input: TransitionInput): TransitionDecision {
       "INVALID_TRANSITION",
       `phase refactor can only complete the lifecycle, not move to ${input.request.requested}`,
     );
-  }
-  const detection = input.detection;
-  if (detection === null) {
-    return stay(input, "ROUND_PENDING", "the detection has not answered");
-  }
-  switch (detection.status) {
-    case "closed":
-      break;
-    case "open":
-      return stay(
-        input,
-        "ROUND_PENDING",
-        `a refactor round is about to open with ${detection.candidates.join(", ")}, and no round was opened`,
-      );
-    default:
-      return assertNever(detection);
   }
   const document = input.decision;
   if (document === null) {
@@ -494,7 +464,7 @@ function decideRefactor(input: TransitionInput): TransitionDecision {
         kind: "complete",
         verdict: document.verdict,
         code: null,
-        reason: `the decision seat returned ${document.verdict}, and the refactor round closed with no candidate to open`,
+        reason: `the decision seat returned ${document.verdict}, and the refactor round closes with it`,
       };
     case "escalate":
     case "selection":

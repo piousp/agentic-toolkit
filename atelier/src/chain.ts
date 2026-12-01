@@ -43,7 +43,7 @@ async function holdsStore(store: string): Promise<boolean> {
 }
 
 /** The run document one store holds, read through the read-only projection. */
-async function runDocOf(store: string): Promise<RunDoc | null> {
+export async function runDocOf(store: string): Promise<RunDoc | null> {
   if (!(await holdsStore(store))) return null;
   const projection = await openProjection(store);
   try {
