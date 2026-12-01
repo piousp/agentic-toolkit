@@ -335,8 +335,8 @@ export const WORKER_INSTRUCTIONS =
   "The objective checks run outside this conversation; you cannot pass or fail them yourself.";
 
 /**
- * What one attempt may read and write, and where the workspace is: the scope
- * every tool of the surface is bound to.
+ * What one attempt is approved for: where the workspace is, and the entries each
+ * access names. It is what `createWorkerTools` builds the two scopes from.
  */
 export interface WorkerScope {
   /** The workspace root, canonical: nothing outside it is reachable. */
@@ -347,6 +347,63 @@ export interface WorkerScope {
   readonly writablePaths: readonly string[];
 }
 
+/** The workspace and the entries a scope of one access is built from. */
+export interface ScopeInput {
+  /** The workspace root, canonical: nothing outside it is reachable. */
+  readonly workspace: string;
+  /** The entries this access names, workspace-relative. */
+  readonly entries: readonly string[];
+}
+
+/**
+ * The mark a read scope carries: a symbol only this module holds, used as a
+ * property key, so no other module can present an object as a read scope.
+ */
+const READABLE: unique symbol = Symbol("atelier.readScope");
+
+/**
+ * The mark a write scope carries, in its own right: a scope of one access is
+ * never accepted where the other belongs.
+ */
+const WRITABLE: unique symbol = Symbol("atelier.writeScope");
+
+/**
+ * What one attempt may read: each entry is the subtree it names, so a directory
+ * an approved area names is the whole area below it, at any depth.
+ */
+export interface ReadScope extends ScopeInput {
+  readonly [READABLE]: true;
+}
+
+/**
+ * What one attempt may write and edit: each entry is the file it names, and
+ * nothing below it. The diff is bounded per file, so a directory entry that
+ * granted a subtree would turn the approval of one file into the approval of
+ * every file beside it.
+ */
+export interface WriteScope extends ScopeInput {
+  readonly [WRITABLE]: true;
+}
+
+/** The scope an attempt reads with: each entry is the subtree it names. */
+export function readScope(input: ScopeInput): ReadScope {
+  return { [READABLE]: true, workspace: input.workspace, entries: [...input.entries] };
+}
+
+/** The scope an attempt writes with: each entry is the file it names. */
+export function writeScope(input: ScopeInput): WriteScope {
+  return { [WRITABLE]: true, workspace: input.workspace, entries: [...input.entries] };
+}
+
+/**
+ * Whether a workspace-relative name is an entry itself, or lies below it at a
+ * segment boundary. This is the one rule that decides membership: `src/foobar`
+ * is not inside `src/foo`, however much of its text `src/foo` is.
+ */
+export function holdsEntry(name: string, entry: string): boolean {
+  return name === entry || name.startsWith(`${entry}/`);
+}
+
 /**
  * The tools of the worker surface, in the order the model is offered them: the
  * three file tools, and the ticket's check when the surface has one to run.
@@ -355,10 +412,12 @@ export function createWorkerTools(
   scope: WorkerScope,
   check?: WorkerCheck,
 ): readonly ToolRegistration[] {
+  const readable = readScope({ workspace: scope.workspace, entries: scope.readablePaths });
+  const writable = writeScope({ workspace: scope.workspace, entries: scope.writablePaths });
   const files = [
-    guardedTool(createReadTool(), "read", scope),
-    guardedTool(createWriteTool(), "write", scope),
-    guardedTool(createEditTool(), "write", scope),
+    guardedTool(createReadTool(), "read", readable),
+    guardedTool(createWriteTool(), "write", writable),
+    guardedTool(createEditTool(), "write", writable),
   ];
   return check === undefined ? files : [...files, checkTool(check)];
 }
@@ -447,6 +506,25 @@ function outcomeText(outcome: CheckReceipt["outcome"]): string {
   }
 }
 
+/** One path a tool was handed, admitted as the canonical absolute path it may act on. */
+type PathAdmission = (
+  path: string,
+  env: ExecutionEnv,
+  context: ExecutionContext,
+) => Promise<Result<string>>;
+
+/** The admission a read tool is bound to: the subtree each entry of its scope names. */
+function readAdmission(scope: ScopeInput): PathAdmission {
+  const readable = readScope(scope);
+  return (path, env, context) => resolveReadPath({ scope: readable, path, env, context });
+}
+
+/** The admission a write tool is bound to: the file each entry of its scope names. */
+function writeAdmission(scope: ScopeInput): PathAdmission {
+  const writable = writeScope(scope);
+  return (path, env, context) => resolveWritePath({ scope: writable, path, env, context });
+}
+
 /**
  * The path a call may act on, or the refusal it gets instead.
  *
@@ -455,8 +533,7 @@ function outcomeText(outcome: CheckReceipt["outcome"]): string {
  * description of what the worker promises, it is the only way in.
  */
 async function approvedPath(
-  scope: WorkerScope,
-  access: "read" | "write",
+  admission: PathAdmission,
   api: ToolExecutionApi,
   context: ExecutionContext,
   path: string,
@@ -468,7 +545,7 @@ async function approvedPath(
       "the worker's tools have no environment, so there is no workspace to stay inside",
     );
   }
-  const resolved = await resolveWorkerPath({ scope, access, path, env, context });
+  const resolved = await admission(path, env, context);
   if (resolved.ok) return resolved.value;
   const first = resolved.error[0];
   throw new WorkerRefused(
@@ -482,19 +559,33 @@ async function approvedPath(
  * policy in front of it and nothing else changed. Its name, its description and
  * its argument schema stay the durable tool's, so the model is offered a file
  * tool it already knows how to call.
+ *
+ * The access a tool is guarded by decides the scope it accepts, so a write tool
+ * cannot be handed what an attempt may read.
  */
 export function guardedTool<TBase extends ToolRegistration>(
   base: TBase,
+  access: "read",
+  scope: ReadScope,
+): ToolRegistration;
+export function guardedTool<TBase extends ToolRegistration>(
+  base: TBase,
+  access: "write",
+  scope: WriteScope,
+): ToolRegistration;
+export function guardedTool(
+  base: ToolRegistration,
   access: "read" | "write",
-  scope: WorkerScope,
+  scope: ScopeInput,
 ): ToolRegistration {
+  const admission = access === "read" ? readAdmission(scope) : writeAdmission(scope);
   return defineTool({
     name: base.name,
     description: base.description,
     parameters: base.parameters,
-    execute: async (args: Parameters<TBase["execute"]>[0], api, context) => {
+    execute: async (args, api, context) => {
       const { path } = args as { path: string };
-      const approved = await approvedPath(scope, access, api, context, path);
+      const approved = await approvedPath(admission, api, context, path);
       return base.execute(Object.assign({}, args, { path: approved }), api, context);
     },
   });
@@ -582,12 +673,32 @@ export class WorkerRefused extends Error {
 /** The cancellation context the durable environment's calls take. */
 export type ExecutionContext = Parameters<ExecutionEnv["canonicalPath"]>[1];
 
-/** One question the tool layer asks before it touches a file. */
-export interface PathQuery {
-  /** What the attempt may read and write, and where the workspace is. */
-  readonly scope: WorkerScope;
-  /** Whether the caller is about to read or to write. */
-  readonly access: "read" | "write";
+/** One read the tool layer resolves: the entries it may act on, and one path. */
+export interface ReadPathQuery {
+  /** What the attempt may read, and where the workspace is. */
+  readonly scope: ReadScope;
+  /** The path exactly as the tool received it. */
+  readonly path: string;
+  /** The environment the conversation touches files through. */
+  readonly env: ExecutionEnv;
+  readonly context: ExecutionContext;
+}
+
+/** One write the tool layer resolves: the entries it may act on, and one path. */
+export interface WritePathQuery {
+  /** What the attempt may write, and where the workspace is. */
+  readonly scope: WriteScope;
+  /** The path exactly as the tool received it. */
+  readonly path: string;
+  /** The environment the conversation touches files through. */
+  readonly env: ExecutionEnv;
+  readonly context: ExecutionContext;
+}
+
+/** One path to resolve, and everything a resolution reads besides the entries. */
+interface Resolution {
+  /** The workspace root, canonical: nothing outside it is reachable. */
+  readonly scope: { readonly workspace: string };
   /** The path exactly as the tool received it. */
   readonly path: string;
   /** The environment the conversation touches files through. */
@@ -599,22 +710,42 @@ export interface PathQuery {
 const RESERVED_SEGMENTS: readonly string[] = [".git", ".runs"];
 
 /**
- * Resolve the path a tool was given into the canonical absolute path it may act
+ * Resolve the path a read was given into the canonical absolute path it may act
  * on, or refuse it.
  *
- * The policy runs in the tool layer, before any tool touches the file system, so
- * nothing the model can name reaches a read, a write or an edit unfiltered. A
- * path is accepted only when all of this holds:
+ * A read scope's entries are the subtrees they name: a file below an entry is
+ * readable at any depth, and a name the entry is only a prefix of is not.
+ */
+export async function resolveReadPath(query: ReadPathQuery): Promise<Result<string>> {
+  return resolvePath(query, (inside) =>
+    readRefusal(query.scope.entries, query.path, inside),
+  );
+}
+
+/**
+ * Resolve the path a write was given, or refuse it. A write scope's entries are
+ * exact: the file an entry names is writable, and nothing below it is.
+ */
+export async function resolveWritePath(query: WritePathQuery): Promise<Result<string>> {
+  return resolvePath(query, (inside) =>
+    writeRefusal(query.scope.entries, query.path, inside),
+  );
+}
+
+/**
+ * The one resolution both accesses run. The policy runs in the tool layer, before
+ * any tool touches the file system, so nothing the model can name reaches a read,
+ * a write or an edit unfiltered. A path is accepted only when all of this holds:
  *
  * - it is written relative to the workspace, with no parent segment, no reserved
  *   segment and no drive or backslash form, because an approved entry is a
  *   workspace-relative name and an absolute path is not one;
  * - what it resolves to, symbolic links included, is still inside the workspace;
- * - the entry it resolves to is exactly one the attempt policy approved for that
- *   access, matched by the guard the diff itself is judged by.
+ * - the name it resolves to is one `admit` finds no refusal for.
  */
-export async function resolveWorkerPath(
-  query: PathQuery,
+async function resolvePath(
+  query: Resolution,
+  admit: (inside: string) => readonly ValidationError[],
 ): Promise<Result<string>> {
   const written = writtenPath(query.path);
   if (!written.ok) return written;
@@ -639,22 +770,51 @@ export async function resolveWorkerPath(
       `${query.path} resolves into ${inside}, and ${reserved} is never part of an attempt`,
     );
   }
-  const approved = approvedEntries(query);
+  const refused = admit(inside);
+  if (refused.length > 0) return { ok: false, error: [...refused] };
+  return { ok: true, value: canonical.value };
+}
+
+/**
+ * The refusal a read earns: no entry of its scope is the name it resolves to, or
+ * holds it. It names both the path as written and the name it resolves to,
+ * because a link can put a different entry behind the written one, and where it
+ * lands is what was refused.
+ */
+function readRefusal(
+  entries: readonly string[],
+  path: string,
+  inside: string,
+): readonly ValidationError[] {
+  if (entries.some((entry) => holdsEntry(inside, entry))) return [];
+  const approved = entries.length === 0 ? "none" : entries.join(", ");
+  return [
+    {
+      code: "DIFF_OUTSIDE_PATHS",
+      detail: `${path}: ${inside} is outside the entries this attempt may read (${approved})`,
+    },
+  ];
+}
+
+/**
+ * The refusal a write earns: the name it resolves to is not one of the entries
+ * exactly, judged by the guard the diff itself is judged by.
+ */
+function writeRefusal(
+  entries: readonly string[],
+  path: string,
+  inside: string,
+): readonly ValidationError[] {
   const policy = evaluatePathPolicy({
-    allowedPaths: approved.allowed,
-    contextPaths: approved.context,
+    allowedPaths: entries,
+    contextPaths: [],
     changedFiles: [inside],
   });
-  if (!policy.ok) {
-    return {
-      ok: false,
-      error: policy.error.map((error) => ({
-        code: error.code,
-        detail: `${query.path}: ${error.detail}`,
-      })),
-    };
-  }
-  return { ok: true, value: canonical.value };
+  if (policy.ok) return [];
+  return policy.error.map((error) => ({
+    code: error.code,
+    detail: `${path}: ${error.detail}`,
+  }));
 }
 
 /**
@@ -699,7 +859,7 @@ function writtenPath(path: string): Result<string[]> {
 async function canonicalPathOf(
   root: string,
   segments: readonly string[],
-  query: PathQuery,
+  query: Resolution,
 ): Promise<Result<string>> {
   let current = root;
   for (let index = 0; index < segments.length; index += 1) {
@@ -741,25 +901,6 @@ function workspaceRelative(root: string, candidate: string): string | null {
     return null;
   }
   return fromRoot.split(sep).join("/");
-}
-
-/**
- * The entries an access is matched against. A write is judged against what the
- * attempt may write, and an entry it may only read is refused as a context path:
- * the same rule the diff is judged by, applied before the change exists.
- */
-function approvedEntries(query: PathQuery): {
-  readonly allowed: readonly string[];
-  readonly context: readonly string[];
-} {
-  if (query.access === "read") {
-    return { allowed: query.scope.readablePaths, context: [] };
-  }
-  const writable: ReadonlySet<string> = new Set(query.scope.writablePaths);
-  return {
-    allowed: query.scope.writablePaths,
-    context: query.scope.readablePaths.filter((entry) => !writable.has(entry)),
-  };
 }
 
 /** A refusal the policy reports: a domain rejection naming the offending path. */

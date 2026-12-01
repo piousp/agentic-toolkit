@@ -93,6 +93,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the area seal `detectionDispatch` carries is the sha256 manifest of the tracked files' bytes, one `<sha256>  <path>` line per file sorted by path, instead of the git blob ids of the index that `git ls-files -s` reports.
 - `atelier/src/seats.ts`, `atelier/src/agents.ts`, `atelier/test/seats.test.ts`, `atelier/test/seatDriver.test.ts`: the seat surface built its three file tools without the path policy, so a seat could read, write and edit any entry of the workspace, and it now builds them through the worker's `guardedTool` over an empty write scope, with `installSeatSurface` installing only a surface `createSeatTools` bounded.
+- `atelier/src/agents.ts`, `atelier/src/seats.ts`, `atelier/src/judge.ts`, `atelier/test/agents.test.ts`, `atelier/test/seats.test.ts`, `atelier/test/planner.test.ts`: a read entry was matched exactly against the file a tool named, so the planner's seat could open nothing below the area directory its goal owns, and the two accesses are now two branded scopes where reads are the subtree an entry names and writes are that entry exactly, resolved by one segment-boundary rule the searches share.
 
 ### Removed
 

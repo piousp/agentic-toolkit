@@ -20,8 +20,8 @@ import type { ExecutionEnv, FileInfo } from "@earendil-works/pi-durable/env";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import { WorkerRefused, guardedTool, resolveWorkerPath } from "./agents.ts";
-import type { ExecutionContext, ModelLibrary, WorkerScope } from "./agents.ts";
+import { WorkerRefused, guardedTool, holdsEntry, readScope, resolveReadPath, writeScope } from "./agents.ts";
+import type { ExecutionContext, ModelLibrary, ReadScope } from "./agents.ts";
 import type { Result, ValidationError } from "./schema.ts";
 
 /** The delimiter that opens and closes a document's frontmatter block. */
@@ -273,7 +273,15 @@ const PATTERN_PARAMETERS = {
  * workspace at all.
  */
 export function createSearchTools(scope: SeatReadScope): readonly ToolRegistration[] {
-  return [grepTool(scope), findTool(scope), lsTool(scope)];
+  return searchesOf(readScope({ workspace: scope.workspace, entries: scope.readablePaths }));
+}
+
+/**
+ * The three searches over one read scope. A search applies the rule the read tool
+ * applies, so what it walks is what the seat may open.
+ */
+function searchesOf(readable: ReadScope): readonly ToolRegistration[] {
+  return [grepTool(readable), findTool(readable), lsTool(readable)];
 }
 
 /**
@@ -288,16 +296,13 @@ export function createSearchTools(scope: SeatReadScope): readonly ToolRegistrati
  * itself and hoping the two lists agree.
  */
 export function createSeatTools(scope: SeatReadScope): readonly ToolRegistration[] {
-  const bounds: WorkerScope = {
-    workspace: scope.workspace,
-    readablePaths: scope.readablePaths,
-    writablePaths: [],
-  };
+  const readable = readScope({ workspace: scope.workspace, entries: scope.readablePaths });
+  const unwritable = writeScope({ workspace: scope.workspace, entries: [] });
   const surface: readonly ToolRegistration[] = [
-    guardedTool(createReadTool(), "read", bounds),
-    guardedTool(createWriteTool(), "write", bounds),
-    guardedTool(createEditTool(), "write", bounds),
-    ...createSearchTools(scope),
+    guardedTool(createReadTool(), "read", readable),
+    guardedTool(createWriteTool(), "write", unwritable),
+    guardedTool(createEditTool(), "write", unwritable),
+    ...searchesOf(readable),
   ];
   for (const tool of surface) BOUND_TO_SEAT.add(tool);
   return surface;
@@ -305,7 +310,7 @@ export function createSeatTools(scope: SeatReadScope): readonly ToolRegistration
 
 /** One search, resolved before a single file is read. */
 interface Search {
-  readonly scope: SeatReadScope;
+  readonly scope: ReadScope;
   readonly env: ExecutionEnv;
   readonly context: ExecutionContext;
   /** The canonical workspace root, which no reported path leaves. */
@@ -329,7 +334,7 @@ interface Walk {
 }
 
 /** The tool that reports one line per match of a literal substring. */
-function grepTool(scope: SeatReadScope): ToolRegistration {
+function grepTool(scope: ReadScope): ToolRegistration {
   return defineTool({
     name: "grep",
     description:
@@ -346,7 +351,7 @@ function grepTool(scope: SeatReadScope): ToolRegistration {
 }
 
 /** The tool that reports the paths of an entry whose name holds a literal substring. */
-function findTool(scope: SeatReadScope): ToolRegistration {
+function findTool(scope: ReadScope): ToolRegistration {
   return defineTool({
     name: "find",
     description:
@@ -363,7 +368,7 @@ function findTool(scope: SeatReadScope): ToolRegistration {
 }
 
 /** The tool that reports what one entry holds directly, and nothing below it. */
-function lsTool(scope: SeatReadScope): ToolRegistration {
+function lsTool(scope: ReadScope): ToolRegistration {
   return defineTool({
     name: "ls",
     description:
@@ -388,7 +393,7 @@ function lsTool(scope: SeatReadScope): ToolRegistration {
  * it and a reported path has to be named relative to it.
  */
 async function searchOf(
-  scope: SeatReadScope,
+  scope: ReadScope,
   api: ToolExecutionApi,
   context: ExecutionContext,
   path: string,
@@ -400,13 +405,7 @@ async function searchOf(
       "the seat's search tools have no environment, so there is no workspace to search inside",
     );
   }
-  const resolved = await resolveWorkerPath({
-    scope: { workspace: scope.workspace, readablePaths: scope.readablePaths, writablePaths: [] },
-    access: "read",
-    path,
-    env,
-    context,
-  });
+  const resolved = await resolveReadPath({ scope, path, env, context });
   if (!resolved.ok) {
     const first = resolved.error[0];
     throw new WorkerRefused(
@@ -434,12 +433,11 @@ async function searchOf(
 /**
  * Every file one search may report, and the bound that ended the walk.
  *
- * The argument was approved as an entry, and an entry is matched exactly, so the
- * walk below it is where the policy has to be applied again: a child is kept only
- * when its canonical name still lies inside an approved entry, at a segment
- * boundary, and inside the workspace once every link is resolved. A child that
- * fails either is skipped and never read, so a link below an entry cannot carry
- * a search out of it.
+ * An entry is the subtree it names, so the walk below it applies that rule to
+ * every child: a child is kept only when its canonical name is still inside an
+ * approved entry, at a segment boundary, and inside the workspace once every link
+ * is resolved. A child that fails either is skipped and never read, so a link
+ * below an entry cannot carry a search out of it.
  */
 async function reachableFiles(search: Search): Promise<Walk> {
   const files: ReachedFile[] = [];
@@ -488,7 +486,7 @@ async function childOf(
   if (!child.ok) return null;
   const reached = insideName(search.root, child.value);
   if (reached === null) return null;
-  if (!search.scope.readablePaths.some((entry) => holds(reached, entry))) return null;
+  if (!search.scope.entries.some((entry) => holdsEntry(reached, entry))) return null;
   return { name: reached, absolute: child.value };
 }
 
@@ -574,11 +572,6 @@ function insideName(root: string, candidate: string): string | null {
   if (fromRoot.length === 0) return "";
   if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) return null;
   return fromRoot.split(sep).join("/");
-}
-
-/** Whether `name` is `entry` itself, or lies below it at a segment boundary. */
-function holds(name: string, entry: string): boolean {
-  return name === entry || name.startsWith(`${entry}/`);
 }
 
 /** The last segment of a workspace-relative name. */

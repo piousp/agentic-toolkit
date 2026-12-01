@@ -808,3 +808,47 @@ test("a seat's read and write of a link inside an approved entry are refused whe
     "the file the outward link lands on still holds what it held",
   );
 });
+
+// --- Behaviour 11: one rule decides what a seat reaches, for its file tools and its searches alike ---
+
+test("a seat built with a directory entry reads a file below it and searches the same subtree, and the entry refuses the neighbour its name begins in for both", async (context) => {
+  const fixture = await searchWorkspace(context);
+  await mkdir(join(fixture.root, "src", "foobar"), { recursive: true });
+  await writeFile(
+    join(fixture.root, "src", "foobar", "beyond.ts"),
+    "export const beyond = 4;\n",
+    "utf8",
+  );
+
+  const area: SeatReadScope = { workspace: fixture.root, readablePaths: ["src"] };
+  const reader = seatTool(fixture, area, "read");
+  const below = reported(
+    await reader.tool.execute({ path: "src/f/inside.ts" }, reader.api, CONTEXT),
+  );
+  assert.ok(
+    below.includes(INSIDE_FILE.trim()),
+    "an entry that names a directory is the subtree below it, so a file two levels under it is readable",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, area, "find", { path: "src/f", pattern: "inside" }),
+    ["src/f/inside.ts"],
+    "a search of the same entry reaches the same file, so the file tools and the searches answer with one rule",
+  );
+
+  const sibling: SeatReadScope = { workspace: fixture.root, readablePaths: ["src/foo"] };
+  const narrow = seatTool(fixture, sibling, "read");
+  await assert.rejects(
+    () => narrow.tool.execute({ path: "src/foobar/beyond.ts" }, narrow.api, CONTEXT),
+    (error: unknown) =>
+      error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+    "read: an entry is no prefix, so the neighbour its name begins in is outside it",
+  );
+  const search = searchTool(fixture, sibling, "grep");
+  await assert.rejects(
+    () => search.tool.execute({ path: "src/foobar", pattern: "beyond" }, search.api, CONTEXT),
+    (error: unknown) =>
+      error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+    "search: the same entry refuses the same neighbour, so one rule answers for both",
+  );
+});

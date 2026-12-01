@@ -27,8 +27,10 @@ import {
 } from "@earendil-works/pi-ai";
 import type { FauxContentBlock, Message, Models } from "@earendil-works/pi-ai";
 import { Harness } from "@earendil-works/pi-durable";
-import type { AgentChange, ToolRegistration } from "@earendil-works/pi-durable";
+import type { AgentChange, ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
+import type { ExecutionContext } from "../src/agents.ts";
 import type { GoalProjection } from "../src/goal.ts";
 import type { AttemptSetup, HarnessOpener } from "../src/harness.ts";
 import {
@@ -554,5 +556,44 @@ test("the prompt hands the planner the refusal the last derivation earned, and n
     plannerPrompt(INPUT, fixture.root).includes(REFUSAL),
     false,
     "the prompt of a run with no refusal carries none",
+  );
+});
+
+// --- Behaviour 8: the planner reads inside the area its projection owns ---
+
+const CONTEXT = { abortSignal: undefined } as unknown as ExecutionContext;
+
+/** The text one tool result reported to the model. */
+function reportedText(result: { readonly output?: readonly { readonly type: string; readonly text?: string }[] }): string {
+  return (result.output ?? [])
+    .map((item) => (item.type === "text" ? (item.text ?? "") : ""))
+    .join("");
+}
+
+test("the planner's seat reads a file below the area directory its projection owns, since an entry is the subtree it names", async (context) => {
+  const fixture = await workspace(context);
+  const model = recordingModel();
+  const observed = observing();
+  const seat = seatFor(model, fixture, recordingOpener(observed));
+
+  model.answer([fauxText("I would rather describe the ticket than report it")]);
+  await seat.derive(INPUT);
+
+  const tools = observed.setups[0]?.agent.tools;
+  const reader = (Array.isArray(tools) ? (tools as readonly ToolRegistration[]) : []).find(
+    (tool) => tool.name === "read",
+  );
+  assert.ok(reader !== undefined, "the planner's seat is offered a read tool");
+
+  const api = { env: new NodeExecutionEnv({ cwd: fixture.root }) } as unknown as ToolExecutionApi;
+  const below = await reader.execute({ path: "src/greeting.ts" }, api, CONTEXT);
+  assert.ok(
+    reportedText(below).includes("export const greeting = 1;"),
+    "the area the goal's projection names is a directory, so the planner reads the files below it instead of none of them",
+  );
+
+  await assert.rejects(
+    () => reader.execute({ path: "outside/greeting.ts" }, api, CONTEXT),
+    "a path no entry of the area names is refused, so the read is bounded by the projection as well",
   );
 });

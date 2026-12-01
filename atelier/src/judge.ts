@@ -42,7 +42,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 
-import { resolveWorkerPath } from "./agents.ts";
+import { readScope, resolveReadPath } from "./agents.ts";
 import type { ExecutionContext } from "./agents.ts";
 import type { DomainRejectionCode } from "./codes.ts";
 import type { CheckOutcome, CheckReceipt, DiffEvidence } from "./guards.ts";
@@ -187,13 +187,8 @@ async function judgeReadPath(
       "the judge's tools have no environment, so there is no workspace to read inside",
     );
   }
-  const resolved = await resolveWorkerPath({
-    scope: {
-      workspace: scope.workspace,
-      readablePaths: scope.readablePaths,
-      writablePaths: [],
-    },
-    access: "read",
+  const resolved = await resolveReadPath({
+    scope: readScope({ workspace: scope.workspace, entries: scope.readablePaths }),
     path,
     env,
     context,

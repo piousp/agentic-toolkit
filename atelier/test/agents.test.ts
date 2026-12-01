@@ -20,9 +20,12 @@ import {
   WorkerRefused,
   createWorkerTools,
   installWorkerSurface,
+  readScope,
+  resolveReadPath,
   resolveWorkerModel,
-  resolveWorkerPath,
+  resolveWritePath,
   runAttempt,
+  writeScope,
 } from "../src/agents.ts";
 import type {
   AttemptConversation,
@@ -566,11 +569,50 @@ async function workspace(context: TestContext): Promise<WorkspaceFixture> {
 const CONTEXT = { abortSignal: undefined } as unknown as ExecutionContext;
 
 /** The scope of the attempt these cases run: one writable entry, one readable one. */
+/** The entries these cases approve: two readable, and one of them writable. */
+const READABLE_ENTRIES = ["src/greeting.ts", "src/index.ts"] as const;
+const WRITABLE_ENTRIES = ["src/greeting.ts"] as const;
+
 const WORKSPACE_SCOPE = (fixture: WorkspaceFixture): WorkerScope => ({
   workspace: fixture.root,
-  readablePaths: ["src/greeting.ts", "src/index.ts"],
-  writablePaths: ["src/greeting.ts"],
+  readablePaths: READABLE_ENTRIES,
+  writablePaths: WRITABLE_ENTRIES,
 });
+
+/** What these cases read with, and what they write with. */
+const readScopeOf = (fixture: WorkspaceFixture) =>
+  readScope({ workspace: fixture.root, entries: READABLE_ENTRIES });
+
+const writeScopeOf = (fixture: WorkspaceFixture) =>
+  writeScope({ workspace: fixture.root, entries: WRITABLE_ENTRIES });
+
+/**
+ * The workspace the entry cases run in: two directories of the workspace, one of
+ * them the prefix of the other's name.
+ */
+interface TreeFixture {
+  readonly root: string;
+  readonly canonicalRoot: string;
+  readonly env: NodeExecutionEnv;
+}
+
+async function tree(context: TestContext): Promise<TreeFixture> {
+  const base = await mkdtemp(join(tmpdir(), "atelier-tree-"));
+  context.after(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+  const root = join(base, "workspace");
+  await mkdir(join(root, "src", "foo", "deep"), { recursive: true });
+  await mkdir(join(root, "src", "foobar"), { recursive: true });
+  await writeFile(join(root, "src", "foo", "greeting.ts"), CONTENT, "utf8");
+  await writeFile(join(root, "src", "foo", "deep", "nested.ts"), CONTENT, "utf8");
+  await writeFile(join(root, "src", "foobar", "sibling.ts"), CONTENT, "utf8");
+  return {
+    root,
+    canonicalRoot: await realpath(root),
+    env: new NodeExecutionEnv({ cwd: root }),
+  };
+}
 
 const CONTENT = "export const greet = (name: string): string => `hello ${name}`;\n";
 
@@ -585,8 +627,11 @@ function writer(
   return { tool, api: { env: fixture.env } as unknown as ToolExecutionApi };
 }
 
-function expectPathRefused(result: Awaited<ReturnType<typeof resolveWorkerPath>>): void {
-  assert.equal(result.ok, false, "the path must be refused");
+function expectPathRefused(
+  result: Awaited<ReturnType<typeof resolveReadPath>>,
+  why = "the path must be refused",
+): void {
+  assert.equal(result.ok, false, why);
   if (result.ok) return;
   assert.equal(
     result.error[0]?.code,
@@ -598,9 +643,8 @@ function expectPathRefused(result: Awaited<ReturnType<typeof resolveWorkerPath>>
 test("an absolute path is refused", async (context) => {
   const fixture = await workspace(context);
   expectPathRefused(
-    await resolveWorkerPath({
-      scope: WORKSPACE_SCOPE(fixture),
-      access: "write",
+    await resolveWritePath({
+      scope: writeScopeOf(fixture),
       path: join(fixture.root, "src", "greeting.ts"),
       env: fixture.env,
       context: CONTEXT,
@@ -612,9 +656,8 @@ test("a path that steps out with .. is refused", async (context) => {
   const fixture = await workspace(context);
   for (const path of ["../outside/src/greeting.ts", "src/../../outside/secret.ts"]) {
     expectPathRefused(
-      await resolveWorkerPath({
-        scope: WORKSPACE_SCOPE(fixture),
-        access: "read",
+      await resolveReadPath({
+        scope: readScopeOf(fixture),
         path,
         env: fixture.env,
         context: CONTEXT,
@@ -626,9 +669,8 @@ test("a path that steps out with .. is refused", async (context) => {
 test("a path inside .git is refused", async (context) => {
   const fixture = await workspace(context);
   expectPathRefused(
-    await resolveWorkerPath({
-      scope: WORKSPACE_SCOPE(fixture),
-      access: "read",
+    await resolveReadPath({
+      scope: readScopeOf(fixture),
       path: ".git/config",
       env: fixture.env,
       context: CONTEXT,
@@ -639,9 +681,8 @@ test("a path inside .git is refused", async (context) => {
 test("a path inside .runs is refused", async (context) => {
   const fixture = await workspace(context);
   expectPathRefused(
-    await resolveWorkerPath({
-      scope: WORKSPACE_SCOPE(fixture),
-      access: "read",
+    await resolveReadPath({
+      scope: readScopeOf(fixture),
       path: ".runs/attempt-1.json",
       env: fixture.env,
       context: CONTEXT,
@@ -652,9 +693,8 @@ test("a path inside .runs is refused", async (context) => {
 test("a symbolic link that leaves the workspace is refused", async (context) => {
   const fixture = await workspace(context);
   expectPathRefused(
-    await resolveWorkerPath({
-      scope: WORKSPACE_SCOPE(fixture),
-      access: "read",
+    await resolveReadPath({
+      scope: readScopeOf(fixture),
       path: "escape/secret.ts",
       env: fixture.env,
       context: CONTEXT,
@@ -665,9 +705,8 @@ test("a symbolic link that leaves the workspace is refused", async (context) => 
 test("a path inside the workspace that no entry approves is refused", async (context) => {
   const fixture = await workspace(context);
   expectPathRefused(
-    await resolveWorkerPath({
-      scope: WORKSPACE_SCOPE(fixture),
-      access: "write",
+    await resolveWritePath({
+      scope: writeScopeOf(fixture),
       path: "src/index.ts",
       env: fixture.env,
       context: CONTEXT,
@@ -715,9 +754,8 @@ test("a tool call with no environment is refused as a missing tool environment",
 
 test("a new file inside allowedPaths is written and resolves inside the workspace", async (context) => {
   const fixture = await workspace(context);
-  const resolved = await resolveWorkerPath({
-    scope: WORKSPACE_SCOPE(fixture),
-    access: "write",
+  const resolved = await resolveWritePath({
+    scope: writeScopeOf(fixture),
     path: "src/greeting.ts",
     env: fixture.env,
     context: CONTEXT,
@@ -736,5 +774,151 @@ test("a new file inside allowedPaths is written and resolves inside the workspac
     await readFile(join(fixture.canonicalRoot, "src", "greeting.ts"), "utf8"),
     CONTENT,
     "the approved write reaches the file",
+  );
+});
+
+test("a readable entry that names a directory grants reading the subtree it names at any depth, and a name it is only a prefix of is outside it", async (context) => {
+  const fixture = await tree(context);
+  const readable = readScope({ workspace: fixture.root, entries: ["src/foo"] });
+
+  const below = await resolveReadPath({
+    scope: readable,
+    path: "src/foo/greeting.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(
+    below.ok,
+    true,
+    "a file directly below an entry that names a directory is inside that entry",
+  );
+  if (!below.ok) return;
+  assert.equal(
+    below.value,
+    join(fixture.canonicalRoot, "src", "foo", "greeting.ts"),
+    "the path the tool acts on is canonical and absolute",
+  );
+
+  const deep = await resolveReadPath({
+    scope: readable,
+    path: "src/foo/deep/nested.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(
+    deep.ok,
+    true,
+    "an entry that names a directory is the whole subtree below it, so a file at any depth is readable",
+  );
+
+  expectPathRefused(
+    await resolveReadPath({
+      scope: readable,
+      path: "src/foobar/sibling.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+  );
+});
+
+test("a writable entry that names a directory grants that entry and nothing below it, so a file under it and a name it is a prefix of are both outside", async (context) => {
+  const fixture = await tree(context);
+
+  const exact = writeScope({ workspace: fixture.root, entries: ["src/foo/greeting.ts"] });
+  const admitted = await resolveWritePath({
+    scope: exact,
+    path: "src/foo/greeting.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(admitted.ok, true, "the file a writable entry names is writable");
+  if (!admitted.ok) return;
+  assert.equal(
+    admitted.value,
+    join(fixture.canonicalRoot, "src", "foo", "greeting.ts"),
+    "the path the tool acts on is canonical and absolute",
+  );
+
+  const directory = writeScope({ workspace: fixture.root, entries: ["src/foo"] });
+  expectPathRefused(
+    await resolveWritePath({
+      scope: directory,
+      path: "src/foo/greeting.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+    "a writable entry is exact, so the file below the directory it names is not writable",
+  );
+  expectPathRefused(
+    await resolveWritePath({
+      scope: directory,
+      path: "src/foo/deep/nested.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+    "nothing below a writable entry is writable, at any depth",
+  );
+  expectPathRefused(
+    await resolveWritePath({
+      scope: directory,
+      path: "src/foobar/sibling.ts",
+      env: fixture.env,
+      context: CONTEXT,
+    }),
+    "a writable entry is no prefix either, so the neighbour whose name it begins is outside",
+  );
+});
+
+test("the two scopes cannot be handed one for the other, and each is built by its own constructor", async (context) => {
+  const fixture = await tree(context);
+  const readable = readScope({ workspace: fixture.root, entries: ["src/foo"] });
+  const writable = writeScope({ workspace: fixture.root, entries: ["src/foo"] });
+
+  const asRead = await resolveReadPath({
+    scope: readable,
+    path: "src/foo/greeting.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(
+    asRead.ok,
+    true,
+    "a read scope is what a read resolves against, and it grants the subtree its entry names",
+  );
+
+  const asWrite = await resolveWritePath({
+    scope: writable,
+    path: "src/foo/greeting.ts",
+    env: fixture.env,
+    context: CONTEXT,
+  });
+  assert.equal(
+    asWrite.ok,
+    false,
+    "a write scope is what a write resolves against, and its entry is exact",
+  );
+
+  const exchanged: (() => unknown)[] = [
+    () =>
+      resolveWritePath({
+        // @ts-expect-error a read scope is not what a write resolves against
+        scope: readable,
+        path: "src/foo/greeting.ts",
+        env: fixture.env,
+        context: CONTEXT,
+      }),
+    () =>
+      resolveReadPath({
+        // @ts-expect-error a write scope is not what a read resolves against
+        scope: writable,
+        path: "src/foo/greeting.ts",
+        env: fixture.env,
+        context: CONTEXT,
+      }),
+  ];
+  assert.equal(
+    exchanged.length,
+    2,
+    "both exchanges are written, so the compiler is what keeps the two scopes apart",
   );
 });
