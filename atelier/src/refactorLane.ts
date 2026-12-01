@@ -1,9 +1,17 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+import type { Models } from "@earendil-works/pi-ai";
+import type { ModelRef } from "@earendil-works/pi-durable";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 
 import { sha256Hex } from "./bytes.ts";
 import type { GitResult, GitRunner, GuardError, GuardResult } from "./guards.ts";
+import type { HarnessOpener } from "./harness.ts";
+import { createSeatDriver } from "./seatDriver.ts";
+import { createSeatTools, loadSeatPrompt, resolveSeatModel } from "./seats.ts";
 import type { ConventionFact, Result, RunConventions } from "./schema.ts";
 
 export type AreaGranularity = "module" | "repository";
@@ -369,4 +377,123 @@ export function planDispatch(input: PlanDispatchInput): string {
 /** One convention fact as the plan side reads it: the value in quotes and its evidence. */
 function conventionLine(name: string, fact: ConventionFact): string {
   return `  ${name}: "${fact.value}" (evidence: ${fact.evidence})`;
+}
+
+// --- The detect seat: the published contract's body, the envelope, one answer ---
+
+/** The environment prefix the detection seat's pair is named after. */
+export const REFACTOR_SEAT = "ATELIER_REFACTOR";
+
+/** The directory the published refactor planner's own reference files live in. */
+export const REFACTOR_REFERENCES = "agents/coding/refactor-planner/references";
+
+/** The published contract of the detection seat, located from this module's own URL. */
+const REFACTOR_CONTRACT = new URL("../../agents/coding/refactor-planner/AGENT.md", import.meta.url);
+
+/** The contract's location as this repository names it, for a refusal to name the document it could not read. */
+const REFACTOR_CONTRACT_PATH = "agents/coding/refactor-planner/AGENT.md";
+
+/** What one detection is asked: the lane's envelope and the entries the seat may read. */
+export interface RefactorDetectInput {
+  /** The `mode: detect` envelope the lane rendered, verbatim. */
+  readonly prompt: string;
+  /** The area the goal owns: the subtree the seat reads and the only one. */
+  readonly areaScope: readonly string[];
+}
+
+/** What one detection answered: the block verbatim, and the candidates the parser read in it. */
+export interface RefactorDetection {
+  readonly raw: string;
+  readonly parsed: ParsedCandidates;
+}
+
+/** The detection's seat: the model it runs on and the one way it answers. */
+export interface RefactorSeat {
+  readonly model: ModelRef;
+  detect(input: RefactorDetectInput): Promise<Result<RefactorDetection>>;
+}
+
+/** What the shell hands the detection's seat. */
+export interface RefactorSeatOptions {
+  /** The instructions the seat runs with, which are the body of the published contract. */
+  readonly instructions: string;
+  /** The environment variables the detection's pair is resolved from, and nothing else. */
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  /** The model client every conversation's generation runs through. */
+  readonly models: Models;
+  /** The workspace root: the directory the seat runs in and may not leave. */
+  readonly workspace: string;
+  /** The run's store: the file this seat keeps the detection's conversation in. */
+  readonly store: string;
+  /** How many times one conversation may be cut off before the package ends it. */
+  readonly restartLimit: number;
+  /** How one conversation's Harness is opened. Default: over the run's store. */
+  readonly open?: HarnessOpener;
+}
+
+/** The instructions the detection runs with: the body of the published refactor planner's contract. */
+export async function loadRefactorInstructions(
+  read: (path: string) => Promise<string>,
+): Promise<Result<string>> {
+  let raw: string;
+  try {
+    raw = await read(fileURLToPath(REFACTOR_CONTRACT));
+  } catch {
+    return refuseInstructions(
+      `the detection seat's contract ${REFACTOR_CONTRACT_PATH} cannot be read, so the seat has no instructions to run with`,
+    );
+  }
+  return loadSeatPrompt(raw);
+}
+
+/** The refusal a contract this build cannot read earns. */
+function refuseInstructions(detail: string): Result<never> {
+  return { ok: false, error: [{ code: "SCHEMA_UNSUPPORTED", detail }] };
+}
+
+/**
+ * Build the detection's seat, or refuse it.
+ *
+ * The seat is a reader: it opens one conversation over the closed seat surface
+ * with the entries the area the goal owns as its readable paths and no write
+ * scope, asks the envelope the lane rendered, and reads the block it answered
+ * with. The block is kept verbatim beside the candidates the parser read in it,
+ * because a document the parser refuses is no detection and the refusal is what
+ * the run records instead.
+ */
+export function createRefactorSeat(options: RefactorSeatOptions): Result<RefactorSeat> {
+  const resolved = resolveSeatModel(options.environment, options.models, REFACTOR_SEAT);
+  if (!resolved.ok) return resolved;
+  const built = createSeatDriver({
+    seat: REFACTOR_SEAT,
+    environment: options.environment,
+    models: options.models,
+    workspace: options.workspace,
+    store: options.store,
+    restartLimit: options.restartLimit,
+    ...(options.open === undefined ? {} : { open: options.open }),
+  });
+  if (!built.ok) return built;
+  const conversations = built.value;
+  const model = resolved.value;
+  const workspace = options.workspace;
+  const instructions = options.instructions;
+  return {
+    ok: true,
+    value: {
+      model,
+      async detect(input: RefactorDetectInput): Promise<Result<RefactorDetection>> {
+        const conversation = await conversations.open({
+          model,
+          tools: createSeatTools({ workspace, readablePaths: input.areaScope }),
+          instructions,
+          cwd: workspace,
+        });
+        const raw = await conversation.ask(input.prompt);
+        const parsed = parseCandidates(raw);
+        if (!parsed.ok) return parsed;
+        return { ok: true, value: { raw, parsed: parsed.value } };
+      },
+    },
+  };
 }

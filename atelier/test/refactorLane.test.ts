@@ -1,18 +1,36 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
-import type { GitRunner } from "../src/guards.ts";
 import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+} from "@earendil-works/pi-ai";
+import type { FauxContentBlock, Message, Models } from "@earendil-works/pi-ai";
+import { Harness } from "@earendil-works/pi-durable";
+import type { AgentChange, ToolRegistration } from "@earendil-works/pi-durable";
+
+import { sha256Hex } from "../src/bytes.ts";
+import type { GitResult, GitRunner } from "../src/guards.ts";
+import type { AttemptSetup, HarnessOpener } from "../src/harness.ts";
+import {
+  REFACTOR_REFERENCES,
+  REFACTOR_SEAT,
+  createRefactorSeat,
   cycleBand,
   detectionDispatch,
+  loadRefactorInstructions,
   parseCandidates,
   partitionCandidates,
   planDispatch,
 } from "../src/refactorLane.ts";
-import type { RunConventions } from "../src/schema.ts";
+import type { RefactorSeat } from "../src/refactorLane.ts";
+import { SEAT_TOOL_NAMES } from "../src/seats.ts";
+import type { Result, RunConventions } from "../src/schema.ts";
 
 // --- Fixtures: a worktree of real files, a git that lists its tracked paths, and the area the goal declared ---
 
@@ -422,5 +440,226 @@ test("a count over the remaining band is clamped to it, and the clamp records th
   assert.deepEqual(
     bandCases.map(([requested, remaining]) => cycleBand(requested, remaining)),
     bandCases.map(([, , count, clamped]) => ({ count, clamped })),
+  );
+});
+
+// --- The detect seat: the published contract's body, the envelope, one answer ---
+
+interface RecordingModel {
+  readonly models: Models;
+  readonly provider: string;
+  readonly modelId: string;
+  readonly requests: (readonly Message[])[];
+  answer(content: readonly FauxContentBlock[]): void;
+}
+
+function recordingModel(): RecordingModel {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const requests: Message[][] = [];
+  return {
+    models,
+    provider: faux.provider.id,
+    modelId: faux.getModel().id,
+    requests,
+    answer(content) {
+      faux.appendResponses([
+        (context) => {
+          requests.push([...context.messages]);
+          return fauxAssistantMessage([...content]);
+        },
+      ]);
+    },
+  };
+}
+
+interface Workspace {
+  readonly root: string;
+  readonly store: string;
+}
+
+async function workspace(context: TestContext): Promise<Workspace> {
+  const created = await mkdtemp(join(tmpdir(), "atelier-refactor-lane-"));
+  context.after(async () => {
+    await rm(created, { recursive: true, force: true });
+  });
+  const root = join(created, "workspace");
+  await mkdir(join(root, "src/server"), { recursive: true });
+  for (const [path, content] of moduleFiles) {
+    await writeFile(join(root, path), content, "utf8");
+  }
+  return { root: await realpath(root), store: join(created, "store.sqlite") };
+}
+
+interface Observed {
+  readonly setups: AttemptSetup[];
+}
+
+const observing = (): Observed => ({ setups: [] });
+
+const recordingOpener =
+  (observed: Observed): HarnessOpener =>
+  async (setup, context) => {
+    const harness = await Harness.open(setup.storage, setup.options, context);
+    observed.setups.push(setup);
+    return harness;
+  };
+
+/** The tools the change names, when it names a list of them. */
+function toolNames(change: AgentChange | undefined): string[] {
+  const tools = change?.tools;
+  return Array.isArray(tools) ? (tools as readonly ToolRegistration[]).map((tool) => tool.name) : [];
+}
+
+/** The text one request carried, flattened, so what the seat was told is visible. */
+function textOf(messages: readonly Message[]): string {
+  const texts: string[] = [];
+  for (const message of messages) {
+    if (typeof message.content === "string") {
+      texts.push(message.content);
+      continue;
+    }
+    for (const block of message.content) {
+      if (block.type === "text") texts.push(block.text);
+    }
+  }
+  return texts.join("\n");
+}
+
+/** The seat one detection is asked through, or a failed case. */
+function seatFor(
+  model: RecordingModel,
+  fixture: Workspace,
+  instructions: string,
+  open: HarnessOpener | undefined = undefined,
+): RefactorSeat {
+  const built: Result<RefactorSeat> = createRefactorSeat({
+    instructions,
+    environment: {
+      [`${REFACTOR_SEAT}_PROVIDER`]: model.provider,
+      [`${REFACTOR_SEAT}_MODEL`]: model.modelId,
+    },
+    models: model.models,
+    workspace: fixture.root,
+    store: fixture.store,
+    restartLimit: 3,
+    ...(open === undefined ? {} : { open }),
+  });
+  assert.equal(built.ok, true, "a detection seat configured with a pair the client holds is built");
+  if (!built.ok) throw new Error("the seat is built for a configured detection");
+  return built.value;
+}
+
+test("the refactor seat runs the published contract's body as its instructions and hands back the block it answered, parsed and verbatim", async (context) => {
+  assert.equal(
+    REFACTOR_SEAT,
+    "ATELIER_REFACTOR",
+    "the detection seat's pair is named after this prefix",
+  );
+  assert.equal(
+    REFACTOR_REFERENCES,
+    "agents/coding/refactor-planner/references",
+    "the detection is handed the directory its own reference files live in",
+  );
+
+  const instructions = await loadRefactorInstructions((path) => readFile(path, "utf8"));
+  assert.equal(
+    instructions.ok,
+    true,
+    `expected the contract's body, got ${JSON.stringify(instructions)}`,
+  );
+  if (!instructions.ok) return;
+  const body = instructions.value;
+  assert.ok(
+    body.startsWith("You are **refactor-planner**"),
+    "the body starts at the line the frontmatter block ends before",
+  );
+  assert.equal(
+    body.includes("systemPromptMode: replace"),
+    false,
+    "the frontmatter block is stripped, so the seat runs with the contract and not with its metadata",
+  );
+
+  const fixture = await workspace(context);
+  const dispatched = await detectionDispatch({
+    areaScope: ["src/server"],
+    references: REFACTOR_REFERENCES,
+    git: gitListing(fixture.root, moduleListing),
+  });
+  assert.equal(dispatched.ok, true, `expected a dispatch, got ${JSON.stringify(dispatched)}`);
+  if (!dispatched.ok) return;
+  const model = recordingModel();
+  const observed = observing();
+  const seat = seatFor(model, fixture, body, recordingOpener(observed));
+
+  model.answer([fauxText(detectionAnswer)]);
+  const detected = await seat.detect({
+    prompt: dispatched.value.prompt,
+    areaScope: ["src/server"],
+  });
+
+  assert.equal(detected.ok, true, `expected a detection, got ${JSON.stringify(detected)}`);
+  if (!detected.ok) return;
+  assert.equal(
+    detected.value.raw,
+    detectionAnswer,
+    "the block is kept byte for byte, so the run can record what the seat answered",
+  );
+  assert.deepEqual(
+    detected.value.parsed.candidates.map((candidate) => candidate.id),
+    ["RF-1", "RF-2", "RF-3"],
+    "the candidates the parser reads are the answer's findings",
+  );
+  assert.deepEqual(
+    detected.value.parsed.unresolved.map((finding) => finding.id),
+    ["RF-U1"],
+    "a finding detection could not settle travels outside the candidates",
+  );
+
+  const configured = observed.setups[0]?.agent;
+  assert.equal(observed.setups.length, 1, "one conversation is opened for the one detection");
+  assert.equal(configured?.instructions, body, "the conversation runs with the contract's body");
+  assert.equal(configured?.cwd, fixture.root, "the seat runs in the workspace it was configured with");
+  assert.deepEqual(
+    toolNames(configured),
+    [...SEAT_TOOL_NAMES],
+    "a detection reads and answers in prose, so it is offered no answer tool at all",
+  );
+
+  const request = textOf(model.requests[0] ?? []);
+  assert.ok(
+    request.includes("mode: detect"),
+    "the question is the mode: detect envelope the lane rendered",
+  );
+  assert.ok(
+    request.includes(serverSeal),
+    "the envelope carries the seal of the area, so the seat reads the scope it was handed",
+  );
+  assert.ok(
+    request.includes(REFACTOR_REFERENCES),
+    "the envelope names the directory the detection's own references resolve in",
+  );
+});
+
+test("a detection answer the parser rejects ends with SCHEMA_UNSUPPORTED naming the defect, and no detection is invented", async (context) => {
+  const fixture = await workspace(context);
+  const model = recordingModel();
+  const seat = seatFor(model, fixture, "You are **refactor-planner**.", recordingOpener(observing()));
+
+  model.answer([fauxText("## BLOCKED\n\n- Missing: the references directory")]);
+  const detected = await seat.detect({ prompt: "mode: detect\n", areaScope: ["src/server"] });
+
+  assert.equal(detected.ok, false, "a block with no candidates is no detection");
+  if (detected.ok) return;
+  assert.equal(
+    detected.error[0]?.code,
+    "SCHEMA_UNSUPPORTED",
+    "the parser's own code is the code the seat ends with",
+  );
+  assert.match(
+    detected.error[0]?.detail ?? "",
+    /blocked form/,
+    "the refusal names the defect it read",
   );
 });

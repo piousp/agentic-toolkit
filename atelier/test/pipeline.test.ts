@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -52,6 +53,9 @@ import {
 import { advance, approveGoal, initRun, resumeRun, showRun } from "../src/pipeline.ts";
 import type { PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
 import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
+import type { RefactorDetectInput, RefactorSeat } from "../src/refactorLane.ts";
+import { parseCandidates } from "../src/refactorLane.ts";
+import type { RefactorDetection } from "../src/refactorLane.ts";
 import { openProjection, openRuntime } from "../src/runtime.ts";
 import type { RuntimeView } from "../src/runtime.ts";
 import type {
@@ -496,6 +500,98 @@ function standardPlanner(): PlannerSeat {
   };
 }
 
+// --- The detection boundary: a seat that answers from a script ---
+
+/** What the detection answers one dispatch with: a block, or the refusal it ends with. */
+type DetectionAnswer =
+  | { readonly raw: string }
+  | { readonly refuse: DomainRejectionCode; readonly detail: string };
+
+interface ScriptedDetection {
+  readonly seat: RefactorSeat;
+  /** Every dispatch the pipeline handed the seat, in order. */
+  readonly inputs: RefactorDetectInput[];
+  next(answer: DetectionAnswer): void;
+}
+
+/** The detection seat a case scripts, so what the pipeline asked it is readable. */
+function scriptedDetection(): ScriptedDetection {
+  const queued: DetectionAnswer[] = [];
+  const inputs: RefactorDetectInput[] = [];
+  return {
+    seat: {
+      model: { provider: "detect-provider", modelId: "detect-model" },
+      async detect(input: RefactorDetectInput): Promise<Result<RefactorDetection>> {
+        inputs.push(input);
+        const answer = queued.shift();
+        if (answer === undefined) {
+          throw new Error("the detection seat was consulted without a scripted answer");
+        }
+        if ("refuse" in answer) {
+          return { ok: false, error: [{ code: answer.refuse, detail: answer.detail }] };
+        }
+        const parsed = parseCandidates(answer.raw);
+        if (!parsed.ok) return parsed;
+        return { ok: true, value: { raw: answer.raw, parsed: parsed.value } };
+      },
+    },
+    inputs,
+    next(answer) {
+      queued.push(answer);
+    },
+  };
+}
+
+/** The block a detection that found nothing above the threshold answers with. */
+const NO_CANDIDATES = [
+  "## Refactor Candidates: src",
+  "",
+  "### Scope",
+  "- Area: module src | Targets: 1 | Manifest: 4a1f0c2e",
+  "- Files in scope: 2 | Context files read (1-hop): 0",
+  "- Coverage: complete",
+  "",
+  "### Findings",
+  "",
+  "### Summary: 0 candidates, 0 unresolved, 0 filtered out",
+  "",
+].join("\n");
+
+/** The row of the one candidate a detection that found something answers with. */
+const RF1_ROW = [
+  "#### [RF-1] A2 Weak encapsulation: P1",
+  "- Evidence: `src/greeting.ts:1` (2 occurrences, the module state is reachable)",
+  "- Anchored in scope: `src/greeting.ts:1` (line inside the selector)",
+  "- Refactor direction: let the type that owns the state guard it",
+].join("\n");
+
+/** The block a detection that found one candidate answers with. */
+const ONE_CANDIDATE = [
+  "## Refactor Candidates: src",
+  "",
+  "### Scope",
+  "- Area: module src | Targets: 1 | Manifest: 4a1f0c2e",
+  "",
+  "### Findings",
+  "",
+  RF1_ROW,
+  "",
+  "### Summary: 1 candidate (1 P1, 0 P2, 0 P3), 0 unresolved, 0 filtered out",
+  "",
+].join("\n");
+
+/** The detection the standard run is given: it found nothing, so the chain closes. */
+function quietDetection(): RefactorSeat {
+  return {
+    model: { provider: "detect-provider", modelId: "detect-model" },
+    detect: async (): Promise<Result<RefactorDetection>> => {
+      const parsed = parseCandidates(NO_CANDIDATES);
+      if (!parsed.ok) throw new Error("the quiet detection's own block does not parse");
+      return { ok: true, value: { raw: NO_CANDIDATES, parsed: parsed.value } };
+    },
+  };
+}
+
 // --- The review boundary: two seats that answer from a script ---
 
 /** What one review seat answers one pass with: a document, or the refusal it ends with. */
@@ -586,6 +682,7 @@ interface Seams {
   readonly planner?: PlannerSeat;
   readonly reviewer?: SeatedReview;
   readonly qa?: SeatedReview;
+  readonly refactor?: RefactorSeat;
   readonly restartLimit?: number;
   readonly models?: Models;
   readonly environment?: Readonly<Record<string, string>>;
@@ -605,6 +702,7 @@ function pipelineOptions(f: Fixture, seams: Seams): PipelineOptions {
     planner: seams.planner ?? standardPlanner(),
     reviewer: seams.reviewer ?? cleanReview("reviewer"),
     qa: seams.qa ?? cleanReview("qa"),
+    refactor: seams.refactor ?? quietDetection(),
     ...(seams.decider === undefined ? {} : { decider: seams.decider }),
     ...(seams.deciderStrong === undefined ? {} : { deciderStrong: seams.deciderStrong }),
     clock: () => AT,
@@ -1549,33 +1647,24 @@ async function toVerdict(
   return { f, options };
 }
 
-test("T46: a verified decision document completes the run with verified, recorded with the artifact it judged and one row carrying the engine", async (context) => {
+test("T46: a verified decision document advances the run to refactor, with one row carrying the engine the seat answered under", async (context) => {
   const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
   const { f, options } = await toVerdict(context, { decider });
 
   const result = await advance(options, { from: "verdict" });
 
-  assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
-  assert.equal(result.verdict, "verified");
-  assert.equal(result.phase, "verdict");
-  assert.equal(result.view?.status, "completed");
-  assert.equal(result.view?.verdict, "verified", "the run closes with the verdict the seat gave");
+  assert.equal(result.kind, "advanced", `the verdict advances the run: ${result.reason}`);
+  assert.equal(result.phase, "refactor", "the refactor phase follows the verdict");
+  assert.equal(result.verdict, null, "an advance closes nothing");
+  assert.equal(result.view?.status, "open", "the lifecycle stays open until the round closes");
+  assert.equal(
+    result.view?.judgement,
+    null,
+    "an advance out of verdict records no final judgement: the decision row carries what was decided",
+  );
   assert.equal(decider.dispatches.length, 1, "the decision seat is consulted exactly once");
   assert.deepEqual(decider.dispatches[0]?.scope, {}, "the verdict phase offers no id and no band");
 
-  const measured = await evaluateWorkspace({
-    git: gitRunnerFor(f.root),
-    recorded: { branch: "main", head: f.baseCommit },
-    baseRef: f.baseCommit,
-    baseline: { argv: CHECK_ARGV, outcome: { kind: "exit", code: 0 } },
-  });
-  assert.equal(measured.ok, true, "the guards can establish the diff they judged");
-  if (!measured.ok) return;
-  assert.equal(
-    result.view?.judgement?.artifactSha256,
-    sha256Hex(measured.value.patch),
-    "the verdict is recorded with the hash of the diff it judged",
-  );
   const prompt = decider.dispatches[0]?.prompt ?? "";
   assert.ok(prompt.includes(NEW_GREETING.trim()), "the seat is handed the final diff");
   assert.ok(prompt.includes(DERIVED_TICKET.id), "the seat is handed the ticket verbatim");
@@ -1586,11 +1675,13 @@ test("T46: a verified decision document completes the run with verified, recorde
   assert.deepEqual(stored.decisions[0]?.document, VERIFIED);
 });
 
-test("a partial decision document completes the run with partial", async (context) => {
+test("a partial decision document closes the run partial once the detection found nothing to refactor", async (context) => {
   const decider = scriptedDecider([{ ok: true, value: PARTIAL }]);
   const { options } = await toVerdict(context, { decider });
 
-  const result = await advance(options, { from: "verdict" });
+  const advanced = await advance(options, { from: "verdict" });
+  assert.equal(advanced.kind, "advanced", `the verdict advances the run: ${advanced.reason}`);
+  const result = await advance(options, { from: "refactor" });
 
   assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
   assert.equal(result.verdict, "partial", "the seat's partial verdict closes the run partial");
@@ -1654,7 +1745,8 @@ test("a malformed decision document keeps the run at verdict with DECISION_INVAL
 
   const next = await advance(options, { from: "verdict" });
 
-  assert.equal(next.kind, "completed", `the retry completes the run: ${next.reason}`);
+  assert.equal(next.kind, "advanced", `the retry advances the run: ${next.reason}`);
+  assert.equal(next.phase, "refactor", "the retry lands the run in the refactor phase");
   const second = decider.dispatches[1]?.prompt ?? "";
   assert.ok(
     second.includes("DECISION_INVALID"),
@@ -1697,12 +1789,14 @@ test("T47: an escalation the appeal escalates too is refused at verdict with ESC
   );
 });
 
-test("an escalation the appeal answers completes the run with the appeal's document", async (context) => {
+test("an escalation the appeal answers closes the run with the appeal's document", async (context) => {
   const decider = scriptedDecider([{ ok: true, value: ESCALATE }], "chat");
   const deciderStrong = scriptedDecider([{ ok: true, value: PARTIAL }], "classifier");
   const { f, options } = await toVerdict(context, { decider, deciderStrong });
 
-  const result = await advance(options, { from: "verdict" });
+  const advanced = await advance(options, { from: "verdict" });
+  assert.equal(advanced.kind, "advanced", `the appeal's document advances the run: ${advanced.reason}`);
+  const result = await advance(options, { from: "refactor" });
 
   assert.equal(result.kind, "completed", `the appeal closes the round: ${result.reason}`);
   assert.equal(result.verdict, "partial", "the appeal's document is the final one");
@@ -1719,6 +1813,124 @@ test("a verdict phase with no decision seat is blocked with MODEL_UNAVAILABLE na
   assert.equal(result.code, "MODEL_UNAVAILABLE");
   assert.match(result.reason, /ATELIER_DECIDER/, "the block names the seat that is missing");
   assert.equal((await storedRun(f)).run?.revision, before, "a blocked step writes nothing");
+});
+
+// --- The refactor phase: the detection gate closes the chain or opens a round (T48) ---
+
+/**
+ * The seal the detection's selector carries: one line per tracked file of the area, sorted by path,
+ * each line the sha256 of that file's bytes. The test recomputes it from the worktree instead of
+ * taking the value production reports, so a seal that stops hashing the bytes fails here.
+ */
+async function areaSeal(root: string, area: readonly string[]): Promise<string> {
+  const listed = await git(root, ["ls-files", "--full-name", "-z", "--", ...area]);
+  const paths = [...new Set(listed.stdout.split("\0").filter((path) => path.length > 0))].sort();
+  const lines: string[] = [];
+  for (const path of paths) {
+    lines.push(`${createHash("sha256").update(await readFile(join(root, path))).digest("hex")}  ${path}\n`);
+  }
+  return sha256Hex(lines.join(""));
+}
+
+test("T48: a detection that found no candidate completes the run with the decision seat's verdict, and the chain closes there", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toVerdict(context, { decider, refactor: detection.seat });
+
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+  assert.equal(verdict.phase, "refactor", "the verdict hands the run to the refactor phase");
+
+  detection.next({ raw: NO_CANDIDATES });
+  const closed = await advance(options, { from: "refactor" });
+
+  assert.equal(closed.kind, "completed", `the run completes: ${closed.reason}`);
+  assert.equal(closed.verdict, "verified", "the completion carries the verdict the decision seat returned");
+  assert.equal(closed.code, null, "a model never closes a run with a code");
+  assert.equal(closed.phase, "refactor", "the run closes where it stood");
+  assert.equal(closed.view?.status, "completed");
+  assert.equal(closed.view?.verdict, "verified");
+  const judgement = closed.view?.judgement;
+  assert.equal(judgement?.kind, "verdict", "a verdict is what the run closed on");
+  assert.equal(
+    judgement?.kind === "verdict" ? judgement.verdict : null,
+    "verified",
+    "the judgement carries the verdict the decision seat returned",
+  );
+  assert.equal(
+    judgement?.artifactSha256,
+    await areaSeal(f.root, GOAL_AREA),
+    "the closing judgement names the sealed area the detection walked",
+  );
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.length, 1, "the block the seat answered is on record");
+  assert.equal(stored.candidates[0]?.text, NO_CANDIDATES, "the block is recorded verbatim");
+  assert.equal(
+    stored.decisions.length,
+    1,
+    "the round closes with the row the verdict phase wrote: no second seat is consulted",
+  );
+  assert.equal(stored.attempts.length, 1, "the chain closes there: no second round ran");
+  assert.equal(stored.run?.lifecycle.status, "completed");
+  assert.equal(stored.run?.history.at(-1)?.outcome, "completed");
+
+  assert.equal(detection.inputs.length, 1, "the detection is dispatched once");
+  assert.deepEqual(detection.inputs[0]?.areaScope, GOAL_AREA, "over the area the goal owns");
+  assert.ok(
+    (detection.inputs[0]?.prompt ?? "").includes("mode: detect"),
+    "with the lane's detect envelope and nothing invented",
+  );
+});
+
+test("a detection that found a candidate records the block verbatim and keeps the run at refactor with ROUND_PENDING", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toVerdict(context, { decider, refactor: detection.seat });
+
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+
+  detection.next({ raw: ONE_CANDIDATE });
+  const opening = await advance(options, { from: "refactor" });
+
+  assert.equal(opening.kind, "refused", "a round about to open closes nothing");
+  assert.equal(opening.code, "ROUND_PENDING");
+  assert.equal(opening.phase, "refactor", "the phase stays where the round opens");
+  assert.equal(opening.view?.status, "open", "the lifecycle stays open");
+  assert.equal(opening.view?.refusal?.code, "ROUND_PENDING", "the refusal is on record");
+  assert.match(opening.reason, /RF-1/, "the refusal names the candidate the round is about");
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.length, 1, "the block is on record even though the round did not close");
+  assert.equal(stored.candidates[0]?.text, ONE_CANDIDATE, "byte for byte, as the seat answered it");
+  assert.equal(stored.run?.lifecycle.status, "open", "no verdict closed the run");
+  assert.equal(stored.run?.history.at(-1)?.outcome, "rejected", "the phase recorded a refusal and did not move");
+});
+
+test("a detection seat that produced no candidate block keeps the run at refactor with SCHEMA_UNSUPPORTED and records no block", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toVerdict(context, { decider, refactor: detection.seat });
+
+  const verdict = await advance(options, { from: "verdict" });
+  assert.equal(verdict.kind, "advanced", `the verdict advances the run: ${verdict.reason}`);
+
+  detection.next({
+    refuse: "SCHEMA_UNSUPPORTED",
+    detail: 'the answer carries no "### Findings" section',
+  });
+  const refused = await advance(options, { from: "refactor" });
+
+  assert.equal(refused.kind, "refused", "an answer that is no candidate block closes nothing");
+  assert.equal(refused.code, "SCHEMA_UNSUPPORTED", "the parser's own code is what the run records");
+  assert.equal(refused.phase, "refactor", "the phase stays");
+  assert.match(refused.reason, /Findings/, "the refusal carries the defect the seat named");
+  assert.equal(refused.view?.status, "open", "the lifecycle stays open");
+
+  const stored = await storedRun(f);
+  assert.equal(stored.candidates.length, 0, "no block is recorded for an answer that is not one");
+  assert.equal(stored.run?.refusal?.phase, "refactor");
 });
 
 test("an escalation with no appeal seat is blocked with MODEL_UNAVAILABLE naming the appeal seat", async (context) => {

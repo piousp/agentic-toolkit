@@ -63,9 +63,16 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `REVIEW_BLOCKED`.
 - `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision seat's chat engine, which resolves the pair its own prefix names, runs the published `chain-decider` contract as its instructions, answers one dispatch in one conversation over the closed seat surface with no answer tool, and parses the reply with the one decision validator beside the closed `Engine` vocabulary.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `atelier_decision` stores the engine that produced each decision beside its scope and its document, one row per call with its own engine, and a stored engine outside the closed vocabulary is refused as `STORE_INCONSISTENT`.
+- `atelier/src/schema.ts`, `atelier/test/schema.test.ts`: the walk gains the `refactor` phase after `verdict`, so the index of a phase stays the count of advances.
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `ROUND_PENDING`, the phase of a round that is about to open and has not opened.
+- `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the detection seat, whose instructions are the body of the published refactor planner's contract and whose one answer is the candidate block verbatim beside the candidates the parser read in it, run as a read-only seat over the area the goal owns.
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `decideRefactor` decides the refactor phase over the detection's gate, closing the run with the verdict the decision seat returned and keeping it with `ROUND_PENDING` while a round is about to open.
+- `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceRefactor`, which dispatches the detection over the run's own git runner, records the block the seat answered with, closes the chain when no candidate was found and stays for the round when one was.
+- `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from refactor` resolves the detection seat's pair and credential before the step runs, runs it on the published contract's body, and blocks on the missing pair while it has written nothing.
 
 ### Changed
 
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`, `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: the verdict phase advances to `refactor` on a verdict document instead of closing the lifecycle, records no closing judgement, and the run closes at the refactor phase with the decision row the verdict step wrote.
 - `agents/README.md`, `agents/coding/README.md`: the diagram of the plan's flow moves to the coding category, redrawn with the ISO 5807 symbols and extended with the two read-only review passes, the fix dispatch and the refactor that follows the change.
 - `agents/coding/code-reviewer/AGENT.md`: the [DO NOT] routes behavior-bug review to `code-qa`.
 - `skills/coding/pablo-coding-style/SKILL.md`: a comment that explains or justifies the implementation or the design is prohibited, with the stop-and-rethink procedure and the permitted cases.

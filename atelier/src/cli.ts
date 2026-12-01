@@ -20,11 +20,13 @@
  * runs: `advance --from ticket` reads the planner's pair, `advance --from
  * implementation` and `resume` (a worker attempt that was cut off) the worker's,
  * `advance --from review` the worker's and both review seats' — the reviewer's and
- * the qa's — and `advance --from verdict` both decision seats' — the ordinary one
- * and the appeal the escalation is handed to. The shell builds the model
- * catalog a caller's process gets, and a step that needs a pair blocks when it is
- * missing or names a model the catalog does not hold. A blocked command writes
- * nothing, so a run is never started that could not be walked.
+ * the qa's — `advance --from verdict` both decision seats' — the ordinary one and
+ * the appeal the escalation is handed to — and `advance --from refactor` the
+ * detection seat's, whose instructions are the published refactor planner's
+ * contract. The shell builds the model catalog a caller's process gets, and a step
+ * that needs a pair blocks when it is missing or names a model the catalog does not
+ * hold. A blocked command writes nothing, so a run is never started that could not
+ * be walked.
  *
  * The commands that only read or write the record — `init`, `approve-goal` and
  * `show` — resolve no pair and open no provider configuration: a misconfigured
@@ -52,6 +54,12 @@ import {
 import type { DeciderEngine } from "./decider.ts";
 import { PLANNER_SEAT, createPlannerSeat } from "./planner.ts";
 import type { PlannerSeat } from "./planner.ts";
+import {
+  REFACTOR_SEAT,
+  createRefactorSeat,
+  loadRefactorInstructions,
+} from "./refactorLane.ts";
+import type { RefactorSeat } from "./refactorLane.ts";
 import { createReviewSeat } from "./review.ts";
 import type { ReviewSeat, SeatedReview } from "./review.ts";
 import { resolveSeatModel } from "./seats.ts";
@@ -102,6 +110,7 @@ export interface CliSeams {
   readonly planner?: PlannerSeat;
   readonly reviewer?: SeatedReview;
   readonly qa?: SeatedReview;
+  readonly refactor?: RefactorSeat;
   readonly git?: (workspace: string) => GitRunner;
   readonly runner?: (workspace: string) => CommandRunner;
   readonly clock?: () => string;
@@ -119,7 +128,13 @@ export const USAGE = [
   "every command accepts --restart-limit <n>; the store is one run, and it is the whole record",
 ].join("\n");
 
-const PHASES: readonly Phase[] = ["ticket", "implementation", "review", "verdict"];
+const PHASES: readonly Phase[] = [
+  "ticket",
+  "implementation",
+  "review",
+  "verdict",
+  "refactor",
+];
 
 /** A command line this shell cannot run: the usage is printed and nothing is opened. */
 class CliUsage extends Error {
@@ -291,6 +306,7 @@ interface Boundary {
   readonly planner: PlannerSeat | undefined;
   readonly reviewer: SeatedReview | undefined;
   readonly qa: SeatedReview | undefined;
+  readonly refactor: RefactorSeat | undefined;
 }
 
 /** A resolved boundary, or the code and detail of the boundary the environment cannot supply. */
@@ -306,6 +322,7 @@ interface BoundaryNeed {
   readonly planner: boolean;
   readonly reviewer: boolean;
   readonly qa: boolean;
+  readonly refactor: boolean;
 }
 
 /** No seat at all: the need of a command whose step consults none. */
@@ -316,20 +333,23 @@ const NO_SEAT: BoundaryNeed = {
   planner: false,
   reviewer: false,
   qa: false,
+  refactor: false,
 };
 
 /**
  * The seats a command's step consults, and no others: the ticket step consults the
  * planner, the implementation step runs the worker, the review step runs the fix
  * attempt the round may open and consults both review seats, the verdict step
- * consults both decision seats, and a resume picks up a worker attempt. Every other command
- * resolves nothing, so its step can neither block on a pair nor read one.
+ * consults both decision seats, the refactor step consults the detection seat, and
+ * a resume picks up a worker attempt. Every other command resolves nothing, so its
+ * step can neither block on a pair nor read one.
  */
 function boundaryNeed(line: CommandLine): BoundaryNeed {
   if (line.command === "resume") return { ...NO_SEAT, worker: true };
   if (line.command !== "advance") return NO_SEAT;
   const phase = namedPhase(line);
   if (phase === "review") return { ...NO_SEAT, worker: true, reviewer: true, qa: true };
+  if (phase === "refactor") return { ...NO_SEAT, refactor: true };
   return {
     ...NO_SEAT,
     worker: phase === "implementation",
@@ -370,7 +390,8 @@ function boundaryOf(line: CommandLine, seams: CliSeams): Promise<BoundaryResult>
     !need.deciderStrong &&
     !need.planner &&
     !need.reviewer &&
-    !need.qa
+    !need.qa &&
+    !need.refactor
   ) {
     // A step that consults no model resolves no pair and opens no provider
     // configuration: a misconfigured catalog must never make a run unreadable.
@@ -383,6 +404,7 @@ function boundaryOf(line: CommandLine, seams: CliSeams): Promise<BoundaryResult>
         planner: seams.planner,
         reviewer: seams.reviewer,
         qa: seams.qa,
+        refactor: seams.refactor,
       },
     });
   }
@@ -469,6 +491,12 @@ async function boundaryOver(
     if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
     deciderStrong = seated.value;
   }
+  let refactor: RefactorSeat | undefined = seams.refactor;
+  if (need.refactor) {
+    const seated = await refactorSeatOf(line, seams, catalog);
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
+    refactor = seated.value;
+  }
   let reviewer: SeatedReview | undefined = seams.reviewer;
   if (need.reviewer) {
     const seated = await reviewSeatOf(line, seams, catalog, "reviewer");
@@ -481,7 +509,7 @@ async function boundaryOver(
     if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
     qa = seated.value;
   }
-  return { ok: true, value: { models, decider, deciderStrong, planner, reviewer, qa } };
+  return { ok: true, value: { models, decider, deciderStrong, planner, reviewer, qa, refactor } };
 }
 
 /**
@@ -556,6 +584,70 @@ async function plannerSeatOf(
     };
   }
   return { ok: true, value: seat.value };
+}
+
+/**
+ * The detection seat the refactor step is staffed with, or the code and detail of
+ * the boundary the environment cannot supply.
+ *
+ * A seat the caller supplied is its own answer and is never rebuilt. A seat built
+ * here is built whole before the step runs: its pair is resolved, its credential is
+ * checked, and the instructions it runs with are the published refactor planner's
+ * contract, read from the file system — a contract that cannot be read blocks the
+ * command, because a seat with no instructions would be asked a detection it was
+ * never told how to run. The run's own restart limit is the one it is built with.
+ */
+async function refactorSeatOf(
+  line: CommandLine,
+  seams: CliSeams,
+  catalog: Catalog,
+): Promise<
+  | { readonly ok: true; readonly value: RefactorSeat }
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string }
+> {
+  if (seams.refactor !== undefined) return { ok: true, value: seams.refactor };
+  const environment = seams.environment ?? process.env;
+  const pair = resolveSeatModel(environment, catalog.models, REFACTOR_SEAT);
+  if (!pair.ok) {
+    return {
+      ok: false,
+      code: pair.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: pair.error[0]?.detail ?? "the detection seat's model is unavailable",
+    };
+  }
+  const credential = await checkCredential(catalog, pair.value.provider);
+  if (!credential.ok) {
+    return {
+      ok: false,
+      code: credential.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: credential.error[0]?.detail ?? "the detection seat's credential is unavailable",
+    };
+  }
+  const read = seams.readFile ?? ((path: string) => readFile(path, "utf8"));
+  const instructions = await loadRefactorInstructions(read);
+  if (!instructions.ok) {
+    return {
+      ok: false,
+      code: instructions.error[0]?.code ?? "SCHEMA_UNSUPPORTED",
+      detail: instructions.error[0]?.detail ?? "the detection seat's contract cannot be read",
+    };
+  }
+  const built = createRefactorSeat({
+    instructions: instructions.value,
+    environment,
+    models: catalog.models,
+    workspace: required(line, "workspace"),
+    store: required(line, "store"),
+    restartLimit: restartLimitOf(line),
+  });
+  if (!built.ok) {
+    return {
+      ok: false,
+      code: built.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: built.error[0]?.detail ?? "the detection seat's model is unavailable",
+    };
+  }
+  return { ok: true, value: built.value };
 }
 
 /**
@@ -638,6 +730,7 @@ function pipelineOptions(
   const planner = boundary.planner;
   const reviewer = boundary.reviewer;
   const qa = boundary.qa;
+  const refactor = boundary.refactor;
   const clock = seams.clock;
   return {
     workspace,
@@ -653,6 +746,7 @@ function pipelineOptions(
     ...(planner === undefined ? {} : { planner }),
     ...(reviewer === undefined ? {} : { reviewer }),
     ...(qa === undefined ? {} : { qa }),
+    ...(refactor === undefined ? {} : { refactor }),
     ...(clock === undefined ? {} : { clock }),
   };
 }
@@ -746,6 +840,7 @@ export async function main(
           planner: seams.planner,
           reviewer: seams.reviewer,
           qa: seams.qa,
+          refactor: seams.refactor,
         }),
       );
       if (view === null) {

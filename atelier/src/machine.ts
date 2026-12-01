@@ -126,6 +126,15 @@ export type TransitionDecision =
   | { kind: "stay"; receipt: TransitionReceipt }
   | { kind: "reject"; code: TransitionRejectionCode; receipt: TransitionReceipt };
 
+/**
+ * The gate detection measured over the area the goal owns: closed when it found no
+ * candidate above the threshold, open with the ids it found, and null while no
+ * detection answered. A gate nobody measured never reads as closed.
+ */
+export type DetectionGate =
+  | { status: "closed" }
+  | { status: "open"; candidates: readonly string[] };
+
 export interface TransitionInput {
   request: TransitionRequest;
   /** Phase the lifecycle is in right now, as persisted. */
@@ -147,6 +156,11 @@ export interface TransitionInput {
    * no round measured one: a gate nobody measured never reads as clean.
    */
   review: SeverityOutcome | null;
+  /**
+   * The gate the detection measured over the area the goal owns, or null while no
+   * detection answered: a round about to open is no completion.
+   */
+  detection: DetectionGate | null;
   /** Identity of the artifact the request concerns, such as the sha256 of the goal bytes. */
   artifactSha256: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
@@ -388,11 +402,11 @@ function decideReview(input: TransitionInput): TransitionDecision {
 }
 
 function decideVerdict(input: TransitionInput): TransitionDecision {
-  if (input.request.requested !== "completed") {
+  if (input.request.requested !== "refactor") {
     return reject(
       input,
       "INVALID_TRANSITION",
-      `phase verdict can only complete the lifecycle, not move to ${input.request.requested}`,
+      `phase verdict can only advance to refactor, not move to ${input.request.requested}`,
     );
   }
   const recheck = input.guards.objectiveRecheck;
@@ -418,12 +432,7 @@ function decideVerdict(input: TransitionInput): TransitionDecision {
   }
   switch (document.decision) {
     case "verdict":
-      return {
-        kind: "complete",
-        verdict: document.verdict,
-        code: null,
-        reason: `the decision seat returned ${document.verdict}`,
-      };
+      return { kind: "advance", next: "refactor" };
     case "escalate":
       return reject(
         input,
@@ -436,6 +445,64 @@ function decideVerdict(input: TransitionInput): TransitionDecision {
         input,
         "DECISION_INVALID",
         `the decision seat answered a ${document.decision} document, and the verdict phase asked for a verdict or an escalation`,
+      );
+    default:
+      return assertNever(document);
+  }
+}
+
+/**
+ * The refactor phase: the gate detection measured, and the round it opens.
+ *
+ * The phase closes the lifecycle with the decision seat's verdict, and only when
+ * the detection found nothing to refactor: a candidate the detection found is a
+ * round the chain step owns, so the phase stays and the refusal names the ids.
+ * The verdict is the decision seat's own document, the one that advanced the run
+ * out of the verdict phase, so no second judgement is invented here.
+ */
+function decideRefactor(input: TransitionInput): TransitionDecision {
+  if (input.request.requested !== "completed") {
+    return reject(
+      input,
+      "INVALID_TRANSITION",
+      `phase refactor can only complete the lifecycle, not move to ${input.request.requested}`,
+    );
+  }
+  const detection = input.detection;
+  if (detection === null) {
+    return stay(input, "ROUND_PENDING", "the detection has not answered");
+  }
+  switch (detection.status) {
+    case "closed":
+      break;
+    case "open":
+      return stay(
+        input,
+        "ROUND_PENDING",
+        `the refactor round is about to open with ${detection.candidates.join(", ")}, and the round belongs to the chain step`,
+      );
+    default:
+      return assertNever(detection);
+  }
+  const document = input.decision;
+  if (document === null) {
+    return stay(input, "DECISION_PENDING", "the decision seat has not answered");
+  }
+  switch (document.decision) {
+    case "verdict":
+      return {
+        kind: "complete",
+        verdict: document.verdict,
+        code: null,
+        reason: `the decision seat returned ${document.verdict}, and the refactor round closed with no candidate to open`,
+      };
+    case "escalate":
+    case "selection":
+    case "cycles":
+      return reject(
+        input,
+        "DECISION_INVALID",
+        `the decision seat answered a ${document.decision} document, and the refactor phase asked for the verdict that closes the round`,
       );
     default:
       return assertNever(document);
@@ -503,6 +570,8 @@ export function decideTransition(input: TransitionInput): TransitionDecision {
       return decideReview(input);
     case "verdict":
       return decideVerdict(input);
+    case "refactor":
+      return decideRefactor(input);
     default:
       return assertNever(input.phase);
   }

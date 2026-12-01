@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseDerivedTicket, parseDiff } from "../src/schema.ts";
+import { PHASES, parseDerivedTicket, parseDiff } from "../src/schema.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type { Result } from "../src/schema.ts";
 
@@ -270,5 +270,15 @@ test("a derived ticket without a fact, with evidence that is not path:line or wi
   expectRejected(
     parseDerivedTicket(derivedJson({ conventions: extraField })),
     "TICKET_INVALID",
+  );
+});
+
+// --- The walk's phases: the declared order every reader and runner agrees on ---
+
+test("the refactor phase follows the verdict, so a phase's index stays the count of advances and no phase regresses", () => {
+  assert.deepEqual(
+    [...PHASES],
+    ["ticket", "implementation", "review", "verdict", "refactor"],
+    "the chain walks the refactor phase after the verdict, and the order is the count of advances",
   );
 });

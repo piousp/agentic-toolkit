@@ -66,6 +66,8 @@ import {
   DECIDER_SEAT,
   DECIDER_STRONG_SEAT,
 } from "./decider.ts";
+import { REFACTOR_REFERENCES, REFACTOR_SEAT, detectionDispatch } from "./refactorLane.ts";
+import type { RefactorSeat } from "./refactorLane.ts";
 import type {
   DeciderDispatch,
   DeciderEngine,
@@ -75,6 +77,7 @@ import { decideTransition, transitionReceipt } from "./machine.ts";
 import { REVIEW_FIX_ATTEMPTS } from "./machine.ts";
 import type {
   AttemptRef,
+  DetectionGate,
   ExecutionState,
   GuardResults,
   HumanApproval,
@@ -115,7 +118,8 @@ const NEXT_REQUEST: Readonly<Record<Phase, PhaseRequest>> = {
   ticket: "implementation",
   implementation: "review",
   review: "verdict",
-  verdict: "completed",
+  verdict: "refactor",
+  refactor: "completed",
 };
 
 /** A guard that measured nothing never reads as green: it fails with the code of a check that did not run. */
@@ -177,6 +181,12 @@ export interface PipelineOptions {
    */
   readonly reviewer?: SeatedReview;
   readonly qa?: SeatedReview;
+  /**
+   * The detection seat the refactor phase consults. Without one the phase is
+   * blocked before it writes anything, and the seat that is missing is the one it
+   * names.
+   */
+  readonly refactor?: RefactorSeat;
   /** Clock value the caller supplies: no step reads a clock of its own. */
   readonly clock?: () => string;
 }
@@ -568,6 +578,7 @@ function machineInputOf(input: {
   readonly artifactSha256: string;
   readonly decision: DecisionDocument | null;
   readonly review: SeverityOutcome | null;
+  readonly detection: DetectionGate | null;
 }): TransitionInput {
   const goal = parseGoalDoc(input.state.run.request);
   const derived = input.state.runtimeView.tickets.at(-1)?.doc ?? null;
@@ -595,6 +606,7 @@ function machineInputOf(input: {
     containment,
     decision: input.decision,
     review: input.review,
+    detection: input.detection,
     artifactSha256: input.artifactSha256,
     createdAt: input.at,
   };
@@ -944,6 +956,7 @@ export async function advance(
     artifactSha256: state.run.requestSha256,
     decision: null,
     review: null,
+    detection: null,
   });
   const currency = decideTransition(probe);
   if (currency.kind !== "advance" && currency.kind !== "complete") {
@@ -961,6 +974,8 @@ export async function advance(
       return await advanceReview(options, runtime, state, input.from, at);
     case "verdict":
       return await advanceVerdict(options, runtime, state, input.from, at);
+    case "refactor":
+      return await advanceRefactor(options, runtime, state, input.from, at);
     default:
       throw new PipelineRefused(
         "STORE_INCONSISTENT",
@@ -1006,6 +1021,7 @@ async function advanceTicket(
     artifactSha256: current.value.run.requestSha256,
     decision: null,
     review: null,
+    detection: null,
   });
   return await record(
     options,
@@ -1238,6 +1254,7 @@ async function completeAttempt(
     artifactSha256: measured.artifactSha256,
     decision: null,
     review: null,
+    detection: null,
   });
   return await record(
     options,
@@ -1505,6 +1522,7 @@ async function advanceReview(
       artifactSha256: current.run.requestSha256,
       decision: null,
       review: null,
+      detection: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
     return await record(
@@ -1562,6 +1580,7 @@ async function advanceReview(
     artifactSha256: diff.sha256,
     decision: null,
     review: severityRule(documents),
+    detection: null,
   });
   const decision = decideTransition(input);
   const plan = planOf("advance", input, decision);
@@ -1776,6 +1795,7 @@ async function advanceVerdict(
       artifactSha256,
       decision: null,
       review: null,
+      detection: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
     return await record(
@@ -1866,6 +1886,122 @@ async function advanceVerdict(
     artifactSha256: measured.diff.sha256,
     decision: document,
     review: null,
+    detection: null,
+  });
+  const decision = decideTransition(input);
+  return await record(options, runtime, state, planOf("advance", input, decision), at);
+}
+
+/**
+ * The refactor phase: the detection over the area the goal owns, and the gate it
+ * measures.
+ *
+ * The phase walks the refactor lane the plan already has: the detect envelope over
+ * the run's own git runner, one read-only seat that answers with the candidate
+ * block, and the parser that reads it. The block is recorded verbatim whether it
+ * carried candidates or none, so the round's material is on record even when the
+ * round never opens. A detection that found nothing closes the run with the
+ * document the decision seat already returned; a candidate the detection found
+ * leaves the phase where it stands, because the round it opens belongs to the
+ * chain step.
+ */
+async function advanceRefactor(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  from: Phase,
+  at: string,
+): Promise<StepResult> {
+  const gate = gateOf(
+    state,
+    "the run holds no approval on record, so no baseline was measured for this round",
+  );
+  if (!gate.ok) {
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan("advance", gate.code, gate.reason),
+      at,
+    );
+  }
+  const goal = parseGoalDoc(state.run.request);
+  if (!goal.ok) {
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan(
+        "advance",
+        "GOAL_INVALID",
+        `the goal the run holds names no area to detect in: ${describeErrors(goal.error)}`,
+      ),
+      at,
+    );
+  }
+  const areaScope = goal.value.areaScope;
+  const dispatched = await detectionDispatch({
+    areaScope,
+    references: REFACTOR_REFERENCES,
+    git: options.git,
+  });
+  if (!dispatched.ok) {
+    const first = dispatched.error[0];
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan(
+        "advance",
+        first?.code ?? "WORKSPACE_MISMATCH",
+        `the detection cannot be dispatched over the area the goal owns: ${first?.detail ?? "the dispatch named no defect"}`,
+      ),
+      at,
+    );
+  }
+  const seat = options.refactor;
+  if (seat === undefined) {
+    return blocked(
+      "refactor",
+      "MODEL_UNAVAILABLE",
+      `no detection seat is configured for ${REFACTOR_SEAT}, so no refactor round can open`,
+      await viewOf(state, options),
+    );
+  }
+  const detected = await seat.detect({ prompt: dispatched.value.prompt, areaScope });
+  if (!detected.ok) {
+    const first = detected.error[0];
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan(
+        "advance",
+        first?.code ?? "SCHEMA_UNSUPPORTED",
+        `the detection seat produced no candidate block: ${first?.detail ?? "the seat named no defect"}`,
+      ),
+      at,
+    );
+  }
+  await runtime.recordCandidates({ text: detected.value.raw });
+  const found = detected.value.parsed.candidates;
+  const detection: DetectionGate =
+    found.length === 0
+      ? { status: "closed" }
+      : { status: "open", candidates: found.map((candidate) => candidate.id) };
+  const input = machineInputOf({
+    state,
+    from,
+    at,
+    guards: {
+      baseline: "passed",
+      implementation: UNMEASURED_IMPLEMENTATION,
+      objectiveRecheck: "passed",
+    },
+    artifactSha256: dispatched.value.selector.sealed,
+    decision: state.runtimeView.decisions.at(-1)?.document ?? null,
+    review: null,
+    detection,
   });
   const decision = decideTransition(input);
   const plan = planOf("advance", input, decision);
@@ -1876,7 +2012,14 @@ async function advanceVerdict(
     options,
     runtime,
     state,
-    { ...plan, judgement: { kind: "verdict", verdict: decision.verdict, artifactSha256 } },
+    {
+      ...plan,
+      judgement: {
+        kind: "verdict",
+        verdict: decision.verdict,
+        artifactSha256: dispatched.value.selector.sealed,
+      },
+    },
     at,
   );
 }
@@ -2120,6 +2263,7 @@ async function applyStoredAnswer(
     artifactSha256: measured.artifactSha256,
     decision: null,
     review: null,
+    detection: null,
   });
   return await record(options, runtime, state, planOf("resume", input, decideTransition(input)), at);
 }

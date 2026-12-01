@@ -48,6 +48,8 @@ import type { DeciderEngine, DecisionDocument } from "../src/decider.ts";
 import { ATTEMPT_RESTART_LIMIT, openAttemptStore } from "../src/harness.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { PLANNER_SEAT } from "../src/planner.ts";
+import { REFACTOR_SEAT, parseCandidates } from "../src/refactorLane.ts";
+import type { RefactorDetection, RefactorSeat } from "../src/refactorLane.ts";
 import type { PlannerSeat } from "../src/planner.ts";
 import { QA_SEAT, REVIEWER_SEAT, REVIEW_TOOL } from "../src/review.ts";
 import type { ReviewFinding, ReviewOutput, ReviewSeat, SeatedReview } from "../src/review.ts";
@@ -178,6 +180,10 @@ async function fixture(context: TestContext): Promise<Fixture> {
 /** The two variables the planner's pair is read from, named after the seat it belongs to. */
 const PLANNER_PROVIDER_VARIABLE = `${PLANNER_SEAT}_PROVIDER`;
 const PLANNER_MODEL_VARIABLE = `${PLANNER_SEAT}_MODEL`;
+
+/** The two variables the detection seat's pair is read from, named after that seat. */
+const DETECT_PROVIDER_VARIABLE = `${REFACTOR_SEAT}_PROVIDER`;
+const DETECT_MODEL_VARIABLE = `${REFACTOR_SEAT}_MODEL`;
 
 /** The two variables each review seat's pair is read from, named after that seat. */
 const REVIEWER_PROVIDER_VARIABLE = `${REVIEWER_SEAT}_PROVIDER`;
@@ -320,6 +326,34 @@ function scriptedPlanner(): PlannerSeat {
   };
 }
 
+/** The block a detection that found nothing to refactor answers with. */
+const NO_CANDIDATES = [
+  "## Refactor Candidates: src",
+  "",
+  "### Scope",
+  "- Area: module src | Targets: 1 | Manifest: 4a1f0c2e",
+  "",
+  "### Findings",
+  "",
+  "### Summary: 0 candidates, 0 unresolved, 0 filtered out",
+  "",
+].join("\n");
+
+/**
+ * The detection seat a case scripts: it answers with a block that carries no
+ * candidate, so a case about another command is never a case about a round.
+ */
+function scriptedDetection(): RefactorSeat {
+  return {
+    model: { provider: "detect-provider", modelId: "detect-model" },
+    detect: async (): Promise<Result<RefactorDetection>> => {
+      const parsed = parseCandidates(NO_CANDIDATES);
+      if (!parsed.ok) throw new Error("the scripted block does not parse");
+      return { ok: true, value: { raw: NO_CANDIDATES, parsed: parsed.value } };
+    },
+  };
+}
+
 function seamsFor(
   worker: ScriptedWorker,
   decider: DeciderEngine,
@@ -334,6 +368,7 @@ function seamsFor(
     planner: scriptedPlanner(),
     reviewer: scriptedReview("reviewer"),
     qa: scriptedReview("qa"),
+    refactor: scriptedDetection(),
     clock: () => AT,
   };
 }
@@ -951,10 +986,16 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     fauxAssistantMessage([fauxText(QA_ANSWER)]),
   ]);
 
+  // The detection seat is the shell's too, so its provider answers the one block a
+  // run with nothing to refactor reads.
+  const detect = fauxProvider({ provider: "faux-detect" });
+  models.setProvider(detect.provider);
+  detect.setResponses([fauxAssistantMessage([fauxText(NO_CANDIDATES)])]);
+
   // Only the model client, the environment, the planner's seat and the clock are
-  // supplied: the worker driver, the two decision seats, the git executor and the check
-  // executor are the ones the shell builds for itself, and the store is a file under
-  // the same throwaway directory as the repository.
+  // supplied: the worker driver, the two decision seats, the detection seat, the git
+  // executor and the check executor are the ones the shell builds for itself, and the
+  // store is a file under the same throwaway directory as the repository.
   const seams: CliSeams = {
     models,
     environment: {
@@ -970,6 +1011,8 @@ test("the shell walks a run end to end through the real Harness, over a real sto
       [REVIEWER_MODEL_VARIABLE]: reviewer.getModel().id,
       [QA_PROVIDER_VARIABLE]: qa.provider.id,
       [QA_MODEL_VARIABLE]: qa.getModel().id,
+      [DETECT_PROVIDER_VARIABLE]: detect.provider.id,
+      [DETECT_MODEL_VARIABLE]: detect.getModel().id,
     },
     planner: scriptedPlanner(),
     clock: () => AT,
@@ -1009,7 +1052,23 @@ test("the shell walks a run end to end through the real Harness, over a real sto
 
   const verdict = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, seams);
   assert.equal(verdict, EXIT_ADVANCED, `advance verdict: ${io.errors.join(" ")}${io.lines.at(-1)}`);
-  assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=verified/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    /^advanced phase=refactor/,
+    "the verdict hands the run to the refactor phase",
+  );
+
+  const refactor = await main(["advance", ...storeFlags(f), "--from", "refactor"], io, seams);
+  assert.equal(
+    refactor,
+    EXIT_ADVANCED,
+    `advance refactor: ${io.errors.join(" ")}${io.lines.at(-1)}`,
+  );
+  assert.match(
+    io.lines.at(-1) ?? "",
+    /^completed phase=refactor verdict=verified/,
+    "a detection with nothing to refactor closes the chain",
+  );
 
   // The run as the store holds it: the read-only projection, over the files the
   // commands left behind.
@@ -1088,8 +1147,8 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     const scanned = await store.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT);
     assert.equal(
       scanned.items.length,
-      4,
-      "the store holds the worker's conversation, the decision seat's and one per review seat",
+      5,
+      "the store holds the worker's conversation, the decision seat's, one per review seat and the detection's",
     );
     const transcripts: { id: string; text: string }[] = [];
     const harness = await Harness.open(
@@ -1141,6 +1200,16 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     assert.ok(
       qaTranscript?.text.includes("## Patch"),
       "the qa seat's conversation holds the patch it reviewed",
+    );
+    const detectTranscript = transcripts.find((entry) => entry.text.includes("### Findings"));
+    assert.notEqual(
+      detectTranscript,
+      undefined,
+      "an auditor finds the detection's conversation, with the block it answered",
+    );
+    assert.ok(
+      detectTranscript?.text.includes("mode: detect"),
+      "the detection's conversation holds the envelope it was handed",
     );
   } finally {
     await store.close();
@@ -1274,7 +1343,11 @@ test("advance --from verdict builds both decision seats with the run's --restart
   );
 
   assert.equal(verdict, EXIT_ADVANCED, `advance verdict: ${io.errors.join(" ")}${io.lines.at(-1)}`);
-  assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=verified/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    /^advanced phase=refactor/,
+    "the verdict advances the run and consults no other seat",
+  );
   const shown = await main(
     ["show", ...storeFlags(f), "--restart-limit", limit],
     io,
@@ -1387,7 +1460,15 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
 
   const verdict = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, seams);
   assert.equal(verdict, EXIT_ADVANCED, `advance verdict: ${io.lines.at(-1)}`);
-  assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=verified/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    /^advanced phase=refactor/,
+    "the verdict hands the run to the refactor phase",
+  );
+
+  const closed = await main(["advance", ...storeFlags(f), "--from", "refactor"], io, seams);
+  assert.equal(closed, EXIT_ADVANCED, `advance refactor: ${io.lines.at(-1)}`);
+  assert.match(io.lines.at(-1) ?? "", /^completed phase=refactor verdict=verified/);
 
   await main(["show", ...storeFlags(f)], io, seams);
   const view = JSON.parse(io.lines.at(-1) ?? "{}") as { status?: string; verdict?: string };
@@ -1476,9 +1557,11 @@ test("a run that completes without a passing verdict exits non-zero", async (con
   await main(["advance", ...storeFlags(f), "--from", "implementation"], io, seams);
   await main(["advance", ...storeFlags(f), "--from", "review"], io, seams);
   const verdict = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, seams);
+  assert.equal(verdict, EXIT_ADVANCED, `advance verdict: ${io.lines.at(-1)}`);
+  const closed = await main(["advance", ...storeFlags(f), "--from", "refactor"], io, seams);
 
-  assert.equal(verdict, EXIT_REFUSED, "a partial verdict is not a passing outcome");
-  assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=partial/);
+  assert.equal(closed, EXIT_REFUSED, "a partial verdict is not a passing outcome");
+  assert.match(io.lines.at(-1) ?? "", /^completed phase=refactor verdict=partial/);
 });
 
 // --- The step's own commands: the run is started on a goal, and `--goal` is the flag ---
@@ -1586,6 +1669,60 @@ test("approve-goal records the approval with no model pair at all, and approve-t
     "a command this shell cannot run opens no store",
   );
   assert.equal(await storeDigest(f.store), recorded, "a command this shell cannot run writes nothing to the record");
+});
+
+test("advance --from refactor blocks with MODEL_UNAVAILABLE on an unset ATELIER_REFACTOR pair, names the variable and writes nothing", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const model = modelSeams();
+  const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
+
+  // Every pair but the detection's is configured: the run is walked to the refactor
+  // phase through the shell's own worker, two review seats and decision seat.
+  const walked: CliSeams = {
+    models: model.models,
+    environment: model.environment,
+    worker: worker.factory,
+    planner: scriptedPlanner(),
+    reviewer: scriptedReview("reviewer"),
+    qa: scriptedReview("qa"),
+    decider: scriptedDecider("verified"),
+    deciderStrong: scriptedDecider("verified"),
+    clock: () => AT,
+  };
+  await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    walked,
+  );
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, walked);
+  await main(["advance", ...storeFlags(f), "--from", "ticket"], io, walked);
+  await main(["advance", ...storeFlags(f), "--from", "implementation"], io, walked);
+  await main(["advance", ...storeFlags(f), "--from", "review"], io, walked);
+  const atRefactor = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, walked);
+  assert.equal(atRefactor, EXIT_ADVANCED, `advance verdict: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  assert.match(io.lines.at(-1) ?? "", /^advanced phase=refactor/);
+
+  const recorded = await storeDigest(f.store);
+  assert.equal(DETECT_MODEL_VARIABLE, "ATELIER_REFACTOR_MODEL", "the detection's pair is named after its seat");
+  const blockedStep = await main(["advance", ...storeFlags(f), "--from", "refactor"], io, {
+    models: model.models,
+    environment: model.environment,
+    clock: () => AT,
+  });
+
+  assert.equal(
+    blockedStep,
+    EXIT_BLOCKED,
+    `the refactor phase blocks on the detection's missing pair: ${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=refactor code=MODEL_UNAVAILABLE/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    new RegExp(DETECT_MODEL_VARIABLE),
+    "the block names the variable the detection's pair is read from",
+  );
+  assert.equal(await storeDigest(f.store), recorded, "a blocked refactor phase writes nothing to the record");
 });
 
 test("each phase resolves only the pairs its own step consults, so a phase whose pair is missing blocks before it writes", async (context) => {

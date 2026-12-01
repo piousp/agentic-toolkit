@@ -8,6 +8,7 @@ import {
   transitionReceipt,
 } from "../src/machine.ts";
 import type {
+  DetectionGate,
   ExecutionState,
   GuardResults,
   HumanApproval,
@@ -69,7 +70,7 @@ const approved: HumanApproval = {
 
 const freshExecution = (): ExecutionState => ({
   revision: 0,
-  attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0 },
+  attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0, refactor: 0 },
   inFlight: "none",
 });
 
@@ -80,6 +81,7 @@ const attemptsAfter = (phase: Phase, attempt: number): ExecutionState => ({
     implementation: phase === "implementation" ? attempt : 0,
     review: phase === "review" ? attempt : 0,
     verdict: phase === "verdict" ? attempt : 0,
+    refactor: phase === "refactor" ? attempt : 0,
   },
   inFlight: "none",
 });
@@ -98,6 +100,7 @@ interface InputOverrides {
   containment?: ContainmentResult | null;
   decision?: DecisionDocument | null;
   review?: SeverityOutcome | null;
+  detection?: DetectionGate | null;
 }
 
 function makeInput(overrides: InputOverrides = {}): TransitionInput {
@@ -117,6 +120,7 @@ function makeInput(overrides: InputOverrides = {}): TransitionInput {
     containment: overrides.containment === undefined ? { ok: true } : overrides.containment,
     decision: overrides.decision ?? null,
     review: overrides.review ?? null,
+    detection: overrides.detection ?? null,
     artifactSha256,
     createdAt: "2026-01-01T00:00:01.000Z",
   };
@@ -141,7 +145,7 @@ test("an approved ticket with a green baseline advances ticket to implementation
   const input = makeInput({
     execution: {
       revision: 4,
-      attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0 },
+      attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0, refactor: 0 },
       inFlight: "none",
     },
   });
@@ -445,27 +449,47 @@ function verdictDocument(verdict: DecisionVerdict): DecisionDocument {
 
 const decisionVerdicts: readonly DecisionVerdict[] = ["verified", "partial"];
 
-test("a verdict document completes the lifecycle with the verdict it carries, for verified and for partial", () => {
+test("a verdict document advances verdict to refactor, and completing out of verdict is no request the phase accepts", () => {
   for (const verdict of decisionVerdicts) {
     const input = makeInput({
       requestId: `req-5-${verdict}`,
       phase: "verdict",
       from: "verdict",
-      requested: "completed",
+      requested: "refactor",
       execution: attemptsAfter("verdict", 1),
       decision: verdictDocument(verdict),
     });
     const decision = decideTransition(input);
 
-    assert.equal(decision.kind, "complete", `expected completion for ${verdict}`);
-    if (decision.kind !== "complete") return;
-    assert.equal(decision.verdict, verdict);
-    assert.equal(decision.code, null, "a model never closes a run with a code");
+    assert.equal(
+      decision.kind,
+      "advance",
+      `a verdict document is the advance out of verdict, for ${verdict}`,
+    );
+    if (decision.kind !== "advance") return;
+    assert.equal(decision.next, "refactor", "the only phase the verdict advances to is the refactor");
     const receipt = transitionReceipt(input, decision);
-    assert.equal(receipt.outcome, "completed");
+    assert.equal(receipt.outcome, "advanced");
+    assert.equal(receipt.code, null, "an advance is decided by no rejection code");
     assert.equal(receipt.from, "verdict");
-    assert.equal(receipt.requested, "completed");
+    assert.equal(receipt.requested, "refactor");
   }
+
+  const closes = makeInput({
+    requestId: "req-5-completed",
+    phase: "verdict",
+    from: "verdict",
+    requested: "completed",
+    execution: attemptsAfter("verdict", 1),
+    decision: verdictDocument("verified"),
+  });
+  const refused = decideTransition(closes);
+
+  assert.equal(refused.kind, "reject", "the verdict phase no longer closes the lifecycle");
+  if (refused.kind !== "reject") return;
+  assert.equal(refused.code, "INVALID_TRANSITION");
+  assert.equal(refused.receipt.from, "verdict", "the phase does not move");
+  assert.match(refused.receipt.reason, /refactor/, "the refusal names the only phase it advances to");
 });
 
 test("a verdict phase with no decision document stays at verdict with DECISION_PENDING and closes nothing", () => {
@@ -473,7 +497,7 @@ test("a verdict phase with no decision document stays at verdict with DECISION_P
     requestId: "req-pending",
     phase: "verdict",
     from: "verdict",
-    requested: "completed",
+    requested: "refactor",
     execution: attemptsAfter("verdict", 1),
     decision: null,
   });
@@ -492,7 +516,7 @@ test("an escalation document is rejected with ESCALATION_EXHAUSTED and the lifec
     requestId: "req-escalate",
     phase: "verdict",
     from: "verdict",
-    requested: "completed",
+    requested: "refactor",
     execution: attemptsAfter("verdict", 1),
     decision: { decision: "escalate", reason: "the diff needs a stronger seat" },
   });
@@ -518,7 +542,7 @@ test("a document the verdict phase did not ask for is rejected with DECISION_INV
       requestId: `req-foreign-${document.decision}`,
       phase: "verdict",
       from: "verdict",
-      requested: "completed",
+      requested: "refactor",
       execution: attemptsAfter("verdict", 1),
       decision: document,
     });
@@ -528,6 +552,110 @@ test("a document the verdict phase did not ask for is rejected with DECISION_INV
     if (decision.kind !== "reject") return;
     assert.equal(decision.code, "DECISION_INVALID");
     assert.equal(decision.receipt.from, "verdict");
+    assert.ok(
+      decision.receipt.reason.includes(document.decision),
+      "the refusal names the shape the phase did not ask for",
+    );
+  }
+});
+
+// --- T27: the refactor phase is decided over the gate the detection measured ---
+
+/** The gate a case hands the refactor phase: closed when detection found nothing. */
+const CLOSED_GATE: DetectionGate = { status: "closed" };
+
+/** The gate of a detection that found candidates: open, with the ids it found. */
+const openGate = (coincidences: readonly string[]): DetectionGate => ({
+  status: "open",
+  candidates: [...coincidences],
+});
+
+test("T27: a closed gate completes the run with the decision seat's verdict, and an unmeasured or open gate keeps the phase at refactor with ROUND_PENDING", () => {
+  for (const verdict of decisionVerdicts) {
+    const against = makeInput({
+      requestId: `req-t27-closed-${verdict}`,
+      phase: "refactor",
+      from: "refactor",
+      requested: "completed",
+      execution: attemptsAfter("refactor", 0),
+      detection: CLOSED_GATE,
+      decision: verdictDocument(verdict),
+    });
+    const decision = decideOrFail(against);
+
+    assert.equal(
+      decision.kind,
+      "complete",
+      `a closed gate closes the run with the verdict the seat returned, for ${verdict}`,
+    );
+    if (decision.kind !== "complete") return;
+    assert.equal(decision.verdict, verdict);
+    assert.equal(decision.code, null, "a model never closes a run with a code");
+    const receipt = transitionReceipt(against, decision);
+    assert.equal(receipt.outcome, "completed");
+    assert.equal(receipt.from, "refactor");
+    assert.equal(receipt.requested, "completed");
+    assert.match(receipt.reason, /refactor round/, "the reason names the round that closed");
+  }
+
+  const unmeasured = makeInput({
+    requestId: "req-t27-unmeasured",
+    phase: "refactor",
+    from: "refactor",
+    requested: "completed",
+    execution: attemptsAfter("refactor", 0),
+    detection: null,
+    decision: verdictDocument("verified"),
+  });
+  const pending = decideOrFail(unmeasured);
+
+  assert.equal(pending.kind, "stay", "a gate nobody measured closes nothing");
+  if (pending.kind !== "stay") return;
+  assert.equal(pending.receipt.code, "ROUND_PENDING", "a round about to open is no completion");
+  assert.equal(pending.receipt.outcome, "rejected");
+  assert.equal(pending.receipt.from, "refactor", "the phase does not move");
+  assert.match(pending.receipt.reason, /has not answered/, "the refusal names what is missing");
+
+  const open = makeInput({
+    requestId: "req-t27-open",
+    phase: "refactor",
+    from: "refactor",
+    requested: "completed",
+    execution: attemptsAfter("refactor", 0),
+    detection: openGate(["RF-1", "RF-3"]),
+    decision: verdictDocument("verified"),
+  });
+  const opening = decideOrFail(open);
+
+  assert.equal(opening.kind, "stay", "a gate the detection left open closes nothing");
+  if (opening.kind !== "stay") return;
+  assert.equal(opening.receipt.code, "ROUND_PENDING", "the round that opens is no completion either");
+  assert.equal(opening.receipt.from, "refactor");
+  for (const id of ["RF-1", "RF-3"]) {
+    assert.ok(
+      opening.receipt.reason.includes(id),
+      `the refusal names the candidate ${id} the round is about`,
+    );
+  }
+});
+
+test("a document other than a verdict at the refactor phase is rejected with DECISION_INVALID and closes nothing", () => {
+  for (const document of foreignDocuments) {
+    const input = makeInput({
+      requestId: `req-refactor-foreign-${document.decision}`,
+      phase: "refactor",
+      from: "refactor",
+      requested: "completed",
+      execution: attemptsAfter("refactor", 0),
+      detection: CLOSED_GATE,
+      decision: document,
+    });
+    const decision = decideOrFail(input);
+
+    assert.equal(decision.kind, "reject", `a ${document.decision} document closes nothing`);
+    if (decision.kind !== "reject") return;
+    assert.equal(decision.code, "DECISION_INVALID");
+    assert.equal(decision.receipt.from, "refactor", "the phase does not move");
     assert.ok(
       decision.receipt.reason.includes(document.decision),
       "the refusal names the shape the phase did not ask for",
@@ -570,7 +698,7 @@ test("a failed objective recheck blocks the verdict even when the seat would say
     requestId: "req-8",
     phase: "verdict",
     from: "verdict",
-    requested: "completed",
+    requested: "refactor",
     execution: attemptsAfter("verdict", 1),
     guards: { ...greenGuards, objectiveRecheck: "failed" },
     decision: verdictDocument("verified"),
@@ -582,7 +710,7 @@ test("a failed objective recheck blocks the verdict even when the seat would say
   if (decision.kind !== "stay") return;
   assert.equal(decision.receipt.outcome, "rejected");
   assert.equal(decision.receipt.from, "verdict");
-  assert.equal(decision.receipt.requested, "completed");
+  assert.equal(decision.receipt.requested, "refactor");
   assert.match(decision.receipt.reason, /objective recheck/);
 });
 
@@ -649,7 +777,7 @@ test("the receipt carries the decision code for a stay, a rejection and an advan
     requestId: "req-defect-3-stay",
     phase: "verdict",
     from: "verdict",
-    requested: "completed",
+    requested: "refactor",
     execution: attemptsAfter("verdict", 1),
     guards: { ...greenGuards, objectiveRecheck: "failed" },
     decision: verdictDocument("verified"),

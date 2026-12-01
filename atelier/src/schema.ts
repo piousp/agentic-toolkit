@@ -3,7 +3,7 @@ import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
 import { DOMAIN_REJECTION_CODES, PROTOCOL_ERROR_CODES } from "./codes.ts";
 
 /** Closed vocabulary of pipeline phases. */
-export type Phase = "ticket" | "implementation" | "review" | "verdict";
+export type Phase = "ticket" | "implementation" | "review" | "verdict" | "refactor";
 
 /**
  * The pipeline phases, in the order the run walks them: the index of a phase is
@@ -14,7 +14,13 @@ export type Phase = "ticket" | "implementation" | "review" | "verdict";
  * round a blocking finding keeps at `review` adds no advance, so the index stays
  * the count of advances and a stay never moves it.
  */
-export const PHASES: readonly Phase[] = ["ticket", "implementation", "review", "verdict"];
+export const PHASES: readonly Phase[] = [
+  "ticket",
+  "implementation",
+  "review",
+  "verdict",
+  "refactor",
+];
 
 /** Closed vocabulary of the verdicts a completed lifecycle can carry. */
 export type FinalVerdict = "verified" | "partial" | "failed";
