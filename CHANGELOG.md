@@ -107,6 +107,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from verdict` resolves `ATELIER_DECIDER_*` and `ATELIER_DECIDER_STRONG_*` before the step runs, builds both seats with the run's `--restart-limit` and the published contract as their instructions, and blocks naming the pair or the contract it could not read.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `DECISION_PENDING`, `DECISION_INVALID` and `ESCALATION_EXHAUSTED`.
 - `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the judgement the store holds is written only by the transition that closes a run, so a refusal writes none and keeps the artifact it was recorded against on its own receipt, while the closing judgement keeps the artifact of the closure.
+- `atelier/README.md`: describes the package as it stands, with the five phases and what decides each, the chain and its rounds, the seats and the environment pair each one reads, the closed refusal vocabulary, and what `show` prints.
+- `atelier/docs/handoff.md`: replaces the prototype note with the module map, the invariants a change may not break, the store layout, the environment and the checks to run.
+- `atelier/docs/roadmap.md`: records what shipped and orders what remains by value.
+- `atelier/docs/pendings.md`: keeps the open decisions that still hold, names the classifier engine as unimplemented, and adds the limits of the store placement, the next round's run id and the restart limit the view reports.
 
 ### Fixed
 
@@ -125,6 +129,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/schema.ts`, `atelier/test/schema.test.ts`: `JudgeOutput` and `parseJudgeOutput` are retired with the judge's document, and `JUDGE_OUTPUT_MAX_BYTES` stays in `atelier/src/bytes.ts` as the review document's cap.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: `JUDGE_PENDING` and `JUDGE_OUTPUT_INVALID` leave the closed vocabulary.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the `refused` member of `Judgement` leaves with the `atelier_verdict.code` column and the table check that used it, because a refusal has no judgement left to write and its code stays on the run document's refusal.
+- `atelier/docs/pendings.md`: the gap about `judgeRequest`, the stale count of the package's tests, the note about the local exclude entry and the five assumptions the planner took, each superseded by what the package now holds.
 
 ## 2026-11-29
 
