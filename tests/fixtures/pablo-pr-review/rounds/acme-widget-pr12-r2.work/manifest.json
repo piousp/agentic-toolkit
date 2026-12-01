@@ -104,6 +104,6 @@
     "repo": "widget",
     "text": "https://git.example.test/acme/widget/pull/12"
   },
-  "typescript_files": 3,
+  "detect_files": 3,
   "worktree_head": "89abcdef0123456789abcdef0123456789abcdef"
 }

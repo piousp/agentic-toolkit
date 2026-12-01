@@ -1,0 +1,15 @@
+diff --git a/src/main/scala/shop/Cart.scala b/src/main/scala/shop/Cart.scala
+index 1111111..2222222 100644
+--- a/src/main/scala/shop/Cart.scala
++++ b/src/main/scala/shop/Cart.scala
+@@ -1,3 +1,4 @@
+ class Cart {
++  val items: mutable.Buffer[Item] = mutable.Buffer.empty
+ }
+diff --git a/docs/old.md b/docs/old.md
+deleted file mode 100644
+index 3b18e51..0000000
+--- a/docs/old.md
++++ /dev/null
+@@ -1 +0,0 @@
+-Old notes

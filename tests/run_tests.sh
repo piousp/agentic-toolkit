@@ -869,21 +869,29 @@ git -C "$pr_ts" symbolic-ref HEAD refs/heads/main
 printf 'a\n' > "$pr_ts/a.ts"
 printf 'b\n' > "$pr_ts/b.kt"
 printf 'c\n' > "$pr_ts/c.tsx"
+printf 'd\n' > "$pr_ts/d.java"
+printf 'e\n' > "$pr_ts/e.scala"
+printf 'f\n' > "$pr_ts/f.sc"
+printf 'g\n' > "$pr_ts/build.sbt"
 git -C "$pr_ts" add -A
 pr_commit "$pr_ts" base
 git -C "$pr_ts" checkout -q -b feature
 printf 'a2\n' > "$pr_ts/a.ts"
 printf 'b2\n' > "$pr_ts/b.kt"
+printf 'd2\n' > "$pr_ts/d.java"
+printf 'e2\n' > "$pr_ts/e.scala"
+printf 'f2\n' > "$pr_ts/f.sc"
+printf 'g2\n' > "$pr_ts/build.sbt"
 git -C "$pr_ts" rm -q c.tsx
 git -C "$pr_ts" add -A
 pr_commit "$pr_ts" change
 mkdir "$pr_root/mixed-out"
 out="$(cd "$pr_ts" && python3 "$pr_review" prepare main..feature --out-dir "$pr_root/mixed-out" --references "$pr_refs" 2>&1)"
 status=$?
-count="$(pr_field "$pr_root/mixed-out/mixed-main..feature-r1.work/manifest.json" typescript_files)"
-pr_report "pablo-pr-review prepare: only non-deleted TypeScript files count" \
-  "$([ "$status" -eq 0 ] && [ "$count" = 1 ] && echo 1 || echo 0)" \
-  "exit $status, typescript_files '$count', output $out"
+count="$(pr_field "$pr_root/mixed-out/mixed-main..feature-r1.work/manifest.json" detect_files)"
+pr_report "pablo-pr-review prepare: only non-deleted TypeScript, Java and Scala files count" \
+  "$([ "$status" -eq 0 ] && [ "$count" = 3 ] && echo 1 || echo 0)" \
+  "exit $status, detect_files '$count', output $out"
 rm -rf "$pr_root"
 
 # pablo-pr-review parse: the code-qa report.
@@ -1377,7 +1385,7 @@ cp "$FIX/pablo-pr-review/reports/refactor-planner/valid-none.md" "$dir/refactor-
 python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin.out" 2>&1
 status=$?
 got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
-pr_report "pablo-pr-review collect: no TypeScript means the refactor-planner is not applicable" \
+pr_report "pablo-pr-review collect: no TypeScript, Java or Scala file means the refactor-planner is not applicable" \
   "$([ "$status" -eq 0 ] && [ "$got" = not_applicable ] && echo 1 || echo 0)" \
   "exit $status, status '$got', output $(cat "$pr_c_root/kotlin.out")"
 
@@ -1385,9 +1393,20 @@ dir="$(pr_work kotlin-rows)"
 cp "$FIX/pablo-pr-review/diffs/kotlin.patch" "$dir/diff.patch"
 python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin-rows.out" 2>&1
 status=$?
-pr_report "pablo-pr-review collect: a refactor-planner row on a diff with no TypeScript is rejected" \
-  "$([ "$status" -eq 1 ] && [[ "$(cat "$pr_c_root/kotlin-rows.out")" == "pr-review: $dir/refactor-planner.md:11: "* ]] && echo 1 || echo 0)" \
+pr_report "pablo-pr-review collect: a refactor-planner row on a diff with no TypeScript, Java or Scala file is rejected" \
+  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/kotlin-rows.out")" = "pr-review: $dir/refactor-planner.md:11: the diff holds no TypeScript, Java or Scala file and the report still has rows" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/kotlin-rows.out")"
+
+for lang in java scala; do
+  dir="$(pr_work "$lang")"
+  cp "$FIX/pablo-pr-review/diffs/$lang.patch" "$dir/diff.patch"
+  python3 "$pr_review" collect "$dir" > "$pr_c_root/$lang.out" 2>&1
+  status=$?
+  got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
+  pr_report "pablo-pr-review collect: a $lang file keeps the refactor-planner applicable" \
+    "$([ "$status" -eq 0 ] && [ "$got" = reviewed ] && echo 1 || echo 0)" \
+    "exit $status, status '$got', output $(cat "$pr_c_root/$lang.out")"
+done
 
 dir="$(pr_work derived)"
 sed "s#^diff: handed-in: @WORK@/diff.patch#diff: derived: git diff main...HEAD#" "$pr_pipe/code-qa.md" > "$dir/code-qa.md"
@@ -1444,7 +1463,7 @@ pr_report "pablo-pr-review collect: the refactor-planner summary counts candidat
 
 got="$(pr_agent_field "$pr_c_root/kotlin/records.json" refactor-planner summary)"
 pr_report "pablo-pr-review collect: the not applicable refactor-planner says why" \
-  "$([ "$got" = 'not applicable (no TypeScript file in the diff)' ] && echo 1 || echo 0)" \
+  "$([ "$got" = 'not applicable (no TypeScript, Java or Scala file in the diff)' ] && echo 1 || echo 0)" \
   "got '$got'"
 
 dir="$(pr_work full)"
@@ -2216,8 +2235,8 @@ doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "rethrown in the
   'prior: [{"current_id": null, "id": "r1:H1", "reason": "rethrown in the catch block", "status": "resolved", "title": "The catch block returns an empty total"}, {"current_id": "B1", "id": "r1:B1", "reason": null, "status": "open", "title": "Retry | duplicates"}]'
 
 pr_variant_has agents-not-applicable "the agents line says refactor-planner is not applicable" \
-  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no TypeScript file in the diff)"' \
-  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no TypeScript file in the diff)'
+  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no TypeScript, Java or Scala file in the diff)"' \
+  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no TypeScript, Java or Scala file in the diff)'
 
 pr_variant_golden edges-reversed "edges are written sorted by node index whatever their order in the interpretation" \
   'doc["mermaid"]["edges"].reverse()'
@@ -2834,6 +2853,164 @@ pr_report "pablo-pr-review agent-docs: the example reports parse" \
   "$([ "$status" -eq 0 ] && echo 1 || echo 0)" \
   "exit $status, output $out"
 rm -rf "$pr_docs_root"
+
+# refactor-planner references: the files of agents/coding/refactor-planner/references agree with the Language scope table.
+# rp_refs_problems <agent-dir> [<scripts-dir>]: prints ok, or one sorted line per violation of the references contract.
+rp_refs_problems() {
+  python3 - "$@" <<'PY'
+import ast, os, re, sys
+
+agent = sys.argv[1]
+refs = os.path.join(agent, "references")
+problems = []
+
+detection = open(os.path.join(refs, "detection.md"), encoding="utf-8").read().split("\n")
+rows = []
+if "### Language scope" in detection:
+    table = []
+    for line in detection[detection.index("### Language scope") + 1:]:
+        if line.startswith("|"):
+            table.append(line)
+        elif table:
+            break
+    for line in table[2:]:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        rows.append((re.findall(r"`([^`]+)`", cells[0]), cells[1], cells[2].strip("`"), cells[3].strip("`")))
+if not rows:
+    problems.append("references/detection.md: no Language scope table")
+
+for _, language, cues, examples in rows:
+    for name in (cues, examples):
+        if not os.path.isfile(os.path.join(refs, name)):
+            problems.append(f"references/detection.md: {language} names {name}, which references/ does not hold")
+
+named = {cues for _, _, cues, _ in rows}
+for name in sorted(os.listdir(refs)):
+    if re.fullmatch(r"detection-cues-.*\.md", name) and name not in named:
+        problems.append(f"references/{name}: no row of the Language scope table names it")
+
+expected = {".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".java": "Java", ".scala": "Scala 2"}
+mapped = {extension: language for extensions, language, _, _ in rows for extension in extensions}
+for extension, language in expected.items():
+    if mapped.get(extension) != language:
+        problems.append(f"references/detection.md: {extension} is not mapped to {language}")
+
+prompt = open(os.path.join(agent, "AGENT.md"), encoding="utf-8").read()
+for name in sorted(set(re.findall(r"(?:<references>|\breferences)/([A-Za-z0-9._-]+\.md)", prompt))):
+    if not os.path.isfile(os.path.join(refs, name)):
+        problems.append(f"AGENT.md: names <references>/{name}, which references/ does not hold")
+
+for _, _, cues, examples in rows:
+    for name in (cues, examples):
+        if f"<references>/{name}" not in prompt:
+            problems.append(f"AGENT.md: does not name <references>/{name}")
+
+categories = [line[len("### "):] for line in detection if re.match(r"### A[1-4]: ", line)]
+smells = {}
+current = None
+for line in detection:
+    if line.startswith("#"):
+        current = line[4:6] if re.match(r"### A[1-4]: ", line) else None
+    elif current and line.startswith("|"):
+        smells.setdefault(current, []).append([cell.strip() for cell in line.strip().strip("|").split("|")][0])
+for category in smells:
+    smells[category] = smells[category][2:]
+
+for cues in sorted(named):
+    path = os.path.join(refs, cues)
+    if not os.path.isfile(path):
+        continue
+    lines = open(path, encoding="utf-8").read().split("\n")
+    if [line[len("## "):] for line in lines if re.match(r"## A[1-4]: ", line)] != categories:
+        problems.append(f"references/{cues}: headings differ from the A1 to A4 categories of detection.md")
+    fed = set()
+    current = None
+    for line in lines:
+        if line.startswith("#"):
+            current = line[3:5] if re.match(r"## A[1-4]: ", line) else None
+        elif current and line.startswith("|"):
+            row = [cell.strip() for cell in line.strip().strip("|").split("|")][-1]
+            if row in ("Feeds row", "---"):
+                continue
+            fed.add((current, row))
+            if row not in smells.get(current, []):
+                problems.append(f"references/{cues}: feeds {row}, which {current} of detection.md does not hold")
+    for category, names in smells.items():
+        for name in names:
+            if (category, name) not in fed:
+                problems.append(f"references/{cues}: no cue feeds {category} {name}")
+
+if len(sys.argv) > 2:
+    source = open(os.path.join(sys.argv[2], "review_model.py"), encoding="utf-8").read()
+    found = re.search(r"^DETECT_EXTENSIONS\b[^=]*=\s*(\(.*?\))", source, re.M | re.S)
+    if not found or set(ast.literal_eval(found.group(1))) != set(mapped):
+        problems.append("review_model.DETECT_EXTENSIONS differs from the Language scope table")
+
+print("\n".join(sorted(problems)) if problems else "ok")
+PY
+}
+
+rp_agent="$ROOT/agents/coding/refactor-planner"
+rp_scripts="$ROOT/skills/coding/pablo-pr-review/scripts"
+
+got="$(rp_refs_problems "$rp_agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: the real tree has no problem" \
+  "$([ "$got" = ok ] && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_copy="$(mktemp -d)"
+rp_fresh() { rm -rf "$rp_copy/agent"; cp -R "$rp_agent" "$rp_copy/agent"; }
+
+rp_fresh
+rm "$rp_copy/agent/references/detection-cues-java.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a table row naming a missing cues file is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: Java names detection-cues-java.md, which references/ does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+: > "$rp_copy/agent/references/detection-cues-kotlin.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a cues file no table row names is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-kotlin.md: no row of the Language scope table names it' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/`\.scala`/`.sc`/' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: an extension dropped from its language row is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: .scala is not mapped to Scala 2' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+printf '\n`<references>/detection-cues-kotlin.md`\n' >> "$rp_copy/agent/AGENT.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: an AGENT.md reference to a missing file is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: names <references>/detection-cues-kotlin.md, which references/ does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's#`<references>/detection-examples-scala.md`#the examples#g; s#<references>/detection-examples-scala.md#the examples#g' "$rp_agent/AGENT.md" > "$rp_copy/agent/AGENT.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a table file AGENT.md no longer names is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: does not name <references>/detection-examples-scala.md' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/| Primitive obsession |$/| Primitive obsessions |/' "$rp_agent/references/detection-cues-java.md" > "$rp_copy/agent/references/detection-cues-java.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a Feeds row detection.md does not hold is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-java.md: feeds Primitive obsessions, which A3 of detection.md does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/, `\.cts`//' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: an extension the table drops while DETECT_EXTENSIONS keeps it is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'review_model.DETECT_EXTENSIONS differs from the Language scope table' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rm -rf "$rp_copy"
 
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 

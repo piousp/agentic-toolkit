@@ -10,6 +10,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/test_install.sh`, `tests/fixtures/install/`: the installer scenarios for both implementations over a fixture repository.
 - `skills/coding/pablo-pr-review/`: the review of a pull request or commit range as a published skill, with the `SKILL.md` that runs code-reviewer, code-qa and refactor-planner on one diff and the references for its two JSON contracts and its draft comments.
 - `skills/coding/pablo-pr-review/scripts/` and `tests/fixtures/pablo-pr-review/`: the script that prepares the diff and the dispatches, parses the three reports strictly, deduplicates, numbers and renders the report, and tracks rounds, with its fixtures.
+- `agents/coding/refactor-planner/references/detection-cues-java.md`, `agents/coding/refactor-planner/references/detection-cues-scala.md`: the Java and Scala 2 cues for the A1 to A4 rows, with the grep forms and the idioms that count as an occurrence.
+- `agents/coding/refactor-planner/references/detection-examples-java.md`, `agents/coding/refactor-planner/references/detection-examples-scala.md`: one worked block per category in Java and in Scala 2, a candidate excluded by its row's own clause, and a mixed-language scope.
+- `tests/fixtures/pablo-pr-review/diffs/java.patch`, `tests/fixtures/pablo-pr-review/diffs/scala.patch`: a diff with only a Java file and one with only a Scala file.
 
 ### Changed
 
@@ -24,6 +27,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/run_tests.sh`: gains the pablo-pr-review cases, a two-run determinism case included.
 - `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md` and `agents/coding/code-qa/references/prescriptions-examples.md`: wrapped example headers, coverage lines and Open Questions are joined into one line each, matching the template's one-line shapes.
 - `README.md`: Where to start gains the review of a change, from one diff to one report per round.
+- `agents/coding/refactor-planner/references/detection.md`: `mode: detect` reads Java and Scala 2 besides TypeScript, a language is in scope when its cues file exists, Scala 3 sources, `.sc`, `.sbt` and Kotlin stay out of language scope, and no candidate mixes languages.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`: name the cues and examples file of each language and document the Java and Scala 2 scope.
+- `skills/coding/pablo-pr-review/scripts/review_model.py`, `skills/coding/pablo-pr-review/scripts/pr_review.py`: refactor-planner is not applicable only when the diff holds no TypeScript, Java or Scala file, and the manifest counts those files as `detect_files`.
+- `tests/fixtures/pablo-pr-review/pipeline/acme-widget-pr12-r1.work/manifest.json`, `tests/fixtures/pablo-pr-review/pipeline/no-groups.work/manifest.json`, `tests/fixtures/pablo-pr-review/rounds/acme-widget-pr12-r2.work/manifest.json`: `typescript_files` becomes `detect_files`.
+- `tests/run_tests.sh`: the pablo-pr-review cases cover Java and Scala diffs, and a structural check pins the language table, the cues files and the references AGENT.md names.
+- `README.md`: the refactor cycle names the three languages detection reads.
 
 ### Removed
 

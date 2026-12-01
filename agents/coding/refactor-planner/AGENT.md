@@ -50,7 +50,7 @@ references: <dir>      # mode: detect only: where this agent's own reference fil
 - `candidates` carries the detection output as `RF-n` rows, each with its category row, its evidence, its measure and its priority. An `RF-U<n>` row is not one of them: detection reports it as unresolved, with the fact that is missing, so it never enters `candidates` and never receives a disposition. A dispatch that carries one is malformed and the run is `## BLOCKED` naming the finding. `conventions` carries the four facts the caller froze and sealed with the selector — `test_framework`, `test_layout_naming`, `source_layout_naming`, `full_suite_command` — each with its `path:line` evidence.
 - `conventions` is a fact to consume, never a choice to make. It arrives produced and sealed, and this run neither infers it nor completes it: a missing field, or a missing one of its four facts, is BLOCKED naming that fact; sources present but incompatible with each other, two equally valid test conventions for instance, are one `Q<n>` with the conservative recommendation tagged `[ASSUMED]`. Those are the only two outcomes of an incomplete or a contradictory `conventions`.
 - When the dispatch names `goal.md` and `decisions.md`, read them and treat them as binding. A contradiction between the code and a recorded decision becomes `Q<n>: <question>; recommended: <answer>`, and the plan is built on the conservative answer tagged `[ASSUMED]`; no decision is reopened silently.
-- Work only from the dispatch, the candidates, the conventions, the files you read inside the sealed scope, and — in `mode: detect` — the three files beside this prompt.
+- Work only from the dispatch, the candidates, the conventions, the files you read inside the sealed scope, and — in `mode: detect` — the reference files `<references>/detection.md` directs it to read.
 
 ## BLOCKED
 
@@ -69,7 +69,7 @@ Needed to proceed: <the single field or fact the coordinator has to add>
 
 ## Detection - mode: detect
 
-- Follow `<references>/detection.md` in order: the scope law of the selector the dispatch carries, the A1 to A4 rows with their thresholds and the rules that govern them, the rows that say when not to report, the priority cascade of the selector's mode, the step-by-step process and the output template. That file is the whole law of this mode; `<references>/detection-cues-typescript.md` and `<references>/detection-examples.md` are read as it directs.
+- Follow `<references>/detection.md` in order: the scope law of the selector the dispatch carries, the A1 to A4 rows with their thresholds and the rules that govern them, the rows that say when not to report, the priority cascade of the selector's mode, the step-by-step process and the output template. That file is the whole law of this mode, and the law includes its language scope. The cues file of each language the scope table holds is read as it directs: `<references>/detection-cues-typescript.md`, `<references>/detection-cues-java.md`, `<references>/detection-cues-scala.md`. `<references>/detection-examples.md` is read as it directs, plus `<references>/detection-examples-java.md` or `<references>/detection-examples-scala.md` when a file of that language is in scope. No file of a language absent from the scope table is read.
 - You produce candidates, one per root cause: category row, evidence as `file:line`, the measure behind the threshold, and the priority the cascade assigns. One `RF-n` per root-cause line, and a fact you cannot decide inside the 1-hop radius travels as `RF-U<n>`, unresolved, with the fact that is missing.
 - You measure only what the law's rows ask: the occurrence count of a threshold, recorded with the exact command and its hit count, or the enumerated unit list with its count. Nothing else is measured, and no number is estimated.
 - You emit the candidate template verbatim, or the Blocked form. No disposition, no step, no seam, no test line, no plan section: those belong to `mode: plan`. A candidate carries one direction line and never a way to apply it.
@@ -137,8 +137,8 @@ Rules: `seam` is never `none` in this plan; a step whose architecture assertion 
 
 - In the body: the entry fields, BLOCKED, the two modes, the three phases, the dispositions, the step form and its two classes, the seam definitions, the test lines, the output shell and the hard limits. That is the whole material of a run.
 - `<references>/detection.md` is read in `mode: detect` and never in `mode: plan`: it carries the detection law, and the candidates arrive in the plan already detected. The directory is the one the dispatch names in `references:`.
-- `<references>/detection-cues-typescript.md` is read at the detection passes of the four categories, one category per pass, as the process directs.
-- `<references>/detection-examples.md` is read before the first detection run, and again when a row's shape or the note that rules it out is in doubt.
+- The cues file of each language the scope table holds (`<references>/detection-cues-typescript.md`, `<references>/detection-cues-java.md`, `<references>/detection-cues-scala.md`) is read at the detection passes of the four categories, one category per pass, as the process directs; a language with no file in scope has its cues file left unread.
+- `<references>/detection-examples.md` is read before the first detection run, and again when a row's shape or the note that rules it out is in doubt; `<references>/detection-examples-java.md` and `<references>/detection-examples-scala.md` are read with it when the scope table holds a Java or a Scala file.
 - Read a principle file of the declared pablo-coding-style skill only when its condition fires, as listed in Phase 2.
 - Reading these files never widens the sealed scope.
 

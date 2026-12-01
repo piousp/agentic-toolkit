@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from report_parsers import NO_LOCATION, Location, Record, Severity
 
 SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3}
-TYPESCRIPT = (".ts", ".tsx", ".mts", ".cts")
+DETECT_EXTENSIONS: tuple[str, ...] = (".ts", ".tsx", ".mts", ".cts", ".java", ".scala")
 MERGE_SCHEMA = "pablo-pr-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}
@@ -53,9 +53,9 @@ def diff_files(text: str) -> tuple[DiffFile, ...]:
     return tuple(sorted((changed_file(block) for block in blocks), key=lambda changed: changed.path))
 
 
-def typescript_files(files: tuple[DiffFile, ...]) -> int:
-    """How many files of the diff the refactor-planner can read: TypeScript files that still exist."""
-    return sum(1 for changed in files if changed.status != "deleted" and changed.path.endswith(TYPESCRIPT))
+def detect_files(files: tuple[DiffFile, ...]) -> int:
+    """How many files of the diff the refactor-planner can read: TypeScript, Java or Scala files that still exist."""
+    return sum(1 for changed in files if changed.status != "deleted" and changed.path.endswith(DETECT_EXTENSIONS))
 
 
 def refactor_summary(records: tuple[Record, ...]) -> str:

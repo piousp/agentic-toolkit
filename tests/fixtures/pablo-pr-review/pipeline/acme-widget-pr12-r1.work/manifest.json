@@ -18,6 +18,6 @@
   "sealed": "0000000000000000000000000000000000000000000000000000000000000000",
   "slug": "acme-widget-pr12",
   "target": {"host": "git.example.test", "kind": "pr", "number": 12, "org": "acme", "repo": "widget", "text": "https://git.example.test/acme/widget/pull/12"},
-  "typescript_files": 3,
+  "detect_files": 3,
   "worktree_head": "0123456789abcdef0123456789abcdef01234567"
 }
