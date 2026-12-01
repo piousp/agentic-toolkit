@@ -70,7 +70,7 @@ import {
   approveGoal,
   initRun,
   resumeRun,
-  showRun,
+  showChain,
 } from "./pipeline.ts";
 import type { PipelineOptions, StepResult, WorkerFactory } from "./pipeline.ts";
 import type { DomainRejectionCode } from "./codes.ts";
@@ -830,10 +830,10 @@ export async function main(
   }
   try {
     if (line.command === "show") {
-      // The view is the command's whole output, and it is read through the
+      // The chain view is the command's whole output, and it is read through the
       // read-only projection: printing it writes nothing, and a reader needs no
       // model pair of its own to read a run.
-      const view = await showRun(
+      const chain = await showChain(
         pipelineOptions(line, seams, {
           models: catalogOf(seams).models,
           decider: seams.decider,
@@ -844,11 +844,18 @@ export async function main(
           refactor: seams.refactor,
         }),
       );
-      if (view === null) {
+      if (!chain.ok) {
+        const first = chain.error[0];
+        io.out(
+          `blocked phase=ticket code=${first?.code ?? "STORE_INCONSISTENT"} ${first?.detail ?? ""}`,
+        );
+        return EXIT_BLOCKED;
+      }
+      if (chain.value === null) {
         io.out("blocked phase=ticket the store holds no run");
         return EXIT_BLOCKED;
       }
-      io.out(JSON.stringify(view));
+      io.out(JSON.stringify(chain.value));
       return EXIT_ADVANCED;
     }
     // The seats the step consults are resolved before it runs, and only those: a

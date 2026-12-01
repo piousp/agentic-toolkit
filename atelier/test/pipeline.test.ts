@@ -31,6 +31,7 @@ import { WORKER_MODEL_VARIABLE, WORKER_PROVIDER_VARIABLE } from "../src/agents.t
 import type { AttemptDriver } from "../src/agents.ts";
 import { sha256Hex } from "../src/bytes.ts";
 import { nextStorePath } from "../src/chain.ts";
+import { chainView } from "../src/chain.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type {
   DeciderDispatch,
@@ -52,7 +53,7 @@ import {
   openAttemptStore,
 } from "../src/harness.ts";
 import { advance, approveGoal, initRun, resumeRun, showRun } from "../src/pipeline.ts";
-import type { PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
+import type { PipelineOptions, RunView, WorkerFactory } from "../src/pipeline.ts";
 import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
 import type {
   RefactorDetectInput,
@@ -2410,6 +2411,209 @@ test("T50: a red baseline before the sibling round is created is a recorded BASE
     stored.run?.history.at(-1)?.outcome,
     "rejected",
     "the phase recorded the refusal and did not move",
+  );
+});
+
+// --- Unit 21: the chain view, and how the chain ended ---
+
+/** The reader the chain view is handed here: the run's own view, over the store it is asked about. */
+function chainReader(options: PipelineOptions): (store: string) => Promise<RunView | null> {
+  return (store) => showRun({ ...options, store });
+}
+
+test("a chain whose last round found nothing ends nothing, and the round carries the change the seat judged beside the seal the detection sealed", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: NO_CANDIDATES });
+  const closed = await advance(options, { from: "refactor" });
+  assert.equal(closed.kind, "completed", `the quiet round closes the chain: ${closed.reason}`);
+
+  const result = await chainView(options.store, chainReader(options));
+
+  assert.equal(result.ok, true, "a chain that closed is not a refusal");
+  if (!result.ok) return;
+  const chain = result.value;
+  assert.notEqual(chain, null, "the store holds a run, so it holds a chain");
+  if (chain === null) return;
+  assert.deepEqual(
+    chain.rounds.map((round) => round.round),
+    [1],
+    "a detection that found nothing above the threshold opened no round after this one",
+  );
+
+  const round = chain.rounds[0];
+  assert.deepEqual(
+    round?.ending,
+    { kind: "nothing" },
+    "the chain ended because the last round had nothing to do, and the view says so",
+  );
+  assert.equal(
+    round?.judgedArtifactSha256,
+    await patchSeal(f.root, f.baseCommit),
+    "the artifact the decision seat judged is the change the guards measured",
+  );
+  assert.equal(
+    round?.sealedArtifactSha256,
+    await areaSeal(f.root, GOAL_AREA),
+    "the artifact the round closed with is the seal the detection froze over the area the goal owns",
+  );
+  assert.notEqual(
+    round?.judgedArtifactSha256,
+    round?.sealedArtifactSha256,
+    "the change the seat judged and the area the detection sealed are two artifacts, never one",
+  );
+});
+
+test("T52: a two-round chain lists both rounds in order with their artifacts, the round a round followed ended followed, and the last round whose candidates outlive no budget ends spent with their ids", async (context) => {
+  const decider = scriptedDecider([
+    { ok: true, value: VERIFIED },
+    { ok: true, value: CYCLES_TWO },
+    { ok: true, value: VERIFIED },
+  ]);
+  const detection = scriptedDetection();
+  const { f, options, worker } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  detection.nextPlan({ raw: PLANNED_TEXT, status: "planned" });
+  const first = await advance(options, { from: "refactor" });
+  assert.equal(first.kind, "completed", `round 1 opens round 2: ${first.reason}`);
+
+  const second = { ...options, store: siblingStore(f, 1) };
+  const ticket = await advance(second, { from: "ticket" });
+  assert.equal(ticket.kind, "advanced", `round 2 walks out of ticket: ${ticket.reason}`);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  const implemented = await advance(second, { from: "implementation" });
+  assert.equal(implemented.kind, "advanced", `round 2 implements: ${implemented.reason}`);
+  const reviewed = await advance(second, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `round 2 reviews: ${reviewed.reason}`);
+  const judged = await advance(second, { from: "verdict" });
+  assert.equal(judged.kind, "advanced", `round 2 is judged: ${judged.reason}`);
+  detection.next({ raw: ONE_CANDIDATE });
+  const closing = await advance(second, { from: "refactor" });
+  assert.equal(closing.kind, "completed", `round 2 closes the chain: ${closing.reason}`);
+
+  const result = await chainView(second.store, chainReader(second));
+
+  assert.equal(result.ok, true, "a chain that closed is not a refusal");
+  if (!result.ok) return;
+  const chain = result.value;
+  assert.notEqual(chain, null, "the second store holds a run, so it holds a chain");
+  if (chain === null) return;
+  assert.deepEqual(
+    chain.rounds.map((round) => round.round),
+    [1, 2],
+    "the view lists both rounds of the chain, round 1 first",
+  );
+  assert.deepEqual(
+    chain.rounds.map((round) => round.runId),
+    ["run-1", "run-1-round-2"],
+    "each round carries the run its own document names",
+  );
+  assert.deepEqual(
+    chain.rounds.map((round) => round.store),
+    [f.store, second.store],
+    "and the store the walk reached for it",
+  );
+  assert.deepEqual(
+    chain.rounds.map((round) => round.view.status),
+    ["completed", "completed"],
+    "every round carries the view of its own run",
+  );
+
+  const [opened, last] = chain.rounds;
+  assert.deepEqual(
+    opened?.ending,
+    { kind: "followed" },
+    "a round before the last ended because a round followed it",
+  );
+  assert.deepEqual(
+    last?.ending,
+    { kind: "spent", candidates: ["RF-1"] },
+    "the last round found a candidate the chain's count of two left no round for, so the view names the budget and the ids",
+  );
+
+  const change = await patchSeal(f.root, f.baseCommit);
+  const seal = await areaSeal(f.root, GOAL_AREA);
+  assert.deepEqual(
+    chain.rounds.map((round) => round.judgedArtifactSha256),
+    [change, change],
+    "each round carries the change its own decision seat judged",
+  );
+  assert.deepEqual(
+    chain.rounds.map((round) => round.sealedArtifactSha256),
+    [seal, seal],
+    "and the seal its own detection closed it with",
+  );
+});
+
+test("a chain whose plan seat refused the round ends refused with the ids it found, because no round followed the refusal", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }, { ok: true, value: CYCLES_TWO }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  detection.nextPlan({ raw: BLOCKED_TEXT, status: "blocked" });
+  const closed = await advance(options, { from: "refactor" });
+  assert.equal(closed.kind, "completed", `a refusal to plan closes the chain: ${closed.reason}`);
+
+  const result = await chainView(options.store, chainReader(options));
+
+  assert.equal(result.ok, true, "a chain that closed is not a refusal");
+  if (!result.ok) return;
+  const chain = result.value;
+  assert.notEqual(chain, null, "the store holds a run, so it holds a chain");
+  if (chain === null) return;
+  assert.deepEqual(
+    chain.rounds.map((round) => round.ending),
+    [{ kind: "refused", candidates: ["RF-1"] }],
+    "the round found a candidate and the plan seat refused it with budget left: the view says refused, with the ids, and never spent",
+  );
+});
+
+test("a last round that found candidates with budget left and no blocked plan is refused as a store that contradicts itself, and is never shown as an ending", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }, { ok: true, value: CYCLES_ONE }]);
+  const detection = scriptedDetection();
+  const { f, options } = await toRefactor(context, { decider, refactor: detection.seat });
+
+  detection.next({ raw: ONE_CANDIDATE });
+  const closed = await advance(options, { from: "refactor" });
+  assert.equal(closed.kind, "completed", `the spent budget closes the chain: ${closed.reason}`);
+
+  const written = await chainView(options.store, chainReader(options));
+  assert.deepEqual(
+    written.ok ? written.value?.rounds[0]?.ending : null,
+    { kind: "spent", candidates: ["RF-1"] },
+    "the record as the round wrote it spends the budget, so the view says spent",
+  );
+
+  // The store's own API records a second count: the round now holds candidates, a
+  // budget with rounds left in it, and no plan the seat blocked.
+  const runtime = await openRuntime(options.store);
+  try {
+    await runtime.recordDecision({
+      engine: "chat",
+      scope: { band: { floor: 1, ceiling: 4 } },
+      document: { decision: "cycles", count: 4, summary: "four rounds would hold the work" },
+    });
+  } finally {
+    await runtime.close();
+  }
+
+  const contradicted = await chainView(options.store, chainReader(options));
+
+  assert.equal(contradicted.ok, false, "a record that contradicts itself is refused, never reported as an ending");
+  if (contradicted.ok) return;
+  assert.deepEqual(
+    contradicted.error.map((entry) => entry.code),
+    ["STORE_INCONSISTENT"],
+    "the refusal names the one invariant the record broke",
+  );
+  assert.match(
+    contradicted.error[0]?.detail ?? "",
+    /found RF-1/,
+    "and it names the candidates the round of the chain found",
   );
 });
 

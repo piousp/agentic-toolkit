@@ -62,6 +62,46 @@ async function createRound(store: string, link: RoundLink): Promise<void> {
   }
 }
 
+/** The artifacts one driven round was judged and closed on, as the case computes them: two distinct hashes. */
+const JUDGED = sha256("the change the decision seat judged");
+const SEAL = sha256("the area the detection detected");
+
+/**
+ * Drive one round through the phases the pipeline walks and close it: four advances,
+ * each recorded against its own artifact, and the closure against the seal it closed
+ * with, so the store holds the receipts and the judgement the chain view reads.
+ */
+async function driveRound(store: string): Promise<void> {
+  const runtime = await openRuntime(store, { restartLimit: 1 });
+  try {
+    for (let advance = 1; advance <= 4; advance += 1) {
+      const run = (await runtime.show()).run;
+      if (run === null) throw new Error("the fixture holds no run to advance");
+      await runtime.commit({
+        requestId: `advance ${advance}`,
+        expectedRevision: run.revision,
+        artifactSha256: advance === 4 ? JUDGED : sha256(`the artifact of advance ${advance}`),
+        outcome: "advanced",
+        execution: "idle",
+        at: AT,
+      });
+    }
+    const run = (await runtime.show()).run;
+    if (run === null) throw new Error("the fixture holds no run to close");
+    await runtime.commit({
+      requestId: "close the round",
+      expectedRevision: run.revision,
+      artifactSha256: SEAL,
+      outcome: "completed",
+      execution: "idle",
+      judgement: { kind: "verdict", verdict: "verified", artifactSha256: SEAL },
+      at: AT,
+    });
+  } finally {
+    await runtime.close();
+  }
+}
+
 /** Three rounds of one chain, each store a sibling directory built from the round before it. */
 async function threeRoundChain(directory: string): Promise<readonly [string, string, string]> {
   const first = join(directory, "round-1", "run.sqlite");
@@ -276,3 +316,62 @@ test("the chain view walks a store back to round 1 and returns every round in or
     "the walk starts at the store it was given and never reaches the rounds ahead of it",
   );
 });
+
+test("T52: a round carries the hash the decision seat judged and the seal it closed with, and a round the pipeline did not write carries null for both", async (context) => {
+  const directory = await throwawayDirectory(context);
+  const first = join(directory, "round-1", "run.sqlite");
+  await createRound(first, { round: 1, runId: "run-1", previousRunId: null, previousStore: null });
+  const second = nextStorePath(first, 1);
+  await createRound(second, { round: 2, runId: "run-2", previousRunId: "run-1", previousStore: first });
+  await driveRound(second);
+
+  const result = await chainView(second, read);
+
+  assert.equal(result.ok, true, "a chain that closes is not a refusal");
+  if (!result.ok) return;
+  const chain = result.value;
+  assert.notEqual(chain, null, "the store holds a run, so it holds a chain");
+  if (chain === null) return;
+  assert.deepEqual(
+    chain.rounds.map((round) => round.store),
+    [first, second],
+    "both rounds are listed in order, each with its store",
+  );
+
+  const [opened, driven] = chain.rounds;
+  assert.equal(
+    opened?.judgedArtifactSha256,
+    null,
+    "a store the pipeline did not write left no receipt, so the round carries null and guesses no artifact",
+  );
+  assert.equal(
+    opened?.sealedArtifactSha256,
+    null,
+    "and it recorded no judgement, so the seal it closed with is null too",
+  );
+  assert.equal(
+    driven?.judgedArtifactSha256,
+    JUDGED,
+    "the artifact the decision seat judged is the one the receipt of the verdict advance names",
+  );
+  assert.equal(
+    driven?.sealedArtifactSha256,
+    SEAL,
+    "the artifact the round closed with is the seal the judgement recorded",
+  );
+  assert.equal(
+    driven?.view.judgement?.artifactSha256,
+    SEAL,
+    "the seal is read from the judgement the store holds, and from nothing else",
+  );
+
+  const bare = await chainView(first, read);
+  assert.equal(bare.ok, true, "the first round alone is a chain of one");
+  if (!bare.ok) return;
+  assert.deepEqual(
+    bare.value?.rounds.map((round) => round.judgedArtifactSha256),
+    [null],
+    "a round with no verdict advance carries null, not a hash computed from something else",
+  );
+});
+

@@ -43,7 +43,8 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { resolveWorkerModel, resumeAttempt, runAttempt } from "./agents.ts";
 import type { AttemptDriver, AttemptResult, AttemptTask, WorkerSetup } from "./agents.ts";
 import { sha256Hex } from "./bytes.ts";
-import { nextStorePath, runDocOf } from "./chain.ts";
+import { chainView, nextStorePath, runDocOf } from "./chain.ts";
+import type { ChainView } from "./chain.ts";
 import type { DomainRejectionCode } from "./codes.ts";
 import { containTicket, parseGoalDoc } from "./goal.ts";
 import type { GoalProjection } from "./goal.ts";
@@ -117,6 +118,7 @@ import type {
   AttemptRole,
   CheckDisagreement,
   DerivedTicketDoc,
+  DocumentResult,
   FinalVerdict,
   Phase,
   Result,
@@ -2809,4 +2811,15 @@ export async function showRun(options: PipelineOptions): Promise<RunView | null>
   } finally {
     await projection.close();
   }
+}
+
+/**
+ * The chain the store belongs to, as `show` prints it: the run view of every round
+ * behind this store, each with the artifacts it was judged and closed on and the
+ * reason the record gives for the chain stopping where it did.
+ */
+export async function showChain(
+  options: PipelineOptions,
+): Promise<DocumentResult<ChainView | null>> {
+  return await chainView(options.store, (store) => showRun({ ...options, store }));
 }

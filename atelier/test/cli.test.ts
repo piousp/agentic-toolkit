@@ -585,11 +585,12 @@ test("with no ATELIER_* variable at all, init, approve-goal and show read and wr
 
   const shown = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(shown, EXIT_ADVANCED, `show reads the run without a model pair: ${io.lines.at(-1)}`);
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as {
-    phase?: string;
-    request?: string;
-    approval?: { approver?: string } | null;
+  const chain = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: {
+      view?: { phase?: string; request?: string; approval?: { approver?: string } | null };
+    }[];
   };
+  const view = chain.rounds?.at(-1)?.view ?? {};
   assert.equal(view.phase, "ticket", "show prints the run the two commands left behind");
   assert.equal(view.approval?.approver, "pablo", "show prints the approval the record holds");
   assert.ok(
@@ -1077,15 +1078,20 @@ test("the shell walks a run end to end through the real Harness, over a real sto
   // commands left behind.
   const shown = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(shown, EXIT_ADVANCED);
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as {
-    status?: string;
-    verdict?: string;
-    request?: string;
-    requestSha256?: string;
-    approval?: { approver?: string } | null;
-    judgement?: { kind?: string; verdict?: string } | null;
-    attempts?: { conversation?: string | null; answer?: string | null }[];
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: {
+      view?: {
+        status?: string;
+        verdict?: string;
+        request?: string;
+        requestSha256?: string;
+        approval?: { approver?: string } | null;
+        judgement?: { kind?: string; verdict?: string } | null;
+        attempts?: { conversation?: string | null; answer?: string | null }[];
+      };
+    }[];
   };
+  const view = printed.rounds?.at(-1)?.view ?? {};
   assert.equal(view.status, "completed", "the lifecycle closed");
   assert.equal(view.verdict, "verified", "the lifecycle closed with the decision seat's verdict");
   assert.equal(view.approval?.approver, "pablo", "the store holds the human approval");
@@ -1357,8 +1363,14 @@ test("advance --from verdict builds both decision seats with the run's --restart
     walkable,
   );
   assert.equal(shown, EXIT_ADVANCED);
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { restartLimit?: number };
-  assert.equal(view.restartLimit, RESTART_LIMIT, "the run is walked under the limit the flag names");
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: { view?: { restartLimit?: number } }[];
+  };
+  assert.equal(
+    printed.rounds?.at(-1)?.view?.restartLimit,
+    RESTART_LIMIT,
+    "the run is walked under the limit the flag names",
+  );
 
   const store = await openAttemptStore(f.store);
   try {
@@ -1474,7 +1486,10 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   assert.match(io.lines.at(-1) ?? "", /^completed phase=refactor verdict=verified/);
 
   await main(["show", ...storeFlags(f)], io, seams);
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { status?: string; verdict?: string };
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: { view?: { status?: string; verdict?: string } }[];
+  };
+  const view = printed.rounds?.at(-1)?.view ?? {};
   assert.equal(view.status, "completed", "show reports the closed lifecycle");
   assert.equal(view.verdict, "verified", "show reports the verdict it closed with");
 
@@ -1488,6 +1503,74 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   const idle = await main(["resume", ...storeFlags(f)], io, seams);
   assert.equal(idle, EXIT_BLOCKED, "a run with nothing to resume is blocked, not refused");
   assert.match(io.lines.at(-1) ?? "", /^blocked/);
+});
+
+// --- T56: `show` prints the chain, read through the read-only projection ---
+
+test("T56: show prints the chain view of the store, with its rounds and their artifacts, and printing writes nothing", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
+  const io = recording();
+  const seams = seamsFor(worker, scriptedDecider("verified"));
+
+  await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    seams,
+  );
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, seams);
+  for (const from of ["ticket", "implementation", "review", "verdict", "refactor"]) {
+    const step = await main(["advance", ...storeFlags(f), "--from", from], io, seams);
+    assert.equal(step, EXIT_ADVANCED, `advance from ${from}: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  }
+
+  const before = await storeDigest(f.store);
+  const shown = await main(["show", ...storeFlags(f)], io, seams);
+  const after = await storeDigest(f.store);
+
+  assert.equal(shown, EXIT_ADVANCED, "show reads the chain it prints");
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    chainId?: string;
+    rounds?: {
+      round?: number;
+      runId?: string;
+      store?: string;
+      judgedArtifactSha256?: string | null;
+      sealedArtifactSha256?: string | null;
+      ending?: { kind?: string; candidates?: string[] } | null;
+      view?: { status?: string; verdict?: string; judgement?: { artifactSha256?: string } | null };
+    }[];
+  };
+  assert.equal(printed.chainId, "run-1", "the printed view is the chain the run belongs to");
+  assert.equal(printed.rounds?.length, 1, "the chain of this run is one round");
+
+  const round = printed.rounds?.[0];
+  assert.equal(round?.round, 1, "the round carries the place it holds in the chain");
+  assert.equal(round?.runId, "run-1", "and the run it holds");
+  assert.equal(round?.store, f.store, "and the store it is read from");
+  assert.deepEqual(
+    round?.ending,
+    { kind: "nothing" },
+    "the detection found nothing above the threshold, so the chain ended with nothing to do",
+  );
+  assert.match(
+    round?.judgedArtifactSha256 ?? "",
+    /^[0-9a-f]{64}$/,
+    "the round carries the artifact the decision seat judged",
+  );
+  assert.equal(
+    round?.sealedArtifactSha256,
+    round?.view?.judgement?.artifactSha256,
+    "and the artifact it closed with, which is the seal its judgement records",
+  );
+  assert.notEqual(
+    round?.judgedArtifactSha256,
+    round?.sealedArtifactSha256,
+    "the change the seat judged and the area the detection sealed are two artifacts, not one",
+  );
+  assert.equal(round?.view?.status, "completed", "the round carries the run view inside the chain view");
+  assert.equal(round?.view?.verdict, "verified", "and the verdict the run closed with");
+  assert.equal(after, before, "printing the chain writes nothing to the store");
 });
 
 // --- Behaviour 9: the view `show` prints is the record the store holds ---
@@ -1509,16 +1592,21 @@ test("show prints the transitions and the receipts the store holds, so the recor
   const shown = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(shown, EXIT_ADVANCED, "show reads the run it prints");
   const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
-    history?: { revision?: number; outcome?: string }[];
-    receipts?: { requestId?: string; revision?: number; artifactSha256?: string }[];
+    rounds?: {
+      view?: {
+        history?: { revision?: number; outcome?: string }[];
+        receipts?: { requestId?: string; revision?: number; artifactSha256?: string }[];
+      };
+    }[];
   };
+  const printedView = printed.rounds?.at(-1)?.view ?? {};
   assert.deepEqual(
-    printed.history?.map((entry) => entry.outcome),
+    printedView.history?.map((entry) => entry.outcome),
     ["admitted", "advanced"],
     "the printed view carries the transitions the run document holds, in order",
   );
   assert.deepEqual(
-    printed.receipts,
+    printedView.receipts,
     [{ requestId: "advance@1", revision: 2, artifactSha256: sha256Hex(goalText()) }],
     "the printed view carries the receipts the store holds, with their request ids, revisions and artifacts",
   );
@@ -1527,8 +1615,9 @@ test("show prints the transitions and the receipts the store holds, so the recor
   const again = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(again, EXIT_ADVANCED, "the second read is not blocked");
   const reread = JSON.parse(io.lines.at(-1) ?? "{}") as typeof printed;
-  assert.deepEqual(reread.history, printed.history, "a second process prints the same transitions");
-  assert.deepEqual(reread.receipts, printed.receipts, "a second process prints the same receipts");
+  const rereadView = reread.rounds?.at(-1)?.view ?? {};
+  assert.deepEqual(rereadView.history, printedView.history, "a second process prints the same transitions");
+  assert.deepEqual(rereadView.receipts, printedView.receipts, "a second process prints the same receipts");
 });
 
 test("the CLI refuses an unknown command with the usage, and a store it cannot read as blocked", async (context) => {
@@ -1588,9 +1677,11 @@ test("init --goal starts a run from a goal document, and init --ticket is refuse
 
   const shown = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(shown, EXIT_ADVANCED, "show reads the run init wrote");
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { request?: string };
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: { view?: { request?: string } }[];
+  };
   assert.ok(
-    (view.request ?? "").includes(GOAL_PROSE),
+    (printed.rounds?.at(-1)?.view?.request ?? "").includes(GOAL_PROSE),
     "the run is bound to the goal bytes the command was pointed at",
   );
 
@@ -1654,7 +1745,10 @@ test("approve-goal records the approval with no model pair at all, and approve-t
 
   const shown = await main(["show", ...storeFlags(f)], io, seams);
   assert.equal(shown, EXIT_ADVANCED, "show reads the approval the gate recorded");
-  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { approval?: { approver?: string } | null };
+  const printed = JSON.parse(io.lines.at(-1) ?? "{}") as {
+    rounds?: { view?: { approval?: { approver?: string } | null } }[];
+  };
+  const view = printed.rounds?.at(-1)?.view ?? {};
   assert.equal(view.approval?.approver, "pablo", "the record holds the approval approve-goal granted");
 
   const recorded = await storeDigest(f.store);

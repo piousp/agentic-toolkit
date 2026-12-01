@@ -73,6 +73,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the refactor seat gains a plan dispatch, whose question is the lane's `mode: plan` envelope and whose one answer is the text verbatim beside the `## PLAN` or `## BLOCKED` discriminator the caller reads.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `RunCreation.baseline` writes the baseline a round measured before its first attempt into the run document, and a creation that measured none leaves it null.
 - `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `atelier_receipt` gains the artifact each transition was recorded against, `CommitRequest.artifactSha256` names it, `ReceiptView.artifactSha256` reads it back beside the request id and the revision, and the artifact joins the payload fingerprint so a replay naming another one is a conflict.
+- `atelier/src/chain.ts`, `atelier/src/pipeline.ts`, `atelier/src/cli.ts`, `atelier/test/chain.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the chain view carries, per round, the artifact the decision seat judged and the seal the round closed with, plus the reason the record gives for the chain stopping there, and `show` prints that chain view as its whole output.
 
 ### Changed
 
@@ -111,6 +112,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/docs/handoff.md`: replaces the prototype note with the module map, the invariants a change may not break, the store layout, the environment and the checks to run.
 - `atelier/docs/roadmap.md`: records what shipped and orders what remains by value.
 - `atelier/docs/pendings.md`: keeps the open decisions that still hold, names the classifier engine as unimplemented, and adds the limits of the store placement, the next round's run id and the restart limit the view reports.
+- `atelier/src/chain.ts`, `atelier/test/chain.test.ts`, `atelier/test/pipeline.test.ts`: `ChainView` derives how a chain ended from the record alone, `followed` for a round a round followed, `nothing` when the last round's detection found no candidate, `spent` when the chain holds as many rounds as its `cycles` row allows and `refused` when the last round's plan is the `## BLOCKED` form, and refuses a record that holds candidates with budget left and no blocked plan with `STORE_INCONSISTENT`.
+- `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: the readings `show` printed as a bare run view are read back from the last round of the chain view it prints now, over the same record and through the same read-only projection.
 
 ### Fixed
 
