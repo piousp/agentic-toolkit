@@ -3,17 +3,45 @@
  *
  * The prompt is an inline AGENT.md, and the pair is read from a record the test
  * builds and looked up in a recording double, so what a seat runs with is read
- * from the decisions themselves instead of from this machine.
+ * from the decisions themselves instead of from this machine. The searches are
+ * run against a real workspace on disk, so what a seat can reach is read from
+ * the files that are there and not from the seat's own word.
  */
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
 
 import type { Api, Model } from "@earendil-works/pi-ai";
+import type {
+  ToolExecutionApi,
+  ToolExecutionResult,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { createRegistry } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import {
+  createBashTool,
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+} from "@earendil-works/pi-durable/tools";
 
-import type { ModelLibrary } from "../src/agents.ts";
+import type { ExecutionContext, ModelLibrary } from "../src/agents.ts";
+import { WorkerRefused } from "../src/agents.ts";
 import { DOMAIN_REJECTION_CODES } from "../src/codes.ts";
-import { loadSeatPrompt, resolveSeatModel } from "../src/seats.ts";
+import {
+  SEAT_EXTENSION,
+  SEAT_SEARCH_LIMITS,
+  SEAT_TOOL_NAMES,
+  createSearchTools,
+  installSeatSurface,
+  loadSeatPrompt,
+  resolveSeatModel,
+} from "../src/seats.ts";
+import type { SeatReadScope } from "../src/seats.ts";
 
 // --- Behaviour 1: the instructions a seat runs with are the document's body ---
 
@@ -146,5 +174,256 @@ test("a seat runs on the pair its own two variables name, and never on a substit
     unknown.error[0]?.code,
     "MODEL_UNAVAILABLE",
     "an unheld pair is the same model boundary, not a different failure",
+  );
+});
+
+// --- Behaviour 4: the closed surface of a seat, and what a refusal installs ---
+
+/** The files a seat is offered, as the durable package publishes them and as the machine builds them. */
+function seatSurface(scope: SeatReadScope): readonly ToolRegistration[] {
+  return [createReadTool(), createWriteTool(), createEditTool(), ...createSearchTools(scope)];
+}
+
+const SEAT_SCOPE: SeatReadScope = { workspace: "/workspace", readablePaths: ["src"] };
+
+test("a seat is offered its six tools and nothing else, and a surface that is partial, duplicated or foreign installs nothing", () => {
+  assert.deepEqual(
+    [...SEAT_TOOL_NAMES],
+    ["read", "write", "edit", "grep", "find", "ls"],
+    "the closed set is the machine's decision, and it holds no shell, no image reader and no environment",
+  );
+
+  const registry = createRegistry();
+  const installed = installSeatSurface(registry, seatSurface(SEAT_SCOPE));
+  assert.equal(installed.ok, true, "a seat given every tool of the closed set is staffed");
+  assert.deepEqual(
+    registry.snapshot().tools().map((entry) => entry.tool.name),
+    [...SEAT_TOOL_NAMES],
+    "the registry holds the closed surface and no other tool",
+  );
+  assert.ok(
+    registry.snapshot().extension(SEAT_EXTENSION) !== undefined,
+    "the surface is installed as the seat extension, and as nothing else",
+  );
+
+  const foreign = createRegistry();
+  const refusedForeign = installSeatSurface(foreign, [...seatSurface(SEAT_SCOPE), createBashTool()]);
+  assert.equal(refusedForeign.ok, false, "the shell is not part of a seat's surface");
+  if (!refusedForeign.ok) {
+    assert.equal(
+      refusedForeign.error[0]?.code,
+      "TOOL_REFUSED",
+      "a tool outside the closed set is refused as a capability, not as an unreadable schema",
+    );
+    assert.match(refusedForeign.error[0]?.detail ?? "", /bash/);
+  }
+  assert.deepEqual(
+    foreign.snapshot().tools(),
+    [],
+    "a refused surface installs nothing at all, so the seat never runs with part of it",
+  );
+
+  const partial = createRegistry();
+  const refusedPartial = installSeatSurface(
+    partial,
+    seatSurface(SEAT_SCOPE).filter((tool) => tool.name !== "ls"),
+  );
+  assert.equal(refusedPartial.ok, false, "a seat is offered all six tools or none");
+  if (!refusedPartial.ok) {
+    assert.equal(refusedPartial.error[0]?.code, "TOOL_REFUSED");
+    assert.match(refusedPartial.error[0]?.detail ?? "", /missing ls/);
+  }
+  assert.deepEqual(partial.snapshot().tools(), []);
+
+  const duplicated = createRegistry();
+  const surface = seatSurface(SEAT_SCOPE);
+  const [first] = surface;
+  assert.ok(first !== undefined);
+  const refusedDuplicated = installSeatSurface(duplicated, [...surface, first]);
+  assert.equal(refusedDuplicated.ok, false, "a seat is offered one tool of each kind or none");
+  if (!refusedDuplicated.ok) {
+    assert.equal(refusedDuplicated.error[0]?.code, "TOOL_REFUSED");
+    assert.match(refusedDuplicated.error[0]?.detail ?? "", /twice/);
+  }
+  assert.deepEqual(duplicated.snapshot().tools(), []);
+});
+
+// --- Behaviour 5: a search reaches only what the seat may read, and says when it was cut ---
+
+/** A workspace on disk holding what a seat may read, and entries it never may. */
+interface SearchWorkspace {
+  readonly root: string;
+  readonly outside: string;
+  readonly env: NodeExecutionEnv;
+}
+
+const GREETING_FILE = 'export const greet = (name: string): string => `hello ${name}`;\n';
+const INDEX_FILE = 'export { greet } from "./greeting.ts";\n';
+const INSIDE_FILE = "export const needle = 1;\n";
+const OUTSIDER_FILE = "export const needle = 2;\n";
+const NOTES_FILE = "the needle is in the notes\n";
+const STORE_FILE = "the store the run committed through\n";
+
+/** One line per match, so the bound on reported lines can be crossed on purpose. */
+function manyLines(): string {
+  const lines = Array.from(
+    { length: SEAT_SEARCH_LIMITS.lines + 10 },
+    (_, index) => `export const needle${index} = ${index};`,
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+async function searchWorkspace(context: TestContext): Promise<SearchWorkspace> {
+  const base = await mkdtemp(join(tmpdir(), "atelier-seats-"));
+  context.after(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+  const root = join(base, "workspace");
+  const outside = join(base, "outside");
+  await mkdir(join(root, "src", "f"), { recursive: true });
+  await mkdir(join(root, "src", "foo"), { recursive: true });
+  await mkdir(join(root, "big"), { recursive: true });
+  await mkdir(join(root, ".git"), { recursive: true });
+  await mkdir(join(root, ".runs"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(root, "src", "greeting.ts"), GREETING_FILE, "utf8");
+  await writeFile(join(root, "src", "index.ts"), INDEX_FILE, "utf8");
+  await writeFile(join(root, "src", "f", "inside.ts"), INSIDE_FILE, "utf8");
+  await writeFile(join(root, "src", "foo", "outsider.ts"), OUTSIDER_FILE, "utf8");
+  await writeFile(join(root, "big", "many.ts"), manyLines(), "utf8");
+  await writeFile(join(root, "notes.md"), NOTES_FILE, "utf8");
+  await writeFile(join(root, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n", "utf8");
+  await writeFile(join(root, ".runs", "store.sqlite"), STORE_FILE, "utf8");
+  await writeFile(join(outside, "secret.ts"), "the needle is outside the workspace\n", "utf8");
+  // A link under `src/f` that lands on `src/foo`: a name the entry `src/f` is a
+  // prefix of without being a path it contains.
+  await symlink(join("..", "foo"), join(root, "src", "f", "up"));
+  return { root, outside, env: new NodeExecutionEnv({ cwd: root }) };
+}
+
+const CONTEXT = { abortSignal: undefined } as unknown as ExecutionContext;
+
+/** One tool of a seat's search surface, as a conversation's call would reach it. */
+function searchTool(
+  fixture: SearchWorkspace,
+  scope: SeatReadScope,
+  name: string,
+): { readonly tool: ToolRegistration; readonly api: ToolExecutionApi } {
+  const tool = createSearchTools(scope).find((candidate) => candidate.name === name);
+  assert.ok(tool !== undefined, `the seat's search surface has a ${name} tool`);
+  return { tool, api: { env: fixture.env } as unknown as ToolExecutionApi };
+}
+
+/** The text one call reported to the model. */
+function reported(result: ToolExecutionResult): string {
+  return (result.output ?? []).map((item) => (item.type === "text" ? item.text : "")).join("");
+}
+
+/** The lines one call reported, so an order and a bound are read as they are written. */
+async function linesOf(
+  fixture: SearchWorkspace,
+  scope: SeatReadScope,
+  name: string,
+  args: Readonly<Record<string, string>>,
+): Promise<readonly string[]> {
+  const { tool, api } = searchTool(fixture, scope, name);
+  const text = reported(await tool.execute(args, api, CONTEXT));
+  return text.length === 0 ? [] : text.split("\n");
+}
+
+test("a seat's searches reach only the entries it may read, and a result a bound cuts says so", async (context) => {
+  const fixture = await searchWorkspace(context);
+  const narrow: SeatReadScope = { workspace: fixture.root, readablePaths: ["src/f"] };
+  const src: SeatReadScope = { workspace: fixture.root, readablePaths: ["src"] };
+
+  assert.deepEqual(
+    await linesOf(fixture, narrow, "grep", { path: "src/f", pattern: "needle" }),
+    ["src/f/inside.ts:1: export const needle = 1;"],
+    "a match inside the entry is reported with its path, its line number and its text, and the link src/f/up to the prefix neighbour src/foo is never entered",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, src, "grep", { path: "src", pattern: "needle" }),
+    [
+      "src/f/inside.ts:1: export const needle = 1;",
+      "src/foo/outsider.ts:1: export const needle = 2;",
+    ],
+    "a file of the workspace that no entry names is neither read nor reported, and a file the walk reaches twice is reported once",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, src, "grep", { path: "src", pattern: "n[e]edle" }),
+    [],
+    "grep matches a literal substring, so a bracketed character class names no line",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, src, "find", { path: "src", pattern: "inside" }),
+    ["src/f/inside.ts"],
+    "find reports the entries whose path holds the pattern",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, src, "find", { path: "src", pattern: "s.*t" }),
+    [],
+    "find matches a literal substring too, so s.*t names no path under src",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, src, "ls", { path: "src" }),
+    ["f/", "foo/", "greeting.ts", "index.ts"],
+    "ls reports the entries directly under the path, sorted, a directory marked with a trailing slash",
+  );
+
+  assert.deepEqual(
+    await linesOf(fixture, narrow, "ls", { path: "src/f" }),
+    ["inside.ts"],
+    "a link below an entry that lands on a prefix neighbour is not listed under it either",
+  );
+
+  assert.deepEqual(
+    await linesOf(
+      fixture,
+      { workspace: fixture.root, readablePaths: ["src/greeting.ts"] },
+      "ls",
+      { path: "src/greeting.ts" },
+    ),
+    ["greeting.ts"],
+    "a path that names a file lists that file and nothing beside it",
+  );
+
+  const outside: readonly [string, string][] = [
+    ["../outside/secret.ts", "a path that steps out with .."],
+    [join(fixture.outside, "secret.ts"), "an absolute path"],
+    ["notes.md", "a file inside the workspace that no entry names"],
+  ];
+  for (const name of ["grep", "find", "ls"]) {
+    const { tool, api } = searchTool(fixture, src, name);
+    for (const [path, why] of outside) {
+      const args: Record<string, string> = name === "ls" ? { path } : { path, pattern: "needle" };
+      await assert.rejects(
+        () => tool.execute({ ...args, path }, api, CONTEXT),
+        (error: unknown) => error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+        `${name}: ${why} is refused before any file is read`,
+      );
+    }
+  }
+
+  const big: SeatReadScope = { workspace: fixture.root, readablePaths: ["big"] };
+  const cut = await linesOf(fixture, big, "grep", { path: "big", pattern: "needle" });
+  assert.equal(
+    cut[0],
+    "big/many.ts:1: export const needle0 = 0;",
+    "the result names the first match it found",
+  );
+  assert.equal(
+    cut.length,
+    SEAT_SEARCH_LIMITS.lines + 1,
+    "a result the line bound cuts keeps the bound and no more",
+  );
+  assert.match(
+    cut[cut.length - 1] ?? "",
+    /^\[truncated: /,
+    "a cut result ends with the line that says it was cut instead of a shorter list that looks complete",
   );
 });
