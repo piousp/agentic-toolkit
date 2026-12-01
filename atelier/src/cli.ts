@@ -19,10 +19,11 @@
  * The model boundaries are resolved per command, before the step that consults one
  * runs: `advance --from ticket` reads the planner's pair, `advance --from
  * implementation` and `resume` (a worker attempt that was cut off) the worker's,
- * and `advance --from verdict` the judge's. The shell builds the model catalog a
- * caller's process gets, and a step that needs a pair blocks when it is missing or
- * names a model the catalog does not hold. A blocked command writes nothing, so a
- * run is never started that could not be walked.
+ * `advance --from review` the worker's and both review seats' — the reviewer's and
+ * the qa's — and `advance --from verdict` the judge's. The shell builds the model
+ * catalog a caller's process gets, and a step that needs a pair blocks when it is
+ * missing or names a model the catalog does not hold. A blocked command writes
+ * nothing, so a run is never started that could not be walked.
  *
  * The commands that only read or write the record — `init`, `approve-goal` and
  * `show` — resolve no pair and open no provider configuration: a misconfigured
@@ -44,6 +45,8 @@ import type { CommandRequest, CommandResult, CommandRunner, GitResult, GitRunner
 import { createJudgeSeat } from "./judgeDriver.ts";
 import { PLANNER_SEAT, createPlannerSeat } from "./planner.ts";
 import type { PlannerSeat } from "./planner.ts";
+import { createReviewSeat } from "./review.ts";
+import type { ReviewSeat, SeatedReview } from "./review.ts";
 import { resolveSeatModel } from "./seats.ts";
 import {
   PipelineRefused,
@@ -88,6 +91,8 @@ export interface CliSeams {
   readonly worker?: WorkerFactory;
   readonly judge?: JudgeSeat;
   readonly planner?: PlannerSeat;
+  readonly reviewer?: SeatedReview;
+  readonly qa?: SeatedReview;
   readonly git?: (workspace: string) => GitRunner;
   readonly runner?: (workspace: string) => CommandRunner;
   readonly clock?: () => string;
@@ -105,7 +110,7 @@ export const USAGE = [
   "every command accepts --restart-limit <n>; the store is one run, and it is the whole record",
 ].join("\n");
 
-const PHASES: readonly Phase[] = ["ticket", "implementation", "verdict"];
+const PHASES: readonly Phase[] = ["ticket", "implementation", "review", "verdict"];
 
 /** A command line this shell cannot run: the usage is printed and nothing is opened. */
 class CliUsage extends Error {
@@ -274,6 +279,8 @@ interface Boundary {
   readonly models: Models;
   readonly judge: JudgeSeat | undefined;
   readonly planner: PlannerSeat | undefined;
+  readonly reviewer: SeatedReview | undefined;
+  readonly qa: SeatedReview | undefined;
 }
 
 /** A resolved boundary, or the detail of the boundary the environment cannot supply. */
@@ -281,24 +288,38 @@ type BoundaryResult =
   | { readonly ok: true; readonly value: Boundary }
   | { readonly ok: false; readonly detail: string };
 
-/** Which of the three seats the step a command names actually consults. */
+/** Which of the seats the step a command names actually consults. */
 interface BoundaryNeed {
   readonly worker: boolean;
   readonly judge: boolean;
   readonly planner: boolean;
+  readonly reviewer: boolean;
+  readonly qa: boolean;
 }
+
+/** No seat at all: the need of a command whose step consults none. */
+const NO_SEAT: BoundaryNeed = {
+  worker: false,
+  judge: false,
+  planner: false,
+  reviewer: false,
+  qa: false,
+};
 
 /**
  * The seats a command's step consults, and no others: the ticket step consults the
- * planner, the implementation step runs the worker, the verdict step consults the
- * judge, and a resume picks up a worker attempt. Every other command resolves
- * nothing, so its step can neither block on a pair nor read one.
+ * planner, the implementation step runs the worker, the review step runs the fix
+ * attempt the round may open and consults both review seats, the verdict step
+ * consults the judge, and a resume picks up a worker attempt. Every other command
+ * resolves nothing, so its step can neither block on a pair nor read one.
  */
 function boundaryNeed(line: CommandLine): BoundaryNeed {
-  if (line.command === "resume") return { worker: true, judge: false, planner: false };
-  if (line.command !== "advance") return { worker: false, judge: false, planner: false };
+  if (line.command === "resume") return { ...NO_SEAT, worker: true };
+  if (line.command !== "advance") return NO_SEAT;
   const phase = namedPhase(line);
+  if (phase === "review") return { ...NO_SEAT, worker: true, reviewer: true, qa: true };
   return {
+    ...NO_SEAT,
     worker: phase === "implementation",
     judge: phase === "verdict",
     planner: phase === "ticket",
@@ -329,12 +350,18 @@ function catalogOf(seams: CliSeams): Catalog {
  */
 function boundaryOf(line: CommandLine, seams: CliSeams): Promise<BoundaryResult> {
   const need = boundaryNeed(line);
-  if (!need.worker && !need.judge && !need.planner) {
+  if (!need.worker && !need.judge && !need.planner && !need.reviewer && !need.qa) {
     // A step that consults no model resolves no pair and opens no provider
     // configuration: a misconfigured catalog must never make a run unreadable.
     return Promise.resolve({
       ok: true,
-      value: { models: catalogOf(seams).models, judge: seams.judge, planner: seams.planner },
+      value: {
+        models: catalogOf(seams).models,
+        judge: seams.judge,
+        planner: seams.planner,
+        reviewer: seams.reviewer,
+        qa: seams.qa,
+      },
     });
   }
   return boundaryOver(line, seams, need);
@@ -416,7 +443,59 @@ async function boundaryOver(
       };
     }
   }
-  return { ok: true, value: { models, judge, planner } };
+  let reviewer: SeatedReview | undefined = seams.reviewer;
+  if (need.reviewer) {
+    const seated = await reviewSeatOf(line, seams, catalog, "reviewer");
+    if (!seated.ok) return { ok: false, detail: seated.detail };
+    reviewer = seated.value;
+  }
+  let qa: SeatedReview | undefined = seams.qa;
+  if (need.qa) {
+    const seated = await reviewSeatOf(line, seams, catalog, "qa");
+    if (!seated.ok) return { ok: false, detail: seated.detail };
+    qa = seated.value;
+  }
+  return { ok: true, value: { models, judge, planner, reviewer, qa } };
+}
+
+/**
+ * One review seat the step is staffed with, or the detail of the boundary the
+ * environment cannot supply: the seat a caller supplied is its own answer and is
+ * never rebuilt, and a seat built here has its pair and its credential resolved
+ * before the step runs, as every other seat's are.
+ */
+async function reviewSeatOf(
+  line: CommandLine,
+  seams: CliSeams,
+  catalog: Catalog,
+  seat: ReviewSeat,
+): Promise<
+  { readonly ok: true; readonly value: SeatedReview } | { readonly ok: false; readonly detail: string }
+> {
+  const supplied = seat === "reviewer" ? seams.reviewer : seams.qa;
+  if (supplied !== undefined) return { ok: true, value: supplied };
+  const built = createReviewSeat({
+    seat,
+    environment: seams.environment ?? process.env,
+    models: catalog.models,
+    workspace: required(line, "workspace"),
+    store: required(line, "store"),
+    restartLimit: restartLimitOf(line),
+  });
+  if (!built.ok) {
+    return {
+      ok: false,
+      detail: built.error[0]?.detail ?? `the ${seat} seat's model is unavailable`,
+    };
+  }
+  const credential = await checkCredential(catalog, built.value.model.provider);
+  if (!credential.ok) {
+    return {
+      ok: false,
+      detail: credential.error[0]?.detail ?? `the ${seat} seat's credential is unavailable`,
+    };
+  }
+  return { ok: true, value: built.value };
 }
 
 /**
@@ -480,6 +559,8 @@ function pipelineOptions(
   const worker = seams.worker;
   const judge = boundary.judge;
   const planner = boundary.planner;
+  const reviewer = boundary.reviewer;
+  const qa = boundary.qa;
   const clock = seams.clock;
   return {
     workspace,
@@ -492,6 +573,8 @@ function pipelineOptions(
     ...(worker === undefined ? {} : { worker }),
     ...(judge === undefined ? {} : { judge }),
     ...(planner === undefined ? {} : { planner }),
+    ...(reviewer === undefined ? {} : { reviewer }),
+    ...(qa === undefined ? {} : { qa }),
     ...(clock === undefined ? {} : { clock }),
   };
 }
@@ -582,6 +665,8 @@ export async function main(
           models: catalogOf(seams).models,
           judge: seams.judge,
           planner: seams.planner,
+          reviewer: seams.reviewer,
+          qa: seams.qa,
         }),
       );
       if (view === null) {

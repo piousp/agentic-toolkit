@@ -492,7 +492,7 @@ function verdictPhase(): TransitionInput {
     status: { status: "open" },
     execution: {
       revision: 2,
-      attempts: { ticket: 1, implementation: 1, verdict: 1 },
+      attempts: { ticket: 1, implementation: 1, review: 1, verdict: 1 },
       inFlight: "none",
     },
     approval: { status: "pending" },
@@ -516,6 +516,7 @@ function verdictPhase(): TransitionInput {
     },
     containment: { ok: true },
     verdict: null,
+    review: null,
     artifactSha256: sha256Hex(PATCH),
     createdAt: "2026-01-01T00:00:00.000Z",
   };

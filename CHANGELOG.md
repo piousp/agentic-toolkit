@@ -56,6 +56,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/chain.ts`, `atelier/test/chain.test.ts`: the chain's round layout, where each round's store is a sibling directory of the one before it, and the chain view, which walks `previousStore` back to round 1 and returns every round in order with the view its own store holds, refusing a chain that cannot close.
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: the review seat, whose one answer is the `report_review` tool over the closed review document, with the prompt that carries the ticket and the patch, the pair each of the two seats is named by in `ATELIER_REVIEWER` and `ATELIER_QA`, and `SCHEMA_UNSUPPORTED` for a pass that recorded no document.
 - `atelier/src/seats.ts`, `atelier/test/seats.test.ts`: `report_review` joins `derive_ticket` in the closed answer list, so a review seat can be offered the tool it answers through.
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `decideReview`, which decides the review phase over the severity rule's gate, exports `REVIEW_FIX_ATTEMPTS` as the round's own ceiling and opens a fix attempt instead of closing the lifecycle while that budget lasts.
+- `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceReview`, which measures the diff of the change, consults both review seats in parallel, records the document each seat returned and runs the one fix attempt a blocked round opens over the ticket's own guards.
+- `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from review` resolves the worker's pair and both review seats' pairs before the step runs, and blocks on the missing one while it has written nothing.
+- `atelier/src/review.ts`, `atelier/test/review.test.ts`: a review pass reads the ticket's allowed and context paths, and an answer tool refuses another seat's document with `SCHEMA_UNSUPPORTED` naming both seats.
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `REVIEW_BLOCKED`.
 
 ### Changed
 
@@ -77,6 +82,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/machine.ts`, `atelier/src/codes.ts`, `atelier/test/machine.test.ts`, `atelier/test/codes.test.ts`: the machine decides the `ticket` phase over the approved goal — the approval bound to the goal hash, the derivation present and its containment valid — and the closed vocabulary gains `DERIVATION_PENDING` and `TICKET_OUTSIDE_GOAL`.
 - `atelier/src/pipeline.ts`, `atelier/src/schema.ts`, `atelier/src/planner.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/schema.test.ts`, `atelier/test/planner.test.ts`: `approveGoal` approves the goal over the check it declares, `advance --from ticket` derives through the planner seat and consumes `containTicket`'s verdict, the pipeline reads the newest derivation instead of the request, and `parseTicket` is retired with every rule it pinned moved to `parseDerivedTicket`.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `init --goal` and `approve-goal` replace `--ticket` and `approve-ticket`, and the `ticket` phase resolves the planner's pair and only that one.
+- `atelier/src/schema.ts`, `atelier/src/machine.ts`, `atelier/src/pipeline.ts`: `PHASES` carries `review` between `implementation` and `verdict`, so a green implementation attempt lands in the review round and the run never regresses out of it.
+- `atelier/src/machine.ts`, `atelier/src/pipeline.ts`: a completion carries the code and the reason a rule closed it with, so a review round out of fix attempts closes the run `failed` with `REVIEW_BLOCKED` in the receipt.
+- `atelier/src/pipeline.ts`: attempts are counted from the run's history by the phase the run stood in, so the fix attempt a blocked review round opens is filed under `review` and not under `implementation`.
+- `atelier/src/review.ts`, `atelier/test/review.test.ts`: `reviewPrompt` names the seat the review answers for, so the seat that opened the pass is the seat its document must record.
+- `atelier/test/judge.test.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the pinned phase, attempt and vocabulary expectations are walked through the review round.
 
 ### Fixed
 

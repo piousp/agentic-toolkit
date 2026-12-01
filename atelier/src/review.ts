@@ -274,6 +274,11 @@ export interface SeatedReview {
   review(input: ReviewInput): Promise<Result<ReviewOutput>>;
 }
 
+/** The entries of a list, without repetitions and in one order, as a scope is built from them. */
+function uniqueSorted(values: readonly string[]): string[] {
+  return [...new Set(values)].sort();
+}
+
 /** What the shell hands a review seat. */
 export interface ReviewSeatOptions {
   /** Which of the two review seats is staffed. */
@@ -323,8 +328,14 @@ export function createReviewSeat(options: ReviewSeatOptions): Result<SeatedRevie
       async review(input: ReviewInput): Promise<Result<ReviewOutput>> {
         const recorded: RecordedReview = { doc: null };
         const tools = [
-          ...createSeatTools({ workspace, readablePaths: input.diff.files }),
-          reviewTool(recorded, input.diff.files),
+          ...createSeatTools({
+            workspace,
+            readablePaths: uniqueSorted([
+              ...input.ticket.allowedPaths,
+              ...input.ticket.contextPaths,
+            ]),
+          }),
+          reviewTool(recorded, input.diff.files, options.seat),
         ];
         const conversation = await conversations.open({
           model,
@@ -332,7 +343,7 @@ export function createReviewSeat(options: ReviewSeatOptions): Result<SeatedRevie
           instructions: REVIEW_INSTRUCTIONS,
           cwd: workspace,
         });
-        await conversation.ask(reviewPrompt(input, workspace));
+        await conversation.ask(reviewPrompt(input, workspace, options.seat));
         const doc = recorded.doc;
         if (doc === null) return pending();
         return { ok: true, value: doc };
@@ -388,9 +399,14 @@ interface RecordedReview {
  * answered with the document as an object and one that answered with it as text
  * are read the same way. The parsed document is what the review keeps, and the
  * model is told which review it recorded. A document the parser refuses records
- * nothing: the conversation goes on and the pass ends with no review.
+ * nothing, and neither does a document of the other seat: the conversation goes on
+ * and the pass ends with no review.
  */
-function reviewTool(recorded: RecordedReview, diffFiles: readonly string[]): ToolRegistration {
+function reviewTool(
+  recorded: RecordedReview,
+  diffFiles: readonly string[],
+  seat: ReviewSeat,
+): ToolRegistration {
   return defineTool({
     name: REVIEW_TOOL,
     description: REVIEW_DESCRIPTION,
@@ -398,6 +414,12 @@ function reviewTool(recorded: RecordedReview, diffFiles: readonly string[]): Too
     execute: async (args: unknown) => {
       const parsed = parseReviewOutput(argumentText(args), diffFiles);
       if (!parsed.ok) throw refusedDocument(parsed.error);
+      if (parsed.value.seat !== seat) {
+        throw new ReviewRefused(
+          "SCHEMA_UNSUPPORTED",
+          `the review of the ${parsed.value.seat} seat, reported to the ${seat} seat: a seat reports the seat it is`,
+        );
+      }
       recorded.doc = parsed.value;
       return {
         output: [
@@ -444,16 +466,24 @@ function pending(): Result<never> {
 }
 
 /**
- * The text one review pass receives: the ticket it reviews against verbatim, the
- * paths the diff touched, the patch itself, the workspace the seat reads inside,
- * and the one way to answer.
+ * The text one review pass receives: the seat it answers for, the ticket it reviews
+ * against verbatim, the paths the diff touched, the patch itself, the workspace the
+ * seat reads inside, and the one way to answer.
  *
  * The patch is written out, so the seat reviews the change instead of a summary of
  * it: a seat that cannot see the diff cannot review it.
  */
-export function reviewPrompt(input: ReviewInput, workspace: string): string {
+export function reviewPrompt(
+  input: ReviewInput,
+  workspace: string,
+  seat: ReviewSeat,
+): string {
   return [
     "# Review",
+    "",
+    "## Seat",
+    "",
+    seat,
     "",
     "## Ticket",
     "",
@@ -475,7 +505,7 @@ export function reviewPrompt(input: ReviewInput, workspace: string): string {
     "",
     workspace,
     "",
-    `Answer with ${REVIEW_TOOL} and nothing else. Every finding names a path the diff touched and a line of it, and the seat is the one you answer for.`,
+    `Answer with ${REVIEW_TOOL} and nothing else, and report the seat you answer for: ${seat}. Every finding names a path the diff touched and a line of it.`,
     "",
   ].join("\n");
 }

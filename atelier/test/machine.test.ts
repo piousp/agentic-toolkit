@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  REVIEW_FIX_ATTEMPTS,
   decideTransition,
   judgeRequest,
   transitionReceipt,
@@ -18,6 +19,7 @@ import type {
 } from "../src/machine.ts";
 import type { ContainmentResult, GoalProjection } from "../src/goal.ts";
 import type { DerivedTicketDoc, FinalVerdict, Phase, Result, Ticket } from "../src/schema.ts";
+import type { SeverityOutcome } from "../src/review.ts";
 
 const ticket: Ticket = {
   id: "T-001",
@@ -67,7 +69,7 @@ const approved: HumanApproval = {
 
 const freshExecution = (): ExecutionState => ({
   revision: 0,
-  attempts: { ticket: 0, implementation: 0, verdict: 0 },
+  attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0 },
   inFlight: "none",
 });
 
@@ -76,6 +78,7 @@ const attemptsAfter = (phase: Phase, attempt: number): ExecutionState => ({
   attempts: {
     ticket: phase === "ticket" ? attempt : 0,
     implementation: phase === "implementation" ? attempt : 0,
+    review: phase === "review" ? attempt : 0,
     verdict: phase === "verdict" ? attempt : 0,
   },
   inFlight: "none",
@@ -94,6 +97,7 @@ interface InputOverrides {
   derived?: DerivedTicketDoc | null;
   containment?: ContainmentResult | null;
   verdict?: FinalVerdict | null;
+  review?: SeverityOutcome | null;
 }
 
 function makeInput(overrides: InputOverrides = {}): TransitionInput {
@@ -112,6 +116,7 @@ function makeInput(overrides: InputOverrides = {}): TransitionInput {
     derived: overrides.derived === undefined ? derived : overrides.derived,
     containment: overrides.containment === undefined ? { ok: true } : overrides.containment,
     verdict: overrides.verdict ?? null,
+    review: overrides.review ?? null,
     artifactSha256,
     createdAt: "2026-01-01T00:00:01.000Z",
   };
@@ -136,7 +141,7 @@ test("an approved ticket with a green baseline advances ticket to implementation
   const input = makeInput({
     execution: {
       revision: 4,
-      attempts: { ticket: 0, implementation: 0, verdict: 0 },
+      attempts: { ticket: 0, implementation: 0, review: 0, verdict: 0 },
       inFlight: "none",
     },
   });
@@ -256,25 +261,25 @@ test("advancing out of ticket without a human approval is rejected", () => {
   assert.equal(decision.receipt.requested, "implementation");
 });
 
-// --- Behaviour 3: a green implementation guard advances to verdict ---
+// --- Behaviour 3: a green implementation guard advances to review ---
 
-test("a green implementation guard advances implementation to verdict", () => {
+test("a green implementation guard advances implementation to review", () => {
   const input = makeInput({
     requestId: "req-3",
     phase: "implementation",
     from: "implementation",
-    requested: "verdict",
+    requested: "review",
     execution: attemptsAfter("implementation", 1),
   });
   const decision = decideTransition(input);
 
   assert.equal(decision.kind, "advance");
   if (decision.kind !== "advance") return;
-  assert.equal(decision.next, "verdict");
+  assert.equal(decision.next, "review");
   const receipt = transitionReceipt(input, decision);
   assert.equal(receipt.outcome, "advanced");
   assert.equal(receipt.from, "implementation");
-  assert.equal(receipt.requested, "verdict");
+  assert.equal(receipt.requested, "review");
   assert.deepEqual(receipt.attemptRef, { phase: "implementation", attempt: 1 });
 });
 
@@ -285,7 +290,7 @@ test("a red test leaves the phase at implementation and returns a rejected recei
     requestId: "req-4",
     phase: "implementation",
     from: "implementation",
-    requested: "verdict",
+    requested: "review",
     execution: attemptsAfter("implementation", 1),
     guards: { ...greenGuards, implementation: { status: "failed", code: "CHECK_FAILED", paths: [] } },
   });
@@ -296,8 +301,139 @@ test("a red test leaves the phase at implementation and returns a rejected recei
   assert.equal(decision.code, "CHECK_FAILED");
   assert.equal(decision.receipt.outcome, "rejected");
   assert.equal(decision.receipt.from, "implementation");
-  assert.equal(decision.receipt.requested, "verdict");
+  assert.equal(decision.receipt.requested, "review");
   assert.deepEqual(decision.receipt.attemptRef, { phase: "implementation", attempt: 1 });
+});
+
+// --- T23: a blocked review gate stays at review, with the seams in the receipt ---
+
+/** The gate a review round that found something blocking hands the machine. */
+const blockedGate: SeverityOutcome = {
+  opensFixAttempt: true,
+  seams: [
+    {
+      seat: "reviewer",
+      finding: {
+        severity: "HIGH",
+        path: "src/greeting.ts",
+        line: 3,
+        message: "the greeting ignores an empty name",
+      },
+    },
+    {
+      seat: "qa",
+      finding: {
+        severity: "BLOCK",
+        path: "test/greeting.test.ts",
+        line: 9,
+        message: "no test covers the empty name",
+      },
+    },
+  ],
+};
+
+test("a blocked review gate stays at review with REVIEW_BLOCKED, the seam paths in the receipt and every seam named", () => {
+  const input = makeInput({
+    requestId: "req-t23",
+    phase: "review",
+    from: "review",
+    requested: "verdict",
+    execution: attemptsAfter("review", 0),
+    review: blockedGate,
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "stay", "a blocked gate opens a fix attempt instead of closing the round");
+  if (decision.kind !== "stay") return;
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.code, "REVIEW_BLOCKED");
+  assert.equal(decision.receipt.from, "review");
+  assert.equal(decision.receipt.requested, "verdict");
+  assert.deepEqual(
+    decision.receipt.paths,
+    ["src/greeting.ts", "test/greeting.test.ts"],
+    "the receipt carries the paths the seams point at",
+  );
+  assert.match(decision.receipt.reason, /reviewer HIGH src\/greeting\.ts:3/);
+  assert.match(decision.receipt.reason, /qa BLOCK test\/greeting\.test\.ts:9/);
+  assert.match(decision.receipt.reason, /the greeting ignores an empty name/);
+  assert.match(decision.receipt.reason, /no test covers the empty name/);
+  assert.equal(
+    decision.receipt.attemptRef,
+    "none",
+    "the machine consumes no attempt: the count is the caller's, and none is spent by this decision",
+  );
+  assert.deepEqual(
+    transitionReceipt(input, decision),
+    decision.receipt,
+    "the receipt a caller persists is the one the stay carries",
+  );
+});
+
+// --- T23b: a gate nobody measured never reads as clean ---
+
+test("a review round with no measured gate is a stay with REVIEW_BLOCKED, never an advance and never a completion", () => {
+  const input = makeInput({
+    requestId: "req-t23b",
+    phase: "review",
+    from: "review",
+    requested: "verdict",
+    execution: attemptsAfter("review", 1),
+    review: null,
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "stay");
+  if (decision.kind !== "stay") return;
+  assert.equal(decision.receipt.code, "REVIEW_BLOCKED");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.match(decision.receipt.reason, /no measured gate/);
+});
+
+// --- T23c: a round still blocked with its budget spent closes the run failed ---
+
+test("a round blocked with the fix attempts spent completes with verdict failed and REVIEW_BLOCKED in the receipt", () => {
+  const input = makeInput({
+    requestId: "req-t23c",
+    phase: "review",
+    from: "review",
+    requested: "verdict",
+    execution: attemptsAfter("review", REVIEW_FIX_ATTEMPTS),
+    review: blockedGate,
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "complete");
+  if (decision.kind !== "complete") return;
+  assert.equal(decision.verdict, "failed");
+  assert.equal(decision.code, "REVIEW_BLOCKED");
+  const receipt = transitionReceipt(input, decision);
+  assert.equal(receipt.outcome, "completed");
+  assert.equal(receipt.code, "REVIEW_BLOCKED", "a rule-closed completion carries its code");
+  assert.equal(receipt.from, "review");
+  assert.match(receipt.reason, /reviewer HIGH src\/greeting\.ts:3/);
+  assert.match(receipt.reason, /qa BLOCK test\/greeting\.test\.ts:9/);
+});
+
+// --- T24: a gate the rule found nothing blocking in advances to the verdict ---
+
+test("a gate the severity rule found nothing blocking in advances review to verdict", () => {
+  const input = makeInput({
+    requestId: "req-t24",
+    phase: "review",
+    from: "review",
+    requested: "verdict",
+    execution: attemptsAfter("review", 1),
+    review: { opensFixAttempt: false },
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "advance");
+  if (decision.kind !== "advance") return;
+  assert.equal(decision.next, "verdict");
+  const receipt = transitionReceipt(input, decision);
+  assert.equal(receipt.outcome, "advanced");
+  assert.equal(receipt.code, null);
 });
 
 // --- Behaviour 5: every valid final verdict completes the lifecycle ---
@@ -455,7 +591,7 @@ test("the receipt carries the decision code for a stay, a rejection and an advan
     requestId: "req-defect-3-reject",
     phase: "implementation",
     from: "implementation",
-    requested: "verdict",
+    requested: "review",
     execution: attemptsAfter("implementation", 1),
     guards: { ...greenGuards, implementation: { status: "failed", code: "CHECK_FAILED", paths: [] } },
   });
@@ -498,7 +634,7 @@ test("an implementation guard rejected with DIFF_OUTSIDE_PATHS carries that code
     requestId: "req-guard-evidence",
     phase: "implementation",
     from: "implementation",
-    requested: "verdict",
+    requested: "review",
     execution: attemptsAfter("implementation", 1),
     guards: {
       ...greenGuards,
@@ -514,7 +650,7 @@ test("an implementation guard rejected with DIFF_OUTSIDE_PATHS carries that code
 
   assert.equal(receipt.outcome, "rejected");
   assert.equal(receipt.from, "implementation");
-  assert.equal(receipt.requested, "verdict");
+  assert.equal(receipt.requested, "review");
   assert.equal(
     receipt.code,
     "DIFF_OUTSIDE_PATHS",

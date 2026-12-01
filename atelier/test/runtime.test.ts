@@ -402,7 +402,7 @@ test("a run document whose refusal code is outside the closed vocabulary is reje
 
 test("a run document whose refusal names no phase this build walks is rejected", () => {
   rejectedWith(
-    parseRunDoc(json(runDoc({ refusal: refusalDoc({ phase: "review" }) }))),
+    parseRunDoc(json(runDoc({ refusal: refusalDoc({ phase: "promotion" }) }))),
     "STORE_INCONSISTENT",
   );
 });

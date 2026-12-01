@@ -50,6 +50,13 @@ import type { JudgeSeat, PipelineOptions, WorkerFactory } from "../src/pipeline.
 import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
 import { openProjection, openRuntime } from "../src/runtime.ts";
 import type { RuntimeView } from "../src/runtime.ts";
+import type {
+  ReviewFinding,
+  ReviewInput,
+  ReviewOutput,
+  ReviewSeat,
+  SeatedReview,
+} from "../src/review.ts";
 import type { DerivedTicketDoc, Result, RunConventions } from "../src/schema.ts";
 
 // --- Fixtures: a real repository, a real store, throwaway directories ---
@@ -492,6 +499,71 @@ function standardPlanner(): PlannerSeat {
   };
 }
 
+// --- The review boundary: two seats that answer from a script ---
+
+/** What one review seat answers one pass with: a document, or the refusal it ends with. */
+type ReviewAnswer =
+  | { readonly document: ReviewOutput }
+  | { readonly refuse: DomainRejectionCode; readonly detail: string };
+
+interface ScriptedReview {
+  readonly seat: SeatedReview;
+  /** Every input the pipeline handed the seat, in order. */
+  readonly inputs: ReviewInput[];
+  next(answer: ReviewAnswer): void;
+}
+
+/** The review seat a case scripts, so what the pipeline asked it and answered with is readable. */
+function scriptedReview(seat: ReviewSeat): ScriptedReview {
+  const queued: ReviewAnswer[] = [];
+  const inputs: ReviewInput[] = [];
+  return {
+    seat: {
+      model: { provider: `${seat}-provider`, modelId: `${seat}-model` },
+      async review(input: ReviewInput): Promise<Result<ReviewOutput>> {
+        inputs.push(input);
+        const answer = queued.shift();
+        if (answer === undefined) {
+          throw new Error(`the ${seat} seat was consulted without a scripted answer`);
+        }
+        if ("refuse" in answer) {
+          return { ok: false, error: [{ code: answer.refuse, detail: answer.detail }] };
+        }
+        return { ok: true, value: answer.document };
+      },
+    },
+    inputs,
+    next(answer) {
+      queued.push(answer);
+    },
+  };
+}
+
+/** One review document, with the findings a case scripts. */
+function reviewDocument(seat: ReviewSeat, findings: readonly ReviewFinding[]): ReviewOutput {
+  return {
+    schemaVersion: 1,
+    seat,
+    summary: `the ${seat} seat reviewed the change`,
+    findings: [...findings],
+  };
+}
+
+/**
+ * The review seat the standard run is given, for the seat a case does not script:
+ * it finds nothing to fix, so a case about another step is never a case about a
+ * review finding.
+ */
+function cleanReview(seat: ReviewSeat): SeatedReview {
+  return {
+    model: { provider: `${seat}-provider`, modelId: `${seat}-model` },
+    review: async (): Promise<Result<ReviewOutput>> => ({
+      ok: true,
+      value: reviewDocument(seat, []),
+    }),
+  };
+}
+
 // --- The pipeline's options, and the run up to a phase ---
 
 function modelClient(): {
@@ -514,6 +586,8 @@ interface Seams {
   readonly worker: WorkerFactory;
   readonly judge?: JudgeSeat;
   readonly planner?: PlannerSeat;
+  readonly reviewer?: SeatedReview;
+  readonly qa?: SeatedReview;
   readonly restartLimit?: number;
   readonly models?: Models;
   readonly environment?: Readonly<Record<string, string>>;
@@ -531,6 +605,8 @@ function pipelineOptions(f: Fixture, seams: Seams): PipelineOptions {
     restartLimit: seams.restartLimit ?? RESTART_LIMIT,
     worker: seams.worker,
     planner: seams.planner ?? standardPlanner(),
+    reviewer: seams.reviewer ?? cleanReview("reviewer"),
+    qa: seams.qa ?? cleanReview("qa"),
     ...(seams.judge === undefined ? {} : { judge: seams.judge }),
     clock: () => AT,
   };
@@ -542,6 +618,10 @@ function judgeSeat(judge: ScriptedJudge): JudgeSeat {
 
 const NEW_GREETING =
   'export const greeting = (name: string): string => `hello ${name}`;\n';
+
+/** The greeting the fix attempt leaves: the empty name the review flagged, handled. */
+const FIXED_GREETING =
+  'export const greeting = (name: string): string => `hello ${name === "" ? "nobody" : name}`;\n';
 
 /** The run up to the implementation phase: initialised, approved, advanced out of ticket. */
 async function toImplementation(
@@ -556,6 +636,24 @@ async function toImplementation(
   const advanced = await advance(options, { from: "ticket" });
   assert.equal(advanced.kind, "advanced", `advance out of ticket: ${advanced.reason}`);
   assert.equal(advanced.phase, "implementation");
+}
+
+/**
+ * The run up to the review phase: implemented by one scoped attempt over a green
+ * check, which the implementation guard accepts and the machine advances to the
+ * review round.
+ */
+async function toReview(
+  f: Fixture,
+  options: PipelineOptions,
+  worker: ScriptedWorker,
+  overrides: Readonly<Record<string, unknown>> = {},
+): Promise<void> {
+  await toImplementation(f, options, overrides);
+  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
+  const implemented = await advance(options, { from: "implementation" });
+  assert.equal(implemented.kind, "advanced", `the green attempt advances: ${implemented.reason}`);
+  assert.equal(implemented.phase, "review", "a green attempt lands in the review round");
 }
 
 // --- Behaviour 1: init creates the run, and refuses to start anywhere else ---
@@ -879,7 +977,7 @@ test("a derivation that reaches outside the approved goal records TICKET_OUTSIDE
 
 // --- Behaviour 4: the implementation step runs one attempt and judges it ---
 
-test("a worker that leaves a scoped diff and a green check moves the run to verdict", async (context) => {
+test("a worker that leaves a scoped diff and a green check moves the run to the review round", async (context) => {
   const f = await fixture(context);
   const worker = scriptedWorker(f);
   const options = pipelineOptions(f, { worker: driverOf(worker) });
@@ -889,7 +987,7 @@ test("a worker that leaves a scoped diff and a green check moves the run to verd
   const result = await advance(options, { from: "implementation" });
 
   assert.equal(result.kind, "advanced", `the green attempt advances: ${result.reason}`);
-  assert.equal(result.phase, "verdict");
+  assert.equal(result.phase, "review", "the change is reviewed before any verdict is asked for");
   const attempt = result.view?.attempts.find((entry) => entry.role === "implementer");
   assert.notEqual(attempt, undefined, "the attempt the worker ran is on record");
   assert.equal(attempt?.conversation, "conversation-1", "the attempt records its own conversation");
@@ -1105,7 +1203,7 @@ test("a resume applies the answer the store already holds and commits the transi
     "advanced",
     `the resume commits the transition the stored answer earned: ${resumed.reason}`,
   );
-  assert.equal(resumed.phase, "verdict", "the run reaches the phase the interrupted step would have reached");
+  assert.equal(resumed.phase, "review", "the run reaches the phase the interrupted step would have reached");
   const recorded = await storedRun(f);
   assert.deepEqual(
     (recorded.run?.history ?? []).map((entry) => entry.outcome),
@@ -1241,6 +1339,211 @@ test("a second resume over an answer already applied commits nothing and reports
   assert.deepEqual(worker.conversations, [], "neither resume asks the worker for an answer");
 });
 
+// --- Behaviour 5b: the review phase consults both seats, and a fix attempt comes back to them ---
+
+/** The finding one seat reports as a defect: a severity, at a line of the diff. */
+const STYLE_FINDING: ReviewFinding = {
+  severity: "MEDIUM",
+  path: "src/greeting.ts",
+  line: 1,
+  message: "the greeting builds its answer with a template instead of a literal",
+};
+
+const EMPTY_NAME_FINDING: ReviewFinding = {
+  severity: "HIGH",
+  path: "src/greeting.ts",
+  line: 1,
+  message: "the greeting says hello to a missing name instead of handling it",
+};
+
+/** The run up to a blocked review round: both seats scripted, one round that found a defect. */
+async function toBlockedReview(
+  f: Fixture,
+  options: PipelineOptions,
+  worker: ScriptedWorker,
+  reviewer: ScriptedReview,
+  qa: ScriptedReview,
+): Promise<void> {
+  await toReview(f, options, worker);
+  reviewer.next({ document: reviewDocument("reviewer", [STYLE_FINDING]) });
+  qa.next({ document: reviewDocument("qa", [EMPTY_NAME_FINDING]) });
+  const blocked = await advance(options, { from: "review" });
+  assert.equal(blocked.kind, "refused", `the round is blocked: ${blocked.reason}`);
+  assert.equal(blocked.code, "REVIEW_BLOCKED");
+  assert.equal(blocked.phase, "review");
+}
+
+test("the review step consults both seats over the diff of the change, records both documents, and the HIGH finding is the seam while the MEDIUM is not", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const reviewer = scriptedReview("reviewer");
+  const qa = scriptedReview("qa");
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    reviewer: reviewer.seat,
+    qa: qa.seat,
+  });
+  await toReview(f, options, worker);
+  reviewer.next({ document: reviewDocument("reviewer", [STYLE_FINDING]) });
+  qa.next({ document: reviewDocument("qa", [EMPTY_NAME_FINDING]) });
+
+  const result = await advance(options, { from: "review" });
+
+  assert.equal(result.kind, "refused", `a blocking finding does not close the round: ${result.reason}`);
+  assert.equal(result.code, "REVIEW_BLOCKED");
+  assert.equal(result.phase, "review");
+  assert.equal(reviewer.inputs.length, 1, "the reviewer seat is consulted once");
+  assert.equal(qa.inputs.length, 1, "the qa seat is consulted once");
+  assert.deepEqual(
+    qa.inputs[0]?.diff,
+    reviewer.inputs[0]?.diff,
+    "both seats are consulted over the one diff of the change",
+  );
+  assert.ok(
+    (qa.inputs[0]?.diff.patch ?? "").includes(NEW_GREETING.trim()),
+    "the seats review the patch the change left, not a summary of it",
+  );
+  assert.deepEqual(qa.inputs[0]?.diff.files, ["src/greeting.ts"], "the seats are told the paths the diff touched");
+  assert.deepEqual(
+    qa.inputs[0]?.ticket,
+    DERIVED_TICKET,
+    "both seats review against the ticket the run derives and not another document",
+  );
+
+  const stored = await storedRun(f);
+  assert.deepEqual(
+    stored.reviews.map((record) => record.seat),
+    ["reviewer", "qa"],
+    "the store keeps one document per seat",
+  );
+  assert.deepEqual(
+    stored.reviews.map((record) => record.output.findings),
+    [[STYLE_FINDING], [EMPTY_NAME_FINDING]],
+    "each document is recorded with the findings it reports",
+  );
+  assert.deepEqual(
+    stored.reviews.map((record) => record.diffFiles),
+    [["src/greeting.ts"], ["src/greeting.ts"]],
+    "each document is recorded against the diff it answered",
+  );
+
+  const reason = result.view?.refusal?.reason ?? "";
+  assert.match(reason, /qa HIGH src\/greeting\.ts:1/, "the seam names the seat, the severity and path:line");
+  assert.ok(reason.includes(EMPTY_NAME_FINDING.message), "the seam carries the finding's message");
+  assert.equal(
+    reason.includes(STYLE_FINDING.message),
+    false,
+    "a MEDIUM finding opens no fix attempt, so it is no seam of this round",
+  );
+  assert.deepEqual(result.view?.refusal?.paths, ["src/greeting.ts"], "the refusal blames the seam path");
+  assert.equal(result.view?.status, "open", "the lifecycle is not closed by a blocked round");
+});
+
+test("the next call runs one fix attempt with the finding as its seam, re-reviews the diff it left and advances to verdict", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const reviewer = scriptedReview("reviewer");
+  const qa = scriptedReview("qa");
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    reviewer: reviewer.seat,
+    qa: qa.seat,
+  });
+  await toBlockedReview(f, options, worker, reviewer, qa);
+
+  worker.next({ write: { path: "src/greeting.ts", content: FIXED_GREETING }, answer: "handled the empty name" });
+  reviewer.next({ document: reviewDocument("reviewer", []) });
+  qa.next({ document: reviewDocument("qa", []) });
+
+  const fixed = await advance(options, { from: "review" });
+
+  assert.equal(fixed.kind, "advanced", `a clean re-review advances the run: ${fixed.reason}`);
+  assert.equal(fixed.phase, "verdict", "the round that found nothing blocking hands the run to the verdict");
+  assert.equal(worker.conversations.length, 2, "exactly one fix attempt runs, in a conversation of its own");
+  const seam = worker.prompts[1] ?? "";
+  assert.ok(seam.includes("qa HIGH src/greeting.ts:1"), "the fix attempt is handed the finding as its seam");
+  assert.ok(seam.includes(EMPTY_NAME_FINDING.message), "the seam reaches the worker with the finding's message");
+  assert.deepEqual(worker.reopened, [], "the fix attempt opens its own conversation");
+
+  assert.equal(reviewer.inputs.length, 2, "the reviewer seat reviews the diff the fix left");
+  assert.equal(qa.inputs.length, 2, "the qa seat reviews the diff the fix left");
+  assert.ok(
+    (qa.inputs[1]?.diff.patch ?? "").includes(FIXED_GREETING.trim()),
+    "the re-review is handed the diff the fix attempt left, not the one it was opened for",
+  );
+  const stored = await storedRun(f);
+  assert.deepEqual(
+    stored.attempts.map((attempt) => attempt.role),
+    ["implementer", "implementer"],
+    "the fix attempt is an implementer attempt",
+  );
+  assert.equal(stored.reviews.length, 4, "both seats answered the round and its re-review");
+  assert.deepEqual(
+    stored.run?.history.map((entry) => entry.outcome),
+    ["admitted", "advanced", "admitted", "advanced", "rejected", "admitted", "advanced"],
+    "the round that blocked, the fix attempt and the round it earned are each on record",
+  );
+});
+
+test("a fix attempt whose diff leaves allowedPaths is refused with DIFF_OUTSIDE_PATHS, stays at review and records no review", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const reviewer = scriptedReview("reviewer");
+  const qa = scriptedReview("qa");
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    reviewer: reviewer.seat,
+    qa: qa.seat,
+  });
+  await toBlockedReview(f, options, worker, reviewer, qa);
+
+  worker.next({ write: { path: "src/elsewhere.ts", content: "export const elsewhere = 1;\n" }, answer: "edited elsewhere" });
+
+  const refused = await advance(options, { from: "review" });
+
+  assert.equal(refused.kind, "refused", `a fix outside the ticket is refused: ${refused.reason}`);
+  assert.equal(refused.code, "DIFF_OUTSIDE_PATHS");
+  assert.equal(refused.phase, "review", "the phase stays at the review round");
+  assert.equal(refused.view?.refusal?.phase, "review", "the refusal names the phase it occurred in");
+  const stored = await storedRun(f);
+  assert.equal(stored.reviews.length, 2, "a refused fix attempt is never re-reviewed in the same call");
+  assert.equal(stored.run?.execution, "idle", "the attempt that answered is released");
+  assert.equal(stored.run?.lifecycle.status, "open", "a refused fix closes nothing");
+});
+
+test("a round still blocked with the fix budget spent completes the run failed with REVIEW_BLOCKED", async (context) => {
+  const f = await fixture(context);
+  const worker = scriptedWorker(f);
+  const reviewer = scriptedReview("reviewer");
+  const qa = scriptedReview("qa");
+  const options = pipelineOptions(f, {
+    worker: driverOf(worker),
+    reviewer: reviewer.seat,
+    qa: qa.seat,
+  });
+  await toBlockedReview(f, options, worker, reviewer, qa);
+
+  worker.next({ write: { path: "src/greeting.ts", content: FIXED_GREETING }, answer: "handled the empty name" });
+  reviewer.next({ document: reviewDocument("reviewer", []) });
+  qa.next({ document: reviewDocument("qa", [EMPTY_NAME_FINDING]) });
+
+  const closed = await advance(options, { from: "review" });
+
+  assert.equal(closed.kind, "completed", `a round out of fix attempts closes the run: ${closed.reason}`);
+  assert.equal(closed.verdict, "failed");
+  assert.equal(closed.code, "REVIEW_BLOCKED", "a rule-closed completion carries its code");
+  assert.equal(closed.phase, "review", "the run closes where it stood, and it never regresses");
+  assert.equal(closed.view?.status, "completed");
+  assert.equal(closed.view?.verdict, "failed");
+  const stored = await storedRun(f);
+  assert.equal(stored.run?.lifecycle.status, "completed");
+  assert.deepEqual(stored.run?.lifecycle, { status: "completed", verdict: "failed" });
+  assert.equal(stored.run?.refusal?.code, "REVIEW_BLOCKED", "the refusal the rule closed on is on record");
+  assert.equal(stored.run?.refusal?.phase, "review");
+  assert.equal(stored.run?.history.at(-1)?.outcome, "completed");
+  assert.equal(stored.reviews.length, 4, "the re-review is recorded before the round closes");
+});
+
 // --- Behaviour 5: the verdict step rechecks before it consults the judge ---
 
 test("the verdict step completes with exactly one verdict, recorded with the artifact it judged", async (context) => {
@@ -1251,9 +1554,9 @@ test("the verdict step completes with exactly one verdict, recorded with the art
     worker: driverOf(worker),
     judge: judgeSeat(judge),
   });
-  await toImplementation(f, options);
-  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
-  await advance(options, { from: "implementation" });
+  await toReview(f, options, worker);
+  const reviewed = await advance(options, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
 
   const result = await advance(options, { from: "verdict" });
 
@@ -1291,9 +1594,9 @@ test("a failed recheck never reaches the judge and records OBJECTIVE_RECHECK_FAI
     worker: driverOf(worker),
     judge: judgeSeat(judge),
   });
-  await toImplementation(f, options);
-  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
-  await advance(options, { from: "implementation" });
+  await toReview(f, options, worker);
+  const reviewed = await advance(options, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
   f.check.state = "red";
 
   const result = await advance(options, { from: "verdict" });
@@ -1318,9 +1621,9 @@ test("a judge refusal keeps the run at verdict with JUDGE_OUTPUT_INVALID", async
     worker: driverOf(worker),
     judge: judgeSeat(judge),
   });
-  await toImplementation(f, options);
-  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
-  await advance(options, { from: "implementation" });
+  await toReview(f, options, worker);
+  const reviewed = await advance(options, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
 
   const result = await advance(options, { from: "verdict" });
 
@@ -1536,9 +1839,9 @@ test("the judge's seat is built for the restarts the run counts, so the worker a
     },
   };
   const options = pipelineOptions(f, { worker: driverOf(worker), judge: seat });
-  await toImplementation(f, options);
-  worker.next({ write: { path: "src/greeting.ts", content: NEW_GREETING }, answer: "added greet" });
-  await advance(options, { from: "implementation" });
+  await toReview(f, options, worker);
+  const reviewed = await advance(options, { from: "review" });
+  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
 
   const result = await advance(options, { from: "verdict" });
 

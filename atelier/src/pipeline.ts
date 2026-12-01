@@ -64,6 +64,7 @@ import { createHarnessDriver } from "./harness.ts";
 import { createJudge } from "./judge.ts";
 import type { JudgeDriver } from "./judge.ts";
 import { decideTransition, transitionReceipt } from "./machine.ts";
+import { REVIEW_FIX_ATTEMPTS } from "./machine.ts";
 import type {
   AttemptRef,
   ExecutionState,
@@ -79,6 +80,8 @@ import { createPlannerSeat } from "./planner.ts";
 import type { PlannerSeat } from "./planner.ts";
 import { openProjection, openRuntime, recordSeatCheck } from "./runtime.ts";
 import type { AttemptAnswer, Judgement, Runtime, RuntimeView, VerdictRecord } from "./runtime.ts";
+import { severityRule } from "./review.ts";
+import type { ReviewOutput, ReviewSeat, SeatedReview, SeverityOutcome } from "./review.ts";
 import { PHASES } from "./schema.ts";
 import type {
   AttemptPolicyDoc,
@@ -97,12 +100,13 @@ import type {
   ValidationError,
 } from "./schema.ts";
 
-// --- The run's vocabulary: three phases, and the one step out of each ---
+// --- The run's vocabulary: the phases, and the one step out of each ---
 
 /** The phase one step asks the machine for. */
 const NEXT_REQUEST: Readonly<Record<Phase, PhaseRequest>> = {
   ticket: "implementation",
-  implementation: "verdict",
+  implementation: "review",
+  review: "verdict",
   verdict: "completed",
 };
 
@@ -169,6 +173,12 @@ export interface PipelineOptions {
   readonly judge?: JudgeSeat;
   /** The planner. Without one the run derives through the seat built over its own boundaries. */
   readonly planner?: PlannerSeat;
+  /**
+   * The two review seats. Without them the review step is blocked before it writes
+   * anything, and the seat that is missing is the one it names.
+   */
+  readonly reviewer?: SeatedReview;
+  readonly qa?: SeatedReview;
   /** Clock value the caller supplies: no step reads a clock of its own. */
   readonly clock?: () => string;
 }
@@ -327,14 +337,39 @@ function executionOf(state: RunState): ExecutionState {
       : "none";
   return {
     revision: state.run.revision,
-    attempts: {
-      ticket: state.runtimeView.attempts.filter((policy) => policy.role === "verifier").length,
-      implementation: state.runtimeView.attempts.filter((policy) => policy.role === "implementer")
-        .length,
-      verdict: 0,
-    },
+    attempts: attemptsByPhase(state.run.history),
     inFlight,
   };
+}
+
+/**
+ * How many attempts each phase consumed, read from the history alone: an admission
+ * is filed under the phase the run was in when it happened.
+ *
+ * Counting by attempt role would file the fix attempt a blocked review round opens
+ * under the implementation phase, because a fix attempt is an implementer attempt
+ * like any other. The phase the run stood in is the fact the counter is about.
+ */
+function attemptsByPhase(history: readonly RunTransition[]): Record<Phase, number> {
+  const counts = {} as Record<Phase, number>;
+  for (const phase of PHASES) counts[phase] = 0;
+  let index = 0;
+  for (const entry of history) {
+    if (entry.outcome === "advanced") {
+      index += 1;
+      continue;
+    }
+    if (entry.outcome !== "admitted") continue;
+    const phase = PHASES[index];
+    if (phase === undefined) {
+      throw new PipelineRefused(
+        "STORE_INCONSISTENT",
+        `the run records an admission ${index} phases in, and this build walks ${PHASES.length} phases`,
+      );
+    }
+    counts[phase] += 1;
+  }
+  return counts;
 }
 
 /** The approval, as the run document holds it, or null while none was granted. */
@@ -534,6 +569,7 @@ function machineInputOf(input: {
   readonly guards: GuardResults;
   readonly artifactSha256: string;
   readonly verdict: FinalVerdict | null;
+  readonly review: SeverityOutcome | null;
 }): TransitionInput {
   const goal = parseGoalDoc(input.state.run.request);
   const derived = input.state.runtimeView.tickets.at(-1)?.doc ?? null;
@@ -560,6 +596,7 @@ function machineInputOf(input: {
     derived,
     containment,
     verdict: input.verdict,
+    review: input.review,
     artifactSha256: input.artifactSha256,
     createdAt: input.at,
   };
@@ -585,7 +622,7 @@ function planOf(
       return {
         command,
         outcome: "completed",
-        code: null,
+        code: receipt.code,
         reason: receipt.reason,
         paths: [],
         verdict: decision.verdict,
@@ -908,6 +945,7 @@ export async function advance(
     guards: UNMEASURED,
     artifactSha256: state.run.requestSha256,
     verdict: null,
+    review: null,
   });
   const currency = decideTransition(probe);
   if (currency.kind !== "advance" && currency.kind !== "complete") {
@@ -921,6 +959,8 @@ export async function advance(
       return await advanceTicket(options, runtime, state, input.from, at);
     case "implementation":
       return await advanceImplementation(options, runtime, state, input.from, at);
+    case "review":
+      return await advanceReview(options, runtime, state, input.from, at);
     case "verdict":
       return await advanceVerdict(options, runtime, state, input.from, at);
     default:
@@ -967,6 +1007,7 @@ async function advanceTicket(
     },
     artifactSha256: current.value.run.requestSha256,
     verdict: null,
+    review: null,
   });
   return await record(
     options,
@@ -1198,6 +1239,7 @@ async function completeAttempt(
     },
     artifactSha256: measured.artifactSha256,
     verdict: null,
+    review: null,
   });
   return await record(
     options,
@@ -1249,6 +1291,298 @@ async function attemptTaskOf(
       },
     },
   };
+}
+
+/**
+ * The two review seats a round is measured by, or the seat whose boundary the run
+ * does not hold: a round nobody can staff is blocked before it writes anything.
+ */
+type ReviewSeats =
+  | { readonly ok: true; readonly reviewer: SeatedReview; readonly qa: SeatedReview }
+  | { readonly ok: false; readonly detail: string };
+
+function reviewSeatsFor(options: PipelineOptions): ReviewSeats {
+  if (options.reviewer === undefined) {
+    return { ok: false, detail: "the reviewer seat is not configured, so no review round runs" };
+  }
+  if (options.qa === undefined) {
+    return { ok: false, detail: "the qa seat is not configured, so no review round runs" };
+  }
+  return { ok: true, reviewer: options.reviewer, qa: options.qa };
+}
+
+/** The diff of the change as the guards measure it, or the code the refusal records. */
+type DiffMeasurement =
+  | { readonly ok: true; readonly diff: DiffEvidence }
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string };
+
+async function measureDiffOf(
+  options: PipelineOptions,
+  state: RunState,
+): Promise<DiffMeasurement> {
+  const workspace = await evaluateWorkspace({
+    git: options.git,
+    recorded: recordedWorkspace(state),
+    baseRef: state.run.baseCommit,
+    baseline: baselineOf(state),
+  });
+  if (!workspace.ok) {
+    return {
+      ok: false,
+      code: workspace.error[0]?.code ?? "CHECK_FAILED",
+      detail: `the diff the review round reviews cannot be established: ${describeErrors(workspace.error)}`,
+    };
+  }
+  const patch = workspace.value.patch;
+  return {
+    ok: true,
+    diff: {
+      patch,
+      sha256: sha256Hex(patch),
+      files: uniqueSorted([...workspace.value.changedFiles, ...workspace.value.untrackedFiles]),
+    },
+  };
+}
+
+/** What the fix attempt left: the run it moved, or the refusal it is recorded with. */
+type FixOutcome =
+  | { readonly ok: true; readonly state: RunState }
+  | { readonly ok: false; readonly result: StepResult };
+
+/**
+ * The one fix attempt a blocked review round opens: an implementer attempt over the
+ * ticket's scope, handed the round's refusal as its seam, and measured by the same
+ * objective guards as the attempt the ticket earned.
+ *
+ * A red measurement is recorded with the guard's own code and the run stays at the
+ * review round: the diff a refused fix left is never re-reviewed in the same call.
+ */
+async function fixAttempt(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  ticket: Ticket,
+  at: string,
+): Promise<FixOutcome> {
+  const seat = workerSeat(options);
+  if (!seat.ok) {
+    return {
+      ok: false,
+      result: blocked(
+        state.phase,
+        seat.error[0]?.code ?? "MODEL_UNAVAILABLE",
+        `the worker cannot run the fix attempt: ${describeErrors(seat.error)}`,
+        await viewOf(state, options),
+      ),
+    };
+  }
+  const attempt = state.runtimeView.attempts.length + 1;
+  const readablePaths = uniqueSorted([...ticket.allowedPaths, ...ticket.contextPaths]);
+  const writablePaths = [...ticket.allowedPaths];
+  const policy: AttemptPolicyDoc = {
+    schemaVersion: 1,
+    runId: state.run.runId,
+    attempt,
+    role: "implementer",
+    readablePaths,
+    writablePaths,
+  };
+  const worker = await runAttempt(
+    seat.value.driver,
+    workerSetupOf(options, seat.value),
+    await attemptTaskOf(options, state, policy, ticket),
+  );
+  await runtime.admit({
+    runId: state.run.runId,
+    request: state.run.request,
+    expectedBranch: state.run.expectedBranch,
+    baseCommit: state.run.baseCommit,
+    attempt,
+    role: "implementer",
+    readablePaths,
+    writablePaths,
+    conversation: worker.conversation,
+    at,
+  });
+  const evaluation = await evaluateImplementation({
+    ticket,
+    git: options.git,
+    runner: options.runner,
+    recorded: recordedWorkspace(state),
+    baseRef: state.run.baseCommit,
+    baseline: baselineOf(state),
+  });
+  await runtime.answer({
+    attempt: worker.attempt,
+    answer: worker.answer,
+    evidence: evidenceText(evaluation),
+  });
+  const current = await readState(runtime);
+  if (current === null) {
+    throw new PipelineRefused("STORE_INCONSISTENT", "the store lost the run it just admitted");
+  }
+  if (evaluation.ok) return { ok: true, state: current };
+  const first = evaluation.error[0];
+  return {
+    ok: false,
+    result: await record(
+      options,
+      runtime,
+      current,
+      refusalPlan(
+        "advance",
+        first?.code ?? "CHECK_FAILED",
+        `the fix attempt left a diff the guards refuse: ${first?.detail ?? "the guards named no defect"}`,
+        first?.paths ?? [],
+      ),
+      at,
+    ),
+  };
+}
+
+/** One seat's answer to the round, with the seat it belongs to. */
+interface ReviewSeatAnswer {
+  readonly seat: ReviewSeat;
+  readonly answer: Result<ReviewOutput>;
+}
+
+/**
+ * The review phase: the round a blocked gate opens a fix attempt from, and the
+ * gate both seats measure the change by.
+ *
+ * The round records one document per seat, and the severity rule over the two is
+ * the gate the machine decides with. Both seats are consulted over the same diff,
+ * in parallel, and a seat that produced no document refuses the round with its own
+ * code: a round with one document is not a review, and none is invented.
+ */
+async function advanceReview(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  from: Phase,
+  at: string,
+): Promise<StepResult> {
+  const gate = gateOf(
+    state,
+    "the run holds no approval on record, so no baseline was measured for this review",
+  );
+  if (!gate.ok) {
+    return await record(
+      options,
+      runtime,
+      state,
+      refusalPlan("advance", gate.code, gate.reason),
+      at,
+    );
+  }
+  const ticket = gate.ticket;
+  const seats = reviewSeatsFor(options);
+  if (!seats.ok) {
+    return blocked(
+      state.phase,
+      "MODEL_UNAVAILABLE",
+      `${seats.detail}, so the run cannot be reviewed`,
+      await viewOf(state, options),
+    );
+  }
+  const spent = executionOf(state).attempts.review;
+  const pendingFix = state.run.refusal?.code === "REVIEW_BLOCKED";
+  let current = state;
+  if (pendingFix && spent < REVIEW_FIX_ATTEMPTS) {
+    const fixed = await fixAttempt(options, runtime, state, ticket, at);
+    if (!fixed.ok) return fixed.result;
+    current = fixed.state;
+  }
+  const measured = await measureDiffOf(options, current);
+  if (!measured.ok) {
+    const input = machineInputOf({
+      state: current,
+      from,
+      at,
+      guards: {
+        baseline: "passed",
+        implementation: UNMEASURED_IMPLEMENTATION,
+        objectiveRecheck: "failed",
+      },
+      artifactSha256: current.run.requestSha256,
+      verdict: null,
+      review: null,
+    });
+    const plan = planOf("advance", input, decideTransition(input));
+    return await record(
+      options,
+      runtime,
+      current,
+      { ...plan, code: measured.code, reason: `${plan.reason}: ${measured.detail}` },
+      at,
+    );
+  }
+  const diff = measured.diff;
+  const subject = { ticket, diff: { patch: diff.patch, files: diff.files } };
+  const answers = await Promise.all([
+    seats.reviewer.review(subject),
+    seats.qa.review(subject),
+  ]);
+  const documents: ReviewOutput[] = [];
+  const consulted: readonly ReviewSeatAnswer[] = [
+    { seat: "reviewer", answer: answers[0] },
+    { seat: "qa", answer: answers[1] },
+  ];
+  for (const entry of consulted) {
+    if (!entry.answer.ok) continue;
+    documents.push(entry.answer.value);
+    await runtime.recordReview({
+      seat: entry.seat,
+      diffFiles: diff.files,
+      output: entry.answer.value,
+    });
+  }
+  const missing = consulted.find((entry) => !entry.answer.ok);
+  if (missing !== undefined && !missing.answer.ok) {
+    const first = missing.answer.error[0];
+    return await record(
+      options,
+      runtime,
+      current,
+      refusalPlan(
+        "advance",
+        first?.code ?? "SCHEMA_UNSUPPORTED",
+        `the ${missing.seat} seat produced no review document: ${first?.detail ?? "the seat named no defect"}`,
+      ),
+      at,
+    );
+  }
+  const input = machineInputOf({
+    state: current,
+    from,
+    at,
+    guards: {
+      baseline: "passed",
+      implementation: UNMEASURED_IMPLEMENTATION,
+      objectiveRecheck: "failed",
+    },
+    artifactSha256: diff.sha256,
+    verdict: null,
+    review: severityRule(documents),
+  });
+  const decision = decideTransition(input);
+  const plan = planOf("advance", input, decision);
+  // A completion the rule closed still closes the lifecycle, and the judgement it
+  // closes on is the verdict it recorded; the code it was closed with travels in
+  // the refusal the same commit writes.
+  if (decision.kind !== "complete") {
+    return await record(options, runtime, current, plan, at);
+  }
+  return await record(
+    options,
+    runtime,
+    current,
+    {
+      ...plan,
+      judgement: { kind: "verdict", verdict: decision.verdict, artifactSha256: diff.sha256 },
+    },
+    at,
+  );
 }
 
 /**
@@ -1368,6 +1702,7 @@ async function advanceVerdict(
       },
       artifactSha256,
       verdict: null,
+      review: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
     return await record(
@@ -1404,6 +1739,7 @@ async function advanceVerdict(
     },
     artifactSha256: measured.diff.sha256,
     verdict: null,
+    review: null,
   });
   const judge = createJudge({
     recheck: "passed",
@@ -1500,9 +1836,10 @@ export async function resumeRun(options: PipelineOptions): Promise<StepResult> {
     case "continue":
       // The attempt the run was executing is continued where the dead process
       // left it: a run in the phase that attempt works in reopens its
-      // conversation and asks the follow-up there. A store that holds an attempt
-      // in flight in another phase is a state this build never writes, so the
-      // interruption is counted and nothing is asked.
+      // conversation and asks the follow-up there. An attempt in flight in any
+      // other phase — the fix attempt a blocked review round opens is one — is
+      // not continued: the interruption is counted, nothing is asked, and the
+      // attempt ends at the restart limit the run was opened with.
       if (after.phase !== "implementation") {
         return {
           kind: "resumed",
@@ -1643,6 +1980,7 @@ async function applyStoredAnswer(
     },
     artifactSha256: measured.artifactSha256,
     verdict: null,
+    review: null,
   });
   return await record(options, runtime, state, planOf("resume", input, decideTransition(input)), at);
 }

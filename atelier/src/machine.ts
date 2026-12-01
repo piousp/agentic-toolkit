@@ -1,5 +1,6 @@
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
 import type { ContainmentResult, GoalProjection } from "./goal.ts";
+import type { FixSeam, SeverityOutcome } from "./review.ts";
 import type {
   DerivedTicketDoc,
   FinalVerdict,
@@ -19,6 +20,12 @@ export type TransitionRejectionCode = DomainRejectionCode | ProtocolErrorCode;
 /** A request either names the next phase or closes the lifecycle. */
 export type PhaseRequest = Phase | "completed";
 
+/**
+ * How many fix attempts one review round opens: the severity rule's own ceiling,
+ * and the whole of it. A round still blocked after them closes the run failed.
+ */
+export const REVIEW_FIX_ATTEMPTS = 1;
+
 export interface TransitionRequest {
   requestId: string;
   /** Phase the caller believes the lifecycle is in; a stale value is rejected. */
@@ -34,7 +41,11 @@ export type LifecycleStatus =
 export interface ExecutionState {
   /** Revision of the last persisted transition; a new receipt carries revision + 1. */
   revision: number;
-  /** Attempts already consumed per phase, counted by the runner and never by this module. */
+  /**
+   * Attempts already consumed per phase, counted by the runner and never by this
+   * module. An attempt is filed under the phase the run was in when it was
+   * admitted, so the fix attempt a blocked review round opens is a review attempt.
+   */
   attempts: Readonly<Record<Phase, number>>;
   /**
    * The attempt the runner is executing right now, or "none" when it is idle.
@@ -86,8 +97,8 @@ export interface TransitionReceipt {
   outcome: ReceiptOutcome;
   /**
    * The code that decided the transition, so an audit reconstructs the reason
-   * without reading the prose. Required: null only when the request advanced or
-   * completed, where no rejection code exists.
+   * without reading the prose. Required: null where no rejection code exists — an
+   * advance, and a completion the judge's own verdict closed.
    */
   code: TransitionRejectionCode | null;
   reason: string;
@@ -100,7 +111,17 @@ export interface TransitionReceipt {
 
 export type TransitionDecision =
   | { kind: "advance"; next: Phase }
-  | { kind: "complete"; verdict: FinalVerdict }
+  /**
+   * Completion, with the code that closed the run when a rule closed it: a review
+   * round that stayed blocked with its fix attempts spent completes `failed` and
+   * carries REVIEW_BLOCKED, and a verdict the judge returned carries no code.
+   */
+  | {
+      kind: "complete";
+      verdict: FinalVerdict;
+      code: TransitionRejectionCode | null;
+      reason: string;
+    }
   | { kind: "stay"; receipt: TransitionReceipt }
   | { kind: "reject"; code: TransitionRejectionCode; receipt: TransitionReceipt };
 
@@ -120,6 +141,11 @@ export interface TransitionInput {
   containment: ContainmentResult | null;
   /** The judge verdict once the judge has answered; null while it has not. */
   verdict: FinalVerdict | null;
+  /**
+   * The gate the review round measured through the severity rule, or null while
+   * no round measured one: a gate nobody measured never reads as clean.
+   */
+  review: SeverityOutcome | null;
   /** Identity of the artifact the request concerns, such as the sha256 of the goal bytes. */
   artifactSha256: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
@@ -288,17 +314,17 @@ function rejectInvalidGoal(
 }
 
 function decideImplementation(input: TransitionInput): TransitionDecision {
-  if (input.request.requested !== "verdict") {
+  if (input.request.requested !== "review") {
     return reject(
       input,
       "INVALID_TRANSITION",
-      `phase implementation can only advance to verdict, not to ${input.request.requested}`,
+      `phase implementation can only advance to review, not to ${input.request.requested}`,
     );
   }
   const guard = input.guards.implementation;
   switch (guard.status) {
     case "passed":
-      return { kind: "advance", next: "verdict" };
+      return { kind: "advance", next: "review" };
     case "failed":
       return reject(
         input,
@@ -309,6 +335,61 @@ function decideImplementation(input: TransitionInput): TransitionDecision {
     default:
       return assertNever(guard);
   }
+}
+
+/** One blocking seam, rendered as the receipt reason names it. */
+function describeSeam(seam: FixSeam): string {
+  const finding = seam.finding;
+  return `${seam.seat} ${finding.severity} ${finding.path}:${finding.line} ${finding.message}`;
+}
+
+/** Every blocking seam of one round, so none is dropped from the reason. */
+function describeSeams(seams: readonly FixSeam[]): string {
+  return seams.map(describeSeam).join("; ");
+}
+
+/**
+ * The review phase: the severity rule's gate, and the fix attempt it opens.
+ *
+ * A finding that blocks does not close the round: it opens a fix attempt and the
+ * diff comes back to both seats. The round closes `failed` with REVIEW_BLOCKED
+ * only once the fix attempts are spent, and a gate nobody measured reads as
+ * blocked rather than as clean.
+ */
+function decideReview(input: TransitionInput): TransitionDecision {
+  if (input.request.requested !== "verdict") {
+    return reject(
+      input,
+      "INVALID_TRANSITION",
+      `phase review can only advance to verdict, not to ${input.request.requested}`,
+    );
+  }
+  const review = input.review;
+  if (review === null) {
+    return stay(
+      input,
+      "REVIEW_BLOCKED",
+      "no measured gate; a gate nobody measured never reads as clean",
+    );
+  }
+  if (!review.opensFixAttempt) {
+    return { kind: "advance", next: "verdict" };
+  }
+  const spent = input.execution.attempts.review;
+  if (spent >= REVIEW_FIX_ATTEMPTS) {
+    return {
+      kind: "complete",
+      verdict: "failed",
+      code: "REVIEW_BLOCKED",
+      reason: `the review round is still blocked by ${describeSeams(review.seams)} with ${spent} of ${REVIEW_FIX_ATTEMPTS} fix attempts spent`,
+    };
+  }
+  return stay(
+    input,
+    "REVIEW_BLOCKED",
+    `the review round found ${describeSeams(review.seams)}, so a fix attempt opens with them as its seam`,
+    review.seams.map((seam) => seam.finding.path),
+  );
 }
 
 function decideVerdict(input: TransitionInput): TransitionDecision {
@@ -344,7 +425,12 @@ function decideVerdict(input: TransitionInput): TransitionDecision {
     case "verified":
     case "partial":
     case "failed":
-      return { kind: "complete", verdict };
+      return {
+        kind: "complete",
+        verdict,
+        code: null,
+        reason: `lifecycle completed with verdict ${verdict}`,
+      };
     default:
       return assertNever(verdict);
   }
@@ -407,6 +493,8 @@ export function decideTransition(input: TransitionInput): TransitionDecision {
       return decideTicket(input);
     case "implementation":
       return decideImplementation(input);
+    case "review":
+      return decideReview(input);
     case "verdict":
       return decideVerdict(input);
     default:
@@ -424,6 +512,7 @@ export function judgeRequest(input: TransitionInput): JudgeRequest | null {
   switch (phase) {
     case "ticket":
     case "implementation":
+    case "review":
       return null;
     case "verdict":
       break;
@@ -458,12 +547,7 @@ export function transitionReceipt(
         `advanced from ${input.phase} to ${decision.next}`,
       );
     case "complete":
-      return makeReceipt(
-        input,
-        "completed",
-        null,
-        `lifecycle completed with verdict ${decision.verdict}`,
-      );
+      return makeReceipt(input, "completed", decision.code, decision.reason);
     case "stay":
       return decision.receipt;
     case "reject":

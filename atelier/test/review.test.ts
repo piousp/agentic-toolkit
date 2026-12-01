@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -577,7 +577,12 @@ test("the prompt carries the ticket verbatim as JSON, the paths the diff touched
     "the prompt names the one tool the seat answers through",
   );
 
-  const rendered = reviewPrompt(REVIEW_INPUT, fixture.root);
+  assert.ok(
+    request.includes("## Seat\n\nreviewer"),
+    "the prompt names the seat the review answers for",
+  );
+
+  const rendered = reviewPrompt(REVIEW_INPUT, fixture.root, "reviewer");
   assert.ok(rendered.includes(PATCH), "the prompt renders the patch where the seat is asked");
   assert.equal(
     rendered.includes("Review the change."),
@@ -804,5 +809,82 @@ test("a finding that names a path the diff did not touch is handed back to the m
     reviewed.error[0]?.detail ?? "",
     /without a review document/,
     "the refusal the pass ends with is the missing document, never the defect the tool already reported",
+  );
+});
+
+// --- The two corrections: the scope a seat reads, and the seat it reports ---
+
+/** The line the context path holds, which no diff touched and the seat may still read. */
+const CONTEXT_MARKER = 'export const PLANNER_MARKER = "the planner reads the goal";';
+
+test("a review seat reads the ticket's scope, so it opens a context path the diff never touched", async (context) => {
+  const fixture = await workspace(context);
+  await writeFile(join(fixture.root, "atelier/src/planner.ts"), `${CONTEXT_MARKER}\n`, "utf8");
+  const model = recordingModel();
+  const seat = seatedReview(fixture, model, "reviewer", recordingOpener(observing()));
+
+  model.answer(
+    [fauxToolCall("grep", { path: "atelier/src/planner.ts", pattern: "PLANNER_MARKER" })],
+    { stopReason: "toolUse" },
+  );
+  model.answer([fauxToolCall(REVIEW_TOOL, REVIEWER_DOCUMENT)], { stopReason: "toolUse" });
+  model.answer([fauxText("the review is reported")]);
+  const reviewed = await seat.review(REVIEW_INPUT);
+
+  const searched = toolResults(model.requests[1] ?? []);
+  assert.equal(searched.length, 1, "the search answered the one call it was handed");
+  assert.equal(searched[0]?.name, "grep");
+  assert.equal(
+    searched[0]?.isError,
+    false,
+    "the ticket's context path is inside the scope the review pass reads, though the diff never touched it",
+  );
+  assert.ok(
+    (searched[0]?.text ?? "").includes("PLANNER_MARKER"),
+    "the search reports a line of the context file, so the seat read it",
+  );
+  assert.equal(reviewed.ok, true, "the pass goes on and reports its review");
+});
+
+test("a qa seat that reports the reviewer's review is refused, records nothing, and the prompt names the seat it answers for", async (context) => {
+  const fixture = await workspace(context);
+  const model = recordingModel();
+  const seat = seatedReview(fixture, model, "qa", recordingOpener(observing()));
+
+  model.answer([fauxToolCall(REVIEW_TOOL, REVIEWER_DOCUMENT)], { stopReason: "toolUse" });
+  model.answer([fauxText("I could not report the review")]);
+  const reviewed = await seat.review(REVIEW_INPUT);
+
+  const handedBack = toolResults(model.requests[1] ?? []);
+  assert.equal(handedBack.length, 1, "the tool answered the one call it was handed");
+  assert.equal(handedBack[0]?.name, REVIEW_TOOL, "report_review is the tool that answered");
+  assert.equal(
+    handedBack[0]?.isError,
+    true,
+    "a document of the other seat is handed back as an error result, so the conversation goes on",
+  );
+  assert.ok(
+    (handedBack[0]?.text ?? "").includes("SCHEMA_UNSUPPORTED"),
+    "the refusal names the code the seat's own document earns",
+  );
+  assert.ok(
+    (handedBack[0]?.text ?? "").includes("reviewer") && (handedBack[0]?.text ?? "").includes("qa"),
+    "the refusal names both the seat the document answers for and the seat that opened it",
+  );
+
+  assert.equal(reviewed.ok, false, "a document of another seat records nothing");
+  if (reviewed.ok) return;
+  assert.equal(reviewed.error[0]?.code, "SCHEMA_UNSUPPORTED");
+  assert.match(
+    reviewed.error[0]?.detail ?? "",
+    /without a review document/,
+    "the pass ends with no review, and no document is invented from the prose",
+  );
+
+  const asked = textOf(model.requests[0] ?? []);
+  assert.ok(asked.includes("## Seat\n\nqa"), "the prompt names the seat the review answers for");
+  assert.ok(
+    asked.includes("report the seat you answer for: qa"),
+    "the seat the answer must name is the seat the prompt declares",
   );
 });
