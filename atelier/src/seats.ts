@@ -120,15 +120,15 @@ export const SEAT_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls"] a
 export type SeatToolName = (typeof SEAT_TOOL_NAMES)[number];
 
 /**
- * The closed list of answer tools: the one tool a seat that answers through a
- * tool is offered, sister to SEAT_TOOL_NAMES.
+ * The closed list of answer tools: the tools a seat may answer through, one of
+ * them per seat, sister to SEAT_TOOL_NAMES.
  *
  * The six are offered to every seat. An answer tool is offered only by the call
  * that declares one, and only from this list: a step adds its name here when that
  * step needs it, so no free string can name a tool this build has not decided a
  * seat may be offered.
  */
-export const SEAT_ANSWER_TOOL_NAMES = ["derive_ticket"] as const;
+export const SEAT_ANSWER_TOOL_NAMES = ["derive_ticket", "report_review"] as const;
 
 /** One name of the closed answer list. */
 export type SeatAnswerToolName = (typeof SEAT_ANSWER_TOOL_NAMES)[number];

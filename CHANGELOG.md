@@ -54,6 +54,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/planner.ts`, `atelier/test/planner.test.ts`: the planner seat, whose one answer is the `derive_ticket` tool over the derived ticket's closed document, with the last refusal handed to it on the next attempt.
 - `atelier/src/agents.ts`, `atelier/src/runtime.ts`, `atelier/test/agents.test.ts`, `atelier/test/runtime.test.ts`: the `run_check` tool, which runs the ticket's approved check and nothing else, and the writer that records its receipt beside the attempt in `atelier_seat_check`.
 - `atelier/src/chain.ts`, `atelier/test/chain.test.ts`: the chain's round layout, where each round's store is a sibling directory of the one before it, and the chain view, which walks `previousStore` back to round 1 and returns every round in order with the view its own store holds, refusing a chain that cannot close.
+- `atelier/src/review.ts`, `atelier/test/review.test.ts`: the review seat, whose one answer is the `report_review` tool over the closed review document, with the prompt that carries the ticket and the patch, the pair each of the two seats is named by in `ATELIER_REVIEWER` and `ATELIER_QA`, and `SCHEMA_UNSUPPORTED` for a pass that recorded no document.
+- `atelier/src/seats.ts`, `atelier/test/seats.test.ts`: `report_review` joins `derive_ticket` in the closed answer list, so a review seat can be offered the tool it answers through.
 
 ### Changed
 

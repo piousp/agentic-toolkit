@@ -339,8 +339,8 @@ test("a seat is offered its six tools and nothing else, a surface that is partia
 
   assert.deepEqual(
     [...SEAT_ANSWER_TOOL_NAMES],
-    ["derive_ticket"],
-    "the closed answer list holds the name a step needed, and no other",
+    ["derive_ticket", "report_review"],
+    "the closed answer list holds the name each step needed, and no other",
   );
   assert.equal(
     (SEAT_ANSWER_TOOL_NAMES as readonly string[]).includes("bash"),
