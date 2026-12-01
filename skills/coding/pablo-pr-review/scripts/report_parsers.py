@@ -33,7 +33,7 @@ BLOCKING = ("BLOCK", "HIGH")
 QA_TITLE = re.compile(r"## Code QA: .+")
 QA_DIFF = re.compile(r"diff: (handed-in|derived): .+")
 QA_FINDING = re.compile(rf"(?P<number>[1-9]\d*)\. \[(?P<severity>BLOCK|HIGH|MEDIUM|LOW)\] (?P<where>{LOC}): (?P<title>\S.*)")
-QA_LABEL = re.compile(r"\s+(?P<label>Failure scenario|Premises|Lens|Prescription): (?P<text>\S.*)")
+QA_LABEL = re.compile(r"\s+(?P<label>Failure scenario|Premises|Lens|Prescription):(?: (?P<text>.*))?")
 QA_PRESCRIPTION = re.compile(r"(API change|deterministic check|regression test|none) - .*")
 QA_DIFF_UNAVAILABLE = re.compile(r"DIFF_UNAVAILABLE: \S.*")
 QA_COVERAGE = re.compile(
@@ -50,7 +50,7 @@ CR_COVERAGE_HEADING = "### Coverage"
 CR_HEADER_ROW = "| ID | Tier | Tag | Section | Location | Rule | Summary |"
 CR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){7}")
 CR_BLOCK = re.compile(r"#### (?P<id>F[1-9]\d*) — (?P<tier>Blocker|Major|Minor|Nit|Question|FYI) — (?P<section>.+)")
-CR_BULLET = re.compile(r"- (?P<label>Rule|Evidence|Trigger|Impact|Fix|Gate): (?P<text>\S.*)")
+CR_BULLET = re.compile(r"- (?P<label>Rule|Evidence|Trigger|Impact|Fix|Gate):(?: (?P<text>.*))?")
 CR_VERDICT = re.compile(
     r"### Verdict: (?P<verdict>READY|NEEDS WORK) "
     r"\((?P<blockers>\d+) blockers, (?P<major>\d+) major, (?P<minor>\d+) minor, (?P<nits>\d+) nits, (?P<questions>\d+) questions\)"
@@ -233,7 +233,7 @@ def finished_finding(header: Line, found: re.Match[str], fields: list[list[str]]
 
 
 def add_label(number: int, labelled: re.Match[str], fields: list[list[str]]) -> None:
-    label, text = labelled["label"], labelled["text"]
+    label, text = labelled["label"], labelled["text"] or ""
     if fields and LABELS.index(label) <= LABELS.index(fields[-1][0]):
         raise ReportError(number, f"the labels come once each, in the order {', '.join(LABELS)}")
     if label == "Lens" and text not in LENSES:
@@ -265,7 +265,7 @@ def numbered_findings(body: list[Line]) -> list[Record]:
         if labelled:
             add_label(number, labelled, fields)
         elif fields:
-            fields[-1][1] += " " + line.strip()
+            fields[-1][1] = (fields[-1][1] + " " + line.strip()).strip()
         else:
             raise ReportError(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
     if header and found:
@@ -416,9 +416,9 @@ def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, lis
             raise ReportError(number, "a block opens with `#### F<n> — <Tier> — <Section>`")
         bullet = CR_BULLET.fullmatch(line)
         if bullet:
-            list(blocks.values())[-1].append([bullet["label"], bullet["text"]])
+            list(blocks.values())[-1].append([bullet["label"], bullet["text"] or ""])
         elif line.startswith("  ") and list(blocks.values())[-1]:
-            list(blocks.values())[-1][-1][1] += " " + line.strip()
+            list(blocks.values())[-1][-1][1] = (list(blocks.values())[-1][-1][1] + " " + line.strip()).strip()
         else:
             raise ReportError(number, f"a block holds only the bullets {', '.join(BULLETS)}")
     check(end)
