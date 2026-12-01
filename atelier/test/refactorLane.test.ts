@@ -27,6 +27,7 @@ import {
   parseCandidates,
   partitionCandidates,
   planDispatch,
+  planStatusOf,
 } from "../src/refactorLane.ts";
 import type { RefactorSeat } from "../src/refactorLane.ts";
 import { SEAT_TOOL_NAMES, loadSeatPrompt } from "../src/seats.ts";
@@ -421,6 +422,37 @@ test("a plan dispatch renders the sealed selector, the selected candidates byte 
     conventions,
   });
   assert.equal(prompt, expectedPlanPrompt);
+});
+
+// --- The plan status: one rule, and it is the heading the document states first ---
+
+/** The plan texts a plan seat answers with, verbatim: one per heading its document can open with. */
+const PLANNED_TEXT = ["## PLAN", "", "- Step 1: let the type that owns the state guard it.", ""].join("\n");
+const BLOCKED_TEXT = ["## BLOCKED", "", "- Missing: the module boundary the round would need", ""].join("\n");
+const PLANNED_THEN_BLOCKED = [PLANNED_TEXT.trimEnd(), "", BLOCKED_TEXT].join("\n");
+
+test("a plan document that states ## BLOCKED is blocked", () => {
+  assert.equal(
+    planStatusOf(BLOCKED_TEXT),
+    "blocked",
+    "the round the seat refused to plan is the round the document refuses",
+  );
+});
+
+test("a plan document that states ## PLAN is planned", () => {
+  assert.equal(
+    planStatusOf(PLANNED_TEXT),
+    "planned",
+    "the round the seat planned is the round the document plans",
+  );
+});
+
+test("a plan document that states ## PLAN before ## BLOCKED is planned, because the first heading is its status", () => {
+  assert.equal(
+    planStatusOf(PLANNED_THEN_BLOCKED),
+    "planned",
+    "a document is the status of the heading it states first, and the heading below it does not overturn that",
+  );
 });
 
 // --- T38: the requested count is clamped to the band the run still has ---

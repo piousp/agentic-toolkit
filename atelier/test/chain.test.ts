@@ -102,6 +102,59 @@ async function driveRound(store: string): Promise<void> {
   }
 }
 
+/** The candidate block a round's detection answered with: one candidate, the id the ending names. */
+const ONE_CANDIDATE = [
+  "### Findings",
+  "",
+  "#### [RF-1] A2 Weak encapsulation: P1",
+  "- Evidence: `src/greeting.ts:1` (the module state is reachable)",
+  "",
+].join("\n");
+
+/** The plan texts a plan seat answers with, verbatim: the round planned, the round refused, and both in one document. */
+const PLANNED_PLAN = ["## PLAN", "", "- Step 1: let the type that owns the state guard it.", ""].join("\n");
+const BLOCKED_PLAN = ["## BLOCKED", "", "- Missing: the module boundary the round would need", ""].join("\n");
+const PLANNED_THEN_BLOCKED = [PLANNED_PLAN.trimEnd(), "", BLOCKED_PLAN].join("\n");
+
+/**
+ * Close one round the way the pipeline closes a round that found candidates: the block the
+ * detection answered with, the plan the plan seat answered with, then the closure.
+ */
+async function closeRoundWith(store: string, plan: string): Promise<void> {
+  const runtime = await openRuntime(store, { restartLimit: 1 });
+  try {
+    await runtime.recordCandidates({ text: ONE_CANDIDATE });
+    await runtime.recordPlan({ text: plan });
+    const run = (await runtime.show()).run;
+    if (run === null) throw new Error("the fixture holds no run to close");
+    await runtime.commit({
+      requestId: "close the round",
+      expectedRevision: run.revision,
+      artifactSha256: SEAL,
+      outcome: "completed",
+      execution: "idle",
+      judgement: { kind: "verdict", verdict: "verified", artifactSha256: SEAL },
+      at: AT,
+    });
+  } finally {
+    await runtime.close();
+  }
+}
+
+/**
+ * A round that planned and that no round followed: the view refuses to name an ending at all,
+ * because a round that planned is not the refusal the plan seat's blocked form ends a chain with.
+ */
+function expectNotRefused(result: Awaited<ReturnType<typeof chainView>>, label: string): void {
+  assert.equal(result.ok, false, `${label}, so the view names the contradiction`);
+  if (result.ok) return;
+  assert.deepEqual(
+    result.error.map((entry) => entry.code),
+    ["STORE_INCONSISTENT"],
+    `${label}: the chain holds no count to say why no round followed it, and the record is what the view blames`,
+  );
+}
+
 /** Three rounds of one chain, each store a sibling directory built from the round before it. */
 async function threeRoundChain(directory: string): Promise<readonly [string, string, string]> {
   const first = join(directory, "round-1", "run.sqlite");
@@ -372,6 +425,47 @@ test("T52: a round carries the hash the decision seat judged and the seal it clo
     bare.value?.rounds.map((round) => round.judgedArtifactSha256),
     [null],
     "a round with no verdict advance carries null, not a hash computed from something else",
+  );
+});
+
+test("a plan document that states ## PLAN before ## BLOCKED planned the round, so the chain view does not end it refused", async (context) => {
+  const directory = await throwawayDirectory(context);
+  const store = join(directory, "round-1", "run.sqlite");
+  await createRound(store, { round: 1, runId: "run-1", previousRunId: null, previousStore: null });
+  await closeRoundWith(store, PLANNED_THEN_BLOCKED);
+
+  expectNotRefused(
+    await chainView(store, read),
+    "the heading the plan opened with says it planned, and the refusal below it does not overturn that",
+  );
+});
+
+test("a plan document that states ## BLOCKED ended the round refused, with the ids the round found", async (context) => {
+  const directory = await throwawayDirectory(context);
+  const store = join(directory, "round-1", "run.sqlite");
+  await createRound(store, { round: 1, runId: "run-1", previousRunId: null, previousStore: null });
+  await closeRoundWith(store, BLOCKED_PLAN);
+
+  const result = await chainView(store, read);
+
+  assert.equal(result.ok, true, "a chain that closed is not a refusal");
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.value?.rounds.map((round) => round.ending),
+    [{ kind: "refused", candidates: ["RF-1"] }],
+    "a round the plan seat refused to plan is the round the chain ended refused, with the ids it found",
+  );
+});
+
+test("a plan document that states ## PLAN planned the round, so the chain view does not end it refused", async (context) => {
+  const directory = await throwawayDirectory(context);
+  const store = join(directory, "round-1", "run.sqlite");
+  await createRound(store, { round: 1, runId: "run-1", previousRunId: null, previousStore: null });
+  await closeRoundWith(store, PLANNED_PLAN);
+
+  expectNotRefused(
+    await chainView(store, read),
+    "a plan the seat wrote is not the refusal the blocked form is",
   );
 });
 

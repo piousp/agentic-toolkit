@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { RunView } from "./pipeline.ts";
-import { parseCandidates } from "./refactorLane.ts";
+import { parseCandidates, planStatusOf } from "./refactorLane.ts";
 import { openProjection } from "./runtime.ts";
 import type { RuntimeView } from "./runtime.ts";
 import { PHASES } from "./schema.ts";
@@ -130,18 +130,6 @@ function cyclesOf(record: RuntimeView): number | null {
   return count;
 }
 
-/**
- * Whether the round's newest plan is the planner's blocked form. The lane reads the same
- * heading when the seat answers, and keeps that reader to itself, so the persisted text
- * is read here with this copy of the form.
- */
-const BLOCKED_HEADING = /^##\s+BLOCKED\s*$/;
-
-function blockedPlan(record: RuntimeView): boolean {
-  const text = record.plans.at(-1)?.text;
-  return text !== undefined && text.split("\n").some((line) => BLOCKED_HEADING.test(line));
-}
-
 /** How the last round of a chain ended, as its own record and the chain's count say. */
 function endingOf(entry: Walked, budget: number | null): DocumentResult<ChainEnding | null> {
   if (entry.run.lifecycle.status !== "completed") return { ok: true, value: null };
@@ -152,7 +140,8 @@ function endingOf(entry: Walked, budget: number | null): DocumentResult<ChainEnd
   if (budget !== null && entry.run.round >= budget) {
     return { ok: true, value: { kind: "spent", candidates: detected.value } };
   }
-  if (blockedPlan(entry.record)) {
+  const plan = entry.record.plans.at(-1)?.text;
+  if (plan !== undefined && planStatusOf(plan) === "blocked") {
     return { ok: true, value: { kind: "refused", candidates: detected.value } };
   }
   return inconsistent(

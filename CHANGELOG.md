@@ -114,6 +114,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/docs/pendings.md`: keeps the open decisions that still hold, names the classifier engine as unimplemented, and adds the limits of the store placement, the next round's run id and the restart limit the view reports.
 - `atelier/src/chain.ts`, `atelier/test/chain.test.ts`, `atelier/test/pipeline.test.ts`: `ChainView` derives how a chain ended from the record alone, `followed` for a round a round followed, `nothing` when the last round's detection found no candidate, `spent` when the chain holds as many rounds as its `cycles` row allows and `refused` when the last round's plan is the `## BLOCKED` form, and refuses a record that holds candidates with budget left and no blocked plan with `STORE_INCONSISTENT`.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: the readings `show` printed as a bare run view are read back from the last round of the chain view it prints now, over the same record and through the same read-only projection.
+- `atelier/src/refactorLane.ts`, `atelier/src/chain.ts`, `atelier/test/refactorLane.test.ts`, `atelier/test/chain.test.ts`: `planStatusOf` is exported by the lane and is the one rule for the status of a plan, and `ChainView` derives its `refused` ending through it instead of carrying its own copy of the `## BLOCKED` heading, so a plan that states `## PLAN` before `## BLOCKED` is a round that planned for the seat and for the view alike.
 
 ### Fixed
 

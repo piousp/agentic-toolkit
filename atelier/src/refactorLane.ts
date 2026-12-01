@@ -470,8 +470,11 @@ function refuseInstructions(detail: string): Result<never> {
 /** The `mode: plan` heading a plan opens with, and the heading that refuses the round. */
 const PLAN_HEADING = /^##\s+PLAN\b/;
 
-/** Whether one plan text plans the round or refuses to, read from its opening heading alone. */
-function planStatusOf(raw: string): RefactorPlan["status"] | null {
+/**
+ * Whether one plan text plans the round or refuses to: the status of the first heading the
+ * text states, whichever of the two it is, and null when it states neither.
+ */
+export function planStatusOf(raw: string): RefactorPlan["status"] | null {
   for (const line of raw.split("\n")) {
     if (BLOCKED_HEADING.test(line)) return "blocked";
     if (PLAN_HEADING.test(line)) return "planned";
