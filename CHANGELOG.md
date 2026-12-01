@@ -47,6 +47,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision document of the chain's decision seat as one union keyed by `decision`, with the single validator for its four shapes and the `DeciderEngine` interface the chat engine and the classifier will both answer.
 - `atelier/src/goal.ts`, `atelier/test/goal.test.ts`: `containTicket` measures a derived ticket's paths against the goal's area on a segment boundary and its check against the approved one, and returns its own verdict rather than a rejection code.
 - `atelier/src/schema.ts`, `atelier/test/schema.test.ts`, `atelier/src/goal.ts`: `parseDerivedTicket` reads the ticket fields plus the four run conventions with their `path:line` evidence over the closed schema, and the field readers `goal.ts` had copied out of `schema.ts` are exported there and imported back.
+- `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the run document carries its chain and its round, the run and the store that come before it, the baseline the round measured before its first attempt and the closed `disagreement` between the seat's check and the guard's measurement.
 
 ### Changed
 
@@ -64,6 +65,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/test/codes.test.ts`: the pinned rejection vocabulary carries `GOAL_INVALID`.
 - `README.md`, `AGENTS.md`, `agents/README.md`: the generated tables carry the new agent.
 - `skills/general/pablo-goal-discovery/SKILL.md`: `goal.md` carries exactly one `json projection` block with the area the goal owns and the command that decides the work, asked as frontier decisions in the round that defines success and declared as an assumption when no check can be named yet.
+- `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/src/pipeline.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`: the human approval binds the goal hash it was granted for instead of the ticket hash, and a run creation names the chain and the place the run holds in it.
 
 ### Removed
 

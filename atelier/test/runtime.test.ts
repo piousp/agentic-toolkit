@@ -69,14 +69,20 @@ const omit = (record: Record<string, unknown>, key: string): Record<string, unkn
 const runDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   schemaVersion: 1,
   runId: "run-1",
+  chainId: "chain-1",
+  round: 1,
+  previousRunId: null,
+  previousStore: null,
   request: REQUEST,
   requestSha256: sha256(REQUEST),
   expectedBranch: "feat/greeting",
   baseCommit: "0".repeat(40),
   lifecycle: { status: "open" },
   execution: "running",
+  baseline: null,
   approval: null,
   refusal: null,
+  disagreement: null,
   revision: 1,
   history: [{ revision: 1, at: AT, outcome: "admitted" }],
   ...overrides,
@@ -312,7 +318,7 @@ test("a created run refuses a request whose sha256 does not match its bytes, and
 const approvalDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   approver: "pablo",
   approvedAt: AT,
-  ticketSha256: sha256(REQUEST),
+  goalSha256: sha256(REQUEST),
   baseline: {
     argv: ["node", "--test"],
     cwd: "workspace",
@@ -331,7 +337,7 @@ test("a run document carrying an approval parses into a typed RunDoc", () => {
   if (!result.ok) return;
   assert.equal(result.value.approval?.approver, "pablo");
   assert.equal(result.value.approval?.approvedAt, AT);
-  assert.equal(result.value.approval?.ticketSha256, sha256(REQUEST));
+  assert.equal(result.value.approval?.goalSha256, sha256(REQUEST));
   assert.deepEqual(
     result.value.approval?.baseline.outcome,
     { kind: "exit", code: 0 },
@@ -380,6 +386,76 @@ test("a run document whose refusal code is outside the closed vocabulary is reje
 test("a run document whose refusal names no phase this build walks is rejected", () => {
   rejectedWith(
     parseRunDoc(json(runDoc({ refusal: refusalDoc({ phase: "review" }) }))),
+    "STORE_INCONSISTENT",
+  );
+});
+
+// --- Behaviour 17: the run document carries its place in the chain, the round's baseline and the disagreement ---
+
+/** One check exactly as it ran: the baseline a round measures before its first attempt. */
+const RECEIPT = {
+  argv: ["node", "--test"],
+  cwd: "workspace",
+  startedAt: AT,
+  durationMs: 12,
+  outcome: { kind: "exit", code: 0 },
+  stdout: "",
+  stderr: "",
+};
+
+/** The seat's check disagreed with the guard's measurement: both outcomes, closed. */
+const disagreementDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  code: "CHECK_DISAGREEMENT",
+  seat: { kind: "exit", code: 0 },
+  guard: { kind: "exit", code: 1 },
+  ...overrides,
+});
+
+/** The run document of a second round: it names the round it follows and the baseline it measured. */
+const chainDoc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  chainId: "chain-1",
+  round: 2,
+  previousRunId: "run-0",
+  previousStore: "store-0.sqlite",
+  baseline: RECEIPT,
+  disagreement: disagreementDoc(),
+  ...overrides,
+});
+
+test("a run document carrying a chain, a per-round baseline and a disagreement parses into a typed RunDoc", () => {
+  const result = parseRunDoc(json(runDoc(chainDoc())));
+  assert.equal(result.ok, true, "the strict reader accepts the chain the run document carries");
+  if (!result.ok) return;
+  assert.equal(result.value.chainId, "chain-1", "the run names the chain it belongs to");
+  assert.equal(result.value.round, 2, "the run names the round it walks");
+  assert.equal(result.value.previousRunId, "run-0", "a later round names the run before it");
+  assert.equal(
+    result.value.previousStore,
+    "store-0.sqlite",
+    "a later round names the store the run before it left",
+  );
+  assert.deepEqual(
+    result.value.baseline,
+    RECEIPT,
+    "the run carries the baseline the round measured before its first attempt",
+  );
+  assert.deepEqual(
+    result.value.disagreement,
+    {
+      code: "CHECK_DISAGREEMENT",
+      seat: { kind: "exit", code: 0 },
+      guard: { kind: "exit", code: 1 },
+    },
+    "the run records what the seat's check and the guard's measurement found, both outcomes kept",
+  );
+});
+
+test("a run document whose round is below 1, or whose first round names a store before it, is rejected", () => {
+  // The chain starts at round 1, so a smaller round names no place in it.
+  rejectedWith(parseRunDoc(json(runDoc({ round: 0 }))), "STORE_INCONSISTENT");
+  // The first round of a chain follows no run and no store.
+  rejectedWith(
+    parseRunDoc(json(runDoc({ previousStore: "store-0.sqlite" }))),
     "STORE_INCONSISTENT",
   );
 });

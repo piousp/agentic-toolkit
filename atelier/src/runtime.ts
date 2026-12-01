@@ -127,6 +127,14 @@ export class DocumentRefused extends Error {
 /** What one creation needs: the run, bound to the request bytes it was started for. */
 export interface RunCreation {
   runId: string;
+  /**
+   * The chain this run belongs to, and the place it holds in it. A creation that
+   * names neither starts a chain of one round whose only run is this one.
+   */
+  chainId?: string;
+  round?: number;
+  previousRunId?: string | null;
+  previousStore?: string | null;
   /** The ticket's raw bytes, verbatim: the run is bound to their hash. */
   request: string;
   /**
@@ -141,14 +149,14 @@ export interface RunCreation {
   at: string;
 }
 
-/** What one approval records: who granted it, when, and the ticket hash it binds. */
+/** What one approval records: who granted it, when, and the goal hash it binds. */
 export interface ApprovalRequest {
   runId: string;
   approver: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
   approvedAt: string;
-  /** The hash of the ticket bytes the approval was granted for. */
-  ticketSha256: string;
+  /** The hash of the goal the approval was granted for. */
+  goalSha256: string;
   /** The baseline the approval was granted over, exactly as the check ran. */
   baseline: RunCheckReceipt;
 }
@@ -335,7 +343,7 @@ export interface Runtime {
   readDurability(): Promise<string>;
   /** Create the run: its document, its lifecycle and execution=idle, with no attempt behind it. */
   create(request: RunCreation): Promise<RunDoc>;
-  /** Record the human approval in the run document, bound to the ticket hash it was granted for. */
+  /** Record the human approval in the run document, bound to the goal hash it was granted for. */
   approve(request: ApprovalRequest): Promise<RunDoc>;
   /** Start one attempt: the conversation reference, its policy and execution=running, in one commit. */
   admit(request: AttemptRequest): Promise<Admission>;
@@ -523,14 +531,20 @@ function runDocOf(
   return {
     schemaVersion: 1,
     runId: request.runId,
+    chainId: previous === null ? request.runId : previous.chainId,
+    round: previous === null ? 1 : previous.round,
+    previousRunId: previous === null ? null : previous.previousRunId,
+    previousStore: previous === null ? null : previous.previousStore,
     request: request.request,
     requestSha256: sha256Hex(request.request),
     expectedBranch: request.expectedBranch,
     baseCommit: request.baseCommit,
     lifecycle: previous === null ? { status: "open" } : previous.lifecycle,
     execution: "running",
+    baseline: previous === null ? null : previous.baseline,
     approval: previous === null ? null : previous.approval,
     refusal: previous === null ? null : previous.refusal,
+    disagreement: previous === null ? null : previous.disagreement,
     revision,
     history: previous === null ? [transition] : [...previous.history, transition],
   };
@@ -561,20 +575,28 @@ function assertSameRequest(previous: RunDoc, request: AttemptRequest): void {
  * idle and with no attempt behind it. The transition it records is the admission
  * of the run itself, so the revision the first worker attempt continues from is
  * the one an audit reads, and the attempt count starts where the attempts start.
+ * A creation that names no chain starts a chain of one round, whose only run is
+ * this one and which follows no run and no store.
  */
 function createdRunDoc(request: RunCreation): RunDoc {
   const transition: RunTransition = { revision: 1, at: request.at, outcome: "admitted" };
   return {
     schemaVersion: 1,
     runId: request.runId,
+    chainId: request.chainId ?? request.runId,
+    round: request.round ?? 1,
+    previousRunId: request.previousRunId ?? null,
+    previousStore: request.previousStore ?? null,
     request: request.request,
     requestSha256: request.requestSha256,
     expectedBranch: request.expectedBranch,
     baseCommit: request.baseCommit,
     lifecycle: { status: "open" },
     execution: "idle",
+    baseline: null,
     approval: null,
     refusal: null,
+    disagreement: null,
     revision: 1,
     history: [transition],
   };
@@ -621,7 +643,7 @@ async function writeRun(db: SqliteExecutor, doc: RunDoc): Promise<RunDoc> {
 
 /**
  * Record the human approval in the run document: the approver, the instant, the
- * ticket hash it binds and the baseline it was granted over. One run holds one
+ * goal hash it binds and the baseline it was granted over. One run holds one
  * approval, so a second one is refused before anything is written: the approval a
  * human granted is never replaced behind their back. The revision does not move,
  * because approving the ticket executes no step.
@@ -647,7 +669,7 @@ async function approveRun(db: SqliteDatabase, request: ApprovalRequest): Promise
       throw new DocumentRefused([
         {
           code: "HUMAN_APPROVAL_REQUIRED",
-          detail: `the run already holds the approval ${held.approver} granted at ${held.approvedAt} for ticket ${held.ticketSha256}`,
+          detail: `the run already holds the approval ${held.approver} granted at ${held.approvedAt} for ticket ${held.goalSha256}`,
         },
       ]);
     }
@@ -656,7 +678,7 @@ async function approveRun(db: SqliteDatabase, request: ApprovalRequest): Promise
       approval: {
         approver: request.approver,
         approvedAt: request.approvedAt,
-        ticketSha256: request.ticketSha256,
+        goalSha256: request.goalSha256,
         baseline: request.baseline,
       },
       refusal: null,

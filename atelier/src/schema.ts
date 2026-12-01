@@ -623,15 +623,26 @@ export interface RunCheckReceipt {
 
 /**
  * The human approval the run document holds: who granted it, the instant it was
- * granted, the hash of the ticket bytes it binds and the baseline it was granted
- * over. One run holds at most one, so an approval is never replaced behind the
- * back of the human who granted it.
+ * granted, the hash of the goal it binds and the baseline it was granted over.
+ * One run holds at most one, so an approval is never replaced behind the back
+ * of the human who granted it.
  */
 export interface RunApproval {
   approver: string;
   approvedAt: string;
-  ticketSha256: string;
+  goalSha256: string;
   baseline: RunCheckReceipt;
+}
+
+/**
+ * What the seat's check and the guard's measurement found when they did not
+ * agree: both outcomes are kept, so the disagreement is reported instead of
+ * resolved by dropping one of them.
+ */
+export interface CheckDisagreement {
+  code: "CHECK_DISAGREEMENT";
+  seat: RunCheckOutcome;
+  guard: RunCheckOutcome;
 }
 
 /**
@@ -651,6 +662,12 @@ export interface RunRefusal {
 export interface RunDoc {
   schemaVersion: 1;
   runId: string;
+  /** The chain of rounds this run belongs to, and the place this run holds in it. */
+  chainId: string;
+  round: number;
+  /** The run this one follows, and the store it left, or null on the first round. */
+  previousRunId: string | null;
+  previousStore: string | null;
   /** The request, verbatim, and the sha256 that binds the run to those exact bytes. */
   request: string;
   requestSha256: string;
@@ -658,10 +675,14 @@ export interface RunDoc {
   baseCommit: string;
   lifecycle: RunLifecycle;
   execution: RunExecution;
+  /** The baseline this round measured before its first attempt, or null until it did. */
+  baseline: RunCheckReceipt | null;
   /** The human approval the run holds, or null while none was granted. */
   approval: RunApproval | null;
   /** The last refusal the run recorded, or null while nothing was refused. */
   refusal: RunRefusal | null;
+  /** Where the seat's check and the guard's measurement parted ways, or null while they agree. */
+  disagreement: CheckDisagreement | null;
   revision: number;
   history: RunTransition[];
 }
@@ -700,20 +721,27 @@ export type DocumentResult<T> =
 const RUN_KEYS: readonly string[] = [
   "schemaVersion",
   "runId",
+  "chainId",
+  "round",
+  "previousRunId",
+  "previousStore",
   "request",
   "requestSha256",
   "expectedBranch",
   "baseCommit",
   "lifecycle",
   "execution",
+  "baseline",
   "approval",
   "refusal",
+  "disagreement",
   "revision",
   "history",
 ];
 const TRANSITION_KEYS: readonly string[] = ["revision", "at", "outcome"];
 const LIFECYCLE_KEYS: readonly string[] = ["status", "verdict"];
-const APPROVAL_KEYS: readonly string[] = ["approver", "approvedAt", "ticketSha256", "baseline"];
+const APPROVAL_KEYS: readonly string[] = ["approver", "approvedAt", "goalSha256", "baseline"];
+const DISAGREEMENT_KEYS: readonly string[] = ["code", "seat", "guard"];
 const REFUSAL_KEYS: readonly string[] = ["phase", "code", "reason", "paths", "at"];
 const RECEIPT_KEYS: readonly string[] = [
   "argv",
@@ -983,6 +1011,62 @@ function readCheckReceipt(
   return { argv, cwd, startedAt, durationMs, outcome, stdout, stderr };
 }
 
+/**
+ * A field that names a run or a store, or null when it names none: the first
+ * round of a chain follows no run and no store.
+ */
+function readNullableString(
+  record: JsonObject,
+  key: string,
+  label: string,
+  errors: DocumentError[],
+): string | null | undefined {
+  if (record[key] === null) return null;
+  return readNonEmptyString(record, key, label, "STORE_INCONSISTENT", errors);
+}
+
+/** The baseline a round measured before its first attempt, or null until it measured one. */
+function readRoundBaseline(
+  value: JsonValue | undefined,
+  errors: DocumentError[],
+): RunCheckReceipt | null | undefined {
+  if (value === null) return null;
+  return readCheckReceipt(value, errors);
+}
+
+/**
+ * Where the seat's check and the guard's measurement parted ways, or null while
+ * they agree: both outcomes are read through the closed vocabulary a receipt carries.
+ */
+function readDisagreement(
+  value: JsonValue | undefined,
+  errors: DocumentError[],
+): CheckDisagreement | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) {
+    errors.push({
+      code: "STORE_INCONSISTENT",
+      detail: "the disagreement must be a JSON object or null",
+    });
+    return undefined;
+  }
+  for (const key of unknownFields(value, DISAGREEMENT_KEYS)) {
+    errors.push({ code: "STORE_INCONSISTENT", detail: `unknown field in the disagreement: ${key}` });
+  }
+  const code = value["code"];
+  if (code !== "CHECK_DISAGREEMENT") {
+    errors.push({
+      code: "STORE_INCONSISTENT",
+      detail: `the disagreement code must be CHECK_DISAGREEMENT, got ${JSON.stringify(code)}`,
+    });
+    return undefined;
+  }
+  const seat = readCheckOutcome(value["seat"], errors);
+  const guard = readCheckOutcome(value["guard"], errors);
+  if (seat === undefined || guard === undefined) return undefined;
+  return { code: "CHECK_DISAGREEMENT", seat, guard };
+}
+
 /** The human approval the run holds, or null while none was granted. */
 function readApproval(
   value: JsonValue | undefined,
@@ -1010,10 +1094,10 @@ function readApproval(
     "STORE_INCONSISTENT",
     errors,
   );
-  const ticketSha256 = readNonEmptyString(
+  const goalSha256 = readNonEmptyString(
     value,
-    "ticketSha256",
-    "the approval's ticket hash",
+    "goalSha256",
+    "the approval's goal hash",
     "STORE_INCONSISTENT",
     errors,
   );
@@ -1021,12 +1105,12 @@ function readApproval(
   if (
     approver === undefined ||
     approvedAt === undefined ||
-    ticketSha256 === undefined ||
+    goalSha256 === undefined ||
     baseline === undefined
   ) {
     return undefined;
   }
-  return { approver, approvedAt, ticketSha256, baseline };
+  return { approver, approvedAt, goalSha256, baseline };
 }
 
 /** The last refusal the run recorded, or null while nothing was refused. */
@@ -1140,6 +1224,23 @@ function readHistory(
   return transitions;
 }
 
+/**
+ * The first round of a chain starts it: it follows no run and no store.
+ */
+function checkRoundLinks(
+  round: number,
+  previousRunId: string | null,
+  previousStore: string | null,
+  errors: DocumentError[],
+): void {
+  if (round !== 1) return;
+  if (previousRunId === null && previousStore === null) return;
+  errors.push({
+    code: "STORE_INCONSISTENT",
+    detail: `the first round of a chain follows no run and no store, got ${JSON.stringify(previousRunId)} and ${JSON.stringify(previousStore)}`,
+  });
+}
+
 /** The revision counts the transitions recorded so far, and the newest entry carries it. */
 function checkRevision(
   revision: number,
@@ -1180,6 +1281,16 @@ export function parseRunDoc(raw: string): DocumentResult<RunDoc> {
   }
 
   const runId = readNonEmptyString(parsed, "runId", "runId", "STORE_INCONSISTENT", errors);
+  const chainId = readNonEmptyString(
+    parsed,
+    "chainId",
+    "chainId",
+    "STORE_INCONSISTENT",
+    errors,
+  );
+  const round = readInteger(parsed["round"], "round", 1, errors);
+  const previousRunId = readNullableString(parsed, "previousRunId", "previousRunId", errors);
+  const previousStore = readNullableString(parsed, "previousStore", "previousStore", errors);
   const request = readNonEmptyString(parsed, "request", "request", "STORE_INCONSISTENT", errors);
   const requestSha256 = readNonEmptyString(
     parsed,
@@ -1204,8 +1315,10 @@ export function parseRunDoc(raw: string): DocumentResult<RunDoc> {
   );
   const lifecycle = readLifecycle(parsed["lifecycle"], errors);
   const execution = readRunExecution(parsed["execution"], errors);
+  const baseline = readRoundBaseline(parsed["baseline"], errors);
   const approval = readApproval(parsed["approval"], errors);
   const refusal = readRefusal(parsed["refusal"], errors);
+  const disagreement = readDisagreement(parsed["disagreement"], errors);
   const revision = readInteger(parsed["revision"], "revision", 0, errors);
   const history = readHistory(parsed["history"], errors);
 
@@ -1218,18 +1331,27 @@ export function parseRunDoc(raw: string): DocumentResult<RunDoc> {
   if (revision !== undefined && history !== undefined) {
     checkRevision(revision, history, errors);
   }
+  if (round !== undefined && previousRunId !== undefined && previousStore !== undefined) {
+    checkRoundLinks(round, previousRunId, previousStore, errors);
+  }
 
   if (errors.length > 0) return { ok: false, error: errors };
   if (
     runId === undefined ||
+    chainId === undefined ||
+    round === undefined ||
+    previousRunId === undefined ||
+    previousStore === undefined ||
     request === undefined ||
     requestSha256 === undefined ||
     expectedBranch === undefined ||
     baseCommit === undefined ||
     lifecycle === undefined ||
     execution === undefined ||
+    baseline === undefined ||
     approval === undefined ||
     refusal === undefined ||
+    disagreement === undefined ||
     revision === undefined ||
     history === undefined
   ) {
@@ -1240,14 +1362,20 @@ export function parseRunDoc(raw: string): DocumentResult<RunDoc> {
     value: {
       schemaVersion: 1,
       runId,
+      chainId,
+      round,
+      previousRunId,
+      previousStore,
       request,
       requestSha256,
       expectedBranch,
       baseCommit,
       lifecycle,
       execution,
+      baseline,
       approval,
       refusal,
+      disagreement,
       revision,
       history,
     },

@@ -554,7 +554,7 @@ test("approve-ticket records the approval bound to the ticket hash over a green 
   assert.equal(result.view?.approval?.approver, "pablo");
   assert.equal(result.view?.approval?.approvedAt, AT);
   assert.equal(
-    result.view?.approval?.ticketSha256,
+    result.view?.approval?.goalSha256,
     sha256Hex(ticketText()),
     "the approval is bound to the hash of the ticket bytes it was granted for",
   );
@@ -579,7 +579,7 @@ test("approve-ticket records the approval in the run document, and a second appr
   assert.equal(approval?.approver, "pablo", "the approver is in the run document");
   assert.equal(approval?.approvedAt, AT, "the approval records the instant it was granted");
   assert.equal(
-    approval?.ticketSha256,
+    approval?.goalSha256,
     sha256Hex(ticketText()),
     "the approval records the ticket hash it binds",
   );

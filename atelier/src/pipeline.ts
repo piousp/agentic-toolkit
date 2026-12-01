@@ -338,7 +338,7 @@ function approvalOf(state: RunState): HumanApproval {
     status: "approved",
     approver: approval.approver,
     approvedAt: approval.approvedAt,
-    ticketSha256: approval.ticketSha256,
+    ticketSha256: approval.goalSha256,
   };
 }
 
@@ -778,7 +778,7 @@ export async function approveTicket(
       refusalPlan(
         "approve-ticket",
         "HUMAN_APPROVAL_REQUIRED",
-        `the run already holds the approval ${recorded.approver} granted at ${recorded.approvedAt} for ticket ${recorded.ticketSha256}, so a second approval is refused`,
+        `the run already holds the approval ${recorded.approver} granted at ${recorded.approvedAt} for ticket ${recorded.goalSha256}, so a second approval is refused`,
       ),
       at,
     );
@@ -831,7 +831,7 @@ export async function approveTicket(
     runId: state.run.runId,
     approver: input.approver,
     approvedAt: at,
-    ticketSha256: state.run.requestSha256,
+    goalSha256: state.run.requestSha256,
     baseline: baseline.value,
   });
   const after = await readState(runtime);
