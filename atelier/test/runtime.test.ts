@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, ConversationId } from "@earendil-works/pi-durable";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import {
   WORKER_MODEL_VARIABLE,
@@ -1322,7 +1323,11 @@ test("the review, the decision, the plan and the candidates the seats produced a
     assert.deepEqual(review.diffFiles, REVIEW_DIFF, "the diff the review answered travels with it");
     assert.deepEqual(review.output, output, "the review is read back through its parser, verbatim");
 
-    const decision = await runtime.recordDecision({ scope: DECISION_SCOPE, document });
+    const decision = await runtime.recordDecision({
+      scope: DECISION_SCOPE,
+      engine: "chat",
+      document,
+    });
     assert.equal(decision.version, 1, "the first decision is version 1");
     assert.deepEqual(
       decision.scope,
@@ -1372,6 +1377,155 @@ test("the review, the decision, the plan and the candidates the seats produced a
     audited,
     storedView,
     "the audit reads the same artifacts from the read-only projection, in the same order",
+  );
+});
+
+test("a decision records the engine that produced it beside its scope and its document, and both readers carry it back", async (context) => {
+  const path = await throwawayStore(context);
+  const document = decisionDocument();
+
+  let storedView: RuntimeView | null = null;
+  const runtime = await openRuntime(path);
+  try {
+    const decision = await runtime.recordDecision({
+      scope: DECISION_SCOPE,
+      engine: "chat",
+      document,
+    });
+    assert.deepEqual(
+      decision,
+      { version: 1, engine: "chat", scope: DECISION_SCOPE, document },
+      "the engine that produced the decision is recorded beside its version, its scope and its document",
+    );
+
+    storedView = await runtime.show();
+    assert.deepEqual(
+      storedView.decisions,
+      [{ version: 1, engine: "chat", scope: DECISION_SCOPE, document }],
+      "the runtime reads the engine back beside the scope and the document",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  assert.notEqual(storedView, null, "the runtime read the decision it stored");
+
+  const projection = await openProjection(path);
+  const audited = await projection.show();
+  await projection.close();
+
+  assert.deepEqual(
+    audited.decisions,
+    [{ version: 1, engine: "chat", scope: DECISION_SCOPE, document }],
+    "the read-only projection reads the engine back beside the scope and the document",
+  );
+});
+
+test("two decisions, one per engine, are two rows in the order they were written, each with the engine that produced it", async (context) => {
+  const path = await throwawayStore(context);
+  const selection = decisionDocument();
+  const escalation: DecisionDocument = {
+    decision: "escalate",
+    reason: "the two rounds disagree on which check fails",
+  };
+
+  let storedView: RuntimeView | null = null;
+  const runtime = await openRuntime(path);
+  try {
+    const first = await runtime.recordDecision({
+      scope: DECISION_SCOPE,
+      engine: "chat",
+      document: selection,
+    });
+    const second = await runtime.recordDecision({
+      scope: DECISION_SCOPE,
+      engine: "classifier",
+      document: escalation,
+    });
+    assert.equal(first.version, 1, "the first decision is version 1");
+    assert.equal(
+      second.version,
+      2,
+      "an escalation is a second row of its own, not the first row replaced",
+    );
+    storedView = await runtime.show();
+  } finally {
+    await runtime.close();
+  }
+
+  assert.notEqual(storedView, null, "the runtime read the decisions it stored");
+  if (storedView === null) return;
+
+  const projection = await openProjection(path);
+  const audited = await projection.show();
+  await projection.close();
+
+  const expected = [
+    { version: 1, engine: "chat", scope: DECISION_SCOPE, document: selection },
+    { version: 2, engine: "classifier", scope: DECISION_SCOPE, document: escalation },
+  ];
+  assert.deepEqual(
+    storedView.decisions,
+    expected,
+    "both rows survive, in the order they were written, each with its own engine",
+  );
+  assert.deepEqual(
+    audited.decisions,
+    expected,
+    "the read-only projection reads the two rows in the same order, each with its own engine",
+  );
+});
+
+test("a decision row whose stored engine is outside the closed list is refused as an inconsistent store, not coerced and not dropped", async (context) => {
+  const path = await throwawayStore(context);
+  const document = decisionDocument();
+
+  const created = await openRuntime(path);
+  await created.close();
+
+  const db = await openNodeSqliteDatabase(path);
+  await db.run(
+    "INSERT INTO atelier_decision (version, engine, scope, doc) VALUES (?, ?, ?, ?)",
+    1,
+    "oracle",
+    JSON.stringify(DECISION_SCOPE),
+    JSON.stringify(document),
+  );
+  await db.close();
+
+  const runtime = await openRuntime(path);
+  try {
+    const refused = await runtime.show().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    assert.ok(
+      refused instanceof DocumentRefused,
+      "a store holding an engine this build does not know is refused by the runtime",
+    );
+    assert.equal(
+      refused.code,
+      "STORE_INCONSISTENT",
+      "the runtime reports the store it cannot read faithfully, rather than a coerced engine",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  const projection = await openProjection(path);
+  const auditedRefused = await projection.show().then(
+    () => null,
+    (error: unknown) => error,
+  );
+  await projection.close();
+  assert.ok(
+    auditedRefused instanceof DocumentRefused,
+    "the read-only projection refuses the same row, so the engine is never dropped from the record",
+  );
+  assert.equal(
+    auditedRefused.code,
+    "STORE_INCONSISTENT",
+    "the projection names the store's own inconsistency for the engine it cannot read",
   );
 });
 

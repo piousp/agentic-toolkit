@@ -62,6 +62,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: a review pass reads the ticket's allowed and context paths, and an answer tool refuses another seat's document with `SCHEMA_UNSUPPORTED` naming both seats.
 - `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `REVIEW_BLOCKED`.
 - `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision seat's chat engine, which resolves the pair its own prefix names, runs the published `chain-decider` contract as its instructions, answers one dispatch in one conversation over the closed seat surface with no answer tool, and parses the reply with the one decision validator beside the closed `Engine` vocabulary.
+- `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: `atelier_decision` stores the engine that produced each decision beside its scope and its document, one row per call with its own engine, and a stored engine outside the closed vocabulary is refused as `STORE_INCONSISTENT`.
 
 ### Changed
 

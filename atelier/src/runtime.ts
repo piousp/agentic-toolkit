@@ -7,8 +7,8 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { sha256Hex } from "./bytes.ts";
 import { DOMAIN_REJECTION_CODES } from "./codes.ts";
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
-import { parseDecisionDocument } from "./decider.ts";
-import type { DecisionDocument, DecisionScope } from "./decider.ts";
+import { isEngine, parseDecisionDocument } from "./decider.ts";
+import type { DecisionDocument, DecisionScope, Engine } from "./decider.ts";
 import { parseReviewOutput } from "./review.ts";
 import type { ReviewOutput, ReviewSeat } from "./review.ts";
 import { parseAttemptPolicy, parseDerivedTicket, parseRunDoc } from "./schema.ts";
@@ -225,6 +225,8 @@ export interface ReviewRecord {
  */
 export interface DecisionRecord {
   version: number;
+  /** The engine that produced the decision: the machine's vocabulary, not the seat's. */
+  engine: Engine;
   scope: DecisionScope;
   document: DecisionDocument;
 }
@@ -262,6 +264,8 @@ export interface RecordReviewRequest {
 
 /** What one decision asks the store for: the offers it answered and its document. */
 export interface RecordDecisionRequest {
+  /** The engine that produced the decision, as this build names it. */
+  engine: Engine;
   scope: DecisionScope;
   document: DecisionDocument;
 }
@@ -527,6 +531,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
    ) STRICT`,
   `CREATE TABLE IF NOT EXISTS atelier_decision (
      version INTEGER PRIMARY KEY,
+     engine TEXT NOT NULL,
      scope TEXT NOT NULL,
      doc TEXT NOT NULL
    ) STRICT`,
@@ -1492,6 +1497,23 @@ async function writeReview(
 }
 
 /**
+ * The engine that produced one decision, as the store holds it. The seat cannot
+ * declare it, so a value outside the closed list is a store this build cannot
+ * report faithfully.
+ */
+function readEngine(raw: string): Engine {
+  if (!isEngine(raw)) {
+    throw new DocumentRefused([
+      {
+        code: "STORE_INCONSISTENT",
+        detail: `the store holds ${raw} as a decision engine, which this build does not know`,
+      },
+    ]);
+  }
+  return raw;
+}
+
+/**
  * Record the decision one seat returned as a new version of it: the document is
  * written through the same parser it is read with, bound to the offers it
  * answered, because a selection or a count is only valid against them.
@@ -1501,17 +1523,19 @@ async function writeDecision(
   request: RecordDecisionRequest,
 ): Promise<DecisionRecord> {
   return db.transaction(async (transaction) => {
+    const engine = readEngine(request.engine);
     const document = requireParsed(JSON.stringify(request.document), (raw) =>
       parseDecisionDocument(raw, request.scope),
     );
     const version = await nextVersion(transaction, "atelier_decision");
     await transaction.run(
-      "INSERT INTO atelier_decision (version, scope, doc) VALUES (?, ?, ?)",
+      "INSERT INTO atelier_decision (version, engine, scope, doc) VALUES (?, ?, ?, ?)",
       version,
+      engine,
       JSON.stringify(request.scope),
       JSON.stringify(document),
     );
-    return { version, scope: request.scope, document };
+    return { version, engine, scope: request.scope, document };
   });
 }
 
@@ -1594,13 +1618,13 @@ async function readReviews(db: SqliteExecutor): Promise<ReviewRecord[]> {
 
 /** Every decision the store holds, oldest version first, each read with the offers it answered. */
 async function readDecisions(db: SqliteExecutor): Promise<DecisionRecord[]> {
-  const rows = await db.all<{ version: number; scope: string; doc: string }>(
-    "SELECT version, scope, doc FROM atelier_decision ORDER BY version ASC",
+  const rows = await db.all<{ version: number; engine: string; scope: string; doc: string }>(
+    "SELECT version, engine, scope, doc FROM atelier_decision ORDER BY version ASC",
   );
   return rows.map((row) => {
     const scope = readStoredJson<DecisionScope>(row.scope, "a decision scope");
     const document = requireParsed(row.doc, (raw) => parseDecisionDocument(raw, scope));
-    return { version: row.version, scope, document };
+    return { version: row.version, engine: readEngine(row.engine), scope, document };
   });
 }
 
