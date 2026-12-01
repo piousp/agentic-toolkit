@@ -13,6 +13,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/references/detection-cues-java.md`, `agents/coding/refactor-planner/references/detection-cues-scala.md`: the Java and Scala 2 cues for the A1 to A4 rows, with the grep forms and the idioms that count as an occurrence.
 - `agents/coding/refactor-planner/references/detection-examples-java.md`, `agents/coding/refactor-planner/references/detection-examples-scala.md`: one worked block per category in Java and in Scala 2, a candidate excluded by its row's own clause, and a mixed-language scope.
 - `tests/fixtures/pablo-pr-review/diffs/java.patch`, `tests/fixtures/pablo-pr-review/diffs/scala.patch`: a diff with only a Java file and one with only a Scala file.
+- `agents/coding/refactor-planner/references/detection-cues-generic.md`: the language-neutral cues for the A1 to A4 rows, read for every code file with no cues file of its own language, with the rule that derives each grep from the file's own syntax and counts by the anchor file's extension.
+- `tests/fixtures/pablo-pr-review/diffs/no-code.patch`: a diff with no code file, a docs and a config change and a deleted Kotlin file.
 
 ### Changed
 
@@ -27,12 +29,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/run_tests.sh`: gains the pablo-pr-review cases, a two-run determinism case included.
 - `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md` and `agents/coding/code-qa/references/prescriptions-examples.md`: wrapped example headers, coverage lines and Open Questions are joined into one line each, matching the template's one-line shapes.
 - `README.md`: Where to start gains the review of a change, from one diff to one report per round.
-- `agents/coding/refactor-planner/references/detection.md`: `mode: detect` reads Java and Scala 2 besides TypeScript, a language is in scope when its cues file exists, Scala 3 sources, `.sc`, `.sbt` and Kotlin stay out of language scope, and no candidate mixes languages.
-- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`: name the cues and examples file of each language and document the Java and Scala 2 scope.
-- `skills/coding/pablo-pr-review/scripts/review_model.py`, `skills/coding/pablo-pr-review/scripts/pr_review.py`: refactor-planner is not applicable only when the diff holds no TypeScript, Java or Scala file, and the manifest counts those files as `detect_files`.
+- `agents/coding/refactor-planner/references/detection.md`: every code file is in scope, a language cues file is read in place of the generic cues when one exists for the file's extension, a Scala 3 source falls to the generic cues, and only a file that is not code, by the excluded extensions or as generated, vendored or build output, is out of language scope.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`: name the cues and examples files of each language and the generic cues file, and document detection on code in any language.
+- `agents/coding/refactor-planner/references/detection-cues-scala.md`, `agents/coding/refactor-planner/references/detection-examples-scala.md`: a Scala 3 source is read with the generic cues, and the mixed-language example reads `build.sbt`, `scripts/seed.sc` and the Scala 3 file with them.
+- `skills/coding/pablo-pr-review/scripts/review_model.py`, `skills/coding/pablo-pr-review/scripts/pr_review.py`: refactor-planner is not applicable only when the diff holds no code file, `EXCLUDED_EXTENSIONS` replaces the `TYPESCRIPT` tuple, and the manifest counts those files as `detect_files`.
 - `tests/fixtures/pablo-pr-review/pipeline/acme-widget-pr12-r1.work/manifest.json`, `tests/fixtures/pablo-pr-review/pipeline/no-groups.work/manifest.json`, `tests/fixtures/pablo-pr-review/rounds/acme-widget-pr12-r2.work/manifest.json`: `typescript_files` becomes `detect_files`.
-- `tests/run_tests.sh`: the pablo-pr-review cases cover Java and Scala diffs, and a structural check pins the language table, the cues files and the references AGENT.md names.
-- `README.md`: the refactor cycle names the three languages detection reads.
+- `tests/run_tests.sh`: Java, Scala and Kotlin diffs keep refactor-planner applicable, a diff with no code file does not, and a structural check pins the language table, the cues files including the generic one, the references AGENT.md names and the excluded extensions against `review_model.EXCLUDED_EXTENSIONS`.
+- `README.md`: the refactor cycle reads code in any language, with dedicated cues for TypeScript, Java and Scala 2.
 
 ### Removed
 

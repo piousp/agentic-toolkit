@@ -5,7 +5,7 @@ the last column; record it under that row's name, with that row's threshold and 
 hit without the shape the row describes is not evidence: read the surrounding code first.
 
 These cues apply to `.scala` files only, and only to Scala 2 sources. A `.scala` file that uses
-Scala 3-only syntax is out of language scope per detection.md `### Language scope`, so none of
+Scala 3-only syntax is read with `detection-cues-generic.md` per detection.md `### Language scope`, so none of
 these cues is applied to it.
 
 Grep forms: use only basic regular expressions with `\|` for alternation, `grep -n` on one file,

@@ -397,8 +397,8 @@ def collect(args: argparse.Namespace) -> int:
     if not review_model.detect_files(files):
         if parsed["refactor-planner"].records:
             row = next(number for number, line in enumerate(reports["refactor-planner"].splitlines(), start=1) if "[RF-" in line)
-            raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no TypeScript, Java or Scala file and the report still has rows", 1)
-        agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no TypeScript, Java or Scala file in the diff)")
+            raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no code file and the report still has rows", 1)
+        agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no code file in the diff)")
     normalized = review_model.ordered(
         review_model.normalize(tuple(r for agent in AGENTS for r in parsed[agent].records), files)
     )

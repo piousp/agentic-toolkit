@@ -40,10 +40,11 @@ Three readings of this catalog, by the kind of work:
 - The refactor cycle: the
   [refactor-planner](agents/coding/refactor-planner/README.md) agent has two
   modes, and a full cycle runs it twice. `mode: detect` turns a sealed diff or a
-  declared area of TypeScript, Java or Scala 2 code into `RF-n` candidates,
-  each with its evidence, its measure and its priority; the caller selects among them and dispatches `mode: plan`, which
-  returns one disposition per candidate, the ordered steps with their test line
-  and their `verify:`, and the seams it proposes. Execution is
+  declared area of code in any language, with dedicated cues for TypeScript,
+  Java and Scala 2, into `RF-n` candidates, each with its evidence, its measure
+  and its priority; the caller selects among them and dispatches `mode: plan`,
+  which returns one disposition per candidate, the ordered steps with their test
+  line and their `verify:`, and the seams it proposes. Execution is
   [code-implementer](agents/coding/code-implementer/README.md), one step per
   dispatch, and the numbers a plan cites come from the sealed candidate rows or,
   when a measurement is needed, from the server

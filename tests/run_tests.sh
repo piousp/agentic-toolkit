@@ -873,6 +873,9 @@ printf 'd\n' > "$pr_ts/d.java"
 printf 'e\n' > "$pr_ts/e.scala"
 printf 'f\n' > "$pr_ts/f.sc"
 printf 'g\n' > "$pr_ts/build.sbt"
+printf 'h\n' > "$pr_ts/h.md"
+printf 'i\n' > "$pr_ts/i.json"
+printf 'j\n' > "$pr_ts/J.PNG"
 git -C "$pr_ts" add -A
 pr_commit "$pr_ts" base
 git -C "$pr_ts" checkout -q -b feature
@@ -882,6 +885,9 @@ printf 'd2\n' > "$pr_ts/d.java"
 printf 'e2\n' > "$pr_ts/e.scala"
 printf 'f2\n' > "$pr_ts/f.sc"
 printf 'g2\n' > "$pr_ts/build.sbt"
+printf 'h2\n' > "$pr_ts/h.md"
+printf 'i2\n' > "$pr_ts/i.json"
+printf 'j2\n' > "$pr_ts/J.PNG"
 git -C "$pr_ts" rm -q c.tsx
 git -C "$pr_ts" add -A
 pr_commit "$pr_ts" change
@@ -889,9 +895,52 @@ mkdir "$pr_root/mixed-out"
 out="$(cd "$pr_ts" && python3 "$pr_review" prepare main..feature --out-dir "$pr_root/mixed-out" --references "$pr_refs" 2>&1)"
 status=$?
 count="$(pr_field "$pr_root/mixed-out/mixed-main..feature-r1.work/manifest.json" detect_files)"
-pr_report "pablo-pr-review prepare: only non-deleted TypeScript, Java and Scala files count" \
-  "$([ "$status" -eq 0 ] && [ "$count" = 3 ] && echo 1 || echo 0)" \
+pr_report "pablo-pr-review prepare: only non-deleted code files count" \
+  "$([ "$status" -eq 0 ] && [ "$count" = 6 ] && echo 1 || echo 0)" \
   "exit $status, detect_files '$count', output $out"
+
+# pr_detect <name> <base-files> <change-script>: builds $pr_root/<name> (base commit of the space-separated files, then the change script run inside it) and prints "<exit> <detect_files>" for main..feature.
+pr_detect() {
+  local name="$1" repo="$pr_root/$1" file st
+  mkdir -p "$repo" "$pr_root/$name-out"
+  git -C "$repo" init -q
+  git -C "$repo" symbolic-ref HEAD refs/heads/main
+  for file in $2; do printf 'base content for %s\n' "$file" > "$repo/$file"; done
+  git -C "$repo" add -A
+  pr_commit "$repo" base
+  git -C "$repo" checkout -q -b feature
+  (cd "$repo" && eval "$3")
+  git -C "$repo" add -A
+  pr_commit "$repo" change
+  (cd "$repo" && python3 "$pr_review" prepare main..feature --out-dir "$pr_root/$name-out" --references "$pr_refs" >/dev/null 2>&1)
+  st=$?
+  echo "$st $(pr_field "$pr_root/$name-out/$name-main..feature-r1.work/manifest.json" detect_files)"
+}
+
+got="$(pr_detect case 'J.PNG a.ts' 'echo j2 > J.PNG; echo a2 > a.ts')"
+pr_report "pablo-pr-review prepare: an excluded extension is excluded whatever its case" \
+  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
+  "exit and detect_files '$got', want '0 1'"
+
+got="$(pr_detect minified 'app.js app.min.js' 'echo 2 > app.js; echo 2 > app.min.js')"
+pr_report "pablo-pr-review prepare: a modified app.min.js is not counted next to app.js" \
+  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
+  "exit and detect_files '$got', want '0 1'"
+
+got="$(pr_detect bare 'Makefile' 'echo 2 > Makefile')"
+pr_report "pablo-pr-review prepare: a modified extensionless file is counted" \
+  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
+  "exit and detect_files '$got', want '0 1'"
+
+got="$(pr_detect renamein 'old.md' 'git mv old.md new.kt')"
+pr_report "pablo-pr-review prepare: a rename from old.md to new.kt counts one" \
+  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
+  "exit and detect_files '$got', want '0 1'"
+
+got="$(pr_detect renameout 'old.ts' 'git mv old.ts new.md')"
+pr_report "pablo-pr-review prepare: a rename from old.ts to new.md counts zero" \
+  "$([ "$got" = '0 0' ] && echo 1 || echo 0)" \
+  "exit and detect_files '$got', want '0 0'"
 rm -rf "$pr_root"
 
 # pablo-pr-review parse: the code-qa report.
@@ -1379,25 +1428,25 @@ pr_agent_field() {
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["agents"][sys.argv[2]][sys.argv[3]])' "$@" 2>/dev/null
 }
 
-dir="$(pr_work kotlin)"
-cp "$FIX/pablo-pr-review/diffs/kotlin.patch" "$dir/diff.patch"
+dir="$(pr_work no-code)"
+cp "$FIX/pablo-pr-review/diffs/no-code.patch" "$dir/diff.patch"
 cp "$FIX/pablo-pr-review/reports/refactor-planner/valid-none.md" "$dir/refactor-planner.md"
-python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin.out" 2>&1
+python3 "$pr_review" collect "$dir" > "$pr_c_root/no-code.out" 2>&1
 status=$?
 got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
-pr_report "pablo-pr-review collect: no TypeScript, Java or Scala file means the refactor-planner is not applicable" \
+pr_report "pablo-pr-review collect: a diff with no code file means the refactor-planner is not applicable" \
   "$([ "$status" -eq 0 ] && [ "$got" = not_applicable ] && echo 1 || echo 0)" \
-  "exit $status, status '$got', output $(cat "$pr_c_root/kotlin.out")"
+  "exit $status, status '$got', output $(cat "$pr_c_root/no-code.out")"
 
-dir="$(pr_work kotlin-rows)"
-cp "$FIX/pablo-pr-review/diffs/kotlin.patch" "$dir/diff.patch"
-python3 "$pr_review" collect "$dir" > "$pr_c_root/kotlin-rows.out" 2>&1
+dir="$(pr_work no-code-rows)"
+cp "$FIX/pablo-pr-review/diffs/no-code.patch" "$dir/diff.patch"
+python3 "$pr_review" collect "$dir" > "$pr_c_root/no-code-rows.out" 2>&1
 status=$?
-pr_report "pablo-pr-review collect: a refactor-planner row on a diff with no TypeScript, Java or Scala file is rejected" \
-  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/kotlin-rows.out")" = "pr-review: $dir/refactor-planner.md:11: the diff holds no TypeScript, Java or Scala file and the report still has rows" ] && echo 1 || echo 0)" \
-  "exit $status, output $(cat "$pr_c_root/kotlin-rows.out")"
+pr_report "pablo-pr-review collect: a refactor-planner row on a diff with no code file is rejected" \
+  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/no-code-rows.out")" = "pr-review: $dir/refactor-planner.md:11: the diff holds no code file and the report still has rows" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/no-code-rows.out")"
 
-for lang in java scala; do
+for lang in java scala kotlin; do
   dir="$(pr_work "$lang")"
   cp "$FIX/pablo-pr-review/diffs/$lang.patch" "$dir/diff.patch"
   python3 "$pr_review" collect "$dir" > "$pr_c_root/$lang.out" 2>&1
@@ -1461,9 +1510,9 @@ pr_report "pablo-pr-review collect: the refactor-planner summary counts candidat
   "$([ "$status" -eq 0 ] && [ "$got" = '1 candidates, 1 unresolved | BLOCK | NEEDS WORK' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', output $(cat "$pr_c_root/summary.out")"
 
-got="$(pr_agent_field "$pr_c_root/kotlin/records.json" refactor-planner summary)"
+got="$(pr_agent_field "$pr_c_root/no-code/records.json" refactor-planner summary)"
 pr_report "pablo-pr-review collect: the not applicable refactor-planner says why" \
-  "$([ "$got" = 'not applicable (no TypeScript, Java or Scala file in the diff)' ] && echo 1 || echo 0)" \
+  "$([ "$got" = 'not applicable (no code file in the diff)' ] && echo 1 || echo 0)" \
   "got '$got'"
 
 dir="$(pr_work full)"
@@ -2235,8 +2284,8 @@ doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "rethrown in the
   'prior: [{"current_id": null, "id": "r1:H1", "reason": "rethrown in the catch block", "status": "resolved", "title": "The catch block returns an empty total"}, {"current_id": "B1", "id": "r1:B1", "reason": null, "status": "open", "title": "Retry | duplicates"}]'
 
 pr_variant_has agents-not-applicable "the agents line says refactor-planner is not applicable" \
-  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no TypeScript, Java or Scala file in the diff)"' \
-  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no TypeScript, Java or Scala file in the diff)'
+  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no code file in the diff)"' \
+  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no code file in the diff)'
 
 pr_variant_golden edges-reversed "edges are written sorted by node index whatever their order in the interpretation" \
   'doc["mermaid"]["edges"].reverse()'
@@ -2862,6 +2911,7 @@ import ast, os, re, sys
 
 agent = sys.argv[1]
 refs = os.path.join(agent, "references")
+GENERIC = "detection-cues-generic.md"
 problems = []
 
 detection = open(os.path.join(refs, "detection.md"), encoding="utf-8").read().split("\n")
@@ -2884,9 +2934,21 @@ for _, language, cues, examples in rows:
         if not os.path.isfile(os.path.join(refs, name)):
             problems.append(f"references/detection.md: {language} names {name}, which references/ does not hold")
 
+if not os.path.isfile(os.path.join(refs, GENERIC)):
+    problems.append(f"references/detection.md: the fallback names {GENERIC}, which references/ does not hold")
+
+scope = []
+if "### Language scope" in detection:
+    for line in detection[detection.index("### Language scope") + 1:]:
+        if line.startswith(("## ", "### ")):
+            break
+        scope.append(line)
+if f"`{GENERIC}`" not in "\n".join(scope):
+    problems.append(f"references/detection.md: the Language scope section does not name {GENERIC}")
+
 named = {cues for _, _, cues, _ in rows}
 for name in sorted(os.listdir(refs)):
-    if re.fullmatch(r"detection-cues-.*\.md", name) and name not in named:
+    if re.fullmatch(r"detection-cues-.*\.md", name) and name != GENERIC and name not in named:
         problems.append(f"references/{name}: no row of the Language scope table names it")
 
 expected = {".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".java": "Java", ".scala": "Scala 2"}
@@ -2904,6 +2966,8 @@ for _, _, cues, examples in rows:
     for name in (cues, examples):
         if f"<references>/{name}" not in prompt:
             problems.append(f"AGENT.md: does not name <references>/{name}")
+if f"<references>/{GENERIC}" not in prompt:
+    problems.append(f"AGENT.md: does not name <references>/{GENERIC}")
 
 categories = [line[len("### "):] for line in detection if re.match(r"### A[1-4]: ", line)]
 smells = {}
@@ -2916,7 +2980,7 @@ for line in detection:
 for category in smells:
     smells[category] = smells[category][2:]
 
-for cues in sorted(named):
+for cues in sorted(named | {GENERIC}):
     path = os.path.join(refs, cues)
     if not os.path.isfile(path):
         continue
@@ -2942,9 +3006,18 @@ for cues in sorted(named):
 
 if len(sys.argv) > 2:
     source = open(os.path.join(sys.argv[2], "review_model.py"), encoding="utf-8").read()
-    found = re.search(r"^DETECT_EXTENSIONS\b[^=]*=\s*(\(.*?\))", source, re.M | re.S)
-    if not found or set(ast.literal_eval(found.group(1))) != set(mapped):
-        problems.append("review_model.DETECT_EXTENSIONS differs from the Language scope table")
+    found = re.search(r"^EXCLUDED_EXTENSIONS\b[^=]*=\s*(\(.*?\))", source, re.M | re.S)
+    excluded = set()
+    capture = False
+    for line in detection:
+        if line == "| Category | Excluded extensions |":
+            capture = True
+        elif capture and not line.startswith("|"):
+            break
+        elif capture:
+            excluded.update(re.findall(r"`([^`]+)`", line.strip().strip("|").split("|")[1]))
+    if not found or set(ast.literal_eval(found.group(1))) != excluded:
+        problems.append("review_model.EXCLUDED_EXTENSIONS differs from the excluded extensions of detection.md")
 
 print("\n".join(sorted(problems)) if problems else "ok")
 PY
@@ -2960,6 +3033,27 @@ pr_report "refactor-planner references: the real tree has no problem" \
 
 rp_copy="$(mktemp -d)"
 rp_fresh() { rm -rf "$rp_copy/agent"; cp -R "$rp_agent" "$rp_copy/agent"; }
+
+rp_fresh
+sed 's/^### Language scope$/### Language scoped/' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a missing Language scope table is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: no Language scope table' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/^## A2: Weak encapsulation$/## A2: Weak encapsulations/' "$rp_agent/references/detection-cues-java.md" > "$rp_copy/agent/references/detection-cues-java.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a cues file whose headings differ from A1 to A4 is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-java.md: headings differ from the A1 to A4 categories of detection.md' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed '/| Data clump |$/d' "$rp_agent/references/detection-cues-generic.md" > "$rp_copy/agent/references/detection-cues-generic.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a smell row no cue feeds is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-generic.md: no cue feeds A3 Data clump' && echo 1 || echo 0)" \
+  "output '$got'"
 
 rp_fresh
 rm "$rp_copy/agent/references/detection-cues-java.md"
@@ -3004,10 +3098,40 @@ pr_report "refactor-planner references: a Feeds row detection.md does not hold i
   "output '$got'"
 
 rp_fresh
-sed 's/, `\.cts`//' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
+rm "$rp_copy/agent/references/detection-cues-generic.md"
 got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
-pr_report "refactor-planner references: an extension the table drops while DETECT_EXTENSIONS keeps it is reported" \
-  "$(printf '%s\n' "$got" | grep -qxF 'review_model.DETECT_EXTENSIONS differs from the Language scope table' && echo 1 || echo 0)" \
+pr_report "refactor-planner references: a missing generic cues file is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: the fallback names detection-cues-generic.md, which references/ does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/detection-cues-generic\.md/detection-cues-fallback.md/g' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a Language scope section that drops the generic cues file is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: the Language scope section does not name detection-cues-generic.md' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's#`<references>/detection-cues-generic.md`#the generic cues#g; s#<references>/detection-cues-generic.md#the generic cues#g' "$rp_agent/AGENT.md" > "$rp_copy/agent/AGENT.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: an AGENT.md that no longer names the generic cues file is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: does not name <references>/detection-cues-generic.md' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+sed 's/| Data clump |$/| Data clumps |/' "$rp_agent/references/detection-cues-generic.md" > "$rp_copy/agent/references/detection-cues-generic.md"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+pr_report "refactor-planner references: a generic Feeds row detection.md does not hold is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-generic.md: feeds Data clumps, which A3 of detection.md does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rp_fresh
+rm -rf "$rp_copy/scripts"
+mkdir "$rp_copy/scripts"
+sed 's/"\.yml",//' "$rp_scripts/review_model.py" > "$rp_copy/scripts/review_model.py"
+got="$(rp_refs_problems "$rp_copy/agent" "$rp_copy/scripts" 2>&1)"
+pr_report "refactor-planner references: an extension review_model drops while detection.md keeps it is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'review_model.EXCLUDED_EXTENSIONS differs from the excluded extensions of detection.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rm -rf "$rp_copy"

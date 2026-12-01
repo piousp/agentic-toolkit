@@ -4,8 +4,8 @@ These are the blocks of [detection-examples.md](detection-examples.md) written i
 that file first, the block format, the gate, the priority reasoning and the area-mode and N9
 examples there apply unchanged. Each example pairs the before-snippet as it appears in a branch's
 diff with the exact block the run emits, in diff mode. Counts use `--include='*.scala'`, and paths
-follow the sbt layout (`src/main/scala`). Only Scala 2 sources are in scope; a `.scala` file that
-uses Scala 3-only syntax is `out of language scope`, as the last example shows.
+follow the sbt layout (`src/main/scala`). These blocks are for Scala 2 sources; a `.scala` file that
+uses Scala 3-only syntax is read with the generic cues, as the last example shows.
 
 ## A1: Structural duplication (same algorithm, different type)
 
@@ -150,11 +150,12 @@ Finding.
 
 ## Mixed-language diff, with a Scala 3 file
 
-The branch touches five files: `OrderTracker.scala` (the A2 case above), `LegacyCart.java`,
-`PriceOrdering.scala`, `build.sbt` and `scripts/seed.sc`. Each file is classified by its own
-extension. `LegacyCart.java` is read with the Java cues; `PriceOrdering.scala` declares a `given`
-instance, which is Scala 3-only syntax, so the file is `out of language scope`; `build.sbt` and
-`scripts/seed.sc` have extensions the scope table does not map.
+The branch touches six files: `OrderTracker.scala` (the A2 case above), `LegacyCart.java`,
+`PriceOrdering.scala`, `build.sbt`, `scripts/seed.sc` and `README.md`. Each file is classified by
+its own extension. `LegacyCart.java` is read with the Java cues; `PriceOrdering.scala` declares a
+`given` instance, which is Scala 3-only syntax, so it is read with the generic cues, and so are
+`build.sbt` and `scripts/seed.sc`, whose extensions no row of the scope table maps; none of the
+three shows the shape of a row. `README.md` is docs, not code, so it is `out of language scope`.
 
 ```java
 // src/main/java/shop/cart/LegacyCart.java:6 (touched by this branch)
@@ -180,9 +181,9 @@ even though both concern a mutable collection.
 
 ### Scope
 - Diff: git diff main...HEAD | Base: main
-- Files in scope: 5 | Context files read (1-hop): 0
+- Files in scope: 6 | Context files read (1-hop): 0
 - Coverage: complete
-- Out of language scope: build.sbt, scripts/seed.sc, src/main/scala/shop/pricing/PriceOrdering.scala
+- Out of language scope: README.md
 
 ### Findings
 
