@@ -1,4 +1,5 @@
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
+import type { DecisionDocument } from "./decider.ts";
 import type { ContainmentResult, GoalProjection } from "./goal.ts";
 import type { FixSeam, SeverityOutcome } from "./review.ts";
 import type {
@@ -98,7 +99,7 @@ export interface TransitionReceipt {
   /**
    * The code that decided the transition, so an audit reconstructs the reason
    * without reading the prose. Required: null where no rejection code exists — an
-   * advance, and a completion the judge's own verdict closed.
+   * advance, and a completion the decision seat's verdict closed.
    */
   code: TransitionRejectionCode | null;
   reason: string;
@@ -114,7 +115,7 @@ export type TransitionDecision =
   /**
    * Completion, with the code that closed the run when a rule closed it: a review
    * round that stayed blocked with its fix attempts spent completes `failed` and
-   * carries REVIEW_BLOCKED, and a verdict the judge returned carries no code.
+   * carries REVIEW_BLOCKED, and a verdict the decision seat returned carries no code.
    */
   | {
       kind: "complete";
@@ -139,8 +140,8 @@ export interface TransitionInput {
   derived: DerivedTicketDoc | null;
   /** The derivation's containment verdict against the goal; null while unmeasured. */
   containment: ContainmentResult | null;
-  /** The judge verdict once the judge has answered; null while it has not. */
-  verdict: FinalVerdict | null;
+  /** The decision seat's document once it has answered; null while it has not. */
+  decision: DecisionDocument | null;
   /**
    * The gate the review round measured through the severity rule, or null while
    * no round measured one: a gate nobody measured never reads as clean.
@@ -150,12 +151,6 @@ export interface TransitionInput {
   artifactSha256: string;
   /** Clock value supplied by the caller: this module never reads a clock. */
   createdAt: string;
-}
-
-/** A judge consultation the caller may perform; null means the judge stays unconsulted. */
-export interface JudgeRequest {
-  phase: "verdict";
-  artifactSha256: string;
 }
 
 function assertNever(value: never): never {
@@ -406,33 +401,44 @@ function decideVerdict(input: TransitionInput): TransitionDecision {
       return stay(
         input,
         "OBJECTIVE_RECHECK_FAILED",
-        "objective recheck failed, so the judge is not consulted and the phase stays at verdict",
+        "objective recheck failed, so no seat is consulted and the phase stays at verdict",
       );
     case "passed":
       break;
     default:
       return assertNever(recheck);
   }
-  const verdict = input.verdict;
-  if (verdict === null) {
+  const document = input.decision;
+  if (document === null) {
     return stay(
       input,
-      "JUDGE_PENDING",
-      "the judge has not answered yet, so the lifecycle cannot complete",
+      "DECISION_PENDING",
+      "the decision seat has not answered",
     );
   }
-  switch (verdict) {
-    case "verified":
-    case "partial":
-    case "failed":
+  switch (document.decision) {
+    case "verdict":
       return {
         kind: "complete",
-        verdict,
+        verdict: document.verdict,
         code: null,
-        reason: `lifecycle completed with verdict ${verdict}`,
+        reason: `the decision seat returned ${document.verdict}`,
       };
+    case "escalate":
+      return reject(
+        input,
+        "ESCALATION_EXHAUSTED",
+        "the seat escalated and the appeal escalated too, so the round does not close",
+      );
+    case "selection":
+    case "cycles":
+      return reject(
+        input,
+        "DECISION_INVALID",
+        `the decision seat answered a ${document.decision} document, and the verdict phase asked for a verdict or an escalation`,
+      );
     default:
-      return assertNever(verdict);
+      return assertNever(document);
   }
 }
 
@@ -500,37 +506,6 @@ export function decideTransition(input: TransitionInput): TransitionDecision {
     default:
       return assertNever(input.phase);
   }
-}
-
-/**
- * The judge consultation this request would trigger, or null when the judge
- * must stay unconsulted.
- */
-export function judgeRequest(input: TransitionInput): JudgeRequest | null {
-  if (input.status.status === "completed") return null;
-  const phase = input.phase;
-  switch (phase) {
-    case "ticket":
-    case "implementation":
-    case "review":
-      return null;
-    case "verdict":
-      break;
-    default:
-      return assertNever(phase);
-  }
-  const recheck = input.guards.objectiveRecheck;
-  switch (recheck) {
-    case "failed":
-      // The judge can never override a failed objective guard.
-      return null;
-    case "passed":
-      break;
-    default:
-      return assertNever(recheck);
-  }
-  if (input.verdict !== null) return null;
-  return { phase: "verdict", artifactSha256: input.artifactSha256 };
 }
 
 /** The receipt to persist for any decision, including the ones that carry none. */

@@ -1,10 +1,4 @@
-import {
-  DIFF_MAX_BYTES,
-  JUDGE_OUTPUT_MAX_BYTES,
-  TICKET_MAX_BYTES,
-  byteSize,
-  sha256Hex,
-} from "./bytes.ts";
+import { DIFF_MAX_BYTES, TICKET_MAX_BYTES, byteSize, sha256Hex } from "./bytes.ts";
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
 import { DOMAIN_REJECTION_CODES, PROTOCOL_ERROR_CODES } from "./codes.ts";
 
@@ -22,7 +16,7 @@ export type Phase = "ticket" | "implementation" | "review" | "verdict";
  */
 export const PHASES: readonly Phase[] = ["ticket", "implementation", "review", "verdict"];
 
-/** Closed vocabulary of final judge verdicts. */
+/** Closed vocabulary of the verdicts a completed lifecycle can carry. */
 export type FinalVerdict = "verified" | "partial" | "failed";
 
 /** Closed vocabulary of objective-guard outcomes. */
@@ -73,20 +67,6 @@ export interface DerivedTicketDoc extends Ticket {
   conventions: RunConventions;
 }
 
-export type JudgeFindingArea = "scope" | "risk";
-
-export interface JudgeFinding {
-  area: JudgeFindingArea;
-  path: string;
-  message: string;
-}
-
-export interface JudgeOutput {
-  verdict: FinalVerdict;
-  summary: string;
-  findings: JudgeFinding[];
-}
-
 const TICKET_KEYS: readonly string[] = [
   "schemaVersion",
   "id",
@@ -106,11 +86,8 @@ const CONVENTION_KEYS: readonly string[] = [
   "full_suite_command",
 ];
 const CONVENTION_FACT_KEYS: readonly string[] = ["value", "evidence"];
-const JUDGE_KEYS: readonly string[] = ["schemaVersion", "verdict", "summary", "findings"];
-const FINDING_KEYS: readonly string[] = ["area", "path", "message"];
 
 const FINAL_VERDICTS: readonly string[] = ["verified", "partial", "failed"];
-const FINDING_AREAS: readonly string[] = ["scope", "risk"];
 
 type JsonValue =
   | null
@@ -138,10 +115,6 @@ export function isStringArray(value: unknown): value is string[] {
 
 function isFinalVerdict(value: JsonValue | undefined): value is FinalVerdict {
   return typeof value === "string" && FINAL_VERDICTS.includes(value);
-}
-
-function isFindingArea(value: JsonValue | undefined): value is JudgeFindingArea {
-  return typeof value === "string" && FINDING_AREAS.includes(value);
 }
 
 function unknownFields(record: JsonObject, allowed: readonly string[]): string[] {
@@ -436,96 +409,6 @@ export function parseDerivedTicket(raw: string): Result<DerivedTicketDoc> {
     return failJson("TICKET_INVALID", "invalid derived ticket");
   }
   return { ok: true, value: { ...ticket, conventions } };
-}
-
-/**
- * Parse the raw judge output into a typed JudgeOutput. Findings are coherent
- * when they point inside the diff and match the verdict: verified carries no
- * findings, failed carries at least one.
- */
-export function parseJudgeOutput(raw: string, diffFiles: string[]): Result<JudgeOutput> {
-  const size = byteSize(raw);
-  if (size > JUDGE_OUTPUT_MAX_BYTES) {
-    return failJson(
-      "EVIDENCE_TOO_LARGE",
-      `judge output is ${size} bytes, limit is ${JUDGE_OUTPUT_MAX_BYTES}`,
-    );
-  }
-  const envelope = parseSchemaJson(raw, "JUDGE_OUTPUT_INVALID", "judge output");
-  if (!envelope.ok) return envelope;
-  const parsed = envelope.value;
-
-  const errors: ValidationError[] = [];
-  for (const key of unknownFields(parsed, JUDGE_KEYS)) {
-    errors.push({ code: "JUDGE_OUTPUT_INVALID", detail: `unknown field: ${key}` });
-  }
-
-  const verdict = parsed["verdict"];
-  if (!isFinalVerdict(verdict)) {
-    errors.push({
-      code: "JUDGE_OUTPUT_INVALID",
-      detail: `verdict must be one of ${FINAL_VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`,
-    });
-  }
-  const summary = readNonEmptyString(parsed, "summary", "summary", "JUDGE_OUTPUT_INVALID", errors);
-
-  const findings: JudgeFinding[] = [];
-  const findingsValue = parsed["findings"];
-  if (!Array.isArray(findingsValue)) {
-    errors.push({ code: "JUDGE_OUTPUT_INVALID", detail: "findings must be an array" });
-  } else {
-    const diffPaths = new Set(diffFiles);
-    for (const entry of findingsValue) {
-      if (!isRecord(entry)) {
-        errors.push({ code: "JUDGE_OUTPUT_INVALID", detail: "each finding must be a JSON object" });
-        continue;
-      }
-      for (const key of unknownFields(entry, FINDING_KEYS)) {
-        errors.push({ code: "JUDGE_OUTPUT_INVALID", detail: `unknown field in finding: ${key}` });
-      }
-      const area = entry["area"];
-      if (!isFindingArea(area)) {
-        errors.push({
-          code: "JUDGE_OUTPUT_INVALID",
-          detail: `finding area must be "scope" or "risk", got ${JSON.stringify(area)}`,
-        });
-      }
-      const path = readNonEmptyString(entry, "path", "finding path", "JUDGE_OUTPUT_INVALID", errors);
-      const message = readNonEmptyString(entry, "message", "finding message", "JUDGE_OUTPUT_INVALID", errors);
-      if (path !== undefined && !diffPaths.has(path)) {
-        errors.push({
-          code: "JUDGE_OUTPUT_INVALID",
-          detail: `finding path is not part of the diff: ${path}`,
-        });
-      }
-      if (isFindingArea(area) && path !== undefined && message !== undefined) {
-        findings.push({ area, path, message });
-      }
-    }
-  }
-
-  if (isFinalVerdict(verdict)) {
-    if (verdict === "verified" && findings.length > 0) {
-      errors.push({
-        code: "JUDGE_OUTPUT_INVALID",
-        detail: "a verified verdict must not carry findings",
-      });
-    }
-    if (verdict === "failed" && findings.length === 0) {
-      errors.push({
-        code: "JUDGE_OUTPUT_INVALID",
-        detail: "a failed verdict must carry at least one finding",
-      });
-    }
-  }
-
-  if (errors.length > 0) {
-    return { ok: false, error: errors };
-  }
-  if (summary === undefined || !isFinalVerdict(verdict)) {
-    return failJson("JUDGE_OUTPUT_INVALID", "invalid judge output");
-  }
-  return { ok: true, value: { verdict, summary, findings } };
 }
 
 /**

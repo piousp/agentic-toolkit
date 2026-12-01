@@ -28,7 +28,7 @@ export const DOMAIN_REJECTION_CODES = [
   // Artifact validation, rejected by the parsers.
   "TICKET_INVALID",
   "GOAL_INVALID",
-  "JUDGE_OUTPUT_INVALID",
+  "DECISION_INVALID",
   "SCHEMA_UNSUPPORTED",
   // Worker tool boundaries, refused by the tool layer.
   "TOOL_REFUSED",
@@ -44,7 +44,8 @@ export const DOMAIN_REJECTION_CODES = [
   "RESTART_LIMIT_REACHED",
   "REVIEW_BLOCKED",
   "MODEL_UNAVAILABLE",
-  "JUDGE_PENDING",
+  "DECISION_PENDING",
+  "ESCALATION_EXHAUSTED",
 ] as const;
 
 /** A rejection that the receipt records. */

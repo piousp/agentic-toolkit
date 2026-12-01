@@ -20,7 +20,8 @@
  * runs: `advance --from ticket` reads the planner's pair, `advance --from
  * implementation` and `resume` (a worker attempt that was cut off) the worker's,
  * `advance --from review` the worker's and both review seats' — the reviewer's and
- * the qa's — and `advance --from verdict` the judge's. The shell builds the model
+ * the qa's — and `advance --from verdict` both decision seats' — the ordinary one
+ * and the appeal the escalation is handed to. The shell builds the model
  * catalog a caller's process gets, and a step that needs a pair blocks when it is
  * missing or names a model the catalog does not hold. A blocked command writes
  * nothing, so a run is never started that could not be walked.
@@ -42,7 +43,13 @@ import { resolveWorkerModel } from "./agents.ts";
 import { checkCredential, loadCatalog } from "./catalog.ts";
 import type { Catalog } from "./catalog.ts";
 import type { CommandRequest, CommandResult, CommandRunner, GitResult, GitRunner } from "./guards.ts";
-import { createJudgeSeat } from "./judgeDriver.ts";
+import {
+  DECIDER_SEAT,
+  DECIDER_STRONG_SEAT,
+  createChatDeciderEngine,
+  loadDeciderInstructions,
+} from "./decider.ts";
+import type { DeciderEngine } from "./decider.ts";
 import { PLANNER_SEAT, createPlannerSeat } from "./planner.ts";
 import type { PlannerSeat } from "./planner.ts";
 import { createReviewSeat } from "./review.ts";
@@ -56,7 +63,8 @@ import {
   resumeRun,
   showRun,
 } from "./pipeline.ts";
-import type { JudgeSeat, PipelineOptions, StepResult, WorkerFactory } from "./pipeline.ts";
+import type { PipelineOptions, StepResult, WorkerFactory } from "./pipeline.ts";
+import type { DomainRejectionCode } from "./codes.ts";
 import type { Phase, Result } from "./schema.ts";
 
 /** The step advanced the run, resumed it, or completed it with a passing verdict. */
@@ -89,7 +97,8 @@ export interface CliSeams {
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly models?: Models;
   readonly worker?: WorkerFactory;
-  readonly judge?: JudgeSeat;
+  readonly decider?: DeciderEngine;
+  readonly deciderStrong?: DeciderEngine;
   readonly planner?: PlannerSeat;
   readonly reviewer?: SeatedReview;
   readonly qa?: SeatedReview;
@@ -277,21 +286,23 @@ export function commandRunnerFor(workspace: string): CommandRunner {
  */
 interface Boundary {
   readonly models: Models;
-  readonly judge: JudgeSeat | undefined;
+  readonly decider: DeciderEngine | undefined;
+  readonly deciderStrong: DeciderEngine | undefined;
   readonly planner: PlannerSeat | undefined;
   readonly reviewer: SeatedReview | undefined;
   readonly qa: SeatedReview | undefined;
 }
 
-/** A resolved boundary, or the detail of the boundary the environment cannot supply. */
+/** A resolved boundary, or the code and detail of the boundary the environment cannot supply. */
 type BoundaryResult =
   | { readonly ok: true; readonly value: Boundary }
-  | { readonly ok: false; readonly detail: string };
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string };
 
 /** Which of the seats the step a command names actually consults. */
 interface BoundaryNeed {
   readonly worker: boolean;
-  readonly judge: boolean;
+  readonly decider: boolean;
+  readonly deciderStrong: boolean;
   readonly planner: boolean;
   readonly reviewer: boolean;
   readonly qa: boolean;
@@ -300,7 +311,8 @@ interface BoundaryNeed {
 /** No seat at all: the need of a command whose step consults none. */
 const NO_SEAT: BoundaryNeed = {
   worker: false,
-  judge: false,
+  decider: false,
+  deciderStrong: false,
   planner: false,
   reviewer: false,
   qa: false,
@@ -310,7 +322,7 @@ const NO_SEAT: BoundaryNeed = {
  * The seats a command's step consults, and no others: the ticket step consults the
  * planner, the implementation step runs the worker, the review step runs the fix
  * attempt the round may open and consults both review seats, the verdict step
- * consults the judge, and a resume picks up a worker attempt. Every other command
+ * consults both decision seats, and a resume picks up a worker attempt. Every other command
  * resolves nothing, so its step can neither block on a pair nor read one.
  */
 function boundaryNeed(line: CommandLine): BoundaryNeed {
@@ -321,7 +333,8 @@ function boundaryNeed(line: CommandLine): BoundaryNeed {
   return {
     ...NO_SEAT,
     worker: phase === "implementation",
-    judge: phase === "verdict",
+    decider: phase === "verdict",
+    deciderStrong: phase === "verdict",
     planner: phase === "ticket",
   };
 }
@@ -339,7 +352,8 @@ function catalogOf(seams: CliSeams): Catalog {
 
 /**
  * Resolve the seats the step consults, and only those: the worker's pair and the
- * seat its attempts run through, the planner's, and the judge's.
+ * seat its attempts run through, the planner's, the review seats' and the two
+ * decision seats'.
  *
  * Each is resolved from the environment before the step runs, over a catalog the
  * shell builds for itself, so a pair the caller never configured blocks the command
@@ -350,14 +364,22 @@ function catalogOf(seams: CliSeams): Catalog {
  */
 function boundaryOf(line: CommandLine, seams: CliSeams): Promise<BoundaryResult> {
   const need = boundaryNeed(line);
-  if (!need.worker && !need.judge && !need.planner && !need.reviewer && !need.qa) {
+  if (
+    !need.worker &&
+    !need.decider &&
+    !need.deciderStrong &&
+    !need.planner &&
+    !need.reviewer &&
+    !need.qa
+  ) {
     // A step that consults no model resolves no pair and opens no provider
     // configuration: a misconfigured catalog must never make a run unreadable.
     return Promise.resolve({
       ok: true,
       value: {
         models: catalogOf(seams).models,
-        judge: seams.judge,
+        decider: seams.decider,
+        deciderStrong: seams.deciderStrong,
         planner: seams.planner,
         reviewer: seams.reviewer,
         qa: seams.qa,
@@ -389,6 +411,7 @@ async function boundaryOver(
   if (!loaded.ok) {
     return {
       ok: false,
+      code: loaded.error[0]?.code ?? "MODEL_UNAVAILABLE",
       detail: loaded.error[0]?.detail ?? "the model catalog cannot be built",
     };
   }
@@ -399,6 +422,7 @@ async function boundaryOver(
     if (!worker.ok) {
       return {
         ok: false,
+        code: worker.error[0]?.code ?? "MODEL_UNAVAILABLE",
         detail: worker.error[0]?.detail ?? "the worker's model is unavailable",
       };
     }
@@ -406,6 +430,7 @@ async function boundaryOver(
     if (!credential.ok) {
       return {
         ok: false,
+        code: credential.error[0]?.code ?? "MODEL_UNAVAILABLE",
         detail: credential.error[0]?.detail ?? "the worker's credential is unavailable",
       };
     }
@@ -416,6 +441,7 @@ async function boundaryOver(
     if (!pair.ok) {
       return {
         ok: false,
+        code: pair.error[0]?.code ?? "MODEL_UNAVAILABLE",
         detail: pair.error[0]?.detail ?? "the planner's model is unavailable",
       };
     }
@@ -423,39 +449,39 @@ async function boundaryOver(
     if (!credential.ok) {
       return {
         ok: false,
+        code: credential.error[0]?.code ?? "MODEL_UNAVAILABLE",
         detail: credential.error[0]?.detail ?? "the planner's credential is unavailable",
       };
     }
     const seated = await plannerSeatOf(line, seams, catalog);
-    if (!seated.ok) return { ok: false, detail: seated.detail };
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
     planner = seated.value;
   }
-  let judge: JudgeSeat | undefined = seams.judge;
-  if (need.judge) {
-    const seated = await judgeSeatOf(line, seams, catalog);
-    if (!seated.ok) return { ok: false, detail: seated.detail };
-    judge = seated.value;
-    const credential = await checkCredential(catalog, seated.value.model.provider);
-    if (!credential.ok) {
-      return {
-        ok: false,
-        detail: credential.error[0]?.detail ?? "the judge's credential is unavailable",
-      };
-    }
+  let decider: DeciderEngine | undefined = seams.decider;
+  if (need.decider) {
+    const seated = await deciderSeatOf(line, seams, catalog, DECIDER_SEAT);
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
+    decider = seated.value;
+  }
+  let deciderStrong: DeciderEngine | undefined = seams.deciderStrong;
+  if (need.deciderStrong) {
+    const seated = await deciderSeatOf(line, seams, catalog, DECIDER_STRONG_SEAT);
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
+    deciderStrong = seated.value;
   }
   let reviewer: SeatedReview | undefined = seams.reviewer;
   if (need.reviewer) {
     const seated = await reviewSeatOf(line, seams, catalog, "reviewer");
-    if (!seated.ok) return { ok: false, detail: seated.detail };
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
     reviewer = seated.value;
   }
   let qa: SeatedReview | undefined = seams.qa;
   if (need.qa) {
     const seated = await reviewSeatOf(line, seams, catalog, "qa");
-    if (!seated.ok) return { ok: false, detail: seated.detail };
+    if (!seated.ok) return { ok: false, code: seated.code, detail: seated.detail };
     qa = seated.value;
   }
-  return { ok: true, value: { models, judge, planner, reviewer, qa } };
+  return { ok: true, value: { models, decider, deciderStrong, planner, reviewer, qa } };
 }
 
 /**
@@ -470,7 +496,8 @@ async function reviewSeatOf(
   catalog: Catalog,
   seat: ReviewSeat,
 ): Promise<
-  { readonly ok: true; readonly value: SeatedReview } | { readonly ok: false; readonly detail: string }
+  | { readonly ok: true; readonly value: SeatedReview }
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string }
 > {
   const supplied = seat === "reviewer" ? seams.reviewer : seams.qa;
   if (supplied !== undefined) return { ok: true, value: supplied };
@@ -485,6 +512,7 @@ async function reviewSeatOf(
   if (!built.ok) {
     return {
       ok: false,
+      code: built.error[0]?.code ?? "MODEL_UNAVAILABLE",
       detail: built.error[0]?.detail ?? `the ${seat} seat's model is unavailable`,
     };
   }
@@ -492,6 +520,7 @@ async function reviewSeatOf(
   if (!credential.ok) {
     return {
       ok: false,
+      code: credential.error[0]?.code ?? "MODEL_UNAVAILABLE",
       detail: credential.error[0]?.detail ?? `the ${seat} seat's credential is unavailable`,
     };
   }
@@ -508,7 +537,8 @@ async function plannerSeatOf(
   seams: CliSeams,
   catalog: Catalog,
 ): Promise<
-  { readonly ok: true; readonly value: PlannerSeat } | { readonly ok: false; readonly detail: string }
+  | { readonly ok: true; readonly value: PlannerSeat }
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string }
 > {
   if (seams.planner !== undefined) return { ok: true, value: seams.planner };
   const seat = createPlannerSeat({
@@ -519,34 +549,80 @@ async function plannerSeatOf(
     restartLimit: restartLimitOf(line),
   });
   if (!seat.ok) {
-    return { ok: false, detail: seat.error[0]?.detail ?? "the planner's model is unavailable" };
+    return {
+      ok: false,
+      code: seat.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: seat.error[0]?.detail ?? "the planner's model is unavailable",
+    };
   }
   return { ok: true, value: seat.value };
 }
 
 /**
- * The seat one run's judgements are consulted through, or the detail of the
- * boundary the environment cannot supply. A seat the caller supplied is its own
- * answer and is never rebuilt here.
+ * One decision seat the verdict step is staffed with, or the code and detail of the
+ * boundary the environment cannot supply.
+ *
+ * A seat the caller supplied is its own answer and is never rebuilt. A seat built
+ * here is built whole before the step runs: its pair is resolved, its credential is
+ * checked, and the instructions it runs with are the published contract's, read
+ * from the file system — a contract that cannot be read blocks the command, because
+ * a seat with no instructions would be asked a question it was never told how to
+ * answer. The run's own restart limit is the one it is built with.
  */
-async function judgeSeatOf(
+async function deciderSeatOf(
   line: CommandLine,
   seams: CliSeams,
   catalog: Catalog,
+  seat: string,
 ): Promise<
-  { readonly ok: true; readonly value: JudgeSeat } | { readonly ok: false; readonly detail: string }
+  | { readonly ok: true; readonly value: DeciderEngine }
+  | { readonly ok: false; readonly code: DomainRejectionCode; readonly detail: string }
 > {
-  if (seams.judge !== undefined) return { ok: true, value: seams.judge };
-  const seat = createJudgeSeat({
-    environment: seams.environment ?? process.env,
+  const supplied = seat === DECIDER_SEAT ? seams.decider : seams.deciderStrong;
+  if (supplied !== undefined) return { ok: true, value: supplied };
+  const environment = seams.environment ?? process.env;
+  const pair = resolveSeatModel(environment, catalog.models, seat);
+  if (!pair.ok) {
+    return {
+      ok: false,
+      code: pair.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: pair.error[0]?.detail ?? `the ${seat} seat's model is unavailable`,
+    };
+  }
+  const credential = await checkCredential(catalog, pair.value.provider);
+  if (!credential.ok) {
+    return {
+      ok: false,
+      code: credential.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: credential.error[0]?.detail ?? `the ${seat} seat's credential is unavailable`,
+    };
+  }
+  const read = seams.readFile ?? ((path: string) => readFile(path, "utf8"));
+  const instructions = await loadDeciderInstructions(read);
+  if (!instructions.ok) {
+    return {
+      ok: false,
+      code: instructions.error[0]?.code ?? "SCHEMA_UNSUPPORTED",
+      detail: instructions.error[0]?.detail ?? "the decision seat's contract cannot be read",
+    };
+  }
+  const built = createChatDeciderEngine({
+    seat,
+    instructions: instructions.value,
+    environment,
     models: catalog.models,
     workspace: required(line, "workspace"),
     store: required(line, "store"),
+    restartLimit: restartLimitOf(line),
   });
-  if (!seat.ok) {
-    return { ok: false, detail: seat.error[0]?.detail ?? "the judge's model is unavailable" };
+  if (!built.ok) {
+    return {
+      ok: false,
+      code: built.error[0]?.code ?? "MODEL_UNAVAILABLE",
+      detail: built.error[0]?.detail ?? `the ${seat} seat's model is unavailable`,
+    };
   }
-  return { ok: true, value: seat.value };
+  return { ok: true, value: built.value };
 }
 
 function pipelineOptions(
@@ -557,7 +633,8 @@ function pipelineOptions(
   const workspace = required(line, "workspace");
   const store = required(line, "store");
   const worker = seams.worker;
-  const judge = boundary.judge;
+  const decider = boundary.decider;
+  const deciderStrong = boundary.deciderStrong;
   const planner = boundary.planner;
   const reviewer = boundary.reviewer;
   const qa = boundary.qa;
@@ -571,7 +648,8 @@ function pipelineOptions(
     models: boundary.models,
     restartLimit: restartLimitOf(line),
     ...(worker === undefined ? {} : { worker }),
-    ...(judge === undefined ? {} : { judge }),
+    ...(decider === undefined ? {} : { decider }),
+    ...(deciderStrong === undefined ? {} : { deciderStrong }),
     ...(planner === undefined ? {} : { planner }),
     ...(reviewer === undefined ? {} : { reviewer }),
     ...(qa === undefined ? {} : { qa }),
@@ -663,7 +741,8 @@ export async function main(
       const view = await showRun(
         pipelineOptions(line, seams, {
           models: catalogOf(seams).models,
-          judge: seams.judge,
+          decider: seams.decider,
+          deciderStrong: seams.deciderStrong,
           planner: seams.planner,
           reviewer: seams.reviewer,
           qa: seams.qa,
@@ -680,7 +759,7 @@ export async function main(
     // command that cannot be walked is blocked while it has written nothing.
     const boundary = await boundaryOf(line, seams);
     if (!boundary.ok) {
-      io.out(`blocked phase=${phaseOfCommand(line)} code=MODEL_UNAVAILABLE ${boundary.detail}`);
+      io.out(`blocked phase=${phaseOfCommand(line)} code=${boundary.code} ${boundary.detail}`);
       return EXIT_BLOCKED;
     }
     const result = await step(line, seams, boundary.value);

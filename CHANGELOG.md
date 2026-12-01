@@ -89,6 +89,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/pipeline.ts`: attempts are counted from the run's history by the phase the run stood in, so the fix attempt a blocked review round opens is filed under `review` and not under `implementation`.
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: `reviewPrompt` names the seat the review answers for, so the seat that opened the pass is the seat its document must record.
 - `atelier/test/judge.test.ts`, `atelier/test/runtime.test.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/cli.test.ts`: the pinned phase, attempt and vocabulary expectations are walked through the review round.
+- `atelier/src/machine.ts`, `atelier/test/machine.test.ts`: `TransitionInput.decision` replaces the judge's verdict field, and `decideVerdict` completes on a verdict document, stays at `DECISION_PENDING` while the seat has not answered, refuses an escalation whose appeal escalated too with `ESCALATION_EXHAUSTED`, and refuses a document the phase did not ask for with `DECISION_INVALID`.
+- `atelier/src/pipeline.ts`, `atelier/test/pipeline.test.ts`: `advanceVerdict` consults the decision seat over the guarded diff and records one row per call before the transition it produced, appeals an escalation once to the stronger seat, keeps the run at verdict with `DECISION_INVALID` when a document does not parse and hands that refusal to the next dispatch, and blocks naming the seat that is not configured.
+- `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `advance --from verdict` resolves `ATELIER_DECIDER_*` and `ATELIER_DECIDER_STRONG_*` before the step runs, builds both seats with the run's `--restart-limit` and the published contract as their instructions, and blocks naming the pair or the contract it could not read.
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: the closed domain vocabulary gains `DECISION_PENDING`, `DECISION_INVALID` and `ESCALATION_EXHAUSTED`.
 
 ### Fixed
 
@@ -100,6 +104,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `skills/coding/refactor-identification/`: absorbed into the `detect` mode of `refactor-planner`, with its law, its cues and its examples now in the agent's references.
 - `docs/refactor-phase.md`: deleted with its gate, its rounds and its receipt, as each artifact now carries its own terms.
+- `atelier/src/judge.ts`, `atelier/src/judgeDriver.ts`, `atelier/test/judge.test.ts`, `atelier/test/judgeDriver.test.ts`: the judge and its driver, retired whole with the seat that now decides the verdict; the red objective recheck it owned is refused before any seat is consulted.
+- `atelier/src/schema.ts`, `atelier/test/schema.test.ts`: `JudgeOutput` and `parseJudgeOutput` are retired with the judge's document, and `JUDGE_OUTPUT_MAX_BYTES` stays in `atelier/src/bytes.ts` as the review document's cap.
+- `atelier/src/codes.ts`, `atelier/test/codes.test.ts`: `JUDGE_PENDING` and `JUDGE_OUTPUT_INVALID` leave the closed vocabulary.
 
 ## 2026-11-29
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseDerivedTicket, parseDiff, parseJudgeOutput } from "../src/schema.ts";
+import { parseDerivedTicket, parseDiff } from "../src/schema.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type { Result } from "../src/schema.ts";
 
@@ -19,23 +19,6 @@ const ticketFields = {
 };
 
 const validTicket = { schemaVersion: 1, ...ticketFields };
-
-const judgeFinding = {
-  area: "scope",
-  path: "src/greeting.ts",
-  message: "Edit reaches outside the ticket scope.",
-};
-
-const judgeJson = (overrides: Record<string, unknown> = {}): string =>
-  JSON.stringify({
-    schemaVersion: 1,
-    verdict: "partial",
-    summary: "Partial work with one finding.",
-    findings: [judgeFinding],
-    ...overrides,
-  });
-
-const diffFiles = ["src/greeting.ts"];
 
 const conventions = {
   test_framework: { value: "node --test", evidence: "atelier/package.json:8" },
@@ -133,68 +116,6 @@ test("a cwd other than the repository root is rejected", () => {
   expectRejected(parseDerivedTicket(raw), "TICKET_INVALID");
 });
 
-// --- Behaviour 5: each verdict parses with coherent findings ---
-
-test("a verified verdict parses with no findings", () => {
-  const result = parseJudgeOutput(
-    judgeJson({ verdict: "verified", findings: [] }),
-    diffFiles,
-  );
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.deepEqual(result.value, {
-    verdict: "verified",
-    summary: "Partial work with one finding.",
-    findings: [],
-  });
-});
-
-test("a partial verdict parses with findings", () => {
-  const result = parseJudgeOutput(judgeJson(), diffFiles);
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(result.value.verdict, "partial");
-  assert.deepEqual(result.value.findings, [
-    {
-      area: "scope",
-      path: "src/greeting.ts",
-      message: "Edit reaches outside the ticket scope.",
-    },
-  ]);
-});
-
-test("a failed verdict parses with findings", () => {
-  const result = parseJudgeOutput(judgeJson({ verdict: "failed" }), diffFiles);
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(result.value.verdict, "failed");
-  assert.equal(result.value.findings.length, 1);
-});
-
-// --- Behaviour 6: unknown verdict ---
-
-test("an unknown verdict is rejected", () => {
-  const raw = judgeJson({ verdict: "passed" });
-  expectRejected(parseJudgeOutput(raw, diffFiles), "JUDGE_OUTPUT_INVALID");
-});
-
-// --- Behaviour 7: inconsistent findings ---
-
-test("a verified verdict with a finding is rejected", () => {
-  const raw = judgeJson({ verdict: "verified" });
-  expectRejected(parseJudgeOutput(raw, diffFiles), "JUDGE_OUTPUT_INVALID");
-});
-
-test("a failed verdict without findings is rejected", () => {
-  const raw = judgeJson({ verdict: "failed", findings: [] });
-  expectRejected(parseJudgeOutput(raw, diffFiles), "JUDGE_OUTPUT_INVALID");
-});
-
-test("a finding path outside the diff is rejected", () => {
-  const raw = judgeJson();
-  expectRejected(parseJudgeOutput(raw, ["src/other.ts"]), "JUDGE_OUTPUT_INVALID");
-});
-
 // --- Behaviour 8: oversize evidence fails closed ---
 
 test("a raw derived ticket over 64 KiB is rejected", () => {
@@ -227,11 +148,6 @@ test("a raw derived ticket of exactly 64 KiB parses", () => {
   assert.equal(result.value.check.timeoutMs, 60_000);
 });
 
-test("a judge output over 64 KiB is rejected", () => {
-  const raw = judgeJson({ summary: "y".repeat(65 * KIB) });
-  expectRejected(parseJudgeOutput(raw, diffFiles), "EVIDENCE_TOO_LARGE");
-});
-
 test("a diff over 256 KiB is rejected", () => {
   const diff = "+ line\n".repeat(40 * KIB);
   expectRejected(parseDiff(diff), "EVIDENCE_TOO_LARGE");
@@ -255,11 +171,6 @@ test("a derived ticket with a schemaVersion other than 1 is rejected", () => {
 test("a derived ticket without a schemaVersion is rejected", () => {
   const raw = derivedJson({ schemaVersion: undefined });
   expectRejected(parseDerivedTicket(raw), "SCHEMA_UNSUPPORTED");
-});
-
-test("a judge output with a schemaVersion other than 1 is rejected", () => {
-  const raw = judgeJson({ schemaVersion: 0 });
-  expectRejected(parseJudgeOutput(raw, diffFiles), "SCHEMA_UNSUPPORTED");
 });
 
 // --- Behaviour 10: the derived ticket carries the four run conventions ---

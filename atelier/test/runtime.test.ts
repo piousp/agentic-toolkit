@@ -1156,7 +1156,7 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
       at: AT,
       judgement: {
         kind: "refused",
-        code: "JUDGE_OUTPUT_INVALID",
+        code: "DECISION_INVALID",
         artifactSha256: JUDGED_ARTIFACT_SHA256,
       },
     });
@@ -1167,10 +1167,10 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
         schemaVersion: 1,
         runId: "run-1",
         kind: "refused",
-        code: "JUDGE_OUTPUT_INVALID",
+        code: "DECISION_INVALID",
         artifactSha256: JUDGED_ARTIFACT_SHA256,
       },
-      "a refusal records the code its judge output was refused with, and carries no verdict",
+      "a refusal records the code the decision document was refused with, and carries no verdict",
     );
     assert.equal(view.run?.lifecycle.status, "open", "the phase stays at verdict");
     assert.deepEqual(view.run?.history.at(-1), {

@@ -5,7 +5,6 @@ import { test } from "node:test";
 import {
   REVIEW_FIX_ATTEMPTS,
   decideTransition,
-  judgeRequest,
   transitionReceipt,
 } from "../src/machine.ts";
 import type {
@@ -18,7 +17,8 @@ import type {
   TransitionInput,
 } from "../src/machine.ts";
 import type { ContainmentResult, GoalProjection } from "../src/goal.ts";
-import type { DerivedTicketDoc, FinalVerdict, Phase, Result, Ticket } from "../src/schema.ts";
+import type { DecisionDocument, DecisionVerdict } from "../src/decider.ts";
+import type { DerivedTicketDoc, Phase, Result, Ticket } from "../src/schema.ts";
 import type { SeverityOutcome } from "../src/review.ts";
 
 const ticket: Ticket = {
@@ -96,7 +96,7 @@ interface InputOverrides {
   goal?: Result<GoalProjection>;
   derived?: DerivedTicketDoc | null;
   containment?: ContainmentResult | null;
-  verdict?: FinalVerdict | null;
+  decision?: DecisionDocument | null;
   review?: SeverityOutcome | null;
 }
 
@@ -115,7 +115,7 @@ function makeInput(overrides: InputOverrides = {}): TransitionInput {
     goal: overrides.goal ?? { ok: true, value: goal },
     derived: overrides.derived === undefined ? derived : overrides.derived,
     containment: overrides.containment === undefined ? { ok: true } : overrides.containment,
-    verdict: overrides.verdict ?? null,
+    decision: overrides.decision ?? null,
     review: overrides.review ?? null,
     artifactSha256,
     createdAt: "2026-01-01T00:00:01.000Z",
@@ -436,25 +436,31 @@ test("a gate the severity rule found nothing blocking in advances review to verd
   assert.equal(receipt.code, null);
 });
 
-// --- Behaviour 5: every valid final verdict completes the lifecycle ---
+// --- T25: the decision seat's verdict document completes the lifecycle ---
 
-const finalVerdicts: readonly FinalVerdict[] = ["verified", "partial", "failed"];
+/** The document the decision seat answers a verdict question with. */
+function verdictDocument(verdict: DecisionVerdict): DecisionDocument {
+  return { decision: "verdict", verdict, summary: `the seat returned ${verdict}` };
+}
 
-test("each valid final verdict completes the lifecycle with that verdict", () => {
-  for (const verdict of finalVerdicts) {
+const decisionVerdicts: readonly DecisionVerdict[] = ["verified", "partial"];
+
+test("a verdict document completes the lifecycle with the verdict it carries, for verified and for partial", () => {
+  for (const verdict of decisionVerdicts) {
     const input = makeInput({
       requestId: `req-5-${verdict}`,
       phase: "verdict",
       from: "verdict",
       requested: "completed",
       execution: attemptsAfter("verdict", 1),
-      verdict,
+      decision: verdictDocument(verdict),
     });
     const decision = decideTransition(input);
 
     assert.equal(decision.kind, "complete", `expected completion for ${verdict}`);
     if (decision.kind !== "complete") return;
     assert.equal(decision.verdict, verdict);
+    assert.equal(decision.code, null, "a model never closes a run with a code");
     const receipt = transitionReceipt(input, decision);
     assert.equal(receipt.outcome, "completed");
     assert.equal(receipt.from, "verdict");
@@ -462,12 +468,78 @@ test("each valid final verdict completes the lifecycle with that verdict", () =>
   }
 });
 
-// --- Behaviour 6: a stale request is an invalid transition and consults no judge ---
+test("a verdict phase with no decision document stays at verdict with DECISION_PENDING and closes nothing", () => {
+  const input = makeInput({
+    requestId: "req-pending",
+    phase: "verdict",
+    from: "verdict",
+    requested: "completed",
+    execution: attemptsAfter("verdict", 1),
+    decision: null,
+  });
+  const decision = decideTransition(input);
 
-test("advancing out of verdict while the phase is ticket is an invalid transition and consults no judge", () => {
+  assert.equal(decision.kind, "stay", "a seat that has not answered closes nothing");
+  if (decision.kind !== "stay") return;
+  assert.equal(decision.receipt.code, "DECISION_PENDING");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.from, "verdict");
+  assert.match(decision.receipt.reason, /has not answered/);
+});
+
+test("an escalation document is rejected with ESCALATION_EXHAUSTED and the lifecycle stays open", () => {
+  const input = makeInput({
+    requestId: "req-escalate",
+    phase: "verdict",
+    from: "verdict",
+    requested: "completed",
+    execution: attemptsAfter("verdict", 1),
+    decision: { decision: "escalate", reason: "the diff needs a stronger seat" },
+  });
+  const decision = decideTransition(input);
+
+  assert.equal(decision.kind, "reject", "a round the appeal escalated too does not close");
+  if (decision.kind !== "reject") return;
+  assert.equal(decision.code, "ESCALATION_EXHAUSTED");
+  assert.equal(decision.receipt.outcome, "rejected");
+  assert.equal(decision.receipt.from, "verdict", "the phase does not move");
+  assert.equal(input.status.status, "open", "the lifecycle stays open");
+  assert.match(decision.receipt.reason, /does not close/);
+});
+
+const foreignDocuments: readonly DecisionDocument[] = [
+  { decision: "selection", selected: [], summary: "a selection the verdict phase never asked for" },
+  { decision: "cycles", count: 1, summary: "a count the verdict phase never asked for" },
+];
+
+test("a document the verdict phase did not ask for is rejected with DECISION_INVALID", () => {
+  for (const document of foreignDocuments) {
+    const input = makeInput({
+      requestId: `req-foreign-${document.decision}`,
+      phase: "verdict",
+      from: "verdict",
+      requested: "completed",
+      execution: attemptsAfter("verdict", 1),
+      decision: document,
+    });
+    const decision = decideTransition(input);
+
+    assert.equal(decision.kind, "reject", `a ${document.decision} document closes nothing`);
+    if (decision.kind !== "reject") return;
+    assert.equal(decision.code, "DECISION_INVALID");
+    assert.equal(decision.receipt.from, "verdict");
+    assert.ok(
+      decision.receipt.reason.includes(document.decision),
+      "the refusal names the shape the phase did not ask for",
+    );
+  }
+});
+
+// --- Behaviour 6: a stale request is an invalid transition ---
+
+test("advancing out of verdict while the phase is ticket is an invalid transition", () => {
   const input = makeInput({ requestId: "req-6", from: "verdict", requested: "completed" });
 
-  assert.equal(judgeRequest(input), null, "the judge must not be consulted for a stale request");
   const decision = decideTransition(input);
 
   assert.equal(decision.kind, "reject");
@@ -491,9 +563,9 @@ test("a completed lifecycle rejects any further request", () => {
   assert.equal(decision.receipt.outcome, "rejected");
 });
 
-// --- Behaviour 8: the judge never overrides a failed objective guard ---
+// --- Behaviour 8: no document overrides a failed objective guard ---
 
-test("a failed objective recheck blocks the verdict even when the judge would say verified", () => {
+test("a failed objective recheck blocks the verdict even when the seat would say verified", () => {
   const input = makeInput({
     requestId: "req-8",
     phase: "verdict",
@@ -501,10 +573,9 @@ test("a failed objective recheck blocks the verdict even when the judge would sa
     requested: "completed",
     execution: attemptsAfter("verdict", 1),
     guards: { ...greenGuards, objectiveRecheck: "failed" },
-    verdict: "verified",
+    decision: verdictDocument("verified"),
   });
 
-  assert.equal(judgeRequest(input), null, "the judge must stay unconsulted when the objective guard failed");
   const decision = decideTransition(input);
 
   assert.equal(decision.kind, "stay");
@@ -581,7 +652,7 @@ test("the receipt carries the decision code for a stay, a rejection and an advan
     requested: "completed",
     execution: attemptsAfter("verdict", 1),
     guards: { ...greenGuards, objectiveRecheck: "failed" },
-    verdict: "verified",
+    decision: verdictDocument("verified"),
   });
   const stayReceipt = transitionReceipt(stayInput, decideTransition(stayInput));
   assert.equal(stayReceipt.outcome, "rejected");

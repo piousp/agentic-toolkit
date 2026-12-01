@@ -4,7 +4,8 @@
  * This module composes the pieces the rest of the build already has and decides
  * nothing they can decide themselves: the machine owns the transition rules, the
  * guards own the objective evidence, the durable runtime owns the record, the
- * agents module owns the worker attempt and the judge owns the judgement. What
+ * agents module owns the worker attempt and the decision seats own the judgement.
+ * What
  * lives here is the order they run in, the state a step is executed from, and the
  * two kinds of artifact none of those modules keeps.
  *
@@ -61,8 +62,15 @@ import type {
   WorkspaceRecord,
 } from "./guards.ts";
 import { createHarnessDriver } from "./harness.ts";
-import { createJudge } from "./judge.ts";
-import type { JudgeDriver } from "./judge.ts";
+import {
+  DECIDER_SEAT,
+  DECIDER_STRONG_SEAT,
+} from "./decider.ts";
+import type {
+  DeciderDispatch,
+  DeciderEngine,
+  DecisionDocument,
+} from "./decider.ts";
 import { decideTransition, transitionReceipt } from "./machine.ts";
 import { REVIEW_FIX_ATTEMPTS } from "./machine.ts";
 import type {
@@ -134,22 +142,6 @@ export interface WorkerFactory {
   (restartLimit: number): Result<AttemptDriver>;
 }
 
-/** The judge's seat: the model it declares and the driver it is consulted through. */
-export interface JudgeSeat {
-  readonly model: ModelRef;
-  readonly driver: JudgeDriver;
-  /**
-   * The same boundary, built for the restarts this run counts, or the refusal that
-   * builds no seat.
-   *
-   * The step hands it the run's own limit before a judgement, so the number the
-   * store counts for an attempt and the number the judge's conversations are
-   * configured with are one value and never two. A seat that offers none keeps the
-   * driver it was built with, which is what a boundary a test replaces does.
-   */
-  readonly forRun?: (restartLimit: number) => Result<JudgeSeat>;
-}
-
 /** Everything a pipeline step needs, and nothing it may resolve by itself. */
 export interface PipelineOptions {
   /** The repository root the run works in. */
@@ -169,8 +161,14 @@ export interface PipelineOptions {
   readonly restartLimit: number;
   /** How the worker driver is built. Default: the real one, over the run's store. */
   readonly worker?: WorkerFactory;
-  /** The judge. Without one the run cannot complete, and the verdict step says so. */
-  readonly judge?: JudgeSeat;
+  /**
+   * The two decision seats the verdict phase consults: the ordinary one, and the
+   * appeal seat an escalation is handed to. Without the ordinary one the run cannot
+   * complete; without the appeal one an escalation is blocked. Both are built for
+   * the restarts this run counts by the shell that configures them.
+   */
+  readonly decider?: DeciderEngine;
+  readonly deciderStrong?: DeciderEngine;
   /** The planner. Without one the run derives through the seat built over its own boundaries. */
   readonly planner?: PlannerSeat;
   /**
@@ -568,7 +566,7 @@ function machineInputOf(input: {
   readonly at: string;
   readonly guards: GuardResults;
   readonly artifactSha256: string;
-  readonly verdict: FinalVerdict | null;
+  readonly decision: DecisionDocument | null;
   readonly review: SeverityOutcome | null;
 }): TransitionInput {
   const goal = parseGoalDoc(input.state.run.request);
@@ -595,7 +593,7 @@ function machineInputOf(input: {
     goal,
     derived,
     containment,
-    verdict: input.verdict,
+    decision: input.decision,
     review: input.review,
     artifactSha256: input.artifactSha256,
     createdAt: input.at,
@@ -944,7 +942,7 @@ export async function advance(
     at,
     guards: UNMEASURED,
     artifactSha256: state.run.requestSha256,
-    verdict: null,
+    decision: null,
     review: null,
   });
   const currency = decideTransition(probe);
@@ -1006,7 +1004,7 @@ async function advanceTicket(
       objectiveRecheck: "failed",
     },
     artifactSha256: current.value.run.requestSha256,
-    verdict: null,
+    decision: null,
     review: null,
   });
   return await record(
@@ -1238,7 +1236,7 @@ async function completeAttempt(
       objectiveRecheck: "failed",
     },
     artifactSha256: measured.artifactSha256,
-    verdict: null,
+    decision: null,
     review: null,
   });
   return await record(
@@ -1505,7 +1503,7 @@ async function advanceReview(
         objectiveRecheck: "failed",
       },
       artifactSha256: current.run.requestSha256,
-      verdict: null,
+      decision: null,
       review: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
@@ -1562,7 +1560,7 @@ async function advanceReview(
       objectiveRecheck: "failed",
     },
     artifactSha256: diff.sha256,
-    verdict: null,
+    decision: null,
     review: severityRule(documents),
   });
   const decision = decideTransition(input);
@@ -1585,31 +1583,12 @@ async function advanceReview(
   );
 }
 
-/**
- * The judge's seat, built for the restarts this run counts.
- *
- * The step consults the judge through the seat the run configures, so the number
- * the worker's attempts are given and the number the judgement's conversation is
- * opened with are one value. A run without a judge is blocked here, before the
- * machine is asked to complete anything.
- */
-function judgeSeatFor(options: PipelineOptions): Result<JudgeSeat> {
-  const seat = options.judge;
-  if (seat === undefined) {
-    return {
-      ok: false,
-      error: [{ code: "MODEL_UNAVAILABLE", detail: "no judge is configured" }],
-    };
-  }
-  return seat.forRun === undefined ? { ok: true, value: seat } : seat.forRun(options.restartLimit);
-}
-
-/** What the verdict step measures before it may consult a judge. */
+/** What the verdict step measures before it may consult a decision seat. */
 type VerdictMeasurement =
   | {
       readonly ok: true;
       readonly diff: DiffEvidence;
-      /** The receipt of the check that just ran, which the judge is handed. */
+      /** The receipt of the check that just ran, which the seat is handed. */
       readonly receipt: CheckReceipt;
     }
   | {
@@ -1620,9 +1599,103 @@ type VerdictMeasurement =
       readonly artifactSha256: string;
     };
 
+/** The newest review document one seat returned, or null when that seat has not answered. */
+function newestReviewOf(state: RunState, seat: ReviewSeat): ReviewOutput | null {
+  const answered = state.runtimeView.reviews.filter((record) => record.seat === seat);
+  return answered.at(-1)?.output ?? null;
+}
+
+/** One review document as the dispatch carries it: verbatim, or the fact that it is missing. */
+function reviewBlock(document: ReviewOutput | null): string[] {
+  if (document === null) return ["no document from this seat", ""];
+  return ["```json", JSON.stringify(document, null, 2), "```", ""];
+}
+
+/** What one verdict dispatch is built from: the run's evidence, whole and in one place. */
+interface VerdictEvidence {
+  readonly state: RunState;
+  readonly ticket: Ticket;
+  readonly baseline: BaselineEvidence;
+  readonly recheck: CheckReceipt;
+  readonly diff: DiffEvidence;
+  readonly workspace: string;
+  /** The reason the ordinary seat escalated with, when this is the appeal's dispatch. */
+  readonly appeal?: string;
+}
+
+/**
+ * The text one verdict dispatch carries: the question, the ticket verbatim, the
+ * objective receipts, the paths and the patch, the newest review document of each
+ * seat, the refusal the run holds, the workspace and the one way to answer.
+ *
+ * The patch is written out and every document travels verbatim, because a seat
+ * handed a summary of the evidence is judging the summary. The dispatch offers no
+ * id and no band, so a selection or a count is a document this phase did not ask
+ * for.
+ */
+function decisionPrompt(evidence: VerdictEvidence): string {
+  const refusal = evidence.state.run.refusal;
+  const lines = [
+    "# Verdict",
+    "",
+    "## Question",
+    "",
+    "Does the change this run made answer the ticket, with the objective guards green? Answer verified or partial, or escalate when the stronger seat must decide.",
+    "",
+    "## Ticket",
+    "",
+    "```json",
+    JSON.stringify(evidence.ticket, null, 2),
+    "```",
+    "",
+    "## Objective guard receipts",
+    "",
+    `- baseline: \`${evidence.baseline.argv.join(" ")}\` -> ${describeOutcome(evidence.baseline.outcome)}`,
+    `- recheck: \`${evidence.recheck.argv.join(" ")}\` -> ${describeOutcome(evidence.recheck.outcome)}`,
+    "",
+    "## Diff paths",
+    "",
+    ...evidence.diff.files.map((path) => `- ${path}`),
+    "",
+    "## Patch",
+    "",
+    "```diff",
+    evidence.diff.patch,
+    "```",
+    "",
+    "## Reviewer seat",
+    "",
+    ...reviewBlock(newestReviewOf(evidence.state, "reviewer")),
+    "## QA seat",
+    "",
+    ...reviewBlock(newestReviewOf(evidence.state, "qa")),
+  ];
+  if (refusal !== null) {
+    lines.push(
+      "## The refusal this run holds",
+      "",
+      "```json",
+      JSON.stringify(refusal, null, 2),
+      "```",
+      "",
+    );
+  }
+  lines.push("## Workspace", "", evidence.workspace, "");
+  if (evidence.appeal !== undefined) {
+    lines.push("## The appeal", "", `The decision seat escalated this run: ${evidence.appeal}`, "");
+  }
+  lines.push(
+    "## The one way to answer",
+    "",
+    'Answer with one JSON document as text and nothing else: `{"decision": "verdict", "verdict": "verified" | "partial", "summary": "..."}`, or `{"decision": "escalate", "reason": "..."}` when the stronger seat must decide. No tool answers for you: a document that does not parse closes nothing.',
+    "",
+  );
+  return lines.join("\n");
+}
+
 /**
  * Measure the run objectively: the approved ticket's check, and the diff the
- * guards can establish. A judge is consulted over a passed recheck and nothing
+ * guards can establish. A seat is consulted over a passed recheck and nothing
  * else, so the measurement answers whether there is anything to consult it about
  * and, when there is not, the code and the prose the refusal records.
  */
@@ -1662,7 +1735,7 @@ async function measureVerdict(
     diff === null
       ? `the diff cannot be established: ${workspace.ok ? "unknown defect" : describeErrors(workspace.error)}`
       : recheck.ok
-        ? `the objective recheck reported ${recheck.value.status} for \`${recheck.value.check.argv.join(" ")}\`, so the judge is not consulted`
+        ? `the objective recheck reported ${recheck.value.status} for \`${recheck.value.check.argv.join(" ")}\`, so no decision seat is consulted`
         : `the objective recheck could not be recorded: ${describeErrors(recheck.error)}`;
   return { ok: false, code, detail, artifactSha256 };
 }
@@ -1701,7 +1774,7 @@ async function advanceVerdict(
         objectiveRecheck: "failed",
       },
       artifactSha256,
-      verdict: null,
+      decision: null,
       review: null,
     });
     const plan = planOf("advance", input, decideTransition(input));
@@ -1718,16 +1791,69 @@ async function advanceVerdict(
       at,
     );
   }
-  const seated = judgeSeatFor(options);
-  if (!seated.ok) {
+  if (options.decider === undefined) {
     return blocked(
       "verdict",
-      seated.error[0]?.code ?? "MODEL_UNAVAILABLE",
-      `${seated.error[0]?.detail ?? "no judge is configured"}, so the run cannot complete`,
+      "MODEL_UNAVAILABLE",
+      `no decision seat is configured for ${DECIDER_SEAT}, so the run cannot complete`,
       await viewOf(state, options),
     );
   }
-  const seat = seated.value;
+  const seat = options.decider;
+  const prompt = decisionPrompt({
+    state,
+    ticket,
+    baseline: baselineOf(state),
+    recheck: measured.receipt,
+    diff: measured.diff,
+    workspace: options.workspace,
+  });
+  const first = await consultDecider(runtime, seat, { prompt, scope: {} });
+  if (!first.ok) {
+    return await refuseDecision(
+      options,
+      runtime,
+      state,
+      first.error[0]?.detail ?? "the seat returned no document",
+      artifactSha256,
+      at,
+    );
+  }
+  let document = first.value;
+  if (document.decision === "escalate") {
+    const appeal = options.deciderStrong;
+    if (appeal === undefined) {
+      return blocked(
+        "verdict",
+        "MODEL_UNAVAILABLE",
+        `the decision seat escalated, and no appeal seat is configured for ${DECIDER_STRONG_SEAT}`,
+        await viewOf(state, options),
+      );
+    }
+    const appealed = await consultDecider(runtime, appeal, {
+      prompt: decisionPrompt({
+        state,
+        ticket,
+        baseline: baselineOf(state),
+        recheck: measured.receipt,
+        diff: measured.diff,
+        workspace: options.workspace,
+        appeal: document.reason,
+      }),
+      scope: {},
+    });
+    if (!appealed.ok) {
+      return await refuseDecision(
+        options,
+        runtime,
+        state,
+        appealed.error[0]?.detail ?? "the appeal returned no document",
+        artifactSha256,
+        at,
+      );
+    }
+    document = appealed.value;
+  }
   const input = machineInputOf({
     state,
     from,
@@ -1738,51 +1864,64 @@ async function advanceVerdict(
       objectiveRecheck: "passed",
     },
     artifactSha256: measured.diff.sha256,
-    verdict: null,
+    decision: document,
     review: null,
   });
-  const judge = createJudge({
-    recheck: "passed",
-    evidence: { ticket, diff: measured.diff, receipts: [measured.receipt] },
-    setup: { model: seat.model, workspace: options.workspace },
-    driver: seat.driver,
-  });
-  if (!judge.ok) {
-    const first = judge.error[0];
-    return await record(
-      options,
-      runtime,
-      state,
-      refusalPlan(
-        "advance",
-        first?.code ?? "OBJECTIVE_RECHECK_FAILED",
-        first?.detail ?? "the judge was refused before it existed",
-      ),
-      at,
-    );
-  }
-  await judge.value.consult();
-  const concluded = judge.value.verdict();
-  const plan = planOf("advance", input, decideTransition({ ...input, verdict: concluded }));
-  if (concluded === null) {
-    return await record(
-      options,
-      runtime,
-      state,
-      {
-        ...plan,
-        code: "JUDGE_OUTPUT_INVALID",
-        reason: `${plan.reason}: the judge produced no verdict the document accepts`,
-        judgement: { kind: "refused", code: "JUDGE_OUTPUT_INVALID", artifactSha256 },
-      },
-      at,
-    );
+  const decision = decideTransition(input);
+  const plan = planOf("advance", input, decision);
+  if (decision.kind !== "complete") {
+    return await record(options, runtime, state, plan, at);
   }
   return await record(
     options,
     runtime,
     state,
-    { ...plan, judgement: { kind: "verdict", verdict: concluded, artifactSha256 } },
+    { ...plan, judgement: { kind: "verdict", verdict: decision.verdict, artifactSha256 } },
+    at,
+  );
+}
+
+/**
+ * One consultation of a decision seat, with the row the document earns.
+ *
+ * The store is written before the transition the document produces, so an audit
+ * reads the decision and then what it caused. A seat that answers with a document
+ * the validator refuses leaves no row: a document that does not parse is not a
+ * decision, and the refusal is what the step records instead.
+ */
+async function consultDecider(
+  runtime: Runtime,
+  seat: DeciderEngine,
+  dispatch: DeciderDispatch,
+): Promise<Result<DecisionDocument>> {
+  const answered = await seat.decide(dispatch);
+  if (!answered.ok) return answered;
+  await runtime.recordDecision({
+    engine: seat.engine,
+    scope: dispatch.scope,
+    document: answered.value,
+  });
+  return answered;
+}
+
+/** The refusal a seat whose document does not parse earns: the phase stays and the code is on record. */
+async function refuseDecision(
+  options: PipelineOptions,
+  runtime: Runtime,
+  state: RunState,
+  detail: string,
+  artifactSha256: string,
+  at: string,
+): Promise<StepResult> {
+  const code: DomainRejectionCode = "DECISION_INVALID";
+  return await record(
+    options,
+    runtime,
+    state,
+    {
+      ...refusalPlan("advance", code, `the decision seat's answer is not a decision document: ${detail}`),
+      judgement: { kind: "refused", code, artifactSha256 },
+    },
     at,
   );
 }
@@ -1979,7 +2118,7 @@ async function applyStoredAnswer(
       objectiveRecheck: "failed",
     },
     artifactSha256: measured.artifactSha256,
-    verdict: null,
+    decision: null,
     review: null,
   });
   return await record(options, runtime, state, planOf("resume", input, decideTransition(input)), at);

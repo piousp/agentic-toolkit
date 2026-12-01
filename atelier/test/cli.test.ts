@@ -6,9 +6,9 @@
  * subject: a case about one command replaces the model boundaries and the clock,
  * a case about the boundaries themselves lets the shell build them from the
  * environment it is handed, and the walk from init to verdict replaces neither the
- * worker driver nor the judge's seat, so both are the ones the shell builds; the
- * planner's seat is scripted there, because the walk asserts the two conversations
- * the worker and the judge keep.
+ * worker driver nor the two decision seats, so all three are the ones the shell
+ * builds; the planner's seat is scripted there, because the walk asserts the
+ * conversations the worker and the decision seats keep.
  */
 
 import assert from "node:assert/strict";
@@ -43,9 +43,9 @@ import { sha256Hex } from "../src/bytes.ts";
 import { PROVIDERS_FILE_VARIABLE } from "../src/catalog.ts";
 import { EXIT_ADVANCED, EXIT_BLOCKED, EXIT_REFUSED, USAGE, main } from "../src/cli.ts";
 import type { CliIo, CliSeams } from "../src/cli.ts";
-import { openAttemptStore } from "../src/harness.ts";
-import { VERDICT_TOOL } from "../src/judge.ts";
-import type { JudgeDriver } from "../src/judge.ts";
+import { DECIDER_SEAT, DECIDER_STRONG_SEAT } from "../src/decider.ts";
+import type { DeciderEngine, DecisionDocument } from "../src/decider.ts";
+import { ATTEMPT_RESTART_LIMIT, openAttemptStore } from "../src/harness.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { PLANNER_SEAT } from "../src/planner.ts";
 import type { PlannerSeat } from "../src/planner.ts";
@@ -53,7 +53,7 @@ import { QA_SEAT, REVIEWER_SEAT, REVIEW_TOOL } from "../src/review.ts";
 import type { ReviewFinding, ReviewOutput, ReviewSeat, SeatedReview } from "../src/review.ts";
 import { openRuntime } from "../src/runtime.ts";
 import type { DerivedTicketDoc, Result, TicketCheck } from "../src/schema.ts";
-import type { JudgeSeat, WorkerFactory } from "../src/pipeline.ts";
+import type { WorkerFactory } from "../src/pipeline.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const RESTART_LIMIT = 3;
@@ -203,8 +203,10 @@ function modelSeams(): {
     environment: {
       [WORKER_PROVIDER_VARIABLE]: pair.provider,
       [WORKER_MODEL_VARIABLE]: pair.modelId,
-      [JUDGE_PROVIDER]: pair.provider,
-      [JUDGE_MODEL]: pair.modelId,
+      [DECIDER_PROVIDER]: pair.provider,
+      [DECIDER_MODEL]: pair.modelId,
+      [DECIDER_STRONG_PROVIDER]: pair.provider,
+      [DECIDER_STRONG_MODEL]: pair.modelId,
       [PLANNER_PROVIDER_VARIABLE]: pair.provider,
       [PLANNER_MODEL_VARIABLE]: pair.modelId,
       [REVIEWER_PROVIDER_VARIABLE]: pair.provider,
@@ -244,32 +246,18 @@ function scriptedWorker(
   return { factory: () => ({ ok: true, value: driver }), writes: [...writes] };
 }
 
-function scriptedJudge(verdict: "verified" | "partial"): JudgeSeat {
-  const document = {
-    schemaVersion: 1,
+function scriptedDecider(verdict: "verified" | "partial"): DeciderEngine {
+  const document: DecisionDocument = {
+    decision: "verdict",
     verdict,
-    summary: `the judge answers ${verdict}`,
-    findings:
-      verdict === "verified"
-        ? []
-        : [{ area: "risk", path: "src/greeting.ts", message: "no check covers a missing name" }],
+    summary: `the decision seat answers ${verdict}`,
   };
-  const driver: JudgeDriver = {
-    async open(change: AgentChange) {
-      const id = "judge-consultation-1";
-      return {
-        id,
-        async ask(_question: string): Promise<string> {
-          const surface = change.tools as readonly ToolRegistration[];
-          const emit = surface.find((tool) => tool.name === VERDICT_TOOL);
-          if (emit === undefined) throw new Error("the judge's surface carries no emit_verdict");
-          await emit.execute(document as object, {} as unknown as ToolExecutionApi, BACKGROUND_CONTEXT);
-          return "JUDGE-ANSWER";
-        },
-      };
+  return {
+    engine: "chat",
+    async decide() {
+      return { ok: true, value: document };
     },
   };
-  return { model: { provider: "judge-provider", modelId: "judge-model" }, driver };
 }
 
 /** One review document, with the findings a case scripts. */
@@ -321,7 +309,7 @@ const DERIVED_TICKET: DerivedTicketDoc = {
 };
 
 /**
- * The planner's seat, scripted the way the worker and the judge are: it answers
+ * The planner's seat, scripted the way the worker and the decision seats are: it answers
  * with the one ticket the goal approves, so a case about another command is never
  * a case about the derivation.
  */
@@ -334,14 +322,15 @@ function scriptedPlanner(): PlannerSeat {
 
 function seamsFor(
   worker: ScriptedWorker,
-  judge: JudgeSeat,
+  decider: DeciderEngine,
 ): CliSeams {
   const model = modelSeams();
   return {
     models: model.models,
     environment: model.environment,
     worker: worker.factory,
-    judge,
+    decider,
+    deciderStrong: decider,
     planner: scriptedPlanner(),
     reviewer: scriptedReview("reviewer"),
     qa: scriptedReview("qa"),
@@ -393,12 +382,14 @@ async function storeExists(path: string): Promise<boolean> {
 // --- Behaviour 1: the model catalog comes from the environment, and it fails closed ---
 
 /**
- * The two variables the judge's pair is read from, named here as the shell's own
- * contract: a caller configures a run by naming them, so a test that drives the
- * shell as a caller does names them and nothing else.
+ * The four variables the two decision seats' pairs are read from, named here as the
+ * shell's own contract: a caller configures a run by naming them, so a test that
+ * drives the shell as a caller does names them and nothing else.
  */
-const JUDGE_PROVIDER = "ATELIER_JUDGE_PROVIDER";
-const JUDGE_MODEL = "ATELIER_JUDGE_MODEL";
+const DECIDER_PROVIDER = `${DECIDER_SEAT}_PROVIDER`;
+const DECIDER_MODEL = `${DECIDER_SEAT}_MODEL`;
+const DECIDER_STRONG_PROVIDER = `${DECIDER_STRONG_SEAT}_PROVIDER`;
+const DECIDER_STRONG_MODEL = `${DECIDER_STRONG_SEAT}_MODEL`;
 
 test("a model pair the environment does not name blocks the step that consults it before anything is written, and a pair the catalog does not hold blocks it the same way", async (context) => {
   const f = await fixture(context);
@@ -406,16 +397,18 @@ test("a model pair the environment does not name blocks the step that consults i
   // The catalog the shell builds for itself: no model client is injected here, so
   // what resolves the pairs is the catalog a caller's process gets.
   const catalog = builtinModels();
-  const [workerPair, judgePair] = catalog.getModels();
+  const [workerPair, deciderPair] = catalog.getModels();
   assert.notEqual(workerPair, undefined, "the catalog holds a model to name for the worker");
-  assert.notEqual(judgePair, undefined, "the catalog holds a model to name for the judge");
-  if (workerPair === undefined || judgePair === undefined) return;
+  assert.notEqual(deciderPair, undefined, "the catalog holds a model to name for the decision seat");
+  if (workerPair === undefined || deciderPair === undefined) return;
 
   const present: Record<string, string> = {
     [WORKER_PROVIDER_VARIABLE]: workerPair.provider,
     [WORKER_MODEL_VARIABLE]: workerPair.id,
-    [JUDGE_PROVIDER]: judgePair.provider,
-    [JUDGE_MODEL]: judgePair.id,
+    [DECIDER_PROVIDER]: deciderPair.provider,
+    [DECIDER_MODEL]: deciderPair.id,
+    [DECIDER_STRONG_PROVIDER]: deciderPair.provider,
+    [DECIDER_STRONG_MODEL]: deciderPair.id,
   };
   const initAt = (store: string, run: string): string[] => [
     "init",
@@ -470,7 +463,7 @@ test("a model pair the environment does not name blocks the step that consults i
 
   const unsetStore = join(dirname(f.store), "unset.sqlite");
   const unset = { ...present };
-  delete unset[JUDGE_MODEL];
+  delete unset[DECIDER_MODEL];
   const blockedUnset = await main(advanceAt(unsetStore, "verdict"), io, {
     environment: unset,
     clock: () => AT,
@@ -485,7 +478,7 @@ test("a model pair the environment does not name blocks the step that consults i
     /^blocked phase=verdict code=MODEL_UNAVAILABLE/,
     "the block names the model boundary that is missing",
   );
-  assert.match(io.lines.at(-1) ?? "", new RegExp(JUDGE_MODEL), "the block names the variable that is unset");
+  assert.match(io.lines.at(-1) ?? "", new RegExp(DECIDER_MODEL), "the block names the variable that is unset");
   assert.equal(
     await storeExists(unsetStore),
     false,
@@ -574,7 +567,7 @@ test("with no ATELIER_* variable at all, init, approve-goal and show read and wr
     "no command that reads or writes the record reports a model boundary",
   );
   assert.equal(
-    /ATELIER_(WORKER|JUDGE|PLANNER)_(PROVIDER|MODEL)/.test(printed),
+    /ATELIER_(WORKER|DECIDER|DECIDER_STRONG|PLANNER)_(PROVIDER|MODEL)/.test(printed),
     false,
     "no command that reads or writes the record asks for a model pair",
   );
@@ -590,7 +583,7 @@ test("the two advance steps that consult a model block with MODEL_UNAVAILABLE wh
   const started = await main(
     ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
     io,
-    seamsFor(scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]), scriptedJudge("verified")),
+    seamsFor(scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]), scriptedDecider("verified")),
   );
   assert.equal(started, EXIT_ADVANCED, `init writes the run to read: ${io.lines.at(-1)}`);
   const recorded = await storeDigest(f.store);
@@ -897,32 +890,24 @@ function textOfEntries(items: readonly EntryRecord[]): string {
 /** The answer the worker's faux provider produces once it has written the file. */
 const WORKER_ANSWER = "WORKER-ANSWER: added greet to src/greeting.ts";
 
-/** The answer the judge's faux provider produces once it has emitted its verdict. */
-const JUDGE_ANSWER = "JUDGE-ANSWER: the diff does what the ticket asks";
+/** The answer the decision seat's faux provider produces: the document, as text. */
+const DECIDER_ANSWER = '{"decision": "verdict", "verdict": "verified", "summary": "the diff does what the ticket asks"}';
 
 /** The answers the two review seats' faux providers produce once they reported. */
 const REVIEWER_ANSWER = "REVIEWER-ANSWER: the change is the one the ticket asks for";
 const QA_ANSWER = "QA-ANSWER: nothing in the change needs fixing";
 
-/** The document the judge's faux provider emits through the one action of its surface. */
-const VERIFIED_JUDGEMENT = {
-  schemaVersion: 1,
-  verdict: "verified",
-  summary: "the diff does what the ticket asks and the checks hold",
-  findings: [],
-};
-
 test("the shell walks a run end to end through the real Harness, over a real store and a real repository, with a faux provider standing in for both models", async (context) => {
   const f = await fixture(context);
   const io = recording();
 
-  // Two faux providers in process: one for the worker, one for the judge, so each
-  // script is its own flow and no credential or network is involved.
+  // One faux provider per seat in process: the worker's and the decision seat's, so
+  // each script is its own flow and no credential or network is involved.
   const worker = fauxProvider({ provider: "faux-worker" });
-  const judge = fauxProvider({ provider: "faux-judge" });
+  const decider = fauxProvider({ provider: "faux-decider" });
   const models = createModels();
   models.setProvider(worker.provider);
-  models.setProvider(judge.provider);
+  models.setProvider(decider.provider);
 
   worker.setResponses([
     fauxAssistantMessage([fauxToolCall("write", { path: "src/greeting.ts", content: NEW_GREETING })], {
@@ -930,12 +915,7 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     }),
     fauxAssistantMessage([fauxText(WORKER_ANSWER)]),
   ]);
-  judge.setResponses([
-    fauxAssistantMessage([fauxToolCall(VERDICT_TOOL, VERIFIED_JUDGEMENT)], {
-      stopReason: "toolUse",
-    }),
-    fauxAssistantMessage([fauxText(JUDGE_ANSWER)]),
-  ]);
+  decider.setResponses([fauxAssistantMessage([fauxText(DECIDER_ANSWER)])]);
   // The two review seats answer through report_review, one script per seat, so the
   // round the shell walks without a seat supplied is the one it builds itself.
   const reviewer = fauxProvider({ provider: "faux-reviewer" });
@@ -972,7 +952,7 @@ test("the shell walks a run end to end through the real Harness, over a real sto
   ]);
 
   // Only the model client, the environment, the planner's seat and the clock are
-  // supplied: the worker driver, the judge's seat, the git executor and the check
+  // supplied: the worker driver, the two decision seats, the git executor and the check
   // executor are the ones the shell builds for itself, and the store is a file under
   // the same throwaway directory as the repository.
   const seams: CliSeams = {
@@ -980,8 +960,10 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     environment: {
       [WORKER_PROVIDER_VARIABLE]: worker.provider.id,
       [WORKER_MODEL_VARIABLE]: worker.getModel().id,
-      [JUDGE_PROVIDER]: judge.provider.id,
-      [JUDGE_MODEL]: judge.getModel().id,
+      [DECIDER_PROVIDER]: decider.provider.id,
+      [DECIDER_MODEL]: decider.getModel().id,
+      [DECIDER_STRONG_PROVIDER]: decider.provider.id,
+      [DECIDER_STRONG_MODEL]: decider.getModel().id,
       [PLANNER_PROVIDER_VARIABLE]: worker.provider.id,
       [PLANNER_MODEL_VARIABLE]: worker.getModel().id,
       [REVIEWER_PROVIDER_VARIABLE]: reviewer.provider.id,
@@ -1043,7 +1025,7 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     attempts?: { conversation?: string | null; answer?: string | null }[];
   };
   assert.equal(view.status, "completed", "the lifecycle closed");
-  assert.equal(view.verdict, "verified", "the lifecycle closed with the judge's verdict");
+  assert.equal(view.verdict, "verified", "the lifecycle closed with the decision seat's verdict");
   assert.equal(view.approval?.approver, "pablo", "the store holds the human approval");
   assert.equal(
     view.judgement?.verdict,
@@ -1107,7 +1089,7 @@ test("the shell walks a run end to end through the real Harness, over a real sto
     assert.equal(
       scanned.items.length,
       4,
-      "the store holds the worker's conversation, the judge's and one per review seat",
+      "the store holds the worker's conversation, the decision seat's and one per review seat",
     );
     const transcripts: { id: string; text: string }[] = [];
     const harness = await Harness.open(
@@ -1142,11 +1124,11 @@ test("the shell walks a run end to end through the real Harness, over a real sto
       attempt?.conversation,
       "the conversation the store names is the one the worker answered in",
     );
-    const judgeTranscript = transcripts.find((entry) => entry.text.includes(JUDGE_ANSWER));
-    assert.notEqual(judgeTranscript, undefined, "an auditor finds the judge's conversation");
+    const deciderTranscript = transcripts.find((entry) => entry.text.includes(DECIDER_ANSWER));
+    assert.notEqual(deciderTranscript, undefined, "an auditor finds the decision seat's conversation");
     assert.ok(
-      judgeTranscript?.text.includes("## Final diff"),
-      "the judge's conversation still holds the evidence it was handed",
+      deciderTranscript?.text.includes("## Patch"),
+      "the decision seat's conversation still holds the evidence it was handed",
     );
     const reviewerTranscript = transcripts.find((entry) => entry.text.includes(REVIEWER_ANSWER));
     assert.notEqual(reviewerTranscript, undefined, "an auditor finds the reviewer's conversation");
@@ -1165,6 +1147,177 @@ test("the shell walks a run end to end through the real Harness, over a real sto
   }
 
   assert.deepEqual(io.errors, [], "no command wrote to the error stream");
+});
+
+test("a decision seat whose contract cannot be read blocks the command with SCHEMA_UNSUPPORTED, naming it, and writes nothing", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const model = modelSeams();
+  const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
+  const walkable: CliSeams = {
+    models: model.models,
+    environment: model.environment,
+    worker: worker.factory,
+    planner: scriptedPlanner(),
+    reviewer: scriptedReview("reviewer"),
+    qa: scriptedReview("qa"),
+    clock: () => AT,
+  };
+  await main(
+    ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
+    io,
+    walkable,
+  );
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "ticket"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "implementation"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "review"], io, walkable);
+  const recorded = await storeDigest(f.store);
+
+  const unreadable = await main(
+    ["advance", ...storeFlags(f), "--from", "verdict"],
+    io,
+    {
+      models: model.models,
+      environment: model.environment,
+      clock: () => AT,
+      readFile: async () => {
+        throw new Error("ENOENT: no such file or directory");
+      },
+    },
+  );
+
+  assert.equal(unreadable, EXIT_BLOCKED, `the unreadable contract blocks the command: ${io.lines.at(-1)}`);
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=verdict code=SCHEMA_UNSUPPORTED/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    /agents\/coding\/chain-decider\/AGENT\.md/,
+    "the block names the document the seat could not be given",
+  );
+  assert.equal(await storeDigest(f.store), recorded, "a seat built without instructions writes nothing");
+});
+
+// --- Behaviour 10: both decision seats are built for the restarts the run counts ---
+
+/** One faux provider's answer, as the decision seat's text document. */
+function documentText(verdict: "verified" | "partial" | "escalate"): string {
+  return verdict === "escalate"
+    ? '{"decision": "escalate", "reason": "the appeal must weigh this change"}'
+    : `{"decision": "verdict", "verdict": "${verdict}", "summary": "the seat answered ${verdict}"}`;
+}
+
+test("advance --from verdict builds both decision seats with the run's --restart-limit", async (context) => {
+  const f = await fixture(context);
+  const io = recording();
+  const limit = String(RESTART_LIMIT);
+  // The worker, the planner and the two review seats are scripted, so the only
+  // conversations the store holds are the ones the two decision seats keep.
+  const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
+  const model = modelSeams();
+  const walkable: CliSeams = {
+    models: model.models,
+    environment: model.environment,
+    worker: worker.factory,
+    planner: scriptedPlanner(),
+    reviewer: scriptedReview("reviewer"),
+    qa: scriptedReview("qa"),
+    clock: () => AT,
+  };
+
+  const started = await main(
+    [
+      "init",
+      ...storeFlags(f),
+      "--restart-limit",
+      limit,
+      "--run",
+      "run-1",
+      "--goal",
+      f.goal,
+      "--branch",
+      "main",
+      "--base",
+      f.baseCommit,
+    ],
+    io,
+    walkable,
+  );
+  assert.equal(started, EXIT_ADVANCED, `init: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  await main(["approve-goal", ...storeFlags(f), "--approver", "pablo"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "ticket"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "implementation"], io, walkable);
+  await main(["advance", ...storeFlags(f), "--from", "review"], io, walkable);
+
+  // Two decision seats the shell builds itself: the ordinary one escalates and the
+  // appeal answers, so both are consulted and both keep a conversation.
+  const ordinary = fauxProvider({ provider: "faux-decider" });
+  const appeal = fauxProvider({ provider: "faux-decider-strong" });
+  const models = model.models;
+  models.setProvider(ordinary.provider);
+  models.setProvider(appeal.provider);
+  ordinary.setResponses([fauxAssistantMessage([fauxText(documentText("escalate"))])]);
+  appeal.setResponses([fauxAssistantMessage([fauxText(documentText("verified"))])]);
+  const verdict = await main(
+    ["advance", ...storeFlags(f), "--restart-limit", limit, "--from", "verdict"],
+    io,
+    {
+      models,
+      environment: {
+        ...model.environment,
+        [DECIDER_PROVIDER]: ordinary.provider.id,
+        [DECIDER_MODEL]: ordinary.getModel().id,
+        [DECIDER_STRONG_PROVIDER]: appeal.provider.id,
+        [DECIDER_STRONG_MODEL]: appeal.getModel().id,
+      },
+      clock: () => AT,
+    },
+  );
+
+  assert.equal(verdict, EXIT_ADVANCED, `advance verdict: ${io.errors.join(" ")}${io.lines.at(-1)}`);
+  assert.match(io.lines.at(-1) ?? "", /^completed phase=verdict verdict=verified/);
+  const shown = await main(
+    ["show", ...storeFlags(f), "--restart-limit", limit],
+    io,
+    walkable,
+  );
+  assert.equal(shown, EXIT_ADVANCED);
+  const view = JSON.parse(io.lines.at(-1) ?? "{}") as { restartLimit?: number };
+  assert.equal(view.restartLimit, RESTART_LIMIT, "the run is walked under the limit the flag names");
+
+  const store = await openAttemptStore(f.store);
+  try {
+    const scanned = await store.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT);
+    assert.equal(
+      scanned.items.length,
+      2,
+      "the store holds one conversation per decision seat and no other",
+    );
+    const harness = await Harness.open(
+      store.storage,
+      { models, registry: createRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    try {
+      const recorded: (number | null)[] = [];
+      for (const conversation of scanned.items) {
+        const snapshot = await harness.snapshot(
+          ATTEMPT_RESTART_LIMIT,
+          conversation.id,
+          BACKGROUND_CONTEXT,
+        );
+        recorded.push(snapshot?.restartLimit ?? null);
+      }
+      assert.deepEqual(
+        recorded,
+        [RESTART_LIMIT, RESTART_LIMIT],
+        "both decision seats are built with the limit the run's --restart-limit names",
+      );
+    } finally {
+      await harness.close(BACKGROUND_CONTEXT);
+    }
+  } finally {
+    await store.close();
+  }
 });
 
 // --- Behaviour 4: the journal is gone, and nothing names it ---
@@ -1194,7 +1347,7 @@ test("the CLI walks a run from init to a completed verdict and gives each comman
   const f = await fixture(context);
   const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
   const io = recording();
-  const seams = seamsFor(worker, scriptedJudge("verified"));
+  const seams = seamsFor(worker, scriptedDecider("verified"));
 
   const started = await main(
     ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
@@ -1259,7 +1412,7 @@ test("show prints the transitions and the receipts the store holds, so the recor
   const f = await fixture(context);
   const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
   const io = recording();
-  const seams = seamsFor(worker, scriptedJudge("verified"));
+  const seams = seamsFor(worker, scriptedDecider("verified"));
 
   await main(
     ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
@@ -1297,7 +1450,7 @@ test("show prints the transitions and the receipts the store holds, so the recor
 test("the CLI refuses an unknown command with the usage, and a store it cannot read as blocked", async (context) => {
   const f = await fixture(context);
   const io = recording();
-  const seams = seamsFor(scriptedWorker(f.root, []), scriptedJudge("verified"));
+  const seams = seamsFor(scriptedWorker(f.root, []), scriptedDecider("verified"));
 
   const unknown = await main(["promote", ...storeFlags(f)], io, seams);
   assert.equal(unknown, EXIT_REFUSED, "an unknown command is refused");
@@ -1311,7 +1464,7 @@ test("a run that completes without a passing verdict exits non-zero", async (con
   const f = await fixture(context);
   const worker = scriptedWorker(f.root, [{ path: "src/greeting.ts", content: NEW_GREETING }]);
   const io = recording();
-  const seams = seamsFor(worker, scriptedJudge("partial"));
+  const seams = seamsFor(worker, scriptedDecider("partial"));
 
   await main(
     ["init", ...storeFlags(f), "--run", "run-1", "--goal", f.goal, "--branch", "main", "--base", f.baseCommit],
@@ -1449,11 +1602,15 @@ test("each phase resolves only the pairs its own step consults, so a phase whose
   const plannerOnly = { ...model.environment };
   delete plannerOnly[WORKER_PROVIDER_VARIABLE];
   delete plannerOnly[WORKER_MODEL_VARIABLE];
-  delete plannerOnly[JUDGE_PROVIDER];
-  delete plannerOnly[JUDGE_MODEL];
+  delete plannerOnly[DECIDER_PROVIDER];
+  delete plannerOnly[DECIDER_MODEL];
+  delete plannerOnly[DECIDER_STRONG_PROVIDER];
+  delete plannerOnly[DECIDER_STRONG_MODEL];
   const workerOnly = { ...model.environment };
-  delete workerOnly[JUDGE_PROVIDER];
-  delete workerOnly[JUDGE_MODEL];
+  delete workerOnly[DECIDER_PROVIDER];
+  delete workerOnly[DECIDER_MODEL];
+  delete workerOnly[DECIDER_STRONG_PROVIDER];
+  delete workerOnly[DECIDER_STRONG_MODEL];
   delete workerOnly[PLANNER_PROVIDER_VARIABLE];
   delete workerOnly[PLANNER_MODEL_VARIABLE];
   delete workerOnly[REVIEWER_PROVIDER_VARIABLE];
@@ -1475,7 +1632,7 @@ test("each phase resolves only the pairs its own step consults, so a phase whose
   assert.equal(approved, EXIT_ADVANCED, `approve-goal resolves no pair: ${io.errors.join(" ")}${io.lines.at(-1)}`);
 
   // The ticket phase consults the planner and no other seat: the worker's pair and
-  // the judge's are configured, and the step still blocks on the one it consults.
+  // the decision seats' are configured, and the step still blocks on the one it consults.
   const atTicket = await storeDigest(f.store);
   const unplanned = await main(["advance", ...storeFlags(f), "--from", "ticket"], io, {
     models: model.models,
@@ -1585,24 +1742,50 @@ test("each phase resolves only the pairs its own step consults, so a phase whose
   );
   assert.match(io.lines.at(-1) ?? "", /^advanced phase=verdict/);
 
-  // The verdict phase consults the judge alone: the worker's pair is configured and
-  // the judge's is not.
+  // The verdict phase consults both decision seats and no other seat: with neither
+  // of their pairs configured it blocks naming the ordinary one, and with the
+  // ordinary one configured alone it blocks naming the appeal.
   const atVerdict = await storeDigest(f.store);
-  const unjudged = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, {
+  const undecided = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, {
     models: model.models,
     environment: workerOnly,
     clock: () => AT,
   });
   assert.equal(
-    unjudged,
+    undecided,
     EXIT_BLOCKED,
-    `the verdict phase blocks on the judge's missing pair: ${io.lines.at(-1)}`,
+    `the verdict phase blocks on the ordinary seat's missing pair: ${io.lines.at(-1)}`,
   );
   assert.match(io.lines.at(-1) ?? "", /^blocked phase=verdict code=MODEL_UNAVAILABLE/);
   assert.match(
     io.lines.at(-1) ?? "",
-    new RegExp(JUDGE_MODEL),
-    "the block names the pair the verdict phase consults",
+    new RegExp(DECIDER_MODEL),
+    "the block names the pair the verdict phase consults first",
   );
   assert.equal(await storeDigest(f.store), atVerdict, "a blocked verdict phase writes nothing to the record");
+
+  const withoutAppeal = { ...workerOnly };
+  withoutAppeal[DECIDER_PROVIDER] = model.environment[DECIDER_PROVIDER] ?? "";
+  withoutAppeal[DECIDER_MODEL] = model.environment[DECIDER_MODEL] ?? "";
+  const unappealed = await main(["advance", ...storeFlags(f), "--from", "verdict"], io, {
+    models: model.models,
+    environment: withoutAppeal,
+    clock: () => AT,
+  });
+  assert.equal(
+    unappealed,
+    EXIT_BLOCKED,
+    `the verdict phase blocks on the appeal seat's missing pair: ${io.lines.at(-1)}`,
+  );
+  assert.match(io.lines.at(-1) ?? "", /^blocked phase=verdict code=MODEL_UNAVAILABLE/);
+  assert.match(
+    io.lines.at(-1) ?? "",
+    new RegExp(DECIDER_STRONG_MODEL),
+    "the block names the appeal seat the verdict phase is configured with",
+  );
+  assert.equal(
+    await storeDigest(f.store),
+    atVerdict,
+    "a verdict phase blocked on its appeal seat writes nothing to the record",
+  );
 });

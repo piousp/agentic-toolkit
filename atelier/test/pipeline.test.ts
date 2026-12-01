@@ -2,9 +2,9 @@
  * The pipeline: one run, walked from `ticket` to a completed verdict.
  *
  * Every case runs over a real git repository and a real SQLite store in a
- * throwaway directory. Only the two model boundaries are injected — the worker's
- * driver and the judge's — so no provider is contacted and nothing leaves the
- * process. The workspace, the guard commands and the store are real.
+ * throwaway directory. Only the model boundaries are injected — the worker's
+ * driver and the two decision seats' — so no provider is contacted and nothing
+ * leaves the process. The workspace, the guard commands and the store are real.
  */
 
 import assert from "node:assert/strict";
@@ -24,12 +24,18 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
-import type { AgentChange, ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+import type { AgentChange } from "@earendil-works/pi-durable";
 
 import { WORKER_MODEL_VARIABLE, WORKER_PROVIDER_VARIABLE } from "../src/agents.ts";
 import type { AttemptDriver } from "../src/agents.ts";
 import { sha256Hex } from "../src/bytes.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
+import type {
+  DeciderDispatch,
+  DeciderEngine,
+  DecisionDocument,
+  Engine,
+} from "../src/decider.ts";
 import { evaluateWorkspace } from "../src/guards.ts";
 import type {
   CommandRequest,
@@ -43,10 +49,8 @@ import {
   createHarnessDriver,
   openAttemptStore,
 } from "../src/harness.ts";
-import { JudgeRefused, VERDICT_TOOL } from "../src/judge.ts";
-import type { JudgeDriver } from "../src/judge.ts";
 import { advance, approveGoal, initRun, resumeRun, showRun } from "../src/pipeline.ts";
-import type { JudgeSeat, PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
+import type { PipelineOptions, WorkerFactory } from "../src/pipeline.ts";
 import type { PlannerInput, PlannerSeat } from "../src/planner.ts";
 import { openProjection, openRuntime } from "../src/runtime.ts";
 import type { RuntimeView } from "../src/runtime.ts";
@@ -382,70 +386,63 @@ function driverOf(worker: ScriptedWorker): WorkerFactory {
   return () => ({ ok: true, value: worker.driver });
 }
 
-// --- The judge boundary: a driver that emits the document it is given ---
+// --- The decision boundary: an engine that answers from a script ---
 
-interface ScriptedJudge extends JudgeDriver {
-  readonly prompts: string[];
-  readonly consultations: string[];
+/** What one consultation of a seat answers with: a document, or the refusal it ends with. */
+type DecisionAnswer = Result<DecisionDocument>;
+
+interface ScriptedDecider extends DeciderEngine {
+  /** Every dispatch the pipeline handed the seat, in order. */
+  readonly dispatches: DeciderDispatch[];
 }
 
-function scriptedJudge(
-  document: Readonly<Record<string, unknown>>,
-  options: { refuse?: boolean } = {},
-): ScriptedJudge {
-  const prompts: string[] = [];
-  const consultations: string[] = [];
+/**
+ * One decision seat, scripted: it answers the queue the case names, one answer per
+ * consultation, and records the dispatch and the engine it carries.
+ */
+function scriptedDecider(answers: readonly DecisionAnswer[], engine: Engine = "chat"): ScriptedDecider {
+  const queue = [...answers];
+  const dispatches: DeciderDispatch[] = [];
   return {
-    prompts,
-    consultations,
-    async open(change: AgentChange) {
-      const id = `judge-consultation-${consultations.length + 1}`;
-      consultations.push(id);
-      return {
-        id,
-        async ask(question: string): Promise<string> {
-          prompts.push(question);
-          const surface = change.tools as readonly ToolRegistration[];
-          const emit = surface.find((tool) => tool.name === VERDICT_TOOL);
-          if (emit === undefined) throw new Error("the judge's surface carries no emit_verdict");
-          const api = {} as unknown as ToolExecutionApi;
-          if (options.refuse === true) {
-            await assert.rejects(
-              emit.execute(document as object, api, BACKGROUND_CONTEXT),
-              (error: unknown) => error instanceof JudgeRefused,
-              "a document the action refuses is what this case is about",
-            );
-          } else {
-            await emit.execute(document as object, api, BACKGROUND_CONTEXT);
-          }
-          return "JUDGE-ANSWER";
-        },
-      };
+    engine,
+    dispatches,
+    async decide(dispatch: DeciderDispatch): Promise<DecisionAnswer> {
+      dispatches.push(dispatch);
+      const answer = queue.shift();
+      if (answer === undefined) {
+        throw new Error(`the ${engine} seat was consulted without a scripted answer`);
+      }
+      return answer;
     },
   };
 }
 
-const VERIFIED = {
-  schemaVersion: 1,
+const VERIFIED: DecisionDocument = {
+  decision: "verdict",
   verdict: "verified",
   summary: "the change implements the ticket",
-  findings: [],
 };
 
-const PARTIAL = {
-  schemaVersion: 1,
+const PARTIAL: DecisionDocument = {
+  decision: "verdict",
   verdict: "partial",
   summary: "the change works and one risk stands",
-  findings: [
-    { area: "risk", path: "src/greeting.ts", message: "no check covers a missing name" },
-  ],
 };
 
-const INVALID = {
-  schemaVersion: 1,
-  verdict: "approved",
-  summary: "a verdict the closed vocabulary does not hold",
-  findings: [],
+const ESCALATE: DecisionDocument = {
+  decision: "escalate",
+  reason: "the diff reaches a risk this seat cannot weigh",
+};
+
+/** A document the validator refuses, as the seat's own refusal carries it. */
+const MALFORMED: DecisionAnswer = {
+  ok: false,
+  error: [
+    {
+      code: "SCHEMA_UNSUPPORTED",
+      detail: "the decision document is not valid JSON",
+    },
+  ],
 };
 
 // --- The planner boundary: a seat that answers from a script ---
@@ -584,7 +581,8 @@ function modelClient(): {
 
 interface Seams {
   readonly worker: WorkerFactory;
-  readonly judge?: JudgeSeat;
+  readonly decider?: DeciderEngine;
+  readonly deciderStrong?: DeciderEngine;
   readonly planner?: PlannerSeat;
   readonly reviewer?: SeatedReview;
   readonly qa?: SeatedReview;
@@ -607,13 +605,10 @@ function pipelineOptions(f: Fixture, seams: Seams): PipelineOptions {
     planner: seams.planner ?? standardPlanner(),
     reviewer: seams.reviewer ?? cleanReview("reviewer"),
     qa: seams.qa ?? cleanReview("qa"),
-    ...(seams.judge === undefined ? {} : { judge: seams.judge }),
+    ...(seams.decider === undefined ? {} : { decider: seams.decider }),
+    ...(seams.deciderStrong === undefined ? {} : { deciderStrong: seams.deciderStrong }),
     clock: () => AT,
   };
-}
-
-function judgeSeat(judge: ScriptedJudge): JudgeSeat {
-  return { model: { provider: "judge-provider", modelId: "judge-model" }, driver: judge };
 }
 
 const NEW_GREETING =
@@ -1219,23 +1214,15 @@ test("a resume applies the answer the store already holds and commits the transi
   );
 });
 
-test("the resume applies the stored answer without asking the worker or the judge for anything", async (context) => {
+test("the resume applies the stored answer without asking the worker or a decision seat for anything", async (context) => {
   const f = await fixture(context);
   const worker = scriptedWorker(f);
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
   faux.setResponses([fauxAssistantMessage([fauxText("an answer the resume must not ask for")])]);
-  const judge = scriptedJudge(VERIFIED);
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
   const seated: number[] = [];
-  const seat: JudgeSeat = {
-    model: { provider: "judge-provider", modelId: "judge-model" },
-    driver: judge,
-    forRun: (restartLimit: number) => {
-      seated.push(restartLimit);
-      return { ok: true, value: judgeSeat(judge) };
-    },
-  };
   const options = pipelineOptions(f, {
     worker: (restartLimit: number) => {
       seated.push(restartLimit);
@@ -1246,7 +1233,7 @@ test("the resume applies the stored answer without asking the worker or the judg
       [WORKER_PROVIDER_VARIABLE]: faux.provider.id,
       [WORKER_MODEL_VARIABLE]: faux.getModel().id,
     },
-    judge: seat,
+    decider,
   });
   await toImplementation(f, options);
   await diedAfterAnswer(f, "added greet");
@@ -1263,9 +1250,8 @@ test("the resume applies the stored answer without asking the worker or the judg
   assert.deepEqual(worker.conversations, [], "the resume opens no conversation, so it runs no attempt");
   assert.deepEqual(worker.prompts, [], "the resume asks the worker nothing");
   assert.deepEqual(worker.reopened, [], "the resume reopens no conversation either");
-  assert.deepEqual(seated, [], "the resume builds no worker seat and asks for no judge seat");
-  assert.deepEqual(judge.consultations, [], "the judge is not consulted");
-  assert.deepEqual(judge.prompts, [], "the judge is asked nothing");
+  assert.deepEqual(seated, [], "the resume builds no worker seat and asks no seat for a verdict");
+  assert.deepEqual(decider.dispatches, [], "no decision seat is consulted");
   assert.equal(faux.state.callCount, askedBefore, "the model client receives no request");
   assert.equal(faux.getPendingResponseCount(), 1, "the scripted model answer is never consumed");
 });
@@ -1544,19 +1530,28 @@ test("a round still blocked with the fix budget spent completes the run failed w
   assert.equal(stored.reviews.length, 4, "the re-review is recorded before the round closes");
 });
 
-// --- Behaviour 5: the verdict step rechecks before it consults the judge ---
+// --- Behaviour 5: the verdict step rechecks before it consults the decision seat ---
 
-test("the verdict step completes with exactly one verdict, recorded with the artifact it judged", async (context) => {
+/** The run walked to the verdict phase over a clean round, and the seats a case scripts. */
+async function toVerdict(
+  context: TestContext,
+  seams: Omit<Seams, "worker">,
+): Promise<{
+  readonly f: Fixture;
+  readonly options: PipelineOptions;
+}> {
   const f = await fixture(context);
   const worker = scriptedWorker(f);
-  const judge = scriptedJudge(VERIFIED);
-  const options = pipelineOptions(f, {
-    worker: driverOf(worker),
-    judge: judgeSeat(judge),
-  });
+  const options = pipelineOptions(f, { worker: driverOf(worker), ...seams });
   await toReview(f, options, worker);
   const reviewed = await advance(options, { from: "review" });
   assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
+  return { f, options };
+}
+
+test("T46: a verified decision document completes the run with verified, recorded with the artifact it judged and one row carrying the engine", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
 
   const result = await advance(options, { from: "verdict" });
 
@@ -1564,8 +1559,9 @@ test("the verdict step completes with exactly one verdict, recorded with the art
   assert.equal(result.verdict, "verified");
   assert.equal(result.phase, "verdict");
   assert.equal(result.view?.status, "completed");
-  assert.equal(result.view?.verdict, "verified", "the run closes with the verdict the judge gave");
-  assert.equal(judge.consultations.length, 1, "the judge is consulted exactly once");
+  assert.equal(result.view?.verdict, "verified", "the run closes with the verdict the seat gave");
+  assert.equal(decider.dispatches.length, 1, "the decision seat is consulted exactly once");
+  assert.deepEqual(decider.dispatches[0]?.scope, {}, "the verdict phase offers no id and no band");
 
   const measured = await evaluateWorkspace({
     git: gitRunnerFor(f.root),
@@ -1580,23 +1576,30 @@ test("the verdict step completes with exactly one verdict, recorded with the art
     sha256Hex(measured.value.patch),
     "the verdict is recorded with the hash of the diff it judged",
   );
-  assert.ok(
-    (judge.prompts[0] ?? "").includes(NEW_GREETING.trim()),
-    "the judge is handed the final diff",
-  );
+  const prompt = decider.dispatches[0]?.prompt ?? "";
+  assert.ok(prompt.includes(NEW_GREETING.trim()), "the seat is handed the final diff");
+  assert.ok(prompt.includes(DERIVED_TICKET.id), "the seat is handed the ticket verbatim");
+
+  const stored = await storedRun(f);
+  assert.equal(stored.decisions.length, 1, "one decision row per call");
+  assert.equal(stored.decisions[0]?.engine, "chat", "the row carries the engine that produced it");
+  assert.deepEqual(stored.decisions[0]?.document, VERIFIED);
 });
 
-test("a failed recheck never reaches the judge and records OBJECTIVE_RECHECK_FAILED", async (context) => {
-  const f = await fixture(context);
-  const worker = scriptedWorker(f);
-  const judge = scriptedJudge(VERIFIED);
-  const options = pipelineOptions(f, {
-    worker: driverOf(worker),
-    judge: judgeSeat(judge),
-  });
-  await toReview(f, options, worker);
-  const reviewed = await advance(options, { from: "review" });
-  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
+test("a partial decision document completes the run with partial", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: PARTIAL }]);
+  const { options } = await toVerdict(context, { decider });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
+  assert.equal(result.verdict, "partial", "the seat's partial verdict closes the run partial");
+  assert.equal(result.view?.status, "completed");
+});
+
+test("a failed recheck never reaches the decision seat and records OBJECTIVE_RECHECK_FAILED", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
   f.check.state = "red";
 
   const result = await advance(options, { from: "verdict" });
@@ -1605,7 +1608,7 @@ test("a failed recheck never reaches the judge and records OBJECTIVE_RECHECK_FAI
   assert.equal(result.code, "OBJECTIVE_RECHECK_FAILED");
   assert.equal(result.phase, "verdict", "the run stays at verdict");
   assert.equal(result.view?.status, "open", "the lifecycle stays open");
-  assert.deepEqual(judge.consultations, [], "no judge is consulted over a failed check");
+  assert.deepEqual(decider.dispatches, [], "no decision seat is consulted over a failed check");
   assert.equal(result.view?.judgement?.kind, "refused", "the refusal is recorded as the judgement");
   assert.equal(
     result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
@@ -1613,30 +1616,120 @@ test("a failed recheck never reaches the judge and records OBJECTIVE_RECHECK_FAI
   );
 });
 
-test("a judge refusal keeps the run at verdict with JUDGE_OUTPUT_INVALID", async (context) => {
+test("a stale request consults no decision seat", async (context) => {
   const f = await fixture(context);
-  const worker = scriptedWorker(f);
-  const judge = scriptedJudge(INVALID, { refuse: true });
+  const decider = scriptedDecider([{ ok: true, value: VERIFIED }]);
   const options = pipelineOptions(f, {
-    worker: driverOf(worker),
-    judge: judgeSeat(judge),
+    worker: driverOf(scriptedWorker(f)),
+    decider,
   });
-  await toReview(f, options, worker);
-  const reviewed = await advance(options, { from: "review" });
-  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
+  await initRun(options, initInput(f));
 
   const result = await advance(options, { from: "verdict" });
 
-  assert.equal(result.kind, "refused", "a judge that produced no verdict completes nothing");
-  assert.equal(result.code, "JUDGE_OUTPUT_INVALID");
+  assert.equal(result.kind, "refused", "a request the phase does not accept changes nothing");
+  assert.equal(result.code, "INVALID_TRANSITION");
+  assert.deepEqual(decider.dispatches, [], "the seat stays unconsulted for a stale request");
+});
+
+test("a malformed decision document keeps the run at verdict with DECISION_INVALID, writes no row and hands the refusal to the next dispatch", async (context) => {
+  const decider = scriptedDecider([MALFORMED, { ok: true, value: VERIFIED }]);
+  const { f, options } = await toVerdict(context, { decider });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "refused", "a document that does not parse completes nothing");
+  assert.equal(result.code, "DECISION_INVALID");
   assert.equal(result.phase, "verdict", "the run stays at verdict");
   assert.equal(result.view?.status, "open", "the lifecycle stays open");
-  assert.equal(result.view?.refusal?.code, "JUDGE_OUTPUT_INVALID", "the refusal is written");
+  assert.equal(result.view?.refusal?.code, "DECISION_INVALID", "the refusal is written");
+  assert.match(result.reason, /not valid JSON/, "the refusal carries the validator's detail");
   assert.equal(result.view?.judgement?.kind, "refused");
   assert.equal(
     result.view?.judgement?.kind === "refused" ? result.view.judgement.code : null,
-    "JUDGE_OUTPUT_INVALID",
+    "DECISION_INVALID",
   );
+  const refused = await storedRun(f);
+  assert.equal(refused.decisions.length, 0, "a document that does not parse is not a decision");
+
+  const next = await advance(options, { from: "verdict" });
+
+  assert.equal(next.kind, "completed", `the retry completes the run: ${next.reason}`);
+  const second = decider.dispatches[1]?.prompt ?? "";
+  assert.ok(
+    second.includes("DECISION_INVALID"),
+    "the refusal the run holds travels to the next dispatch",
+  );
+  assert.equal((await storedRun(f)).decisions.length, 1, "the retry writes the one row it parsed");
+});
+
+test("T47: an escalation the appeal escalates too is refused at verdict with ESCALATION_EXHAUSTED, with one row per seat", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: ESCALATE }], "chat");
+  const deciderStrong = scriptedDecider([{ ok: true, value: ESCALATE }], "classifier");
+  const { f, options } = await toVerdict(context, { decider, deciderStrong });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "refused", "a round the appeal escalated too does not close");
+  assert.equal(result.code, "ESCALATION_EXHAUSTED");
+  assert.equal(result.phase, "verdict", "the phase does not move");
+  assert.equal(result.view?.status, "open", "the lifecycle stays open");
+  assert.equal(result.view?.refusal?.code, "ESCALATION_EXHAUSTED", "the refusal is on record");
+  assert.equal(result.view?.verdict, null, "no verdict closed the run");
+
+  assert.equal(decider.dispatches.length, 1, "the ordinary seat is asked once");
+  assert.equal(deciderStrong.dispatches.length, 1, "the appeal seat is asked once");
+  assert.ok(
+    (deciderStrong.dispatches[0]?.prompt ?? "").includes(ESCALATE.reason),
+    "the appeal is handed the reason the ordinary seat escalated with",
+  );
+
+  const stored = await storedRun(f);
+  assert.deepEqual(
+    stored.decisions.map((record) => record.engine),
+    ["chat", "classifier"],
+    "the escalation is two rows, each carrying the engine that produced it",
+  );
+  assert.deepEqual(
+    stored.decisions.map((record) => record.document),
+    [ESCALATE, ESCALATE],
+    "each row holds the document its own seat returned",
+  );
+});
+
+test("an escalation the appeal answers completes the run with the appeal's document", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: ESCALATE }], "chat");
+  const deciderStrong = scriptedDecider([{ ok: true, value: PARTIAL }], "classifier");
+  const { f, options } = await toVerdict(context, { decider, deciderStrong });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "completed", `the appeal closes the round: ${result.reason}`);
+  assert.equal(result.verdict, "partial", "the appeal's document is the final one");
+  assert.equal((await storedRun(f)).decisions.length, 2, "the appeal writes its own row");
+});
+
+test("a verdict phase with no decision seat is blocked with MODEL_UNAVAILABLE naming the seat, and writes nothing", async (context) => {
+  const { f, options } = await toVerdict(context, {});
+  const before = (await storedRun(f)).run?.revision;
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "blocked", "no seat means no verdict, and no refusal either");
+  assert.equal(result.code, "MODEL_UNAVAILABLE");
+  assert.match(result.reason, /ATELIER_DECIDER/, "the block names the seat that is missing");
+  assert.equal((await storedRun(f)).run?.revision, before, "a blocked step writes nothing");
+});
+
+test("an escalation with no appeal seat is blocked with MODEL_UNAVAILABLE naming the appeal seat", async (context) => {
+  const decider = scriptedDecider([{ ok: true, value: ESCALATE }]);
+  const { options } = await toVerdict(context, { decider });
+
+  const result = await advance(options, { from: "verdict" });
+
+  assert.equal(result.kind, "blocked", "an appeal nobody staffed closes nothing");
+  assert.equal(result.code, "MODEL_UNAVAILABLE");
+  assert.match(result.reason, /ATELIER_DECIDER_STRONG/, "the block names the appeal seat");
 });
 
 // --- Behaviour 6: the retry counter is the runtime's, and the harness gets it ---
@@ -1821,41 +1914,6 @@ test("the pipeline options name no journal: no option of a step accepts a path b
   // @ts-expect-error the option is gone: the pipeline reads nothing beside the store
   const dead: PipelineOptions["journal"] = undefined;
   assert.equal(dead, undefined, "the options hold no field a step would have to ignore");
-});
-
-// --- Behaviour 10: the judge is configured for the restarts the run counts ---
-
-test("the judge's seat is built for the restarts the run counts, so the worker and the judge run on one limit", async (context) => {
-  const f = await fixture(context);
-  const worker = scriptedWorker(f);
-  const judge = scriptedJudge(VERIFIED);
-  const handed: number[] = [];
-  const seat: JudgeSeat = {
-    model: { provider: "judge-provider", modelId: "judge-model" },
-    driver: judge,
-    forRun: (restartLimit: number) => {
-      handed.push(restartLimit);
-      return { ok: true, value: judgeSeat(judge) };
-    },
-  };
-  const options = pipelineOptions(f, { worker: driverOf(worker), judge: seat });
-  await toReview(f, options, worker);
-  const reviewed = await advance(options, { from: "review" });
-  assert.equal(reviewed.kind, "advanced", `the clean round advances: ${reviewed.reason}`);
-
-  const result = await advance(options, { from: "verdict" });
-
-  assert.equal(result.kind, "completed", `the run completes: ${result.reason}`);
-  assert.deepEqual(
-    handed,
-    [RESTART_LIMIT],
-    "the seat the judge is consulted through is built with the limit the run counts",
-  );
-  assert.equal(
-    result.view?.restartLimit,
-    RESTART_LIMIT,
-    "show displays the limit both seats run under",
-  );
 });
 
 // --- Behaviour 11: the view presents the transition record the store holds ---
