@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { parseDiff, parseJudgeOutput, parseTicket } from "../src/schema.ts";
+import { parseDerivedTicket, parseDiff, parseJudgeOutput, parseTicket } from "../src/schema.ts";
 import type { DomainRejectionCode } from "../src/codes.ts";
 import type { Result } from "../src/schema.ts";
 
@@ -41,6 +41,22 @@ const judgeJson = (overrides: Record<string, unknown> = {}): string =>
   });
 
 const diffFiles = ["src/greeting.ts"];
+
+const conventions = {
+  test_framework: { value: "node --test", evidence: "atelier/package.json:8" },
+  test_layout_naming: {
+    value: "test/<module>.test.ts",
+    evidence: "atelier/test/schema.test.ts:1",
+  },
+  source_layout_naming: {
+    value: "src/<module>.ts",
+    evidence: "atelier/src/schema.ts:1",
+  },
+  full_suite_command: { value: "npm test", evidence: "atelier/package.json:8" },
+};
+
+const derivedJson = (overrides: Record<string, unknown> = {}): string =>
+  JSON.stringify({ ...validTicket, conventions, ...overrides });
 
 function expectRejected(result: Result<unknown>, code: DomainRejectionCode): void {
   assert.equal(result.ok, false, `expected rejection with ${code}`);
@@ -256,4 +272,104 @@ test("a ticket without a schemaVersion is rejected", () => {
 test("a judge output with a schemaVersion other than 1 is rejected", () => {
   const raw = judgeJson({ schemaVersion: 0 });
   expectRejected(parseJudgeOutput(raw, diffFiles), "SCHEMA_UNSUPPORTED");
+});
+
+// --- Behaviour 10: the derived ticket carries the four run conventions ---
+
+test("a derived ticket freezes the four run conventions beside the ticket fields", () => {
+  const result = parseDerivedTicket(derivedJson());
+  assert.equal(result.ok, true, `expected a derived ticket, got ${JSON.stringify(result)}`);
+  if (!result.ok) return;
+  assert.deepEqual(result.value, {
+    id: "T-001",
+    title: "Add greeting function",
+    objective: "Add a greeting function to the public API.",
+    testIntent: "greeting() returns the expected string",
+    allowedPaths: ["src/greeting.ts"],
+    contextPaths: ["src/index.ts"],
+    check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 60_000 },
+    conventions: {
+      test_framework: { value: "node --test", evidence: "atelier/package.json:8" },
+      test_layout_naming: {
+        value: "test/<module>.test.ts",
+        evidence: "atelier/test/schema.test.ts:1",
+      },
+      source_layout_naming: {
+        value: "src/<module>.ts",
+        evidence: "atelier/src/schema.ts:1",
+      },
+      full_suite_command: { value: "npm test", evidence: "atelier/package.json:8" },
+    },
+  });
+
+  const absent = parseDerivedTicket(
+    derivedJson({
+      conventions: {
+        ...conventions,
+        full_suite_command: { value: "none", evidence: "atelier/package.json:8" },
+      },
+    }),
+  );
+  assert.equal(
+    absent.ok,
+    true,
+    `expected the value none to parse, got ${JSON.stringify(absent)}`,
+  );
+  if (!absent.ok) return;
+  assert.deepEqual(absent.value.conventions.full_suite_command, {
+    value: "none",
+    evidence: "atelier/package.json:8",
+  });
+});
+
+// --- Behaviour 11: the derived ticket keeps the closed convention schema ---
+
+test("a derived ticket without a fact, with evidence that is not path:line or with a field outside the closed schema is rejected", () => {
+  const missingFact = { ...conventions, full_suite_command: undefined };
+  expectRejected(parseDerivedTicket(derivedJson({ conventions: missingFact })), "TICKET_INVALID");
+
+  const notPathLine = [
+    "atelier/package.json",
+    "atelier/package.json:0",
+    "atelier/package.json:x",
+    "atelier/package.json:01",
+    ":12",
+  ];
+  for (const evidence of notPathLine) {
+    expectRejected(
+      parseDerivedTicket(
+        derivedJson({
+          conventions: {
+            ...conventions,
+            test_framework: { value: "node --test", evidence },
+          },
+        }),
+      ),
+      "TICKET_INVALID",
+    );
+  }
+
+  expectRejected(parseDerivedTicket(derivedJson({ extra: true })), "TICKET_INVALID");
+
+  const fifthFact = {
+    ...conventions,
+    helpers: { value: "src/helpers.ts", evidence: "atelier/src/helpers.ts:1" },
+  };
+  expectRejected(
+    parseDerivedTicket(derivedJson({ conventions: fifthFact })),
+    "TICKET_INVALID",
+  );
+
+  const extraField = {
+    ...conventions,
+    test_framework: {
+      value: "node --test",
+      evidence: "atelier/package.json:8",
+      note: "the whole suite",
+    },
+  };
+  expectRejected(
+    parseDerivedTicket(derivedJson({ conventions: extraField })),
+    "TICKET_INVALID",
+  );
 });

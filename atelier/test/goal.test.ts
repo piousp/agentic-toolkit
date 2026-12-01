@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { DomainRejectionCode } from "../src/codes.ts";
-import { parseGoalDoc } from "../src/goal.ts";
+import { containTicket, parseGoalDoc } from "../src/goal.ts";
+import type { GoalProjection } from "../src/goal.ts";
 import type { Result } from "../src/schema.ts";
 
 const KIB = 1024;
@@ -104,4 +105,73 @@ test("an areaScope path outside the repository and a check missing a field are r
       `check ${JSON.stringify(check)}`,
     );
   }
+});
+
+// --- T11: a ticket contained by the goal's area scope is accepted ---
+
+test("a ticket whose every path lies inside the area scope is contained", () => {
+  const goal: GoalProjection = {
+    areaScope: ["src"],
+    check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 600_000 },
+  };
+
+  assert.deepEqual(containTicket(goal, ["src/a.ts", "src/z/deep.ts"], goal.check), { ok: true });
+});
+
+// --- T12: containment stops at a segment boundary, never inside a segment ---
+
+test("a path that shares a text prefix with a scope entry but no segment boundary is outside", () => {
+  const goal: GoalProjection = {
+    areaScope: ["src/f"],
+    check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 600_000 },
+  };
+
+  assert.deepEqual(containTicket(goal, ["src/f"], goal.check), { ok: true });
+  assert.deepEqual(containTicket(goal, ["src/f/x.ts"], goal.check), { ok: true });
+  assert.deepEqual(containTicket(goal, ["src/foo"], goal.check), {
+    ok: false,
+    reason: "pathOutsideGoal",
+    paths: ["src/foo"],
+  });
+  assert.deepEqual(
+    containTicket(goal, ["src/b.ts", "src/f/x.ts", "src/a.ts"], goal.check),
+    { ok: false, reason: "pathOutsideGoal", paths: ["src/b.ts", "src/a.ts"] },
+  );
+});
+
+// --- T13: only the approved check, unchanged, may run the ticket ---
+
+test("a ticket whose check differs from the approved check is a checkMismatch", () => {
+  const goal: GoalProjection = {
+    areaScope: ["src"],
+    check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 600_000 },
+  };
+
+  assert.deepEqual(
+    containTicket(goal, ["src/a.ts"], {
+      argv: ["npm", "run", "test"],
+      cwd: ".",
+      timeoutMs: 600_000,
+    }),
+    { ok: false, reason: "checkMismatch" },
+  );
+
+  assert.deepEqual(
+    containTicket(goal, ["src/a.ts"], { argv: ["test", "npm"], cwd: ".", timeoutMs: 600_000 }),
+    { ok: false, reason: "checkMismatch" },
+  );
+
+  assert.deepEqual(
+    containTicket(goal, ["src/a.ts"], {
+      argv: ["npm", "test"],
+      cwd: ".",
+      timeoutMs: 120_000,
+    }),
+    { ok: false, reason: "checkMismatch" },
+  );
+
+  assert.deepEqual(
+    containTicket(goal, ["outside/z.ts"], { argv: ["npm", "run", "test"], cwd: ".", timeoutMs: 1 }),
+    { ok: false, reason: "pathOutsideGoal", paths: ["outside/z.ts"] },
+  );
 });

@@ -1,5 +1,6 @@
 import { GOAL_MAX_BYTES, byteSize } from "./bytes.ts";
 import type { DomainRejectionCode } from "./codes.ts";
+import { isRecord, readCheck, readPathList } from "./schema.ts";
 import type { Result, TicketCheck, ValidationError } from "./schema.ts";
 
 /** The two verifiable declarations the goal document carries in its projection. */
@@ -13,14 +14,6 @@ const FENCE = "```";
 
 function fail(code: DomainRejectionCode, detail: string): Result<never> {
   return { ok: false, error: [{ code, detail }] };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 /** The bodies of the fenced blocks the document labels `json projection`. */
@@ -44,79 +37,35 @@ function projectionBodies(raw: string): string[] {
   return bodies;
 }
 
-/** An area scope entry names a path inside the repository and nothing above it. */
-function isInsideRepository(path: string): boolean {
-  if (path.length === 0 || path.startsWith("/") || path.includes("\\")) {
-    return false;
-  }
-  if (/^[A-Za-z]:[\\/]/.test(path)) return false;
-  const segments = path.split("/");
-  return !segments.includes("..") && !segments.includes(".git");
+/** The verdict of a ticket's paths and check against the goal's own declarations. */
+export type ContainmentResult =
+  | { ok: true }
+  | { ok: false; reason: "pathOutsideGoal"; paths: string[] }
+  | { ok: false; reason: "checkMismatch" };
+
+/** Two checks run the same command with the same arguments and the same limit. */
+function sameCheck(left: TicketCheck, right: TicketCheck): boolean {
+  return (
+    left.timeoutMs === right.timeoutMs &&
+    left.argv.length === right.argv.length &&
+    left.argv.every((arg, index) => arg === right.argv[index])
+  );
 }
 
-function readAreaScope(
-  projection: Record<string, unknown>,
-  errors: ValidationError[],
-): string[] | undefined {
-  const value = projection["areaScope"];
-  if (!isStringArray(value)) {
-    errors.push({ code: "GOAL_INVALID", detail: "areaScope must be an array of strings" });
-    return undefined;
+/** Check the ticket's paths and check against what the goal approves. */
+export function containTicket(
+  goal: GoalProjection,
+  paths: readonly string[],
+  check: TicketCheck,
+): ContainmentResult {
+  const outside = paths.filter(
+    (path) => !goal.areaScope.some((area) => path === area || path.startsWith(`${area}/`)),
+  );
+  if (outside.length > 0) {
+    return { ok: false, reason: "pathOutsideGoal", paths: outside };
   }
-  if (value.length === 0) {
-    errors.push({ code: "GOAL_INVALID", detail: "areaScope must not be empty" });
-  }
-  if (new Set(value).size !== value.length) {
-    errors.push({
-      code: "GOAL_INVALID",
-      detail: "areaScope must not contain duplicate entries",
-    });
-  }
-  for (const entry of value) {
-    if (!isInsideRepository(entry)) {
-      errors.push({
-        code: "GOAL_INVALID",
-        detail: `areaScope entry escapes the repository: ${entry}`,
-      });
-    }
-  }
-  return value;
-}
-
-function readCheck(
-  projection: Record<string, unknown>,
-  errors: ValidationError[],
-): TicketCheck | undefined {
-  const value = projection["check"];
-  if (!isRecord(value)) {
-    errors.push({ code: "GOAL_INVALID", detail: "check must be a JSON object" });
-    return undefined;
-  }
-  const argv = value["argv"];
-  if (!isStringArray(argv) || argv.length === 0) {
-    errors.push({
-      code: "GOAL_INVALID",
-      detail: "check.argv must be a non-empty array of strings",
-    });
-  }
-  const cwd = value["cwd"];
-  if (cwd !== ".") {
-    errors.push({
-      code: "GOAL_INVALID",
-      detail: `check.cwd must be ".", got ${JSON.stringify(cwd)}`,
-    });
-  }
-  const timeoutMs = value["timeoutMs"];
-  if (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    errors.push({
-      code: "GOAL_INVALID",
-      detail: "check.timeoutMs must be a positive integer",
-    });
-  }
-  if (isStringArray(argv) && argv.length > 0 && typeof timeoutMs === "number") {
-    return { argv, cwd: ".", timeoutMs };
-  }
-  return undefined;
+  if (!sameCheck(goal.check, check)) return { ok: false, reason: "checkMismatch" };
+  return { ok: true };
 }
 
 /**
@@ -152,8 +101,8 @@ export function parseGoalDoc(raw: string): Result<GoalProjection> {
   }
 
   const errors: ValidationError[] = [];
-  const areaScope = readAreaScope(parsed, errors);
-  const check = readCheck(parsed, errors);
+  const areaScope = readPathList(parsed, "areaScope", "areaScope", "GOAL_INVALID", errors, false);
+  const check = readCheck(parsed, "check", "GOAL_INVALID", errors);
   if (errors.length > 0) return { ok: false, error: errors };
   if (areaScope === undefined || check === undefined) {
     return fail("GOAL_INVALID", "invalid goal projection");

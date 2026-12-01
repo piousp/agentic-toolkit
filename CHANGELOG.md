@@ -45,6 +45,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/goal.ts`, `atelier/test/goal.test.ts`, `atelier/src/bytes.ts`, `atelier/src/codes.ts`: the goal document and its `json projection` block, with the goal size cap and the `GOAL_INVALID` rejection.
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: the review document of one read-only seat, with its closed seat and severity vocabularies and the deterministic rule that turns a `BLOCK` or `HIGH` finding into the seam of a fix attempt.
 - `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision document of the chain's decision seat as one union keyed by `decision`, with the single validator for its four shapes and the `DeciderEngine` interface the chat engine and the classifier will both answer.
+- `atelier/src/goal.ts`, `atelier/test/goal.test.ts`: `containTicket` measures a derived ticket's paths against the goal's area on a segment boundary and its check against the approved one, and returns its own verdict rather than a rejection code.
+- `atelier/src/schema.ts`, `atelier/test/schema.test.ts`, `atelier/src/goal.ts`: `parseDerivedTicket` reads the ticket fields plus the four run conventions with their `path:line` evidence over the closed schema, and the field readers `goal.ts` had copied out of `schema.ts` are exported there and imported back.
 
 ### Changed
 

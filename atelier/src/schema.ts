@@ -52,6 +52,23 @@ export interface Ticket {
   check: TicketCheck;
 }
 
+export interface ConventionFact {
+  value: string;
+  evidence: string;
+}
+
+/** The four facts the derivation freezes for the refactor lane, each with its evidence. */
+export interface RunConventions {
+  test_framework: ConventionFact;
+  test_layout_naming: ConventionFact;
+  source_layout_naming: ConventionFact;
+  full_suite_command: ConventionFact;
+}
+
+export interface DerivedTicketDoc extends Ticket {
+  conventions: RunConventions;
+}
+
 export type JudgeFindingArea = "scope" | "risk";
 
 export interface JudgeFinding {
@@ -77,6 +94,14 @@ const TICKET_KEYS: readonly string[] = [
   "check",
 ];
 const CHECK_KEYS: readonly string[] = ["argv", "cwd", "timeoutMs"];
+const DERIVED_TICKET_KEYS: readonly string[] = [...TICKET_KEYS, "conventions"];
+const CONVENTION_KEYS: readonly string[] = [
+  "test_framework",
+  "test_layout_naming",
+  "source_layout_naming",
+  "full_suite_command",
+];
+const CONVENTION_FACT_KEYS: readonly string[] = ["value", "evidence"];
 const JUDGE_KEYS: readonly string[] = ["schemaVersion", "verdict", "summary", "findings"];
 const FINDING_KEYS: readonly string[] = ["area", "path", "message"];
 
@@ -93,15 +118,15 @@ type JsonValue =
 
 type JsonObject = { [key: string]: JsonValue };
 
-function isRecord(value: JsonValue | undefined): value is JsonObject {
+export function isRecord(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isNonEmptyString(value: JsonValue | undefined): value is string {
+function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-function isStringArray(value: JsonValue | undefined): value is string[] {
+export function isStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) && value.every((entry) => typeof entry === "string")
   );
@@ -123,7 +148,7 @@ function unknownFields(record: JsonObject, allowed: readonly string[]): string[]
  * A path is safe when it stays inside the repository: relative, no
  * parent-directory segments, never inside the .git directory.
  */
-function isSafeRepositoryPath(path: string): boolean {
+export function isSafeRepositoryPath(path: string): boolean {
   if (path.length === 0 || path.startsWith("/") || path.includes("\\")) {
     return false;
   }
@@ -140,13 +165,13 @@ function isSafeRepositoryPath(path: string): boolean {
  * reader serves a parser that rejects with a domain code and one that rejects
  * with a store code.
  */
-interface Rejection<C> {
+export interface Rejection<C> {
   code: C;
   detail: string;
 }
 
-function readNonEmptyString<C>(
-  record: JsonObject,
+export function readNonEmptyString<C>(
+  record: Readonly<Record<string, unknown>>,
   key: string,
   label: string,
   code: C,
@@ -158,8 +183,8 @@ function readNonEmptyString<C>(
   return undefined;
 }
 
-function readPathList<C>(
-  record: JsonObject,
+export function readPathList<C>(
+  record: Readonly<Record<string, unknown>>,
   key: string,
   label: string,
   code: C,
@@ -186,6 +211,59 @@ function readPathList<C>(
     }
   }
   return value;
+}
+
+/**
+ * Read a check: the argv it runs, the repository root it always runs from and
+ * the timeout it must finish within. A caller that passes the closed key list
+ * rejects any other field of the check object.
+ */
+export function readCheck<C>(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  code: C,
+  errors: Rejection<C>[],
+  allowedKeys?: readonly string[],
+): TicketCheck | undefined {
+  const value = record[key];
+  if (!isRecord(value)) {
+    errors.push({ code, detail: "check must be a JSON object" });
+    return undefined;
+  }
+  if (allowedKeys !== undefined) {
+    for (const field of unknownFields(value, allowedKeys)) {
+      errors.push({ code, detail: `unknown field in check: ${field}` });
+    }
+  }
+  const argv = value["argv"];
+  if (!isStringArray(argv) || argv.length === 0) {
+    errors.push({
+      code,
+      detail: "check.argv must be a non-empty array of strings",
+    });
+  }
+  const cwd = value["cwd"];
+  if (cwd !== ".") {
+    errors.push({
+      code,
+      detail: `check.cwd must be ".", got ${JSON.stringify(cwd)}`,
+    });
+  }
+  const timeoutMs = value["timeoutMs"];
+  if (
+    typeof timeoutMs !== "number" ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs <= 0
+  ) {
+    errors.push({
+      code,
+      detail: "check.timeoutMs must be a positive integer",
+    });
+  }
+  if (isStringArray(argv) && argv.length > 0 && typeof timeoutMs === "number") {
+    return { argv, cwd: ".", timeoutMs };
+  }
+  return undefined;
 }
 
 function failJson(code: DomainRejectionCode, detail: string): Result<never> {
@@ -220,6 +298,31 @@ function parseSchemaJson(
   return { ok: true, value: parsed };
 }
 
+function readTicketFields(
+  record: Readonly<Record<string, unknown>>,
+  errors: ValidationError[],
+): Ticket | undefined {
+  const id = readNonEmptyString(record, "id", "id", "TICKET_INVALID", errors);
+  const title = readNonEmptyString(record, "title", "title", "TICKET_INVALID", errors);
+  const objective = readNonEmptyString(record, "objective", "objective", "TICKET_INVALID", errors);
+  const testIntent = readNonEmptyString(record, "testIntent", "testIntent", "TICKET_INVALID", errors);
+  const allowedPaths = readPathList(record, "allowedPaths", "allowedPaths", "TICKET_INVALID", errors, false);
+  const contextPaths = readPathList(record, "contextPaths", "contextPaths", "TICKET_INVALID", errors, true);
+  const check = readCheck(record, "check", "TICKET_INVALID", errors, CHECK_KEYS);
+  if (
+    id === undefined ||
+    title === undefined ||
+    objective === undefined ||
+    testIntent === undefined ||
+    allowedPaths === undefined ||
+    contextPaths === undefined ||
+    check === undefined
+  ) {
+    return undefined;
+  }
+  return { id, title, objective, testIntent, allowedPaths, contextPaths, check };
+}
+
 /**
  * Parse the raw ticket text (already read by the caller) into a typed Ticket.
  * The requestSha256 must match the sha256 of the raw text, binding the ticket
@@ -248,69 +351,125 @@ export function parseTicket(raw: string, requestSha256: string): Result<Ticket> 
     errors.push({ code: "TICKET_INVALID", detail: `unknown field: ${key}` });
   }
 
-  const id = readNonEmptyString(parsed, "id", "id", "TICKET_INVALID", errors);
-  const title = readNonEmptyString(parsed, "title", "title", "TICKET_INVALID", errors);
-  const objective = readNonEmptyString(parsed, "objective", "objective", "TICKET_INVALID", errors);
-  const testIntent = readNonEmptyString(parsed, "testIntent", "testIntent", "TICKET_INVALID", errors);
-  const allowedPaths = readPathList(parsed, "allowedPaths", "allowedPaths", "TICKET_INVALID", errors, false);
-  const contextPaths = readPathList(parsed, "contextPaths", "contextPaths", "TICKET_INVALID", errors, true);
-
-  let check: TicketCheck | undefined;
-  const checkValue = parsed["check"];
-  if (!isRecord(checkValue)) {
-    errors.push({ code: "TICKET_INVALID", detail: "check must be a JSON object" });
-  } else {
-    for (const key of unknownFields(checkValue, CHECK_KEYS)) {
-      errors.push({ code: "TICKET_INVALID", detail: `unknown field in check: ${key}` });
-    }
-    const argv = checkValue["argv"];
-    if (!isStringArray(argv) || argv.length === 0) {
-      errors.push({
-        code: "TICKET_INVALID",
-        detail: "check.argv must be a non-empty array of strings",
-      });
-    }
-    const cwd = checkValue["cwd"];
-    if (cwd !== ".") {
-      errors.push({
-        code: "TICKET_INVALID",
-        detail: `check.cwd must be ".", got ${JSON.stringify(cwd)}`,
-      });
-    }
-    const timeoutMs = checkValue["timeoutMs"];
-    if (
-      typeof timeoutMs !== "number" ||
-      !Number.isInteger(timeoutMs) ||
-      timeoutMs <= 0
-    ) {
-      errors.push({
-        code: "TICKET_INVALID",
-        detail: "check.timeoutMs must be a positive integer",
-      });
-    }
-    if (isStringArray(argv) && argv.length > 0 && typeof timeoutMs === "number") {
-      check = { argv, cwd: ".", timeoutMs };
-    }
-  }
-
+  const ticket = readTicketFields(parsed, errors);
   if (errors.length > 0) {
     return { ok: false, error: errors };
   }
-  if (
-    id === undefined ||
-    title === undefined ||
-    objective === undefined ||
-    testIntent === undefined ||
-    allowedPaths === undefined ||
-    contextPaths === undefined ||
-    check === undefined
-  ) {
+  if (ticket === undefined) {
     return failJson("TICKET_INVALID", "invalid ticket");
   }
+  return { ok: true, value: ticket };
+}
+
+/**
+ * Read the evidence of a convention fact: the repository path it was read from
+ * and the line inside that path.
+ */
+function readEvidence<C>(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  label: string,
+  code: C,
+  errors: Rejection<C>[],
+): string | undefined {
+  const evidence = readNonEmptyString(record, key, label, code, errors);
+  if (evidence === undefined) return undefined;
+  const split = evidence.lastIndexOf(":");
+  const path = evidence.slice(0, split);
+  const line = evidence.slice(split + 1);
+  if (split === -1 || !isSafeRepositoryPath(path) || !/^[1-9][0-9]*$/.test(line)) {
+    errors.push({
+      code,
+      detail: `${label} must be path:line, got ${JSON.stringify(evidence)}`,
+    });
+    return undefined;
+  }
+  return evidence;
+}
+
+function readConventionFact<C>(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  code: C,
+  errors: Rejection<C>[],
+): ConventionFact | undefined {
+  const value = record[key];
+  if (!isRecord(value)) {
+    errors.push({ code, detail: `${key} must be a JSON object` });
+    return undefined;
+  }
+  for (const field of unknownFields(value, CONVENTION_FACT_KEYS)) {
+    errors.push({ code, detail: `unknown field in ${key}: ${field}` });
+  }
+  const factValue = readNonEmptyString(value, "value", `${key}.value`, code, errors);
+  const evidence = readEvidence(value, "evidence", `${key}.evidence`, code, errors);
+  if (factValue === undefined || evidence === undefined) return undefined;
+  return { value: factValue, evidence };
+}
+
+function readConventions<C>(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  code: C,
+  errors: Rejection<C>[],
+): RunConventions | undefined {
+  const value = record[key];
+  if (!isRecord(value)) {
+    errors.push({ code, detail: `${key} must be a JSON object` });
+    return undefined;
+  }
+  for (const field of unknownFields(value, CONVENTION_KEYS)) {
+    errors.push({ code, detail: `unknown field in ${key}: ${field}` });
+  }
+  const test_framework = readConventionFact(value, "test_framework", code, errors);
+  const test_layout_naming = readConventionFact(value, "test_layout_naming", code, errors);
+  const source_layout_naming = readConventionFact(value, "source_layout_naming", code, errors);
+  const full_suite_command = readConventionFact(value, "full_suite_command", code, errors);
+  if (
+    test_framework === undefined ||
+    test_layout_naming === undefined ||
+    source_layout_naming === undefined ||
+    full_suite_command === undefined
+  ) {
+    return undefined;
+  }
   return {
-    ok: true,
-    value: { id, title, objective, testIntent, allowedPaths, contextPaths, check },
+    test_framework,
+    test_layout_naming,
+    source_layout_naming,
+    full_suite_command,
   };
+}
+
+/**
+ * Parse the raw derived ticket text into a typed DerivedTicketDoc: the ticket
+ * fields plus the four run conventions the derivation froze.
+ */
+export function parseDerivedTicket(raw: string): Result<DerivedTicketDoc> {
+  const size = byteSize(raw);
+  if (size > TICKET_MAX_BYTES) {
+    return failJson(
+      "EVIDENCE_TOO_LARGE",
+      `raw ticket is ${size} bytes, limit is ${TICKET_MAX_BYTES}`,
+    );
+  }
+  const envelope = parseSchemaJson(raw, "TICKET_INVALID", "raw ticket");
+  if (!envelope.ok) return envelope;
+  const parsed = envelope.value;
+
+  const errors: ValidationError[] = [];
+  for (const key of unknownFields(parsed, DERIVED_TICKET_KEYS)) {
+    errors.push({ code: "TICKET_INVALID", detail: `unknown field: ${key}` });
+  }
+  const ticket = readTicketFields(parsed, errors);
+  const conventions = readConventions(parsed, "conventions", "TICKET_INVALID", errors);
+  if (errors.length > 0) {
+    return { ok: false, error: errors };
+  }
+  if (ticket === undefined || conventions === undefined) {
+    return failJson("TICKET_INVALID", "invalid derived ticket");
+  }
+  return { ok: true, value: { ...ticket, conventions } };
 }
 
 /**
