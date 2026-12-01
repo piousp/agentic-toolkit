@@ -43,7 +43,7 @@ Review one pull request or one git commit range. Three agents review the same di
 The order is fixed: each step reads what the previous one wrote. `<work>` is the directory `prepare` prints.
 
 1. `python3 <skill-dir>/scripts/pr_review.py prepare <target> [--out-dir DIR] [--references DIR]`
-   - Exit 0: stdout ends with `work: <work>`. Use that path literally from here on; shell variables do not survive across tool calls. A warning on stderr that the working tree is not at the reviewed head goes into the final message.
+   - Exit 0: stdout ends with `work: <work>`. Use that path literally from here on; shell variables do not survive across tool calls. A warning on stderr that the working tree is not at the reviewed head is not repeated by hand: the report carries it as its `Working tree:` line.
    - Exit 3: print stdout verbatim and stop; nothing was written.
    - Exit 2: report stderr and stop. When it names `detection.md`, ask the user for the refactor-planner references directory, for `--references` on the next run.
 2. In one turn, three dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `refactor-planner` from `<work>/dispatch/refactor-planner.txt`.
@@ -53,7 +53,7 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
 6. `python3 <skill-dir>/scripts/pr_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun.
 7. PR targets only: `python3 <skill-dir>/scripts/pr_review.py comments <work>`. A `comments not checked` line is not an error; matching is skipped and the report says so.
 8. Read `items.json`, `manifest.json`, `comments.json` when present, and `diff.patch`. Copy `interpretation.template.json` to `interpretation.json` and fill it: read [references/interpretation.md](references/interpretation.md) and [references/draft-comments.md](references/draft-comments.md) first.
-9. `python3 <skill-dir>/scripts/pr_review.py render <work>`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: the final message gives the report path and the verdict as `render` printed them.
+9. `python3 <skill-dir>/scripts/pr_review.py render <work>`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: read the report file at the path `render` printed, and make the final message that file's complete content, verbatim: front matter, header, Prior rounds, the Mermaid block, the Findings table, the FYI list and every explanation with its draft comment. Print nothing before or after it, no summary and no path line; [NEVER] shorten, reorder or re-explain it. The user must not have to ask for any part of it.
 
 ## Dispatch
 
