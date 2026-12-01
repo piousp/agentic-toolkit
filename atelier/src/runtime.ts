@@ -7,10 +7,15 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { sha256Hex } from "./bytes.ts";
 import { DOMAIN_REJECTION_CODES } from "./codes.ts";
 import type { DomainRejectionCode, ProtocolErrorCode } from "./codes.ts";
-import { parseAttemptPolicy, parseRunDoc } from "./schema.ts";
+import { parseDecisionDocument } from "./decider.ts";
+import type { DecisionDocument, DecisionScope } from "./decider.ts";
+import { parseReviewOutput } from "./review.ts";
+import type { ReviewOutput, ReviewSeat } from "./review.ts";
+import { parseAttemptPolicy, parseDerivedTicket, parseRunDoc } from "./schema.ts";
 import type {
   AttemptPolicyDoc,
   AttemptRole,
+  DerivedTicketDoc,
   DocumentError,
   DocumentRejectionCode,
   DocumentResult,
@@ -189,6 +194,77 @@ export interface Admission {
   conversation: string;
 }
 
+/**
+ * One derivation frozen by the derive seat, as the store keeps it: the version it
+ * took and the document it froze.
+ */
+export interface DerivedTicketRecord {
+  version: number;
+  doc: DerivedTicketDoc;
+}
+
+/** What one derivation asks the store for: the closed ticket document it froze. */
+export interface DeriveRequest {
+  ticket: DerivedTicketDoc;
+}
+
+/**
+ * The review one seat returned, as the store keeps it: the version it took, the
+ * diff it answered and the document it returned.
+ */
+export interface ReviewRecord {
+  version: number;
+  seat: ReviewSeat;
+  diffFiles: readonly string[];
+  output: ReviewOutput;
+}
+
+/**
+ * The decision one seat returned, as the store keeps it: the version it took, the
+ * offers it answered and the document it returned.
+ */
+export interface DecisionRecord {
+  version: number;
+  scope: DecisionScope;
+  document: DecisionDocument;
+}
+
+/** The plan the plan seat wrote, as the store keeps it: the version it took and the prose. */
+export interface PlanRecord {
+  version: number;
+  text: string;
+}
+
+/** The candidates block the seat returned, as the store keeps it. */
+export interface CandidatesRecord {
+  version: number;
+  text: string;
+}
+
+/** The check one seat ran, as the projection reads it: the attempt and its receipt. */
+export interface SeatCheckRecord {
+  attempt: number;
+  receipt: RunCheckReceipt;
+}
+
+/** What one review asks the store for: the seat, the diff it answered and its document. */
+export interface RecordReviewRequest {
+  seat: ReviewSeat;
+  diffFiles: readonly string[];
+  output: ReviewOutput;
+}
+
+/** What one decision asks the store for: the offers it answered and its document. */
+export interface RecordDecisionRequest {
+  scope: DecisionScope;
+  document: DecisionDocument;
+}
+
+/** What one prose artifact asks the store for: the text the seat wrote, verbatim. */
+export interface RecordTextRequest {
+  text: string;
+}
+
 /** Everything the store holds, as one committed state. */
 export interface RuntimeView {
   run: RunDoc | null;
@@ -196,6 +272,20 @@ export interface RuntimeView {
   conversation: string | null;
   /** The judgement the run closed on, or null while none is recorded. */
   verdict: VerdictRecord | null;
+  /** Every derivation the store holds, oldest version first. */
+  tickets: DerivedTicketRecord[];
+  /** Every review the seats returned, oldest version first. */
+  reviews: ReviewRecord[];
+  /** Every decision the decision seat returned, oldest version first. */
+  decisions: DecisionRecord[];
+  /** Every plan the plan seat wrote, oldest version first. */
+  plans: PlanRecord[];
+  /** Every candidates block a seat returned, oldest version first. */
+  candidates: CandidatesRecord[];
+  /** Every check a seat ran, oldest attempt first. */
+  seatChecks: SeatCheckRecord[];
+  /** Every answer the store holds, oldest attempt first. */
+  answers: AttemptAnswer[];
 }
 
 /**
@@ -355,6 +445,16 @@ export interface Runtime {
   answer(request: AnswerRequest): Promise<AttemptAnswer>;
   /** The answers the store holds, oldest attempt first. */
   answers(): Promise<AttemptAnswer[]>;
+  /** Record the ticket one derivation froze, as a new version of it. */
+  derive(request: DeriveRequest): Promise<DerivedTicketRecord>;
+  /** Record the review one seat returned, with the diff it answered. */
+  recordReview(request: RecordReviewRequest): Promise<ReviewRecord>;
+  /** Record the decision one seat returned, with the offers it answered. */
+  recordDecision(request: RecordDecisionRequest): Promise<DecisionRecord>;
+  /** Record the plan the plan seat wrote, verbatim, as a new version of it. */
+  recordPlan(request: RecordTextRequest): Promise<PlanRecord>;
+  /** Record the candidates block the seat returned, verbatim, as a new version of it. */
+  recordCandidates(request: RecordTextRequest): Promise<CandidatesRecord>;
   show(): Promise<RuntimeView>;
   close(): Promise<void>;
 }
@@ -406,6 +506,33 @@ const SCHEMA_STATEMENTS: readonly string[] = [
      code TEXT,
      artifact_sha256 TEXT NOT NULL,
      CHECK ((verdict IS NULL) <> (code IS NULL))
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_ticket (
+     version INTEGER PRIMARY KEY,
+     doc TEXT NOT NULL
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_review (
+     version INTEGER PRIMARY KEY,
+     seat TEXT NOT NULL,
+     diff TEXT NOT NULL,
+     doc TEXT NOT NULL
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_decision (
+     version INTEGER PRIMARY KEY,
+     scope TEXT NOT NULL,
+     doc TEXT NOT NULL
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_plan (
+     version INTEGER PRIMARY KEY,
+     doc TEXT NOT NULL
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_candidates (
+     version INTEGER PRIMARY KEY,
+     doc TEXT NOT NULL
+   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS atelier_seat_check (
+     attempt INTEGER PRIMARY KEY,
+     doc TEXT NOT NULL
    ) STRICT`,
 ];
 
@@ -489,11 +616,25 @@ async function readSnapshot(db: SqliteExecutor): Promise<RuntimeView> {
   const attempts = await readAttempts(db);
   const conversation = await readConversationRow(db);
   const verdict = run === null ? null : await readVerdict(db, run.runId);
+  const tickets = await readTickets(db);
+  const reviews = await readReviews(db);
+  const decisions = await readDecisions(db);
+  const plans = await readPlans(db);
+  const candidates = await readCandidates(db);
+  const seatChecks = await readSeatChecks(db);
+  const answers = await readAnswers(db);
   return {
     run,
     attempts,
     conversation: conversation === null ? null : conversation.id,
     verdict,
+    tickets,
+    reviews,
+    decisions,
+    plans,
+    candidates,
+    seatChecks,
+    answers,
   };
 }
 
@@ -1248,6 +1389,205 @@ function answerOf(row: {
   };
 }
 
+/** The table a versioned artifact family lives in: one row per version it ever took. */
+type VersionedFamily =
+  | "atelier_ticket"
+  | "atelier_review"
+  | "atelier_decision"
+  | "atelier_plan"
+  | "atelier_candidates";
+
+/**
+ * The version the next write of a family takes: one past the newest row, inside
+ * the transaction that writes it, so two derivations of one store never share a
+ * version and the older one is never replaced.
+ */
+async function nextVersion(db: SqliteExecutor, family: VersionedFamily): Promise<number> {
+  const row = await db.get<{ next: number }>(
+    `SELECT COALESCE(MAX(version), 0) + 1 AS next FROM ${family}`,
+  );
+  return row?.next ?? 1;
+}
+
+/** The text a derived ticket is stored as: the closed ticket document with its schema version. */
+function derivedTicketText(doc: DerivedTicketDoc): string {
+  return JSON.stringify({ schemaVersion: 1, ...doc });
+}
+
+/**
+ * Record the ticket one derivation froze as a new version of it. The document is
+ * written through the same parser it is read with, inside the transaction that
+ * takes the version, so the store never gains a derivation its parser refuses and
+ * a second derivation is a second row.
+ */
+async function deriveTicket(
+  db: SqliteDatabase,
+  request: DeriveRequest,
+): Promise<DerivedTicketRecord> {
+  return db.transaction(async (transaction) => {
+    const doc = requireParsed(derivedTicketText(request.ticket), parseDerivedTicket);
+    const version = await nextVersion(transaction, "atelier_ticket");
+    await transaction.run(
+      "INSERT INTO atelier_ticket (version, doc) VALUES (?, ?)",
+      version,
+      derivedTicketText(doc),
+    );
+    return { version, doc };
+  });
+}
+
+/** Every derivation the store holds, oldest version first, each read through its parser. */
+async function readTickets(db: SqliteExecutor): Promise<DerivedTicketRecord[]> {
+  const rows = await db.all<{ version: number; doc: string }>(
+    "SELECT version, doc FROM atelier_ticket ORDER BY version ASC",
+  );
+  return rows.map((row) => ({
+    version: row.version,
+    doc: requireParsed(row.doc, parseDerivedTicket),
+  }));
+}
+
+/** A JSON value the store keeps beside a document, refused when the row does not hold one. */
+function readStoredJson<T>(raw: string, label: string): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new DocumentRefused([
+      { code: "STORE_INCONSISTENT", detail: `the store holds ${label} that is not valid JSON` },
+    ]);
+  }
+}
+
+/**
+ * Record the review one seat returned as a new version of it: the document is
+ * written through the same parser it is read with, bound to the diff it answered,
+ * and a re-run of the review is a second row.
+ */
+async function writeReview(
+  db: SqliteDatabase,
+  request: RecordReviewRequest,
+): Promise<ReviewRecord> {
+  return db.transaction(async (transaction) => {
+    const output = requireParsed(JSON.stringify(request.output), (raw) =>
+      parseReviewOutput(raw, request.diffFiles),
+    );
+    const version = await nextVersion(transaction, "atelier_review");
+    await transaction.run(
+      "INSERT INTO atelier_review (version, seat, diff, doc) VALUES (?, ?, ?, ?)",
+      version,
+      output.seat,
+      JSON.stringify(request.diffFiles),
+      JSON.stringify(output),
+    );
+    return { version, seat: output.seat, diffFiles: request.diffFiles, output };
+  });
+}
+
+/**
+ * Record the decision one seat returned as a new version of it: the document is
+ * written through the same parser it is read with, bound to the offers it
+ * answered, because a selection or a count is only valid against them.
+ */
+async function writeDecision(
+  db: SqliteDatabase,
+  request: RecordDecisionRequest,
+): Promise<DecisionRecord> {
+  return db.transaction(async (transaction) => {
+    const document = requireParsed(JSON.stringify(request.document), (raw) =>
+      parseDecisionDocument(raw, request.scope),
+    );
+    const version = await nextVersion(transaction, "atelier_decision");
+    await transaction.run(
+      "INSERT INTO atelier_decision (version, scope, doc) VALUES (?, ?, ?)",
+      version,
+      JSON.stringify(request.scope),
+      JSON.stringify(document),
+    );
+    return { version, scope: request.scope, document };
+  });
+}
+
+/**
+ * Record the plan the plan seat wrote as a new version of it, verbatim: the prose
+ * is the artifact, and the runtime interprets none of it.
+ */
+async function writePlan(db: SqliteDatabase, request: RecordTextRequest): Promise<PlanRecord> {
+  return db.transaction(async (transaction) => {
+    const text = request.text;
+    const version = await nextVersion(transaction, "atelier_plan");
+    await transaction.run("INSERT INTO atelier_plan (version, doc) VALUES (?, ?)", version, text);
+    return { version, text };
+  });
+}
+
+/** Record the candidates block a seat returned as a new version of it, verbatim. */
+async function writeCandidates(
+  db: SqliteDatabase,
+  request: RecordTextRequest,
+): Promise<CandidatesRecord> {
+  return db.transaction(async (transaction) => {
+    const text = request.text;
+    const version = await nextVersion(transaction, "atelier_candidates");
+    await transaction.run(
+      "INSERT INTO atelier_candidates (version, doc) VALUES (?, ?)",
+      version,
+      text,
+    );
+    return { version, text };
+  });
+}
+
+/** Every review the store holds, oldest version first, each read with the diff it answered. */
+async function readReviews(db: SqliteExecutor): Promise<ReviewRecord[]> {
+  const rows = await db.all<{ version: number; diff: string; doc: string }>(
+    "SELECT version, diff, doc FROM atelier_review ORDER BY version ASC",
+  );
+  return rows.map((row) => {
+    const diffFiles = readStoredJson<readonly string[]>(row.diff, "a review diff");
+    const output = requireParsed(row.doc, (raw) => parseReviewOutput(raw, diffFiles));
+    return { version: row.version, seat: output.seat, diffFiles, output };
+  });
+}
+
+/** Every decision the store holds, oldest version first, each read with the offers it answered. */
+async function readDecisions(db: SqliteExecutor): Promise<DecisionRecord[]> {
+  const rows = await db.all<{ version: number; scope: string; doc: string }>(
+    "SELECT version, scope, doc FROM atelier_decision ORDER BY version ASC",
+  );
+  return rows.map((row) => {
+    const scope = readStoredJson<DecisionScope>(row.scope, "a decision scope");
+    const document = requireParsed(row.doc, (raw) => parseDecisionDocument(raw, scope));
+    return { version: row.version, scope, document };
+  });
+}
+
+/** Every plan the store holds, oldest version first, read as the seat wrote it. */
+async function readPlans(db: SqliteExecutor): Promise<PlanRecord[]> {
+  const rows = await db.all<{ version: number; doc: string }>(
+    "SELECT version, doc FROM atelier_plan ORDER BY version ASC",
+  );
+  return rows.map((row) => ({ version: row.version, text: row.doc }));
+}
+
+/** Every candidates block the store holds, oldest version first, read as the seat returned it. */
+async function readCandidates(db: SqliteExecutor): Promise<CandidatesRecord[]> {
+  const rows = await db.all<{ version: number; doc: string }>(
+    "SELECT version, doc FROM atelier_candidates ORDER BY version ASC",
+  );
+  return rows.map((row) => ({ version: row.version, text: row.doc }));
+}
+
+/** Every check a seat ran, oldest attempt first, read as the seat recorded it. */
+async function readSeatChecks(db: SqliteExecutor): Promise<SeatCheckRecord[]> {
+  const rows = await db.all<{ attempt: number; doc: string }>(
+    "SELECT attempt, doc FROM atelier_seat_check ORDER BY attempt ASC",
+  );
+  return rows.map((row) => ({
+    attempt: row.attempt,
+    receipt: readStoredJson<RunCheckReceipt>(row.doc, "a seat check receipt"),
+  }));
+}
+
 /** A close the caller may ask for more than once, over the same connection. */
 function closeOnce(db: SqliteDatabase): () => Promise<void> {
   let closing: Promise<void> | undefined;
@@ -1268,6 +1608,11 @@ function runtimeOver(db: SqliteDatabase, restartLimit: number): Runtime {
     resume: (request) => resumeRun(db, request, restartLimit),
     answer: (request) => recordAnswer(db, request),
     answers: () => readAnswers(db),
+    derive: (request) => deriveTicket(db, request),
+    recordReview: (request) => writeReview(db, request),
+    recordDecision: (request) => writeDecision(db, request),
+    recordPlan: (request) => writePlan(db, request),
+    recordCandidates: (request) => writeCandidates(db, request),
     show: () => readView(db),
     close: closeOnce(db),
   };

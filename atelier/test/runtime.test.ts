@@ -33,11 +33,15 @@ import type {
   AttemptAnswer,
   AttemptRequest,
   CommitRequest,
+  DerivedTicketRecord,
   ResumeOutcome,
   RunCreation,
+  RuntimeView,
 } from "../src/runtime.ts";
 import { parseAttemptPolicy, parseRunDoc } from "../src/schema.ts";
-import type { DocumentResult } from "../src/schema.ts";
+import type { DerivedTicketDoc, DocumentResult } from "../src/schema.ts";
+import type { DecisionDocument, DecisionScope } from "../src/decider.ts";
+import type { ReviewOutput } from "../src/review.ts";
 
 const sha256 = (text: string): string =>
   createHash("sha256").update(text, "utf8").digest("hex");
@@ -284,7 +288,19 @@ test("a created run refuses a request whose sha256 does not match its bytes, and
     );
     assert.deepEqual(
       await runtime.show(),
-      { run: null, attempts: [], conversation: null, verdict: null },
+      {
+        run: null,
+        attempts: [],
+        conversation: null,
+        verdict: null,
+        tickets: [],
+        reviews: [],
+        decisions: [],
+        plans: [],
+        candidates: [],
+        seatChecks: [],
+        answers: [],
+      },
       "a refused creation writes no run",
     );
 
@@ -496,7 +512,19 @@ test("an admission whose commit throws leaves no partial state", async (context)
   const view = await reopened.show();
   await reopened.close();
 
-  assert.deepEqual(view, { run: null, attempts: [], conversation: null, verdict: null });
+  assert.deepEqual(view, {
+    run: null,
+    attempts: [],
+    conversation: null,
+    verdict: null,
+    tickets: [],
+    reviews: [],
+    decisions: [],
+    plans: [],
+    candidates: [],
+    seatChecks: [],
+    answers: [],
+  });
 });
 
 // --- Behaviour 4: reopening restores what was committed ---
@@ -1151,4 +1179,197 @@ test("a completed verdict is recorded with the artifact it judged, and a refusal
   } finally {
     await refused.close();
   }
+});
+
+// --- Behaviour 18: each derivation is a version, and the audit reads the newest ---
+
+/** A derived ticket: the ticket fields plus the four conventions, each with its path:line. */
+const derivedTicketDoc = (overrides: Partial<DerivedTicketDoc> = {}): DerivedTicketDoc => ({
+  id: "T-001",
+  title: "Add greeting function",
+  objective: REQUEST,
+  testIntent: "greeting(name) returns the greeting for that name",
+  allowedPaths: ["src/greeting.ts"],
+  contextPaths: ["src/index.ts"],
+  check: { argv: ["npm", "test"], cwd: ".", timeoutMs: 60_000 },
+  conventions: {
+    test_framework: { value: "node --test", evidence: "atelier/package.json:8" },
+    test_layout_naming: {
+      value: "test/<module>.test.ts",
+      evidence: "atelier/test/schema.test.ts:1",
+    },
+    source_layout_naming: { value: "src/<module>.ts", evidence: "atelier/src/schema.ts:1" },
+    full_suite_command: { value: "npm test", evidence: "atelier/package.json:8" },
+  },
+  ...overrides,
+});
+
+test("two derivations over one store are versions 1 and 2, and the view reads the newest last", async (context) => {
+  const path = await throwawayStore(context);
+  const firstTicket = derivedTicketDoc();
+  const secondTicket = derivedTicketDoc({
+    title: "Add greeting function over the reviewed convention",
+    testIntent: "greeting(name) returns the greeting, or the fallback for an empty name",
+  });
+
+  let stored: DerivedTicketRecord[] = [];
+  const runtime = await openRuntime(path);
+  try {
+    const first = await runtime.derive({ ticket: firstTicket });
+    const second = await runtime.derive({ ticket: secondTicket });
+
+    assert.equal(first.version, 1, "the first derivation is version 1");
+    assert.equal(second.version, 2, "a second derivation is a new version, never a replacement");
+    assert.deepEqual(second.doc, secondTicket, "the derivation is read back through its own parser");
+
+    const view = await runtime.show();
+    stored = view.tickets;
+    assert.deepEqual(
+      stored.map((record) => record.version),
+      [1, 2],
+      "the view reads the versions oldest first",
+    );
+    assert.deepEqual(view.tickets[0]?.doc, firstTicket, "the first derivation stays where it was");
+    assert.deepEqual(
+      view.tickets.at(-1)?.doc,
+      secondTicket,
+      "the newest document the store holds is the second derivation",
+    );
+  } finally {
+    await runtime.close();
+  }
+
+  const projection = await openProjection(path);
+  const audited = await projection.show();
+  await projection.close();
+
+  assert.deepEqual(
+    audited.tickets.map((record) => record.version),
+    [1, 2],
+    "the read-only projection reads the same two versions",
+  );
+  assert.deepEqual(audited.tickets, stored, "and the same records, in the same order");
+});
+
+// --- Behaviour 19: the seat artifacts live in the store and the projection reads them ---
+
+/** The diff the review seat answered over: every finding points at a line of one of these. */
+const REVIEW_DIFF = ["src/greeting.ts", "test/greeting.test.ts"];
+
+/** The review one seat returned, with a finding on each file of the diff it answered. */
+const reviewOutput = (): ReviewOutput => ({
+  schemaVersion: 1,
+  seat: "reviewer",
+  summary: "the greeting is there, the test does not hold it",
+  findings: [
+    {
+      severity: "MEDIUM",
+      path: "src/greeting.ts",
+      line: 12,
+      message: "greet() ignores an empty name",
+    },
+    {
+      severity: "BLOCK",
+      path: "test/greeting.test.ts",
+      line: 4,
+      message: "the test asserts nothing about the greeting",
+    },
+  ],
+});
+
+/** The offers the decision seat answered: the ids it may select and the band it may count in. */
+const DECISION_SCOPE: DecisionScope = {
+  offeredIds: ["T-001", "T-002"],
+  band: { floor: 1, ceiling: 3 },
+};
+
+/** The decision one seat returned, over the offers it was given. */
+const decisionDocument = (): DecisionDocument => ({
+  decision: "selection",
+  selected: ["T-002"],
+  summary: "T-002 carries the evidence the round needs",
+});
+
+/** The plan the plan seat wrote: prose, stored as the seat wrote it. */
+const PLAN_TEXT = "# Plan\n1. Add greet(name) to src/greeting.ts.\n2. Cover it in test/greeting.test.ts.";
+
+/** The candidates block the seat returned, stored as the seat returned it. */
+const CANDIDATES_TEXT = '{"candidates":[{"id":"T-002","title":"Add greeting function"}]}';
+
+test("the review, the decision, the plan and the candidates the seats produced are stored verbatim and the projection reads them", async (context) => {
+  const path = await throwawayStore(context);
+  const output = reviewOutput();
+  const document = decisionDocument();
+
+  let storedView: RuntimeView | null = null;
+  const runtime = await openRuntime(path);
+  try {
+    await runtime.admit(attemptRequest());
+    const answer = await runtime.answer({
+      attempt: 1,
+      answer: "added greet(name) to src/greeting.ts",
+      evidence: '{"guard":{"status":"passed","checks":[{"name":"ticket-check"}]}}',
+    });
+
+    const review = await runtime.recordReview({
+      seat: "reviewer",
+      diffFiles: REVIEW_DIFF,
+      output,
+    });
+    assert.equal(review.version, 1, "the first review is version 1");
+    assert.equal(review.seat, "reviewer", "the seat that answered travels with the review");
+    assert.deepEqual(review.diffFiles, REVIEW_DIFF, "the diff the review answered travels with it");
+    assert.deepEqual(review.output, output, "the review is read back through its parser, verbatim");
+
+    const decision = await runtime.recordDecision({ scope: DECISION_SCOPE, document });
+    assert.equal(decision.version, 1, "the first decision is version 1");
+    assert.deepEqual(
+      decision.scope,
+      DECISION_SCOPE,
+      "the offers the decision answered travel with it",
+    );
+    assert.deepEqual(
+      decision.document,
+      document,
+      "the decision is read back through its parser, verbatim",
+    );
+
+    const plan = await runtime.recordPlan({ text: PLAN_TEXT });
+    assert.deepEqual(
+      plan,
+      { version: 1, text: PLAN_TEXT },
+      "the plan is stored as the seat wrote it, never interpreted",
+    );
+
+    const candidates = await runtime.recordCandidates({ text: CANDIDATES_TEXT });
+    assert.deepEqual(
+      candidates,
+      { version: 1, text: CANDIDATES_TEXT },
+      "the candidates block is stored as the seat returned it, never interpreted",
+    );
+
+    const view = await runtime.show();
+    storedView = view;
+    assert.deepEqual(view.reviews, [review], "the view reads the review the store holds");
+    assert.deepEqual(view.decisions, [decision], "the view reads the decision the store holds");
+    assert.deepEqual(view.plans, [plan], "the view reads the plan the store holds");
+    assert.deepEqual(view.candidates, [candidates], "the view reads the candidates the store holds");
+    assert.deepEqual(view.seatChecks, [], "no seat check has a writer yet, so the store holds none");
+    assert.deepEqual(view.answers, [answer], "the view carries the answers the store already holds");
+  } finally {
+    await runtime.close();
+  }
+
+  assert.notEqual(storedView, null, "the runtime read the artifacts it stored");
+  if (storedView === null) return;
+
+  const projection = await openProjection(path);
+  const audited = await projection.show();
+  await projection.close();
+
+  assert.deepEqual(
+    audited,
+    storedView,
+    "the audit reads the same artifacts from the read-only projection, in the same order",
+  );
 });

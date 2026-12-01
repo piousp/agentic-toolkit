@@ -48,6 +48,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/goal.ts`, `atelier/test/goal.test.ts`: `containTicket` measures a derived ticket's paths against the goal's area on a segment boundary and its check against the approved one, and returns its own verdict rather than a rejection code.
 - `atelier/src/schema.ts`, `atelier/test/schema.test.ts`, `atelier/src/goal.ts`: `parseDerivedTicket` reads the ticket fields plus the four run conventions with their `path:line` evidence over the closed schema, and the field readers `goal.ts` had copied out of `schema.ts` are exported there and imported back.
 - `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the run document carries its chain and its round, the run and the store that come before it, the baseline the round measured before its first attempt and the closed `disagreement` between the seat's check and the guard's measurement.
+- `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the six tables the seat artifacts live in, one row per version, the five writers `derive`, `recordReview`, `recordDecision`, `recordPlan` and `recordCandidates`, and the read-only projection that reads them beside the run.
 
 ### Changed
 
