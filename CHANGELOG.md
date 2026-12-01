@@ -49,6 +49,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/schema.ts`, `atelier/test/schema.test.ts`, `atelier/src/goal.ts`: `parseDerivedTicket` reads the ticket fields plus the four run conventions with their `path:line` evidence over the closed schema, and the field readers `goal.ts` had copied out of `schema.ts` are exported there and imported back.
 - `atelier/src/schema.ts`, `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the run document carries its chain and its round, the run and the store that come before it, the baseline the round measured before its first attempt and the closed `disagreement` between the seat's check and the guard's measurement.
 - `atelier/src/runtime.ts`, `atelier/test/runtime.test.ts`: the six tables the seat artifacts live in, one row per version, the five writers `derive`, `recordReview`, `recordDecision`, `recordPlan` and `recordCandidates`, and the read-only projection that reads them beside the run.
+- `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the refactor lane's two dispatch envelopes, the parser of the sealed candidate block with its unresolved rows kept apart, the priority partition that sends every P1 and P2 to the plan mode and every P3 to the decision seat, and the cycle count held inside the band of one and four, clamped only when the decision seat asks for more.
 
 ### Changed
 
