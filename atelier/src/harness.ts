@@ -91,9 +91,9 @@ const PI_TABLE_PREFIX = "pi_";
  * The package reads `settings.restartLimit` at each use and never stores it, so
  * the limit a run was opened with is nowhere in its records. It is recorded here,
  * in the commit that creates the conversation, so an auditor reading the store
- * finds the limit that governed it. Every creation this build makes writes it — an
- * attempt's conversation and a judgement's alike — and a conversation this build
- * did not create carries `null`, which is no limit on record.
+ * finds the limit that governed it. Whoever opens a conversation writes it — the
+ * worker's attempt and every seat the package staffs — and a conversation this
+ * build did not create carries `null`, which is no limit on record.
  */
 export const ATTEMPT_RESTART_LIMIT = defineDoc<{ restartLimit: number | null }>({
   kind: "atelier.attempt",
@@ -108,9 +108,9 @@ export const ATTEMPT_RESTART_LIMIT = defineDoc<{ restartLimit: number | null }>(
 /**
  * The commit that creates a conversation, writing the limit that governs it.
  *
- * Both seats of a run open conversations — the worker's attempt and the judge's
- * judgement — and neither may run on a limit the store cannot show, so the write
- * is one function rather than one copy per seat.
+ * The worker's attempt and every seat the package staffs open conversations, and
+ * none may run on a limit the store cannot show, so the write is one function
+ * rather than one copy per caller.
  */
 export function recordRestartLimit(
   restartLimit: number | null,
@@ -421,8 +421,8 @@ export async function settledAnswer(
 /**
  * The answer the settled entry holds, verbatim: the text blocks of the assistant
  * message it committed, and nothing else. This module never interprets an answer,
- * so it neither trims it nor completes it, and the judge's boundary reads its
- * answer through the same reader.
+ * so it neither trims it nor completes it, and the attempt and every seat read
+ * their answer through this same reader.
  */
 export async function answerText(
   conversation: Conversation,

@@ -9,7 +9,8 @@
  * The exit code convention, one code per outcome family:
  *
  * - 0: the step advanced the run, resumed it, or completed it with a `verified`
- *   verdict — the run moved and nothing was refused.
+ *   verdict, or the command only read the record and printed it — nothing was
+ *   refused and nothing was blocked.
  * - 1: the step was refused, the run completed without a passing verdict, or the
  *   command line named something this shell cannot run.
  * - 2: the run is blocked. Nothing was refused and nothing advanced: the store
@@ -76,7 +77,10 @@ import type { PipelineOptions, StepResult, WorkerFactory } from "./pipeline.ts";
 import type { DomainRejectionCode } from "./codes.ts";
 import type { Phase, Result } from "./schema.ts";
 
-/** The step advanced the run, resumed it, or completed it with a passing verdict. */
+/**
+ * The step advanced the run, resumed it, or completed it with a `verified`
+ * verdict, or the command only read the record and printed it.
+ */
 export const EXIT_ADVANCED = 0;
 
 /** The step was refused, completed without a passing verdict, or the command line was unusable. */

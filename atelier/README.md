@@ -64,7 +64,7 @@ One store holds one run, and a chain is one store per round. The store is an ope
 
 What links a round to the one before it is the run document. Every round carries the `chainId` of the chain and its own `round`, and every round after the first names the `previousRunId` it follows and the `previousStore` that run was recorded in. The next round inherits the goal bytes and their hash, the approval — which binds those bytes, and they did not change — the branch and base commit, and the ticket the goal already earned, so a round pays no planner call for a ticket the goal already has. Its baseline is the green check just measured, and it starts idle in `ticket` with nothing executed.
 
-`show` prints the run view of the store it is given and nothing else: the run, its phase, revision, status and verdict, its restart limit, the current conversation, one entry per attempt, the approval, the last refusal, the judgement the run closed on, the run document's history and the receipts the store holds. It reads through a read-only projection, so printing it writes nothing and needs no model.
+`show` prints the chain the store belongs to, with its rounds in order from round 1: each round carries its own store, its run view — the run, its phase, revision, status and verdict, its restart limit, the current conversation, one entry per attempt, the approval, the last refusal, the judgement, the history and the receipts — the artifact the decision seat judged in that round, and the artifact the round closed with. How the chain ended is stated on its last round, as one of three endings read from the record and never from a code: nothing above the threshold to refactor, the cycle budget spent with candidates left, or a plan the seat refused, while a round the chain went on from reads as followed. It reads through a read-only projection, so printing it writes nothing and needs no model.
 
 ## The seats
 
@@ -106,9 +106,9 @@ The protocol errors are `RUN_BUSY`, `REQUEST_ID_CONFLICT`, `REVISION_CONFLICT` a
 
 | Exit | Meaning |
 |---|---|
-| `0` | the step advanced the run, resumed it, or completed it with a `verified` verdict |
+| `0` | the step advanced or resumed the run, completed it with a `verified` verdict, or read a record and printed it |
 | `1` | the step was refused, the run closed without a passing verdict, or the command line was unusable |
-| `2` | the run is blocked; nothing was written |
+| `2` | the run is blocked and nothing was written, the store holds no run, or the chain cannot be walked and nothing was printed |
 
 ## What a run needs
 

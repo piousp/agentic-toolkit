@@ -15,7 +15,7 @@ export const GOAL_MAX_BYTES = 128 * 1024;
 /** A rendered diff counts against this limit; one byte more fails closed. */
 export const DIFF_MAX_BYTES = 256 * 1024;
 
-/** One judge output counts against this limit; one byte more fails closed. */
+/** One review output counts against this limit; one byte more fails closed. */
 export const JUDGE_OUTPUT_MAX_BYTES = 64 * 1024;
 
 /** One stream of a check receipt counts against this limit; oversize fails closed. */

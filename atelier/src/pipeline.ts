@@ -182,7 +182,8 @@ export interface PipelineOptions {
   readonly models: Models;
   /**
    * How many times an attempt may be cut off before it ends: the runtime's count,
-   * the worker's harness limit, and the limit the judge's seat is built with.
+   * the worker's harness limit, and the count every seat's conversation is built
+   * with and records in the commit that creates it.
    */
   readonly restartLimit: number;
   /** How the worker driver is built. Default: the real one, over the run's store. */
