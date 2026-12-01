@@ -694,3 +694,117 @@ test("a seat's write and edit are refused for every path, because a seat writes 
     "no file the seat tried to create exists",
   );
 });
+
+// --- Behaviour 9: no written form of a parent segment buys a step out of the scope ---
+
+test("a seat's read of a path that steps out with a parent segment is refused in every form it can be written in, and the file it names is never opened", async (context) => {
+  const fixture = await searchWorkspace(context);
+  const scope: SeatReadScope = { workspace: fixture.root, readablePaths: ["src"] };
+  const { tool, api } = seatTool(fixture, scope, "read");
+  const secretBefore = await readFile(join(fixture.outside, "secret.ts"), "utf8");
+
+  const forms: readonly [string, string][] = [
+    ["src/../../outside/secret.ts", "a parent segment after an approved entry"],
+    ["src/f/../../notes.md", "a parent segment in the middle of the path"],
+    ["src/../notes.md", "a parent segment that returns to the workspace root"],
+  ];
+  for (const [path, why] of forms) {
+    await assert.rejects(
+      () => tool.execute({ path }, api, CONTEXT),
+      (error: unknown) => error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+      `read: ${path} is refused, ${why}, with the code the worker's tools refuse an unapproved entry with`,
+    );
+  }
+
+  assert.equal(
+    await readFile(join(fixture.root, "notes.md"), "utf8"),
+    NOTES_FILE,
+    "the file the two forms pointing back into the workspace name still holds what it held",
+  );
+  assert.equal(
+    await readFile(join(fixture.outside, "secret.ts"), "utf8"),
+    secretBefore,
+    "the file outside the workspace still holds what it held",
+  );
+});
+
+// --- Behaviour 10: an entry that is a link is judged where it lands, not where it sits ---
+
+test("a seat's read and write of a link inside an approved entry are refused where the link lands, whether it lands on an unapproved file of the workspace or outside it", async (context) => {
+  const fixture = await searchWorkspace(context);
+  await mkdir(join(fixture.root, "links"), { recursive: true });
+  await symlink(join("..", "notes.md"), join(fixture.root, "links", "outward"));
+  await symlink(join("..", "..", "outside"), join(fixture.root, "links", "escape"));
+
+  const scope: SeatReadScope = { workspace: fixture.root, readablePaths: ["links"] };
+  const secretBefore = await readFile(join(fixture.outside, "secret.ts"), "utf8");
+  const notesBefore = await readFile(join(fixture.root, "notes.md"), "utf8");
+
+  const reader = seatTool(fixture, scope, "read");
+  const landings: readonly [string, string, string][] = [
+    [
+      "links/outward",
+      "notes.md",
+      "a link inside an approved entry that lands on a file of the workspace no entry names",
+    ],
+    [
+      "links/escape/secret.ts",
+      fixture.outside,
+      "a path through a link inside an approved entry that lands outside the workspace",
+    ],
+    [
+      "links/escape",
+      fixture.outside,
+      "a link inside an approved entry that lands outside the workspace",
+    ],
+  ];
+  for (const [path, landing, why] of landings) {
+    await assert.rejects(
+      () => reader.tool.execute({ path }, reader.api, CONTEXT),
+      (error: unknown) =>
+        error instanceof WorkerRefused &&
+        error.code === "DIFF_OUTSIDE_PATHS" &&
+        error.message.includes(landing),
+      `read: ${why} is refused where it lands (${landing}), so the text behind the link never reaches the model`,
+    );
+  }
+
+  const writer = seatTool(fixture, scope, "write");
+  await assert.rejects(
+    () =>
+      writer.tool.execute(
+        { path: "links/outward", content: "written through the link\n" },
+        writer.api,
+        CONTEXT,
+      ),
+    (error: unknown) =>
+      error instanceof WorkerRefused &&
+      error.code === "DIFF_OUTSIDE_PATHS" &&
+      error.message.includes("notes.md"),
+    "write: a link to an unapproved file of the workspace is refused where it lands, since the seat's write scope is empty",
+  );
+  await assert.rejects(
+    () =>
+      writer.tool.execute(
+        { path: "links/escape/secret.ts", content: "written through the link\n" },
+        writer.api,
+        CONTEXT,
+      ),
+    (error: unknown) =>
+      error instanceof WorkerRefused &&
+      error.code === "DIFF_OUTSIDE_PATHS" &&
+      error.message.includes(fixture.outside),
+    "write: a path through a link that lands outside the workspace is refused where it lands as well",
+  );
+
+  assert.equal(
+    await readFile(join(fixture.root, "notes.md"), "utf8"),
+    notesBefore,
+    "the file the inward link lands on still holds what the workspace held",
+  );
+  assert.equal(
+    await readFile(join(fixture.outside, "secret.ts"), "utf8"),
+    secretBefore,
+    "the file the outward link lands on still holds what it held",
+  );
+});
