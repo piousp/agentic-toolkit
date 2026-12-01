@@ -286,7 +286,7 @@ def prepare(args: argparse.Namespace) -> int:
             "sealed": digest(diff),
             "references": str(references),
             "files": [asdict(changed) for changed in files],
-            "typescript_files": review_model.typescript_files(files),
+            "detect_files": review_model.detect_files(files),
             "context": source.context,
             "prior": review_model.prior_set(previous[1]) if previous else [],
         },
@@ -394,11 +394,11 @@ def collect(args: argparse.Namespace) -> int:
     files = read_diff_files(read_text(diff))
     agents = {agent: {"status": one.status, "verdict": one.verdict, "summary": None} for agent, one in parsed.items()}
     agents["refactor-planner"]["summary"] = review_model.refactor_summary(parsed["refactor-planner"].records)
-    if not review_model.typescript_files(files):
+    if not review_model.detect_files(files):
         if parsed["refactor-planner"].records:
             row = next(number for number, line in enumerate(reports["refactor-planner"].splitlines(), start=1) if "[RF-" in line)
-            raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no TypeScript file and the report still has rows", 1)
-        agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no TypeScript file in the diff)")
+            raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no code file and the report still has rows", 1)
+        agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no code file in the diff)")
     normalized = review_model.ordered(
         review_model.normalize(tuple(r for agent in AGENTS for r in parsed[agent].records), files)
     )

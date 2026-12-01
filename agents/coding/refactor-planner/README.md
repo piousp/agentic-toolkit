@@ -87,8 +87,11 @@ how to apply one: a candidate's direction line names the target shape and stops 
 this mode lives beside this prompt: `references/detection.md` carries the scope law of the selector,
 the four category rows with their thresholds and governing rules, the rows that say when not to
 report, the priority cascade, the process and the output template;
-`references/detection-cues-typescript.md` holds the per-category cues; and
-`references/detection-examples.md` holds one worked block per category before the first run.
+there is one cues file per language, each holding the per-category cues of that language
+(`references/detection-cues-typescript.md`, `references/detection-cues-java.md`,
+`references/detection-cues-scala.md`); `references/detection-cues-generic.md` holds the language-neutral cues read for every other code file; and `references/detection-examples.md` holds one worked block
+per category before the first run, with `references/detection-examples-java.md` and
+`references/detection-examples-scala.md` giving the same blocks in those languages.
 
 The four categories, each with the threshold it is measured against:
 
@@ -117,8 +120,16 @@ and the lookup that would settle it. Nothing is dropped in silence: every raw ca
 `Findings`, `Unresolved` or `Filtered out`, and one line of `Filtered out` says which row stopped it
 or that it fell below its threshold. A row ID there is never a claim that the code is wrong.
 
-Detection reads TypeScript. A tracked file of another language is listed `out of language scope` and
-originates no candidates.
+Detection reads every code file, in any language. TypeScript (`.ts .tsx .mts .cts`), Java (`.java`)
+and Scala 2 (`.scala`) have cues files of their own; every other code file, Kotlin, `.sc`, `.sbt` or
+a Scala 3 source among them, is read with the generic cues, which name each form in language-neutral
+terms and derive the grep from the file's own syntax. A language cues file is used in place of the
+generic one, and adding a language means adding a cues file, an examples file and a row of the
+scope table, and naming both files in AGENT.md. Only a file that is not code
+(docs, data and config, lockfiles, binaries, generated files, vendored or build-output directories) is listed `out of language scope` and originates no candidates. A mixed
+diff is classified per file, and no candidate mixes languages. The thresholds are the same for every
+language and for the generic cues. No measuring server is called, so a metric with no local form
+stays `[UNVERIFIED]`.
 
 ### The process of `mode: detect`
 

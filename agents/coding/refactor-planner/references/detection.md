@@ -48,7 +48,7 @@ Scope is declared by the caller as a selector, with exactly one granularity:
 - The selector is used as given. You never widen it, never add a second selector, and never mix it
   with a diff.
 - The anchor is sealed with the manifest of the repository's tracked files, the ones `git ls-files`
-  reports; a tracked file of another language is `out of language scope` in the scope table and
+  reports; a tracked file that `### Language scope` keeps out is `out of language scope` in the scope table and
   originates no candidates.
 - The anchor in this mode is a line inside the frozen selector. A line outside it anchors nothing,
   even when it holds an identical copy of the smell.
@@ -67,6 +67,53 @@ never recompute it and never extend it. A file that changes after the freeze mak
 scope: say so in the run rather than silently re-reading it, and let the caller decide whether this
 run still stands.
 
+### Language scope
+
+Every code file is in scope, whatever its language. The first table maps the languages that have a
+cues file of their own to their extensions; a code file of any other language is read with the
+generic cues, `detection-cues-generic.md`. The second table lists the extensions that are never code.
+
+| Extensions | Language | Cues file | Examples file |
+|---|---|---|---|
+| `.ts`, `.tsx`, `.mts`, `.cts` | TypeScript | `detection-cues-typescript.md` | `detection-examples.md` |
+| `.java` | Java | `detection-cues-java.md` | `detection-examples-java.md` |
+| `.scala` | Scala 2 | `detection-cues-scala.md` | `detection-examples-scala.md` |
+
+| Category | Excluded extensions |
+|---|---|
+| Docs | `.md`, `.markdown`, `.rst`, `.adoc`, `.txt` |
+| Data and config | `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.csv`, `.tsv`, `.gitignore`, `.gitattributes`, `.editorconfig` |
+| Lockfiles | `.lock`, `.lockfile`, `.sum` |
+| Binaries | `.png`, `.jpg`, `.jpeg`, `.gif`, `.ico`, `.webp`, `.svg`, `.pdf`, `.zip`, `.gz`, `.tar`, `.jar`, `.class`, `.so`, `.dll`, `.dylib`, `.exe`, `.woff`, `.woff2`, `.ttf` |
+| Generated | `.min.js`, `.min.css`, `.map` |
+
+- **Not code.** A file is not code when its name ends with an extension of the second table,
+  compared without regard to case; when a `@Generated` or "do not edit" header marks it generated;
+  when it sits under a vendored or build-output directory (`dist/`, `build/`, `target/`,
+  `node_modules/`, `vendor/`); or when it has no extension and its text is prose, as a `LICENSE`
+  file is. Every other file is code. A file that is not code is `out of language scope`: it is
+  listed on the template's `Out of language scope` line and originates no candidates.
+- **Cues per file.** In both selector modes each code file is classified by its own extension. A
+  file whose extension a row of the first table maps is read with that row's cues file, in place of
+  the generic cues and never beside them, except that a Scala 3 source falls to the generic cues
+   (see the Scala 3 bullet). A code file no row maps (Kotlin, JavaScript, `.sc`, `.sbt`,
+  any other language), or whose row names a cues file absent from the references directory, is read
+  with `detection-cues-generic.md`.
+- **Scala 3.** A `.scala` file whose own text uses Scala 3-only syntax as syntax, not as an
+  identifier, is read with `detection-cues-generic.md`: a `given` instance, a `using` clause, an
+  `extension` method, an `enum` definition, `if ... then`, an `end` marker, `opaque type`, an
+  `export` clause, a `derives` clause, or a class, trait or object body opened by a colon. No build
+  file is read.
+- **Mixed scope.** The cues a file is read with apply to that file only. One candidate (RF-n) never
+  mixes languages: its evidence lines and the files its count names share the extensions of one row
+  of the first table or, for a file no row maps, the anchor file's own extension, or its own name
+  when it has no extension. A copy in another language is neither evidence nor an occurrence.
+- **Same law everywhere.** Thresholds, the gate and the priority cascade are the same for every
+  language and for the generic cues; a cues file only says which forms count. Detect never calls a
+  measuring server, so a metric with no local form stays `[UNVERIFIED]`. Adding a language means
+  adding a cues file, an examples file and a row to the first table, and naming both files in
+  AGENT.md; until then its files are read with the generic cues.
+
 ## Occurrence counting
 
 The A1 and A2 thresholds count occurrences, so counting has one law per mode and never originates a
@@ -80,7 +127,10 @@ candidate.
   threshold is met. An occurrence outside the selector never becomes its own candidate row (N4).
 - **Both modes.** Exclude generated, vendored and build-output paths. Record the exact search command
   and its hit count in the measure. A count without its command is not a measure, and it covers only
-  what the command matches. A zero-hit grep outside the frozen scope establishes local absence only,
+  what the command matches. It counts files of the candidate's own language only: the search names with
+  `--include` the extensions of that language's row of `### Language scope`, or the anchor file's own
+  extension when no row maps it, or `--include='<name>'` with the anchor file's own name when it has
+  no extension, and a copy in another language is no occurrence. A zero-hit grep outside the frozen scope establishes local absence only,
   never runtime unreachability (N9).
 - **Structural thresholds.** A row whose threshold counts something no pattern matches — axes of
   change, foreign accessor calls, chain depth, call sites, distinct literals — is measured by
@@ -300,9 +350,6 @@ Part two orders candidates inside their class, without a cut and without a perce
 - **Parsed with errors.** A value taken from a file whose parse is reported with errors is cited
   `[UNVERIFIED]`: the lambda body or the pattern sits in the error node and its decisions are not
   counted.
-- **Language scope.** Detection in this version is TypeScript-only. `.ts`, `.tsx`, `.mts` and `.cts`
-  files are in scope; every other tracked file is `out of language scope` in the scope table and
-  yields no candidates, whatever its category.
 
 ## Step-by-step process
 
@@ -313,18 +360,19 @@ Part two orders candidates inside their class, without a cut and without a perce
    stops; never resolve silently.
    Verify: every changed file is listed with its hunks, or every selector maps to a target and the
    target set plus the manifest is recorded.
-2. Build the scope table: one row per file of the frozen scope, with its path, language
-   (TypeScript), and the lines the frozen scope covers. A file in any other language, or a
-   generated, vendored, or build-output file (a `@Generated` or "do not edit" header, `dist/`,
-   `build/`, `node_modules/`, `vendor/`), gets language `out of language scope` and yields no
-   candidates.
+2. Build the scope table: one row per file of the frozen scope, with its path, its language and cues file by
+   `### Language scope` (a row's language and cues file, or the file's own extension and the generic
+   cues), and the lines the frozen scope covers. A file that is not
+   code by `### Language scope` (an excluded extension, a generated header, a vendored or
+   build-output directory, a prose file with no extension) gets language `out of language scope` and
+   yields no candidates.
    Verify: row count == number of files in the frozen scope.
 3. Expand context, 1 hop max: for each symbol in scope you may read (a) its full containing file,
    (b) files that directly define or use it (a code-navigation or indexing tool if the repo has
    one, else grep), (c) public signatures, not bodies, of types the lines in scope call.
    Verify: every context file read maps to a named symbol in scope.
-4. Detection pass A1 over the frozen scope plus context, using the A1 rows and the cues in
-   `detection-cues-typescript.md`. Record raw candidates: category, smell row, file:line list,
+4. Detection pass A1 over the frozen scope plus context, using the A1 rows and the cues file the
+   scope table assigns each file, its language's or the generic one. Record raw candidates: category, smell row, file:line list,
    measure.
 5. Detection pass A2, same procedure.
 6. Detection pass A3, same procedure.
@@ -350,14 +398,17 @@ Part two orders candidates inside their class, without a cut and without a perce
 10. Assign P1/P2/P3 by the Priority assignment table of the selector's mode, then emit the output
     template verbatim.
     Verify: every finding has a category ID, at least 1 file:line inside the frozen scope, a
-    measure, a gate note, and a one-line direction; in area mode every finding also carries a
+    measure, evidence lines in files of one language, a gate note, and a one-line direction; in area mode every finding also carries a
     `Priority basis` of `root-file`, `multi-file-in-selector`, `contract-in-selector` or
     `crosses-selector`, agreeing with the class its row assigned; `Coverage` names every file or
     hunk in scope not read in full, except files listed under `Out of language scope`.
 ```
 
 Read [detection-examples.md](detection-examples.md) before the first detection run: a snippet plus
-the filled block for A1 to A4, one candidate filtered by the gate, and one candidate filtered by N9.
+the filled block for A1 to A4, one candidate filtered by the gate, and one candidate filtered by N9. When the scope table holds a Java or a Scala 2 file, also read
+[detection-examples-java.md](detection-examples-java.md) or [detection-examples-scala.md](detection-examples-scala.md),
+which give the same blocks in that language. A file read with the generic cues has no examples file
+of its own: the blocks of detection-examples.md show the format its candidates follow.
 
 ## Output format
 
@@ -449,10 +500,15 @@ outside what this run produces.
 
 ## Cues
 
-[detection-cues-typescript.md](detection-cues-typescript.md) holds the grep-able and readable starting
-points for the A1 to A4 rows. Each cue feeds the row of its category that it describes, or the row
+[detection-cues-typescript.md](detection-cues-typescript.md), [detection-cues-java.md](detection-cues-java.md) and
+[detection-cues-scala.md](detection-cues-scala.md) hold the grep-able and readable starting
+points for the A1 to A4 rows in their languages, and [detection-cues-generic.md](detection-cues-generic.md)
+holds them in language-neutral terms for every other code file. Each cue feeds the row of its category that it describes, or the row
 named in the last column of the cue; report it under that row's name and threshold. A cue that
 matches no row yields no candidate. These are starting greps, not detectors: read the surrounding
 code before recording a candidate, and a matching grep line without the shape the row describes is not
-evidence. Cues written for another language are out of scope in this version: a file in any other
-language is `out of language scope` in the scope table and yields no candidates.
+evidence. The cues a file is read with apply to it and to no other file. Where a row names a TypeScript form
+(`readonly`, `?.`, `any`, `typeof`, `never`, `Array.prototype.pop`), that form is the row's
+TypeScript instance; in any other file the forms that count, and the instances of the row's own
+`Does not count` clause, are those its cues file, its language's or the generic one, lists under the
+same row name, against the same threshold.

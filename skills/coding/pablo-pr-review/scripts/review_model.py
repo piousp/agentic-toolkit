@@ -9,7 +9,15 @@ from dataclasses import dataclass, replace
 from report_parsers import NO_LOCATION, Location, Record, Severity
 
 SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3}
-TYPESCRIPT = (".ts", ".tsx", ".mts", ".cts")
+EXCLUDED_EXTENSIONS: tuple[str, ...] = (
+    ".md", ".markdown", ".rst", ".adoc", ".txt",
+    ".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf", ".properties", ".env", ".csv", ".tsv",
+    ".gitignore", ".gitattributes", ".editorconfig",
+    ".lock", ".lockfile", ".sum",
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".svg", ".pdf", ".zip", ".gz", ".tar", ".jar",
+    ".class", ".so", ".dll", ".dylib", ".exe", ".woff", ".woff2", ".ttf",
+    ".min.js", ".min.css", ".map",
+)
 MERGE_SCHEMA = "pablo-pr-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}
@@ -53,9 +61,9 @@ def diff_files(text: str) -> tuple[DiffFile, ...]:
     return tuple(sorted((changed_file(block) for block in blocks), key=lambda changed: changed.path))
 
 
-def typescript_files(files: tuple[DiffFile, ...]) -> int:
-    """How many files of the diff the refactor-planner can read: TypeScript files that still exist."""
-    return sum(1 for changed in files if changed.status != "deleted" and changed.path.endswith(TYPESCRIPT))
+def detect_files(files: tuple[DiffFile, ...]) -> int:
+    """How many files of the diff the refactor-planner can read: code files that still exist, a file being code unless its name ends with an excluded extension, compared without regard to case."""
+    return sum(1 for changed in files if changed.status != "deleted" and not changed.path.lower().endswith(EXCLUDED_EXTENSIONS))
 
 
 def refactor_summary(records: tuple[Record, ...]) -> str:
