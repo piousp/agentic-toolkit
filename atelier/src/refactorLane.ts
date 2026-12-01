@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { join } from "node:path";
+
 import { sha256Hex } from "./bytes.ts";
 import type { GitResult, GitRunner, GuardError, GuardResult } from "./guards.ts";
 import type { ConventionFact, Result, RunConventions } from "./schema.ts";
@@ -26,7 +30,7 @@ export interface DetectionEnvelope {
 
 /**
  * Render the `mode: detect` envelope for the area the goal declared, sealing the
- * tracked files of that area with one git listing. The selector the caller
+ * tracked files of that area by the sha256 of their bytes. The selector the caller
  * records is the one the prompt carries, so the two cannot diverge.
  */
 export async function detectionDispatch(
@@ -50,7 +54,7 @@ export async function detectionDispatch(
   if (listing.status !== 0) {
     return { ok: false, error: [gitRejection(args, listing)] };
   }
-  const manifest = readManifest(listing.stdout);
+  const manifest = await readManifest(input.git.root, listing.stdout);
   if (!manifest.ok) return manifest;
   const selector: SealedArea = {
     granularity,
@@ -73,13 +77,16 @@ function repositoryTargets(
   return granularity === "repository" ? [""] : areaScope;
 }
 
-/** The listing command: an empty pathspec is not a valid target, so the root drops it. */
+/**
+ * The listing command: the tracked paths only, NUL-separated and relative to the top of the
+ * working tree whatever the cwd. An empty pathspec is not a valid target, so the root drops it.
+ */
 function listingCommand(
   granularity: AreaGranularity,
   targets: readonly string[],
 ): readonly string[] {
-  if (granularity === "repository") return ["ls-files", "-s"];
-  return ["ls-files", "-s", "--", ...targets];
+  if (granularity === "repository") return ["ls-files", "--full-name", "-z"];
+  return ["ls-files", "--full-name", "-z", "--", ...targets];
 }
 
 /** A git invocation that could not run: the workspace identity cannot be established. */
@@ -90,36 +97,43 @@ function gitRejection(args: readonly string[], result: GitResult): GuardError {
   };
 }
 
-/** One line of `git ls-files -s`: the mode, the blob id, the stage and the path it describes. */
-const TRACKED_LINE = /^(\d{6}) ([0-9a-f]+) (\d+)\t(.+)$/;
-
 /**
- * The manifest detection seals: one line per tracked file, `<blob-sha>  <path>`
- * with two spaces, sorted by path. A listing line this build cannot read leaves
- * the workspace unknown, so the seal is refused rather than approximated.
+ * The manifest detection seals: one line per tracked file, `<sha256 of its bytes>  <path>`
+ * with two spaces, sorted by path. A listed file whose bytes cannot be read leaves the
+ * workspace unknown, so the seal is refused rather than approximated.
  */
-function readManifest(stdout: string): GuardResult<string> {
-  const files: { path: string; blob: string }[] = [];
-  for (const line of stdout.split("\n")) {
-    if (line.length === 0) continue;
-    const found = TRACKED_LINE.exec(line);
-    const blob = found?.[2];
-    const path = found?.[4];
-    if (blob === undefined || path === undefined) {
+async function readManifest(root: string, stdout: string): Promise<GuardResult<string>> {
+  const paths = [...new Set(stdout.split("\0").filter((path) => path.length > 0))].sort();
+  const lines: string[] = [];
+  for (const path of paths) {
+    let digest: string;
+    try {
+      digest = await fileDigest(join(root, path));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
         error: [
           {
             code: "WORKSPACE_MISMATCH",
-            detail: `git ls-files -s reported a line this build cannot read: ${JSON.stringify(line)}`,
+            detail: `the listing names ${path}, and its bytes cannot be read under ${root}: ${reason}`,
+            paths: [path],
           },
         ],
       };
     }
-    files.push({ path, blob });
+    lines.push(`${digest}  ${path}\n`);
   }
-  files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  return { ok: true, value: files.map((file) => `${file.blob}  ${file.path}\n`).join("") };
+  return { ok: true, value: lines.join("") };
+}
+
+/** The sha256 of one file's bytes: the stream feeds the hash whole chunks, so no decode stands between them. */
+async function fileDigest(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk);
+  }
+  return hash.digest("hex");
 }
 
 /** The `mode: detect` envelope: one selector branch, its seal and its reference directory. */

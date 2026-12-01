@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { sha256Hex } from "../src/bytes.ts";
-import type { GitResult, GitRunner } from "../src/guards.ts";
+import type { GitRunner } from "../src/guards.ts";
 import {
   cycleBand,
   detectionDispatch,
@@ -12,46 +14,91 @@ import {
 } from "../src/refactorLane.ts";
 import type { RunConventions } from "../src/schema.ts";
 
-// --- Fixtures: a git that answers from one fixed listing, and the area the goal declared ---
+// --- Fixtures: a worktree of real files, a git that lists its tracked paths, and the area the goal declared ---
 
 const referencesDirectory = "agents/coding/refactor-planner/references";
 
-/** One `git ls-files -s` listing: `<mode> <blob-sha> <stage>\t<path>` per tracked file. */
-const listing = (entries: readonly (readonly [string, string])[]): string =>
-  entries.map(([path, blob]) => `100644 ${blob} 0\t${path}`).join("\n") + "\n";
+/** A throwaway worktree under the system temp directory, holding one file per entry and its bytes. */
+const fixtureTree = async (files: readonly (readonly [string, string | Buffer])[]): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), "atelier-detect-"));
+  for (const [path, content] of files) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content, "utf8");
+  }
+  return root;
+};
 
-/** A git runner answering every command with one fixed result, recording what it ran. */
-const gitAnswering = (result: GitResult, calls: string[][] = []): GitRunner => ({
-  root: "workspace",
+/** A git bound to one worktree, answering every command with one fixed NUL-separated listing. */
+const gitListing = (root: string, stdout: string, calls: string[][] = []): GitRunner => ({
+  root,
   run: async (args) => {
     calls.push([...args]);
-    return result;
+    return { status: 0, stdout, stderr: "" };
   },
 });
 
-const serverListing = listing([
-  ["src/server/router.ts", "5c2b1a09f8e7d6c5b4a3928170f6e5d4c3b2a190"],
-  ["src/server/cart.ts", "9f8e7d6c5b4a3928170f6e5d4c3b2a1905c2b1a09"],
-]);
+/** The worktree of the module scope: the bytes each tracked path of the area holds. */
+const moduleFiles: readonly (readonly [string, string])[] = [
+  ["src/server/cart.ts", "export const cart: string[] = [];\n"],
+  ["src/server/router.ts", 'export const route = "/cart";\n'],
+];
 
-const repositoryListing = listing([
-  ["src/atelier.ts", "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"],
-  ["README.md", "0f9e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c"],
-]);
+/** The worktree of the repository scope: the root's two tracked files and their bytes. */
+const repositoryFiles: readonly (readonly [string, string])[] = [
+  ["README.md", "# atelier\n"],
+  ["src/atelier.ts", 'export const version = "atelier";\n'],
+];
 
-/** The manifest detection seals: one line per tracked file, sorted by path, two spaces. */
+/** The module listing, unsorted as `git ls-files --full-name -z` emits it: paths only, NUL-separated. */
+const moduleListing = "src/server/router.ts\0src/server/cart.ts\0";
+
+/** The repository listing, unsorted as `git ls-files --full-name -z` emits it: paths only, NUL-separated. */
+const repositoryListing = "src/atelier.ts\0README.md\0";
+
+/**
+ * The manifest detection seals for the module scope, as the `pablo-refactor` build of the law
+ * renders it: one `<sha256>  <path>` line per tracked file, sorted by path, each digest the
+ * `sha256sum` of that file's bytes on disk.
+ */
 const serverManifest = [
-  "9f8e7d6c5b4a3928170f6e5d4c3b2a1905c2b1a09  src/server/cart.ts",
-  "5c2b1a09f8e7d6c5b4a3928170f6e5d4c3b2a190  src/server/router.ts",
+  "10ca3bfd452e43de115e9b63f4e2e871f301ebbd2fcf2e746aa497b870b8ba78  src/server/cart.ts",
+  "3ce980d3ddad8bfeadc0ce67106803714e209bb542e87aba69b506bf7f846897  src/server/router.ts",
 ].join("\n") + "\n";
 
+/** The manifest detection seals for the repository scope, in the same shape. */
 const repositoryManifest = [
-  "0f9e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c  README.md",
-  "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d  src/atelier.ts",
+  "efde79b698dcdd500da515fda5088166cef5cd695ad227e3d8d29c75e5d61838  README.md",
+  "78559723906dc0235e71824364f3b4800497f5b76f72bcbc0aff09d02b595542  src/atelier.ts",
 ].join("\n") + "\n";
 
-const serverSeal = sha256Hex(serverManifest);
-const repositorySeal = sha256Hex(repositoryManifest);
+/** The seal over each manifest: the `sha256sum` of that exact text, pinned rather than recomputed. */
+const serverSeal = "4c528640f4ee929932be016335982df085d851c9465b1a1e51e43b624cf198b5";
+const repositorySeal = "0a731dc48d0f511a1231e5606499a20dbc286a33ec1131728d10003fc251045f";
+
+/**
+ * The worktree of the byte scope: one text file and one whose bytes are not valid UTF-8,
+ * holding `89 ff fe 00 01`, which a decoded string would carry as replacement characters.
+ */
+const byteFiles: readonly (readonly [string, string | Buffer])[] = [
+  ["src/server/cart.ts", "export const cart: string[] = [];\n"],
+  ["src/server/logo.bin", Buffer.from([0x89, 0xff, 0xfe, 0x00, 0x01])],
+];
+
+/** The byte scope's listing, unsorted as `git ls-files --full-name -z` emits it. */
+const byteListing = "src/server/logo.bin\0src/server/cart.ts\0";
+
+/**
+ * The manifest for that worktree, as the `pablo-refactor` build of the law renders it: the
+ * `sha256sum` of each file's bytes, so `logo.bin` carries the digest of `89 ff fe 00 01`
+ * and never the digest of the replacement characters a UTF-8 decode would produce.
+ */
+const byteManifest = [
+  "10ca3bfd452e43de115e9b63f4e2e871f301ebbd2fcf2e746aa497b870b8ba78  src/server/cart.ts",
+  "14b57a9130a56d8d1d589869547b230c33203a3b574eca73cd54eb1a9fb9871e  src/server/logo.bin",
+].join("\n") + "\n";
+
+/** The seal over that manifest: the `sha256sum` of its exact text, pinned rather than recomputed. */
+const byteSeal = "80509b058166c94a6e4a3b5b825a8c6b0f088d7e2f49ee641433d35a80f3a22e";
 
 /** The `mode: detect` envelope, as the planner's entry contract renders it. */
 const detectEnvelope = (
@@ -134,26 +181,34 @@ const detectionAnswer = [
 
 // --- T35: a detect dispatch renders the area selector the goal declared and its seal ---
 
-test("a detect dispatch renders the area selector the goal declared and the seal of the tracked files", async () => {
+test("a detect dispatch seals the sha256 manifest of the tracked files' bytes and lists the paths only", async (t) => {
+  const moduleRoot = await fixtureTree(moduleFiles);
+  t.after(() => rm(moduleRoot, { recursive: true, force: true }));
   const moduleCalls: string[][] = [];
   const moduleScope = await detectionDispatch({
     areaScope: ["src/server"],
     references: referencesDirectory,
-    git: gitAnswering({ status: 0, stdout: serverListing, stderr: "" }, moduleCalls),
+    git: gitListing(moduleRoot, moduleListing, moduleCalls),
   });
   assert.equal(moduleScope.ok, true, `expected a dispatch, got ${JSON.stringify(moduleScope)}`);
   if (!moduleScope.ok) return;
-  assert.deepEqual(moduleScope.value, {
-    prompt: detectEnvelope("module", ["src/server"], serverSeal),
-    selector: { granularity: "module", targets: ["src/server"], sealed: serverSeal },
-  });
-  assert.deepEqual(moduleCalls, [["ls-files", "-s", "--", "src/server"]]);
+  assert.deepEqual(
+    moduleScope.value,
+    {
+      prompt: detectEnvelope("module", ["src/server"], serverSeal),
+      selector: { granularity: "module", targets: ["src/server"], sealed: serverSeal },
+    },
+    `expected the seal of\n${serverManifest}`,
+  );
+  assert.deepEqual(moduleCalls, [["ls-files", "--full-name", "-z", "--", "src/server"]]);
 
+  const repositoryRoot = await fixtureTree(repositoryFiles);
+  t.after(() => rm(repositoryRoot, { recursive: true, force: true }));
   const repositoryCalls: string[][] = [];
   const repositoryScope = await detectionDispatch({
     areaScope: [""],
     references: referencesDirectory,
-    git: gitAnswering({ status: 0, stdout: repositoryListing, stderr: "" }, repositoryCalls),
+    git: gitListing(repositoryRoot, repositoryListing, repositoryCalls),
   });
   assert.equal(
     repositoryScope.ok,
@@ -161,11 +216,62 @@ test("a detect dispatch renders the area selector the goal declared and the seal
     `expected a dispatch, got ${JSON.stringify(repositoryScope)}`,
   );
   if (!repositoryScope.ok) return;
-  assert.deepEqual(repositoryScope.value, {
-    prompt: detectEnvelope("repository", [""], repositorySeal),
-    selector: { granularity: "repository", targets: [""], sealed: repositorySeal },
+  assert.deepEqual(
+    repositoryScope.value,
+    {
+      prompt: detectEnvelope("repository", [""], repositorySeal),
+      selector: { granularity: "repository", targets: [""], sealed: repositorySeal },
+    },
+    `expected the seal of\n${repositoryManifest}`,
+  );
+  assert.deepEqual(repositoryCalls, [["ls-files", "--full-name", "-z"]]);
+});
+
+// --- T35 (raw bytes): a tracked file that is not valid UTF-8 is sealed by the bytes it holds ---
+
+test("a detect dispatch seals a tracked file that is not valid UTF-8 by the sha256 of its bytes", async (t) => {
+  const root = await fixtureTree(byteFiles);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = await detectionDispatch({
+    areaScope: ["src/server"],
+    references: referencesDirectory,
+    git: gitListing(root, byteListing),
   });
-  assert.deepEqual(repositoryCalls, [["ls-files", "-s"]]);
+  assert.equal(result.ok, true, `expected a dispatch, got ${JSON.stringify(result)}`);
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.value,
+    {
+      prompt: detectEnvelope("module", ["src/server"], byteSeal),
+      selector: { granularity: "module", targets: ["src/server"], sealed: byteSeal },
+    },
+    `expected the seal of\n${byteManifest}`,
+  );
+});
+
+// --- T35 (refusal): a listed path whose bytes are not on disk leaves the workspace unknown ---
+
+test("a listed path whose file is not on disk is refused as a workspace mismatch that blames it, with no dispatch", async (t) => {
+  const root = await fixtureTree(moduleFiles);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = await detectionDispatch({
+    areaScope: ["src/server"],
+    references: referencesDirectory,
+    git: gitListing(root, "src/server/cart.ts\0src/server/missing.ts\0"),
+  });
+  assert.equal(result.ok, false, `expected a refusal, got ${JSON.stringify(result)}`);
+  if (result.ok) return;
+  assert.equal(result.error.length, 1, `the refusal carries exactly one error: ${JSON.stringify(result.error)}`);
+  assert.equal(
+    result.error[0]?.code,
+    "WORKSPACE_MISMATCH",
+    `expected WORKSPACE_MISMATCH, got ${JSON.stringify(result.error)}`,
+  );
+  assert.deepEqual(
+    result.error[0]?.paths,
+    ["src/server/missing.ts"],
+    `the refusal must blame the path it could not read: ${JSON.stringify(result.error)}`,
+  );
 });
 
 // --- T36: P1 and P2 travel to the plan, P3 to the decider, and RF-U is no candidate ---

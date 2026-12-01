@@ -76,6 +76,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/pipeline.ts`, `atelier/src/schema.ts`, `atelier/src/planner.ts`, `atelier/test/pipeline.test.ts`, `atelier/test/schema.test.ts`, `atelier/test/planner.test.ts`: `approveGoal` approves the goal over the check it declares, `advance --from ticket` derives through the planner seat and consumes `containTicket`'s verdict, the pipeline reads the newest derivation instead of the request, and `parseTicket` is retired with every rule it pinned moved to `parseDerivedTicket`.
 - `atelier/src/cli.ts`, `atelier/test/cli.test.ts`: `init --goal` and `approve-goal` replace `--ticket` and `approve-ticket`, and the `ticket` phase resolves the planner's pair and only that one.
 
+### Fixed
+
+- `atelier/src/refactorLane.ts`, `atelier/test/refactorLane.test.ts`: the area seal `detectionDispatch` carries is the sha256 manifest of the tracked files' bytes, one `<sha256>  <path>` line per file sorted by path, instead of the git blob ids of the index that `git ls-files -s` reports.
+
 ### Removed
 
 - `skills/coding/refactor-identification/`: absorbed into the `detect` mode of `refactor-planner`, with its law, its cues and its examples now in the agent's references.
