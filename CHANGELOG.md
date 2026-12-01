@@ -42,6 +42,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `atelier/src/seats.ts`, `atelier/test/seats.test.ts`: the seat adapter, where a seat's instructions are the body of an `AGENT.md` and its model comes from the two variables named after the seat.
 - `atelier/src/goal.ts`, `atelier/test/goal.test.ts`, `atelier/src/bytes.ts`, `atelier/src/codes.ts`: the goal document and its `json projection` block, with the goal size cap and the `GOAL_INVALID` rejection.
 - `atelier/src/review.ts`, `atelier/test/review.test.ts`: the review document of one read-only seat, with its closed seat and severity vocabularies and the deterministic rule that turns a `BLOCK` or `HIGH` finding into the seam of a fix attempt.
+- `atelier/src/decider.ts`, `atelier/test/decider.test.ts`: the decision document of the chain's decision seat as one union keyed by `decision`, with the single validator for its four shapes and the `DeciderEngine` interface the chat engine and the classifier will both answer.
 
 ### Changed
 
