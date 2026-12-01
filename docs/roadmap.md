@@ -49,11 +49,11 @@ Publish the servers authored here, one directory each, with the README a reader 
 
 Exit criterion: a fresh clone runs each server from the documented command.
 
-## Phase 7 - Installer
+## Phase 7 - Installer (done)
 
-Replace `scripts/link_agents.sh` with a real installer:
+An installer for every artifact, `scripts/install.sh` and `scripts/install.ps1`:
 
-- One POSIX entry point, `--dry-run` and `--copy` modes.
+- Two entry points with one contract: `scripts/install.sh` (POSIX sh, Linux and macOS) and `scripts/install.ps1` (PowerShell, Windows), with `--dry-run`, `--copy` and `--uninstall`.
 - Target directory from an environment variable, defaulting to the reference harness location.
 - Flattening of the agent category layout, preserving each agent's supporting directories.
 - Idempotent, never destructive, and it reports what it did.
