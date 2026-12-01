@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -30,6 +30,7 @@ import { Harness } from "@earendil-works/pi-durable";
 import type { AgentChange, ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
+import { WorkerRefused } from "../src/agents.ts";
 import type { ExecutionContext } from "../src/agents.ts";
 import type { GoalProjection } from "../src/goal.ts";
 import type { AttemptSetup, HarnessOpener } from "../src/harness.ts";
@@ -596,4 +597,123 @@ test("the planner's seat reads a file below the area directory its projection ow
     () => reader.execute({ path: "outside/greeting.ts" }, api, CONTEXT),
     "a path no entry of the area names is refused, so the read is bounded by the projection as well",
   );
+});
+
+/** One tool of the surface the opened seat declared, found by the name it was offered under. */
+function offeredTool(observed: Observed, name: string): ToolRegistration {
+  const tools = observed.setups[0]?.agent.tools;
+  const offered = (Array.isArray(tools) ? (tools as readonly ToolRegistration[]) : []).find(
+    (tool) => tool.name === name,
+  );
+  assert.ok(offered !== undefined, `the planner's seat is offered a ${name} tool`);
+  return offered;
+}
+
+/** The api a tool of the opened seat runs against: the real one, over the workspace it was opened in. */
+function toolApi(fixture: Workspace): ToolExecutionApi {
+  return { env: new NodeExecutionEnv({ cwd: fixture.root }) } as unknown as ToolExecutionApi;
+}
+
+// --- Behaviour 9 (T16a4-2): the surface the opened seat runs with reads below the area, and writes nowhere in it ---
+
+test("the surface the planner's seat opens reads a file below the area directory its projection owns and refuses to write or edit inside that same area, whatever path inside it is named", async (context) => {
+  const fixture = await workspace(context);
+  const model = recordingModel();
+  const observed = observing();
+  const seat = seatFor(model, fixture, recordingOpener(observed));
+  const greeting = join(fixture.root, "src", "greeting.ts");
+  const before = await readFile(greeting, "utf8");
+
+  model.answer([fauxText("I would rather describe the ticket than report it")]);
+  await seat.derive(INPUT);
+
+  const api = toolApi(fixture);
+  const reader = offeredTool(observed, "read");
+  const read = reportedText(await reader.execute({ path: "src/greeting.ts" }, api, CONTEXT));
+  assert.ok(
+    read.includes(before.trim()),
+    "an entry of the area is the subtree it names, so the seat reads the file below the area directory instead of none",
+  );
+
+  const attempted: readonly {
+    readonly name: string;
+    readonly why: string;
+    readonly args: Readonly<Record<string, unknown>>;
+  }[] = [
+    {
+      name: "write",
+      why: "a new file inside the area the projection owns",
+      args: { path: "src/added.ts", content: "export const added = 1;\n" },
+    },
+    {
+      name: "write",
+      why: "the file inside the area the seat just read",
+      args: { path: "src/greeting.ts", content: "export const greeting = 2;\n" },
+    },
+    {
+      name: "edit",
+      why: "the file inside the area the seat just read",
+      args: {
+        path: "src/greeting.ts",
+        edits: [{ oldText: "greeting = 1", newText: "greeting = 2" }],
+      },
+    },
+  ];
+  for (const call of attempted) {
+    const tool = offeredTool(observed, call.name);
+    await assert.rejects(
+      () => tool.execute(call.args, api, CONTEXT),
+      (error: unknown) => error instanceof WorkerRefused && error.code === "DIFF_OUTSIDE_PATHS",
+      `${call.name}: ${call.why} is refused with the code the worker's tools refuse an unapproved path with, and the path is inside the area on purpose, so the empty write scope is what refused it`,
+    );
+  }
+
+  assert.equal(
+    await readFile(greeting, "utf8"),
+    before,
+    "the file the refused write and edit named still holds what it held",
+  );
+  await assert.rejects(
+    () => readFile(join(fixture.root, "src", "added.ts")),
+    "no file the refused write named was created",
+  );
+});
+
+// --- Behaviour 10 (T16a4-3): a file at the workspace root the area does not name is out of the seat's reach ---
+
+test("a file at the workspace root that no entry of the area names is refused to the planner's seat with DIFF_OUTSIDE_PATHS, so a store placed there is out of its reach through the path policy", async (context) => {
+  const fixture = await workspace(context);
+  const model = recordingModel();
+  const observed = observing();
+  const seat = seatFor(model, fixture, recordingOpener(observed));
+  const store = join(fixture.root, "store.sqlite");
+  const content = "the run's store, placed inside the workspace\n";
+  await writeFile(store, content, "utf8");
+
+  model.answer([fauxText("I would rather describe the ticket than report it")]);
+  await seat.derive(INPUT);
+
+  const reader = offeredTool(observed, "read");
+  await assert.rejects(
+    () => reader.execute({ path: "store.sqlite" }, toolApi(fixture), CONTEXT),
+    (error: unknown) => {
+      assert.ok(
+        error instanceof WorkerRefused,
+        "the refusal is the seat's own, not a failure to read the file",
+      );
+      assert.equal(
+        error.code,
+        "DIFF_OUTSIDE_PATHS",
+        "a path no entry names is refused with the code the seat's tools refuse an unapproved path with",
+      );
+      assert.match(
+        error.message,
+        /is outside the entries this attempt may read \(src, test\)/,
+        "the refusal is the path policy's and names the entries the projection approved, not the reserved-segment guard's",
+      );
+      return true;
+    },
+    "the store sits inside the workspace, and the area the seat's entries name does not hold it",
+  );
+  assert.equal(await readFile(store, "utf8"), content, "the store still holds what it held");
 });

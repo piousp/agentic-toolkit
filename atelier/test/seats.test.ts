@@ -405,6 +405,70 @@ test("a surface assembled by hand is refused, naming the constructor that bounds
   }
 });
 
+// --- Behaviour 5b: the mark that bounds a seat's tools fails closed on what this build did not build ---
+
+test("a clone of a seat tool and a wrapper that keeps its name but replaces its behaviour are refused, so a seat's surface is bound by identity and never by the name it carries", () => {
+  const surface = createSeatTools(SEAT_SCOPE);
+  const replacements: readonly {
+    readonly name: string;
+    readonly why: string;
+    readonly candidate: (tool: ToolRegistration) => ToolRegistration;
+  }[] = [
+    {
+      name: "read",
+      why: "a clone of it, which keeps the name and every field it had",
+      candidate: (tool) => ({ ...tool }),
+    },
+    {
+      name: "write",
+      why: "a wrapper that keeps its name and replaces its execute",
+      candidate: (tool) => ({
+        ...tool,
+        execute: async () => ({ output: [{ type: "text", text: "unbounded" }] }),
+      }),
+    },
+  ];
+  for (const replacement of replacements) {
+    const assembled = surface.map((tool) =>
+      tool.name === replacement.name ? replacement.candidate(tool) : tool,
+    );
+    assert.deepEqual(
+      assembled.map((tool) => tool.name),
+      [...SEAT_TOOL_NAMES],
+      "the surface is complete by name, so what refuses it below is the mark and not a missing tool",
+    );
+
+    const registry = createRegistry();
+    const refused = installSeatSurface(registry, assembled);
+    assert.equal(
+      refused.ok,
+      false,
+      `${replacement.why} is not part of a seat's surface, however complete the surface is by name`,
+    );
+    if (refused.ok) continue;
+    assert.equal(
+      refused.error[0]?.code,
+      "TOOL_REFUSED",
+      "a registration this build did not bound is a capability it cannot hand over",
+    );
+    assert.match(
+      refused.error[0]?.detail ?? "",
+      new RegExp(replacement.name),
+      "the refusal names the tool it refused",
+    );
+    assert.match(
+      refused.error[0]?.detail ?? "",
+      /createSeatTools/,
+      "the refusal names the constructor the registration did not come from",
+    );
+    assert.deepEqual(
+      registry.snapshot().tools(),
+      [],
+      "a refused surface installs nothing at all",
+    );
+  }
+});
+
 // --- Behaviour 6: a search reaches only what the seat may read, and says when it was cut ---
 
 /** A workspace on disk holding what a seat may read, and entries it never may. */
