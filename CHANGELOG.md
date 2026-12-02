@@ -19,6 +19,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`: the default out-dir outside pi is `./.code-review/` instead of `./.pr-review/`, and earlier rounds stay reachable with `--out-dir .pr-review`.
 - `skills/coding/pablo-code-review/scripts/`, `skills/coding/pablo-code-review/references/`, `tests/fixtures/pablo-code-review/`: the eight JSON schemas are `pablo-code-review/*/v1`, so a round already in flight needs its `merge.json` or `interpretation.json` re-copied from the template.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/SKILL.md`: `prepare` answers `code-review: continue r<k>; work: <work>` and writes nothing when the round of the current head reached `finalize`, so a re-review resumes at the report instead of dispatching the three agents again, and exit 3 now covers an unchanged head with no round to continue.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: both say that under `### Scope` only the bullets of the template appear, with no prose paragraph and no extra line, since the parser reads nothing else there.
 
 ### Fixed
 

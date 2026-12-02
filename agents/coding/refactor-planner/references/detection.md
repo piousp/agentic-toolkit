@@ -455,8 +455,10 @@ whose anchor is not a selector. Emit the rest of the template verbatim; the `Out
 appears only when Boundaries applies. Each of the two counters of the `Files in scope` line may
 carry a detail after its number, in parentheses, naming what the count holds, as in `Files in
 scope: 4 (3 code: src/pay.ts) | Context files read (1-hop): 2 (src/order.ts)`. The detail holds no
-parenthesis of its own and no line break, and nothing else may appear on that line. One bullet per
-finding field. If there are no findings, still
+parenthesis of its own and no line break, and nothing else may appear on that line. Under `### Scope`
+only the bullets of this template appear, with no prose paragraph and no extra line, and a datum the
+report needs goes inside one of the bullets, where the parser reads it. One bullet per finding
+field. If there are no findings, still
 emit `### Findings` with `- (none)` and the Summary line. An empty scope is a valid result: emit the
 template with `Files in scope: 0` and `- (none)` in every list. List every file or hunk in scope not
 read in full (size, truncation, tool error) in `Coverage: partial`, except files listed under `Out of

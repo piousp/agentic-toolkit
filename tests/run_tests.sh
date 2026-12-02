@@ -3395,6 +3395,16 @@ pr_report "refactor-planner references: an extension review_model drops while de
 
 rm -rf "$rp_copy"
 
+# refactor-planner contract: both placed files forbid prose under the Scope heading of the output template.
+# rp_scope_prose_missing <file>: prints the repository-relative path when the file lacks the prohibition.
+rp_scope_prose_rule='no prose paragraph and no extra line'
+rp_scope_prose_missing() { grep -qF -- "$rp_scope_prose_rule" "$1" || printf '%s\n' "${1#"$ROOT"/}"; }
+
+got="$(rp_scope_prose_missing "$rp_agent/AGENT.md"; rp_scope_prose_missing "$rp_agent/references/detection.md")"
+pr_report "refactor-planner contract: both files forbid prose under Scope" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "lacks '$rp_scope_prose_rule': $(printf '%s\n' "$got" | paste -sd ' ' -)"
+
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 
 if command -v pwsh >/dev/null 2>&1; then
