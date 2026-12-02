@@ -2,7 +2,7 @@
 """Mechanical steps of a pull request review, one work directory per round.
 
 Usage:
-  code_review.py prepare <target> [--out-dir DIR] [--references DIR]
+  code_review.py prepare <target> [--out-dir DIR] [--references DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
 
@@ -82,15 +82,29 @@ def run_gh(args: list[str]) -> str:
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
-def range_head_sha(text: str, cwd: Path) -> str:
+def resolve_repository(arg: str | None, cwd: Path) -> Path:
+    """The repository a range is read from: the --repo directory, else the toplevel of the cwd."""
+    directory = cwd if arg is None else Path(os.path.abspath(arg))
+    refused = (
+        f"the --repo directory is not a git repository: {arg}"
+        if arg is not None
+        else "no repository for a range target: pass --repo DIR or run prepare inside the repository"
+    )
+    try:
+        return Path(run_git(["rev-parse", "--show-toplevel"], directory).strip())
+    except Guard as error:
+        raise Guard(refused, 2) from error
+
+
+def range_head_sha(text: str, repo: Path) -> str:
     """Return the commit the range ends at; both of its ends must resolve."""
     refused = Guard(f"not a pull request URL or a resolvable git range: {text}", 2)
     target = RANGE.fullmatch(text)
     if not target:
         raise refused
     try:
-        run_git(["rev-parse", "--verify", "--quiet", f"{target['base']}^{{commit}}"], cwd)
-        return run_git(["rev-parse", "--verify", "--quiet", f"{target['head']}^{{commit}}"], cwd).strip()
+        run_git(["rev-parse", "--verify", "--quiet", f"{target['base']}^{{commit}}"], repo)
+        return run_git(["rev-parse", "--verify", "--quiet", f"{target['head']}^{{commit}}"], repo).strip()
     except Guard as error:
         raise refused from error
 
@@ -202,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("target")
     prepare.add_argument("--out-dir")
     prepare.add_argument("--references")
+    prepare.add_argument("--repo")
 
     parse = commands.add_parser("parse", help="parse one agent report")
     parse.add_argument("--agent", choices=AGENTS, required=True)
@@ -223,15 +238,15 @@ class Source:
     context: dict[str, object]
 
 
-def range_source(text: str, cwd: Path) -> Source:
-    head_sha = range_head_sha(text, cwd)
-    repo = Path(run_git(["rev-parse", "--show-toplevel"], cwd).strip()).name
+def range_source(text: str, repo_path: Path) -> Source:
+    head_sha = range_head_sha(text, repo_path)
+    repo = Path(run_git(["rev-parse", "--show-toplevel"], repo_path).strip()).name
     return Source(
         {"kind": "range", "text": text, "repo": repo},
         slugify(f"{repo}-{text}"),
         head_sha,
-        run_git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", text], cwd),
-        {"commits": run_git(["log", "--reverse", "--format=%s", text], cwd).splitlines()},
+        run_git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", text], repo_path),
+        {"commits": run_git(["log", "--reverse", "--format=%s", text], repo_path).splitlines()},
     )
 
 
@@ -257,7 +272,10 @@ def worktree_head(cwd: Path) -> str | None:
 def prepare(args: argparse.Namespace) -> int:
     cwd = Path(os.path.abspath(os.getcwd()))
     found = PULL_REQUEST.fullmatch(args.target)
-    source = pull_request_source(args.target, found) if found else range_source(args.target, cwd)
+    if found and args.repo is not None:
+        raise Guard("--repo is for a range target; a pull request is reviewed from its own temporary clone", 2)
+    repo = cwd if found else resolve_repository(args.repo, cwd)
+    source = pull_request_source(args.target, found) if found else range_source(args.target, repo)
     head_sha, diff, slug = source.head_sha, source.diff, source.slug
     if not diff:
         print("No changes to review.")
@@ -287,7 +305,7 @@ def prepare(args: argparse.Namespace) -> int:
         DETECT_DISPATCH.format(diff=work / "diff.patch", sealed=digest(diff), references=references),
     )
     files = read_diff_files(diff)
-    checkout = worktree_head(cwd)
+    checkout = worktree_head(repo)
     if checkout and checkout != head_sha:
         print(f"{PREFIX}warning: working tree is at {checkout[:7]}, not the reviewed head {head_sha[:7]}", file=sys.stderr)
     write_json(

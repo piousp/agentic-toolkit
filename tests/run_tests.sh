@@ -967,6 +967,42 @@ head_line="$(grep -m1 '^diff --git ' "$pr_head_out/nonascii-head-main..feature-r
 pr_report "pablo-code-review prepare: the range diff names a non-ASCII path without octal escapes" \
   "$([ "$got" = '0 1' ] && [ "$head_line" = 'diff --git a/café.ts b/café.ts' ] && echo 1 || echo 0)" \
   "exit and detect_files '$got', header '$head_line'"
+
+# pr_outside is a directory that is not a repository: a range needs --repo from there.
+pr_outside="$pr_root/outside"
+mkdir -p "$pr_outside" "$pr_root/outside-out"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/outside-out" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: a range from outside a repository and without --repo is refused" \
+  "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: no repository for a range target: pass --repo DIR or run prepare inside the repository' ] && [ -z "$(ls -A "$pr_root/outside-out")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/outside-out")'"
+
+git -C "$pr_repo" diff main..feature > "$pr_root/range-want.patch"
+pr_repo_head="$(git -C "$pr_repo" rev-parse HEAD)"
+mkdir "$pr_root/repo-out"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/repo-out" --references "$pr_refs" --repo "$pr_repo" 2>&1)"
+status=$?
+pr_repo_work="$pr_root/repo-out/widget-main..feature-r1.work"
+ok=1
+cmp -s "$pr_repo_work/diff.patch" "$pr_root/range-want.patch" || ok=0
+[ "$(pr_field "$pr_repo_work/manifest.json" worktree_head)" = "$pr_repo_head" ] || ok=0
+pr_report "pablo-code-review prepare: --repo runs the range in the repository it names" \
+  "$([ "$status" -eq 0 ] && [ "$ok" -eq 1 ] && echo 1 || echo 0)" \
+  "exit $status, work dir holds '$(ls -A "$pr_repo_work" 2>&1)' and '$(ls -A "$pr_root/repo-out" 2>&1)', worktree_head '$(pr_field "$pr_repo_work/manifest.json" worktree_head)', want '$pr_repo_head', output '$out'"
+
+mkdir "$pr_root/bad-repo-out"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/bad-repo-out" --references "$pr_refs" --repo "$pr_outside" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: --repo on a directory that is not a repository is refused" \
+  "$([ "$status" -eq 2 ] && [ "$out" = "code-review: the --repo directory is not a git repository: $pr_outside" ] && [ -z "$(ls -A "$pr_root/bad-repo-out")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/bad-repo-out")'"
+
+mkdir "$pr_root/repo-pr-out"
+out="$(cd "$pr_repo" && env PATH="$FIX/pablo-code-review/gh/bin:$PATH" python3 "$code_review" prepare 'https://git.example.test/acme/widget/pull/12' --out-dir "$pr_root/repo-pr-out" --references "$pr_refs" --repo "$pr_repo" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: --repo is refused for a pull request" \
+  "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: --repo is for a range target; a pull request is reviewed from its own temporary clone' ] && [ -z "$(ls -A "$pr_root/repo-pr-out")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/repo-pr-out")'"
 rm -rf "$pr_root"
 
 # pablo-code-review parse: the code-qa report.

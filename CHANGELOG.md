@@ -12,6 +12,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/run_tests.sh`: three cases for the continuation of a round, with a published report and without one, and for two continuations rendering the same report.
 - `skills/coding/pablo-code-review/README.md`: the guide for a person using the skill, with the two modes, the pass as a flowchart and what a round leaves on disk.
 - `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: the module that owns the temporary clone of a reviewed repository, with its cache layout, its five stderr classes and the clone left detached on the expected head, and its three cases.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` takes `--repo DIR` for a range target, so git runs in the repository it names, and a pull request with `--repo` is refused.
 
 ### Changed
 
