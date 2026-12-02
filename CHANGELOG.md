@@ -32,6 +32,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: either counter of a refactor-planner `Files in scope` line may carry a detail in parentheses, which the parser discards, while a nested parenthesis or text outside the detail is still rejected with the file and the Scope-order rule.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may anchor several locations of one file as a comma-separated list of line specs after the path, one location of the record each, while a finding header and an Open Question still take a single location.
 - `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: a failed clone, fetch or rev-parse names the remote it ran against, a credential failure adds the gh action that cures it, and the stderr git writes for a remote or a ref that is missing now falls in the not found category.
+- `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: every git run of the module is pinned to the C locale, so the cured categories read the stderr git writes under any caller locale, and a credential failure keeps its gh action instead of falling in the generic phrase.
 
 ## 2026-12-01
 

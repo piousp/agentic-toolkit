@@ -3334,6 +3334,35 @@ PY
 pr_report "pablo-code-review repo_cache: a failed clone names the remote and, for a credential failure, the gh action" \
   "$([ "$got" = "raw=0 message=git could not authenticate against the remote: file://$rc_root/nope.git (check gh auth status and gh auth setup-git)" ] && echo 1 || echo 0)" \
   "got '$got'"
+
+got="$(python3 - "$rc_scripts" "$rc_root/cache-locale-es" "$rc_root/cache-locale-c" "file://$rc_root/nope.git" <<'PY' 2>&1
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from repo_cache import RepoError, ensure_head, repo_dir
+
+# The caller locale is Spanish, the one this machine runs git in; the C run is the control.
+def clone_message(cache: str) -> str:
+    """The message of the RepoError a clone of a remote that does not exist raises."""
+    try:
+        ensure_head(sys.argv[4], repo_dir("local", "acme", "widget", Path(cache)), "refs/pull/1/head", "0" * 40)
+    except RepoError as error:
+        return str(error)
+    return "no error"
+
+os.environ["LC_ALL"] = "es_AR.utf8"
+os.environ["LANG"] = "es_AR.utf8"
+spanish = clone_message(sys.argv[2])
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+latin = clone_message(sys.argv[3])
+print(f"same={int(spanish == latin)} message={spanish}")
+PY
+)"
+pr_report "pablo-code-review repo_cache: a failed clone reads the same stderr class under the caller locale and under the C locale" \
+  "$([ "$got" = "same=1 message=git could not authenticate against the remote: file://$rc_root/nope.git (check gh auth status and gh auth setup-git)" ] && echo 1 || echo 0)" \
+  "got '$got'"
 rm -rf "$rc_root"
 
 # refactor-planner references: the files of agents/coding/refactor-planner/references agree with the Language scope table.

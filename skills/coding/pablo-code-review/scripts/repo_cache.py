@@ -87,7 +87,7 @@ def credentials(remote: str) -> tuple[list[str], dict[str, str]]:
 
 
 def run(prefix: list[str], env: dict[str, str], args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *prefix, *args], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True, errors="replace")
+    return subprocess.run(["git", *prefix, *args], cwd=cwd, env={**os.environ, **env, "LC_ALL": "C", "LANG": "C"}, capture_output=True, text=True, errors="replace")
 
 
 def failure(done: subprocess.CompletedProcess[str], remote: str, detail: str = "") -> RepoError:
