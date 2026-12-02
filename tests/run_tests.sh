@@ -3950,6 +3950,24 @@ elif check == "range-repository":
         for line in skill.splitlines()
     ):
         print("SKILL.md: no line names a range with no repository as an exit 2 asking for `--repo`")
+elif check == "saved-report":
+    if "Save each agent's final message verbatim" in skill:
+        print("SKILL.md: step 3 still saves each agent's final message verbatim")
+    if "overwrite its report with the new final message" in skill:
+        print("SKILL.md: a re-dispatch still overwrites the report with the new final message")
+    for needle in (
+        "Save each agent's validated draft as",
+        "the file the agent wrote at the path its dispatch names in `validate:`",
+        "say so in one line to the user and keep the draft",
+        "A dispatch with no `validate:` line has no draft",
+        "its final message is saved byte for byte",
+    ):
+        if needle not in skill:
+            print(f"SKILL.md: does not name '{needle}'")
+    terms = skill.split("\n## Terms\n", 1)[-1].split("\n## ", 1)[0]
+    for needle in ("scratch directory of the round", "`validate:`"):
+        if needle not in terms:
+            print(f"SKILL.md: Terms does not name {needle}")
 PY
 }
 # pc_docs_unportable <files>: one line per machine path or file host the documents carry.
@@ -3967,6 +3985,11 @@ pr_report "pablo-code-review contract: SKILL.md lifts only the parser-message cl
 
 got="$(pc_doc_problems range-repository)"
 pr_report "pablo-code-review contract: SKILL.md names --repo and the exit 2 of a range with no repository" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_doc_problems saved-report)"
+pr_report "pablo-code-review contract: SKILL.md saves the validated draft and the final message only without a validate: line" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 
