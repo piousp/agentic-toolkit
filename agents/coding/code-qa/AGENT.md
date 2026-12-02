@@ -310,7 +310,8 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 - When no finding survives a concrete scenario, Findings holds the single line `No confirmed defects.`
 - Integration Coverage holds one line per rated path, one `(other changed paths)` line for the
   rest, and the `(no integration suite)` line when no suite was found, one line each. Test
-  strength goes inside the final parentheses of its path's line.
+  strength goes inside the final parentheses of its path's line, which may be followed by
+  sentence punctuation, discarded; text after the closing parenthesis is rejected.
 - `### Open Questions / Doubts` is always present, with at most 5 lines: a located line, or a
   `(no file)` line when no single file anchors the doubt; `- (none)` alone when there is none.
 - The verdict line holds exactly one of its three tokens. Precedence: BLOCK > NEEDS CLARIFICATION

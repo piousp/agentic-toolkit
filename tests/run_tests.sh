@@ -1083,6 +1083,29 @@ pr_qa_rejects "a missing Integration Coverage section is rejected" "expected the
   'a = t.index("### Integration Coverage"); t = t[:a] + t[t.index("### Open Questions"):]'
 pr_qa_rejects "no integration suite with COVERED is rejected" "takes only NOT COVERED" valid.md \
   't = t.replace("- src/pay.ts:30: COVERED", "- (no integration suite): COVERED")'
+
+qa_dotted="$pr_parse_root/punctuated.md"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_qa/valid.md" "$qa_dotted" \
+  't = t.replace("the discount above the subtotal is not)\n", "the discount above the subtotal is not).\n")'
+out="$(python3 "$code_review" parse --agent code-qa "$qa_dotted" 2>"$pr_parse_root/stderr")"
+status=$?
+dotted_line="$(grep '^- src/order.ts:10: ' "$qa_dotted")"
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys
+records = json.load(sys.stdin)["records"]
+print(",".join(r["key"] for r in records) + " | " + [r for r in records if r["key"] == "qa.C1"][0]["title"])' 2>/dev/null)"
+pr_report "pablo-code-review parse code-qa: a coverage line ending in a period is accepted" \
+  "$([ "$status" -eq 0 ] && [ "$dotted_line" = '- src/order.ts:10: PARTIAL (checkout with a discount code is tested, the discount above the subtotal is not).' ] && [ "$got" = 'qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2 | checkout with a discount code is tested, the discount above the subtotal is not' ] && echo 1 || echo 0)" \
+  "exit $status, coverage line '$dotted_line', got '$got', stderr $(cat "$pr_parse_root/stderr")"
+
+qa_words="$pr_parse_root/prose.md"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_qa/valid.md" "$qa_words" \
+  't = t.replace("the discount above the subtotal is not)\n", "the discount above the subtotal is not) more words\n")'
+out="$(python3 "$code_review" parse --agent code-qa "$qa_words" 2>"$pr_parse_root/stderr")"
+status=$?
+qa_error="$(cat "$pr_parse_root/stderr")"
+pr_report "pablo-code-review parse code-qa: words after the coverage parentheses are rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$qa_error" == "code-review: $qa_words:27: a coverage line is "* ]] && echo 1 || echo 0)" \
+  "exit $status, stderr '$qa_error'"
 pr_qa_rejects "a declined review followed by a section is rejected" "expected the heading" diff-unavailable.md \
   't = t.replace("### Verdict", "### Integration Coverage\n- (no integration suite): NOT COVERED (x)\n\n### Verdict")'
 pr_qa_rejects "a declined review followed by a line is rejected" "stands alone" diff-unavailable.md \
