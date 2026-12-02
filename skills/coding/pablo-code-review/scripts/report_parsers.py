@@ -38,7 +38,7 @@ QA_LABEL = re.compile(r"\s+(?P<label>Failure scenario|Premises|Lens|Prescription
 QA_PRESCRIPTION = re.compile(r"(API change|deterministic check|regression test|none) - .*")
 QA_DIFF_UNAVAILABLE = re.compile(r"DIFF_UNAVAILABLE: \S.*")
 QA_COVERAGE = re.compile(
-    rf"- (?P<where>{PATH}:{LINE_SPECS}|{LOC}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
+    rf"- (?P<where>{PATH}:{LINE_SPECS}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
     r"(?P<status>COVERED|PARTIAL|NOT COVERED) \((?P<detail>.+)\)[.,;:!?]*"
 )
 QA_QUESTION = re.compile(rf"- (?P<where>{LOC}|{re.escape(NO_FILE)}) - (?P<text>\S.*)")
