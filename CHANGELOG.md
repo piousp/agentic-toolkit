@@ -10,6 +10,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/SKILL.md`: the skill has two modes over the same steps 1-6, `code-review` closing at `findings` and `pr-review` adding steps 7-9, and its description names both outputs with `code-planner` as the suggested reader of the mechanical report.
 - `tests/fixtures/pablo-code-review/pipeline/expected-findings.md`, `tests/run_tests.sh`: the golden of the mechanical report and its six cases.
 - `tests/run_tests.sh`: three cases for the continuation of a round, with a published report and without one, and for two continuations rendering the same report.
+- `skills/coding/pablo-code-review/README.md`: the guide for a person using the skill, with the two modes, the pass as a flowchart and what a round leaves on disk.
 
 ### Changed
 
