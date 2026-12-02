@@ -1,0 +1,8 @@
+{
+  "schema": "pablo-code-review/merge/v1",
+  "decisions": [
+    {"group": "g1", "items": [["qa.Q1"], ["rf.RF-U1"]], "reason": "Two questions about the same line that ask different things."},
+    {"group": "g2", "items": [["qa.F2", "cr.F2"]], "reason": "Both agents describe the same discount clamp defect."},
+    {"group": "g3", "items": [["qa.F1", "qa.F3", "rf.RF-1"]], "reason": "qa.F1 and qa.F3 come from one agent."}
+  ]
+}

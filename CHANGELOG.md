@@ -2,6 +2,30 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-02
+
+### Added
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the `findings` subcommand writes the mechanical report `<slug>-r<k>-findings.md` from `items.json` and `manifest.json`, beside the published report and never overwriting it.
+- `skills/coding/pablo-code-review/SKILL.md`: the skill has two modes over the same steps 1-6, `code-review` closing at `findings` and `pr-review` adding steps 7-9, and its description names both outputs with `code-planner` as the suggested reader of the mechanical report.
+- `tests/fixtures/pablo-code-review/pipeline/expected-findings.md`, `tests/run_tests.sh`: the golden of the mechanical report and its six cases.
+- `tests/run_tests.sh`: three cases for the continuation of a round, with a published report and without one, and for two continuations rendering the same report.
+- `skills/coding/pablo-code-review/README.md`: the guide for a person using the skill, with the two modes, the pass as a flowchart and what a round leaves on disk.
+
+### Changed
+
+- `skills/coding/pablo-code-review/`, `tests/fixtures/pablo-code-review/`, `tests/run_tests.sh`: the artifact is renamed from `pablo-pr-review` to `pablo-code-review`, with its `SKILL.md` name and title, its tests, its fixtures and goldens, and the references in `README.md`, `AGENTS.md` and `skills/README.md`.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: the executable is renamed from `pr_review.py`, and every line it prints starts with `code-review: ` instead of `pr-review: `.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: the default out-dir outside pi is `./.code-review/` instead of `./.pr-review/`, and earlier rounds stay reachable with `--out-dir .pr-review`.
+- `skills/coding/pablo-code-review/scripts/`, `skills/coding/pablo-code-review/references/`, `tests/fixtures/pablo-code-review/`: the eight JSON schemas are `pablo-code-review/*/v1`, so a round already in flight needs its `merge.json` or `interpretation.json` re-copied from the template.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/SKILL.md`: `prepare` answers `code-review: continue r<k>; work: <work>` and writes nothing when the round of the current head reached `finalize`, so a re-review resumes at the report instead of dispatching the three agents again, and exit 3 now covers an unchanged head with no round to continue.
+
+### Fixed
+
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: a backwards range in an unresolved entry of a refactor-planner report is rejected with its file and line instead of the unexpected-shape exit.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads `diff.patch` with the surrogateescape decoding `prepare` wrote it with, so a round survives a diff holding a byte outside UTF-8.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_model.py`: a diff that touches a non-ASCII path names it unquoted when `prepare` writes it and decoded when it is read, so the manifest, a report citing the real path and the record's location agree and a finding on such a file keeps its severity instead of becoming a question.
+
 ## 2026-12-01
 
 ### Added

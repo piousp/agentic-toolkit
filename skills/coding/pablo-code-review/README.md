@@ -1,0 +1,136 @@
+# pablo-code-review
+
+One pass over one diff, with three agents reading it at the same time and one file written per round.
+The skill holds the pass together: it prepares the diff, dispatches the agents, parses their reports,
+groups the findings whose locations overlap, and writes the round. It does not review the diff
+itself. [`code-reviewer`](../../../agents/coding/code-reviewer/AGENT.md) judges quality and style
+against its checklist, [`code-qa`](../../../agents/coding/code-qa/AGENT.md) hunts behavior bugs and
+missing coverage, and [`refactor-planner`](../../../agents/coding/refactor-planner/README.md)
+reports the structure worth changing inside the same hunks.
+
+The [`SKILL.md`](./SKILL.md) is the contract an agent loads: the fixed step order, the exit codes,
+the two JSON files a person writes, the rules a dispatch obeys. This file is the guide for a person
+deciding whether to run the skill at all.
+
+## The two modes
+
+Both modes run steps 1 to 6. The mode names what closes the round.
+
+| Mode | File | What is in it |
+|---|---|---|
+| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one explanation per item and one draft comment |
+| `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
+
+With no mode named in the request, the result is `pr-review`. The two files are siblings in the
+out-dir and neither overwrites the other, so one round can be read both ways.
+
+The findings file carries no flowchart, no explanation and no draft comment. It does carry the
+verdict and its counts, which the scripts settle from the severities. That is what makes it a clean
+entry for `code-planner`: the ids, severities and verdict are settled by the scripts, every record
+keeps the fields its agent reported, and the prior items come along, so a planner reads a list
+instead of mining one out of prose. The published report is for the person who has to decide on the PR, and it
+explains each item once, with the example that shows the failure and the comment to post.
+
+## When to ask for it
+
+- "review this PR", with the URL in the same breath. The URL is the target.
+- "review `4f2c1a..HEAD`", "review `main...feature`". A commit range is the other target.
+- A re-review of the same target after the branch moved. In `pr-review`, round 2 opens with a Prior
+  rounds table.
+- Name the mode when the file has to be mechanical: "code-review this range, findings only",
+  "give me the findings report for `a..b`". Without a name, you get the published report.
+
+The target is never inferred. With no URL and no range in the request, the skill asks for one,
+because a review of a branch nobody named is a review of a guess.
+
+## When not to
+
+One lens alone belongs to the agent, not to this skill: `code-reviewer` for quality and style,
+`code-qa` for behavior bugs, `refactor-planner` for structure. Each of the three refuses a whole-PR
+review, and the skill never asks for one; a dispatch names a diff file and nothing else. So a
+question with one lens in it costs one agent, and this pass with its three dispatches would be
+waste.
+
+Two more things it will not do. It never posts, resolves or edits a comment on the PR: it drafts the
+comment, and posting stays with you. It never fixes what it finds, either; `code-implementer` applies
+a change, one approved step per dispatch.
+
+## The pass
+
+```mermaid
+flowchart TD
+    prep["prepare<br/>one round per head"]
+    prep -->|"new round r&lt;k&gt;"| dispatch["three dispatches in one turn<br/>code-reviewer, code-qa, refactor-planner"]
+    prep -->|"continue: this head already reached finalize"| mode
+    prep -->|"empty diff, or unchanged head with no round"| stop(["exit 3, nothing written"])
+    dispatch --> collect["collect<br/>parse the three reports"]
+    collect -->|"report malformed: dispatch that agent again"| dispatch
+    collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
+    collect --> finalize
+    merge --> finalize["finalize<br/>ids, severities, order"]
+    finalize --> mode{"mode"}
+    mode -->|"code-review"| findings["findings"]
+    mode -->|"pr-review, or no mode named"| comments["comments<br/>PR targets only"]
+    comments --> interp["interpretation.json<br/>a person explains each item"]
+    interp --> render["render"]
+    findings --> findingsFile(["&lt;slug&gt;-r&lt;k&gt;-findings.md"])
+    render --> reportFile(["&lt;slug&gt;-r&lt;k&gt;.md"])
+    classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
+    class merge,interp human
+```
+
+`prepare` answers in three ways, and the answer decides the next move. A new round prints
+`code-review: prepared r<k>; work: <work>` and the three agents still have to run. A head that
+already reached `finalize` prints `code-review: continue r<k>; work: <work>` and writes nothing, so
+the pass resumes at the file the mode writes instead of paying for three dispatches again. Exit 3,
+with no round to continue, means there is nothing to review.
+
+The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
+else in the work directory is script-written, and editing it breaks the next step.
+
+## What it needs
+
+- The three agents installed: `code-reviewer`, `code-qa` and `refactor-planner`, which live under
+  `agents/coding/` in this repository. Without one of them the round stops at exit 4, after
+  `collect`.
+- `python3`, for the script that runs every step.
+- `gh`, authenticated, when the target is a PR URL: the diff, the PR text and the existing comments
+  all come through it. A commit range needs no `gh`.
+- A clone of the repository under review. Run everything from there; `prepare` reads git in the
+  current directory and the agents read the working tree for context.
+
+## What it leaves on disk
+
+- The out-dir: whatever `--out-dir DIR` names. Inside pi, the session's artifact directory.
+  Otherwise `./.code-review/`, which ignores itself. A re-review from another pi session finds the
+  earlier rounds only with the same `--out-dir`.
+- One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
+  file beside each when that round was read in `code-review` too.
+- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the three
+  saved reports, the manifest, the parsed records, the groups, the items and, for `pr-review`,
+  the existing comments and the interpretation template. It is the evidence of how a round was
+  built, and it is what a `continue` resumes from.
+
+## What a person decides
+
+Two files, and no script makes them for you: `merge.json` when groups of records overlap, and
+`interpretation.json` in `pr-review`. One decides which records share a root cause, the other
+explains each item to a reader who skipped the diff and writes the comment to post. Both are
+judgment, and both are checked for shape only. `finalize` and `render` reject a missing, repeated or
+invented id, and every rule they can measure; passing them says the file is well formed, not that its
+reasoning is right. No script reads the diff to see whether two records share a cause, or whether a
+draft comment matches the comment already on the line.
+
+## Two things that will cost you
+
+The `code-review` mode does not accumulate rounds. Only the published report counts as a round of its
+target, so a target reviewed twice in `code-review` never reaches `r2`: the round is `r1` again,
+`<slug>-r1-findings.md` is overwritten, and what it held is a snapshot of a head the branch no longer
+has. The findings file you handed to a planner yesterday is gone. Move it out of the out-dir when a
+later reader needs it.
+
+An out-dir or a `merge.json` written for the version called `pablo-pr-review` is not read. The default
+out-dir is `.code-review` instead of `.pr-review`, and every schema is now
+`pablo-code-review/*/v1`, so a `merge.json` carried over from an old round fails `finalize` on its
+`schema` value. Pass `--out-dir .pr-review` to reach the earlier rounds, and copy `merge.json` and
+`interpretation.json` again from the templates `prepare` writes in the new work directory.
