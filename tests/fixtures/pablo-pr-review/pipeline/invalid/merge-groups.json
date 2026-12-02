@@ -1,9 +1,0 @@
-{
-  "schema": "pablo-pr-review/merge/v1",
-  "decisions": [
-    {"group": "g1", "items": [["qa.Q1"], ["rf.RF-U1"]], "reason": "Two questions about the same line that ask different things."},
-    {"group": "g1", "items": [["qa.Q1", "rf.RF-U1"]], "reason": "The same group decided a second time."},
-    {"group": "g2", "items": [["qa.F2", "cr.F2"]], "reason": "Both agents describe the same discount clamp defect."},
-    {"group": "g9", "items": [["qa.F1"]], "reason": "No such group."}
-  ]
-}

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Fake gh for the pablo-code-review tests: answers exactly the calls code_review.py makes
+# and refuses every other argument list, so a test cannot pass through an unexpected call.
+#   FAKE_GH_FAIL=1          every call fails
+#   FAKE_GH_FAIL_THREADS=1  only the reviewThreads query fails
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "${FAKE_GH_FAIL:-}" = 1 ]; then
+  echo "fake gh: simulated failure" >&2
+  exit 1
+fi
+host=git.example.test
+url="https://$host/acme/widget/pull/12"
+api="api --hostname $host"
+repo=repos/acme/widget
+case "$*" in
+  "pr view $url --json headRefOid,title,body") cat "$here/pr-view.json" ;;
+  "pr diff $url --color never") cat "$here/pr.diff" ;;
+  "$api --paginate --slurp $repo/pulls/12/comments") cat "$here/pulls-comments.json" ;;
+  "$api --paginate --slurp $repo/pulls/12/reviews") cat "$here/reviews.json" ;;
+  "$api --paginate --slurp $repo/issues/12/comments") cat "$here/issue-comments.json" ;;
+  "$api graphql -f query="*" -F o=acme -F r=widget -F n=12")
+    if [ "${FAKE_GH_FAIL_THREADS:-}" = 1 ]; then
+      echo "fake gh: simulated threads failure" >&2
+      exit 1
+    fi
+    cat "$here/threads.json"
+    ;;
+  *)
+    echo "fake gh: unexpected arguments: $*" >&2
+    exit 2
+    ;;
+esac

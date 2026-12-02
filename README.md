@@ -53,7 +53,7 @@ Three readings of this catalog, by the kind of work:
   [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
   index every artifact with its one-line summary.
 - The review of a change:
-  [pablo-pr-review](skills/coding/pablo-pr-review/SKILL.md) takes a pull request
+  [pablo-code-review](skills/coding/pablo-code-review/SKILL.md) takes a pull request
   URL or a commit range, hands the same diff to
   [code-reviewer](agents/coding/code-reviewer/AGENT.md),
   [code-qa](agents/coding/code-qa/AGENT.md) and

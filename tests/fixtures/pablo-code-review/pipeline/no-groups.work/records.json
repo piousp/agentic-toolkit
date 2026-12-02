@@ -1,0 +1,12 @@
+{
+  "agents": {
+    "code-qa": {"status": "reviewed", "summary": null, "verdict": "BLOCK"},
+    "code-reviewer": {"status": "reviewed", "summary": null, "verdict": "NEEDS WORK"},
+    "refactor-planner": {"status": "reviewed", "summary": "0 candidates, 0 unresolved", "verdict": null}
+  },
+  "records": [
+    {"agent_severity": "HIGH", "demoted_from": null, "fields": [], "key": "qa.F1", "locations": [{"end": 3, "path": "src/order.ts", "start": 3}], "ref": "#1", "severity": "HIGH", "source": "code-qa", "title": "Discount can exceed the subtotal"},
+    {"agent_severity": "Nit", "demoted_from": null, "fields": [], "key": "cr.F1", "locations": [{"end": 20, "path": "src/pay.ts", "start": 9}], "ref": "F1", "severity": "NIT", "source": "code-reviewer", "title": "Rename the retry counter"}
+  ],
+  "schema": "pablo-code-review/records/v1"
+}
