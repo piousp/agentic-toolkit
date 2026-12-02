@@ -2826,14 +2826,29 @@ printf 'export const a = 2;\n' > "$pr_g_repo/src/a.ts"
 git -C "$pr_g_repo" add -A
 pr_commit "$pr_g_repo" change
 pr_g_wt="$(git -C "$pr_g_repo" rev-parse HEAD)"
+pr_g_base="$(git -C "$pr_g_repo" rev-parse main)"
 pr_g_url='https://git.example.test/acme/widget/pull/12'
-pr_g_head="$(pr_field "$pr_gh_dir/pr-view.json" headRefOid)"
 # pr_gh <command...>: runs the command with the fake gh first on PATH.
 pr_gh() { env PATH="$pr_gh_dir/bin:$PATH" "$@"; }
+# pr_g_remote <bare> [<ref>]: a bare clone of the fixture repo, with <ref> at the feature commit when it is given.
+pr_g_remote() {
+  git clone -q --bare "$pr_g_repo" "$1"
+  if [ -n "${2:-}" ]; then git -C "$1" update-ref "$2" "$pr_g_wt"; fi
+}
+# pr_g_tmp <case>: the TMPDIR of one case, so no clone cache is shared between cases nor kept between runs.
+pr_g_tmp() {
+  mkdir -p "$pr_g_root/tmp/$1"
+  printf '%s' "$pr_g_root/tmp/$1"
+}
+pr_g_origin="$pr_g_root/widget.git"
+pr_g_remote "$pr_g_origin" refs/pull/12/head
+pr_g_head="$pr_g_wt"
+export FAKE_GH_ORIGIN="file://$pr_g_origin"
+export FAKE_GH_HEAD_OID="$pr_g_head"
 
 pr_g_out="$pr_g_root/out"
 mkdir "$pr_g_out"
-out="$(cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_out" --references "$pr_refs" 2> "$pr_g_root/stderr")"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp fetched)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_out" --references "$pr_refs" 2> "$pr_g_root/stderr")"
 status=$?
 pr_g_stderr="$(cat "$pr_g_root/stderr")"
 pr_g_work="$pr_g_out/acme-widget-pr12-r1.work"
@@ -2843,20 +2858,70 @@ pr_report "pablo-code-review prepare: a PR URL is fetched through gh" \
   "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_g_work" ] && cmp -s "$pr_g_work/diff.patch" "$pr_gh_dir/pr.diff" && [ "$got" = "$want" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', manifest '$got', want '$want', stderr '$pr_g_stderr'"
 
-want="code-review: warning: working tree is at ${pr_g_wt:0:7}, not the reviewed head ${pr_g_head:0:7}"
-pr_report "pablo-code-review prepare: a PR prepare warns when the working tree is not at the reviewed head" \
-  "$([ "$pr_g_stderr" = "$want" ] && [ "$(pr_field "$pr_g_work/manifest.json" worktree_head)" = "$pr_g_wt" ] && echo 1 || echo 0)" \
-  "stderr '$pr_g_stderr', want '$want', worktree_head '$(pr_field "$pr_g_work/manifest.json" worktree_head)'"
+# A pull request is read from a temporary clone of its repository, at the head the review names.
+pr_g_plain="$pr_g_root/plain"
+mkdir "$pr_g_plain"
+pr_g_tmp1="$(pr_g_tmp one)"
+pr_g_clone1="$pr_g_tmp1/pablo-code-review/repos/git.example.test/acme/widget"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp1" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/one-out" --references "$pr_refs" 2> "$pr_g_root/one.err")"
+status=$?
+pr_g_work1="$pr_g_root/one-out/acme-widget-pr12-r1.work"
+got="$(git -C "$pr_g_clone1" rev-parse HEAD 2>&1) $(git -C "$pr_g_clone1" symbolic-ref -q HEAD > /dev/null 2>&1 && echo attached || echo detached)"
+pr_report "pablo-code-review prepare: a PR is reviewed from a temporary clone when the cwd is not a repository" \
+  "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_g_work1" ] && cmp -s "$pr_g_work1/diff.patch" "$pr_gh_dir/pr.diff" && [ "$got" = "$pr_g_head detached" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', clone holds '$(ls -A "$pr_g_clone1" 2>&1 | tr '\n' ' ')', head '$got', want '$pr_g_head detached', stderr '$(cat "$pr_g_root/one.err" 2>/dev/null)'"
+
+pr_g_tmp2="$(pr_g_tmp two)"
+pr_g_clone2="$pr_g_tmp2/pablo-code-review/repos/git.example.test/acme/widget"
+(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-first" --references "$pr_refs" > /dev/null 2>&1)
+printf 'witness\n' > "$pr_g_clone2/witness" 2> /dev/null
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-second" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: a second prepare of the same PR reuses the clone" \
+  "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_g_root/two-second/acme-widget-pr12-r1.work" ] && [ -f "$pr_g_clone2/witness" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', clone holds '$(ls -A "$pr_g_clone2" 2>&1 | tr '\n' ' ')'"
+
+pr_g_other="$pr_g_root/other"
+git clone -q "$pr_g_repo" "$pr_g_other"
+git -C "$pr_g_other" checkout -q main
+out="$(cd "$pr_g_other" && pr_gh env TMPDIR="$(pr_g_tmp three)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/three-out" --references "$pr_refs" 2> "$pr_g_root/three.err")"
+status=$?
+pr_g_work3="$pr_g_root/three-out/acme-widget-pr12-r1.work"
+got="$(pr_field "$pr_g_work3/manifest.json" worktree_head)"
+pr_report "pablo-code-review prepare: a PR prepare from a repository at another commit prints no warning and names the reviewed head" \
+  "$([ "$status" -eq 0 ] && [ -z "$(cat "$pr_g_root/three.err" 2>/dev/null)" ] && [ "$got" = "$pr_g_head" ] && echo 1 || echo 0)" \
+  "exit $status, stderr '$(cat "$pr_g_root/three.err" 2>/dev/null)', worktree_head '$got', want '$pr_g_head'"
+
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp four)" FAKE_GH_HEAD_OID="$pr_g_base" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/four-out" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: a clone that lands on another head than the advertised one is refused" \
+  "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -q 'the PR moved while preparing' && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+pr_g_noref="$pr_g_root/widget-noref.git"
+pr_g_remote "$pr_g_noref"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp five)" FAKE_GH_ORIGIN="file://$pr_g_noref" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/five-out" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: a remote without the pull request ref is refused naming the ref" \
+  "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -q 'refs/pull/12/head' && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+pr_g_missing="file://$pr_g_root/no-such-remote.git"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp six)" FAKE_GH_ORIGIN="$pr_g_missing" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/six-out" --references "$pr_refs" 2>&1)"
+status=$?
+pr_report "pablo-code-review prepare: an unreachable remote is refused with a cured message that names it" \
+  "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$pr_g_missing" && ! printf '%s' "$out" | grep -q 'fatal:' && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
 
 pr_g_sess="$pr_g_root/sess"
 mkdir "$pr_g_sess"
-out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID PI_SESSION_FILE="$pr_g_sess/s.jsonl" python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID TMPDIR="$(pr_g_tmp sess)" PI_SESSION_FILE="$pr_g_sess/s.jsonl" python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: inside pi the session dir is the default" \
   "$([ "$status" -eq 0 ] && [ -f "$pr_g_sess/s.files/acme-widget-pr12-r1.work/manifest.json" ] && [ ! -e "$pr_g_repo/.code-review" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', session dir holds '$(ls -A "$pr_g_sess")'"
 
-out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID -u PI_SESSION_FILE python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID -u PI_SESSION_FILE TMPDIR="$(pr_g_tmp dotcode)" python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: outside pi ./.code-review/ is used and ignores itself" \
   "$([ "$status" -eq 0 ] && [ -f "$pr_g_repo/.code-review/acme-widget-pr12-r1.work/manifest.json" ] && [ "$(cat "$pr_g_repo/.code-review/.gitignore" 2>/dev/null)" = '*' ] && [ -z "$(git -C "$pr_g_repo" status --porcelain)" ] && echo 1 || echo 0)" \
@@ -2875,14 +2940,14 @@ pr_g_round() {
   sed -e "s#@HEAD@#$2#g" -e "s#^round: 1\$#round: $3#" "$FIX/pablo-code-review/rounds/r1-template.md" > "$1/acme-widget-pr12-r$3.md"
 }
 pr_g_round "$pr_g_root/same" "$pr_g_head" 1
-out="$(cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" --references "$pr_refs" 2>/dev/null)"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp same)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" --references "$pr_refs" 2>/dev/null)"
 status=$?
 pr_report "pablo-code-review prepare: a PR whose head is unchanged since the last round writes nothing" \
   "$([ "$status" -eq 3 ] && [ "$(printf '%s\n' "$out" | sed -n 1p)" = "No changes since round r1 (head ${pr_g_head:0:7})." ] && [ "$(ls -A "$pr_g_root/same")" = 'acme-widget-pr12-r1.md' ] && echo 1 || echo 0)" \
   "exit $status, stdout '$out', out-dir holds '$(ls -A "$pr_g_root/same")'"
 
 pr_g_round "$pr_g_root/moved" "ffffffffffffffffffffffffffffffffffffffff" 1
-out="$(cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/moved" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp moved)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/moved" --references "$pr_refs" 2>&1)"
 status=$?
 got="$(pr_json "$pr_g_root/moved/acme-widget-pr12-r2.work/manifest.json" 'str(doc["round"]) + " " + str(len(doc["prior"]))')"
 pr_report "pablo-code-review prepare: a PR whose head moved opens the next round with the prior items" \

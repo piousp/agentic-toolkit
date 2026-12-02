@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import report_parsers
+import repo_cache
 import review_model
 import review_render
 
@@ -250,6 +251,11 @@ def range_source(text: str, repo_path: Path) -> Source:
     )
 
 
+def clone_url(found: re.Match[str]) -> str:
+    """The remote of the reviewed repository, as the forge names it."""
+    return run_gh(["api", "--hostname", found["host"], f"repos/{found['org']}/{found['repo']}", "--jq", ".clone_url"]).strip()
+
+
 def pull_request_source(url: str, found: re.Match[str]) -> Source:
     target = {"kind": "pr", "text": url, **found.groupdict()}
     target["number"] = int(found["number"])
@@ -260,6 +266,21 @@ def pull_request_source(url: str, found: re.Match[str]) -> Source:
         raise Guard(f"gh pr view returned an unreadable answer for {url}", 2) from error
     slug = slugify(f"{found['org']}-{found['repo']}-pr{found['number']}")
     return Source(target, slug, head_sha, run_gh(["pr", "diff", url, "--color", "never"]), context)
+
+
+def clone_pull_request(found: re.Match[str], head_sha: str) -> str:
+    """Leave the temporary clone of the pull request at `head_sha` and return the head the review reads."""
+    remote = clone_url(found)
+    try:
+        clone = repo_cache.ensure_head(
+            remote,
+            repo_cache.repo_dir(found["host"], found["org"], found["repo"], repo_cache.cache_root()),
+            f"refs/pull/{found['number']}/head",
+            head_sha,
+        )
+    except repo_cache.RepoError as error:
+        raise Guard(str(error), 2) from error
+    return run_git(["rev-parse", "HEAD"], clone).strip()
 
 
 def worktree_head(cwd: Path) -> str | None:
@@ -291,6 +312,7 @@ def prepare(args: argparse.Namespace) -> int:
     if unchanged:
         print_no_change(*previous)
         return 3
+    checkout = clone_pull_request(found, head_sha) if found else worktree_head(repo)
     work = out_dir / f"{slug}-r{round_number}.work"
     references = references_dir(args.references, os.environ)
     if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
@@ -305,7 +327,6 @@ def prepare(args: argparse.Namespace) -> int:
         DETECT_DISPATCH.format(diff=work / "diff.patch", sealed=digest(diff), references=references),
     )
     files = read_diff_files(diff)
-    checkout = worktree_head(repo)
     if checkout and checkout != head_sha:
         print(f"{PREFIX}warning: working tree is at {checkout[:7]}, not the reviewed head {head_sha[:7]}", file=sys.stderr)
     write_json(

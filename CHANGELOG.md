@@ -23,6 +23,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/SKILL.md`: `prepare` answers `code-review: continue r<k>; work: <work>` and writes nothing when the round of the current head reached `finalize`, so a re-review resumes at the report instead of dispatching the three agents again, and exit 3 now covers an unchanged head with no round to continue.
 - `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: both say that under `### Scope` only the bullets of the template appear, with no prose paragraph and no extra line, since the parser reads nothing else there.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: the coverage pattern drops the single-location alternative the line-list form already accepts, so a later change to that form no longer looks like it governs coverage lines without governing them.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/fixtures/pablo-code-review/gh/bin/gh`, `tests/run_tests.sh`: `prepare` reads a pull request from a temporary clone of its repository left detached at the reviewed head, reuses that clone for the next round, refuses a head that moved or a remote it cannot reach with a cured message, and keeps the working-tree warning for range targets.
 
 ### Fixed
 
