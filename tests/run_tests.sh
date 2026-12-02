@@ -3958,7 +3958,7 @@ elif check == "saved-report":
     for needle in (
         "Save each agent's validated draft as",
         "the file the agent wrote at the path its dispatch names in `validate:`",
-        "say so in one line to the user and keep the draft",
+        "say so in one line to the user and keep the validated draft",
         "A dispatch with no `validate:` line has no draft",
         "its final message is saved byte for byte",
     ):
