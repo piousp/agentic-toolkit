@@ -26,6 +26,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads `diff.patch` with the surrogateescape decoding `prepare` wrote it with, so a round survives a diff holding a byte outside UTF-8.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_model.py`: a diff that touches a non-ASCII path names it unquoted when `prepare` writes it and decoded when it is read, so the manifest, a report citing the real path and the record's location agree and a finding on such a file keeps its severity instead of becoming a question.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may end with sentence punctuation, which the parser discards, while text after the closing parenthesis is still rejected.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Lens holds one lens or several of them joined by `/` or `,`, each one of the eight, while a token outside the vocabulary is still rejected with its file and line.
 
 ## 2026-12-01
 

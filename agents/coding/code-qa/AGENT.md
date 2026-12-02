@@ -306,6 +306,9 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 - A finding's header is one line, never wrapped: number, severity tag, location and defect. The
   label lines under it are indented; a wrapped label line stays indented.
 - A label's value may start on the line below its label: the label line holds `<Label>:` alone and the value follows on indented lines. A label with no value anywhere is an error.
+- A Lens value is one token of that vocabulary or several of them joined by `/` or `,`, with free
+  spaces around the separators. Every token must be one of the eight, and the value is stored
+  verbatim, with the spaces and the separators as written.
 - Every location is repository-relative, as the diff names it, with no spaces and no backticks.
 - When no finding survives a concrete scenario, Findings holds the single line `No confirmed defects.`
 - Integration Coverage holds one line per rated path, one `(other changed paths)` line for the

@@ -237,8 +237,10 @@ def finished_finding(header: Line, found: re.Match[str], fields: list[list]) -> 
 def check_text(number: int, label: str, text: str) -> None:
     if not text:
         raise ReportError(number, f"the label {label} has no text")
-    if label == "Lens" and text not in LENSES:
-        raise ReportError(number, f"Lens is one of {', '.join(LENSES)}")
+    if label == "Lens":
+        chosen = [token.strip() for token in re.split(r"[/,]", text) if token.strip()]
+        if not chosen or any(token not in LENSES for token in chosen):
+            raise ReportError(number, f"Lens is one of {', '.join(LENSES)}, or several of them joined by / or ,")
     if label == "Prescription" and not QA_PRESCRIPTION.fullmatch(text):
         raise ReportError(number, "Prescription is `API change|deterministic check|regression test|none - <remedy>`")
 

@@ -1138,6 +1138,13 @@ pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "a Lens value on the next
 pr_qa_rejects "a Lens value on the next line outside the vocabulary is rejected" "Lens is one of" valid.md \
   't = t.replace("Lens: data", "Lens:\n   nonsense")'
 
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "two Lens values joined by a slash are accepted" qa.F1 Lens "business-rule / regression" \
+  't = t.replace("Lens: data", "Lens: business-rule / regression")'
+pr_qa_rejects "a Lens value joined by a slash to a token outside the vocabulary is rejected" "Lens is one of" valid.md \
+  't = t.replace("Lens: data", "Lens: business-rule / gravity")'
+pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "two Lens values joined by a comma are accepted" qa.F1 Lens "data, oracle" \
+  't = t.replace("Lens: data", "Lens: data, oracle")'
+
 rm -rf "$pr_parse_root"
 
 # pablo-code-review parse: the code-reviewer report.
