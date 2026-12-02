@@ -3178,6 +3178,110 @@ pr_report "pablo-code-review agent-docs: the example reports parse" \
   "exit $status, output $out"
 rm -rf "$pr_docs_root"
 
+# pablo-code-review repo_cache: the cache layout, the stderr classes and the clone at the expected head.
+rc_scripts="$ROOT/skills/coding/pablo-code-review/scripts"
+
+got="$(python3 - "$rc_scripts" <<'PY' 2>&1
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import repo_cache
+
+root = Path("cache")
+lines = [str(repo_cache.repo_dir("github.com", "acme", "widget", root))]
+for segment in ("..", "", "acme/widget", ".git"):
+    try:
+        repo_cache.repo_dir("github.com", segment, "widget", root)
+    except repo_cache.RepoError as error:
+        lines.append(f"{segment!r} -> {error}")
+    else:
+        lines.append(f"{segment!r} -> no error")
+print(" | ".join(lines))
+PY
+)"
+pr_report "pablo-code-review repo_cache: repo_dir maps host, org and repo under the root and rejects an unsafe segment" \
+  "$([ "$got" = "cache/repos/github.com/acme/widget | '..' -> invalid path segment: '..' | '' -> invalid path segment: '' | 'acme/widget' -> invalid path segment: 'acme/widget' | '.git' -> invalid path segment: '.git'" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$rc_scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from repo_cache import classify
+
+lines = [
+    "fatal: No space left on device",
+    "remote: Disk quota exceeded",
+    "fatal: could not read Username: terminal prompts disabled",
+    "error: Authentication failed for remote",
+    "fatal: repository not found",
+    "fatal: the requested ref does not exist",
+    "fatal: unable to access remote: Could not resolve host",
+    "fatal: Connection reset by peer",
+    "fatal: TRANSPORT ERROR: SSL certificate problem",
+    "fatal: something else went wrong",
+]
+print(" | ".join(f"{line} -> {classify(line)}" for line in lines))
+PY
+)"
+pr_report "pablo-code-review repo_cache: classify reads one category from each canonical stderr line" \
+  "$([ "$got" = "fatal: No space left on device -> disk | remote: Disk quota exceeded -> disk | fatal: could not read Username: terminal prompts disabled -> auth | error: Authentication failed for remote -> auth | fatal: repository not found -> not_found | fatal: the requested ref does not exist -> not_found | fatal: unable to access remote: Could not resolve host -> network | fatal: Connection reset by peer -> network | fatal: TRANSPORT ERROR: SSL certificate problem -> network | fatal: something else went wrong -> other" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+rc_root="$(mktemp -d)"
+rc_src="$rc_root/source"
+rc_bare="$rc_root/remote.git"
+mkdir -p "$rc_src"
+git -C "$rc_src" init -q
+printf 'one\n' > "$rc_src/a.txt"
+git -C "$rc_src" add -A
+pr_commit "$rc_src" one
+rc_sha="$(git -C "$rc_src" rev-parse HEAD)"
+git clone -q --bare "$rc_src" "$rc_bare"
+git -C "$rc_bare" update-ref refs/pull/1/head "$rc_sha"
+printf 'two\n' > "$rc_src/b.txt"
+git -C "$rc_src" add -A
+pr_commit "$rc_src" two
+rc_moved="$(git -C "$rc_src" rev-parse HEAD)"
+
+got="$(python3 - "$rc_scripts" "$rc_root/cache" "file://$rc_bare" "refs/pull/1/head" "$rc_sha" "$rc_moved" <<'PY' 2>&1
+import subprocess
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from repo_cache import RepoError, ensure_head, repo_dir
+
+cache, remote, ref, sha, moved = sys.argv[2:7]
+path = repo_dir("local", "acme", "widget", Path(cache))
+
+def plant(where: Path) -> bool:
+    """Leave a witness file inside the clone; False when there is no clone to write into."""
+    if not where.is_dir():
+        return False
+    (where / "witness").write_text("kept\n", encoding="utf-8")
+    return True
+
+ensure_head(remote, path, ref, sha)
+head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+detached = subprocess.run(["git", "-C", str(path), "symbolic-ref", "-q", "HEAD"], capture_output=True).returncode != 0
+planted = plant(path)
+ensure_head(remote, path, ref, sha)
+kept = planted and (path / "witness").is_file()
+staging = [entry.name for entry in path.parent.iterdir() if entry.name.startswith(".staging-")] if path.parent.is_dir() else []
+try:
+    ensure_head(remote, path, ref, moved)
+except RepoError as error:
+    message = str(error)
+    refused = "ok" if sha in message and moved in message and "moved" in message else message
+else:
+    refused = "no error"
+print(f"path={path.name} head={head} detached={int(detached)} kept={int(kept)} staging={len(staging)} refused={refused}")
+PY
+)"
+pr_report "pablo-code-review repo_cache: ensure_head clones, verifies the fetched head, reuses the clone and refuses a moved PR" \
+  "$([ "$got" = "path=widget head=$rc_sha detached=1 kept=1 staging=0 refused=ok" ] && echo 1 || echo 0)" \
+  "got '$got', want 'path=widget head=$rc_sha detached=1 kept=1 staging=0 refused=ok'"
+rm -rf "$rc_root"
+
 # refactor-planner references: the files of agents/coding/refactor-planner/references agree with the Language scope table.
 # rp_refs_problems <agent-dir> [<scripts-dir>]: prints ok, or one sorted line per violation of the references contract.
 rp_refs_problems() {
