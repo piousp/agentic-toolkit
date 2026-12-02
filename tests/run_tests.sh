@@ -1145,6 +1145,22 @@ pr_qa_rejects "a Lens value joined by a slash to a token outside the vocabulary 
 pr_field_is code-qa "$pr_qa/valid.md" "$pr_parse_root" "two Lens values joined by a comma are accepted" qa.F1 Lens "data, oracle" \
   't = t.replace("Lens: data", "Lens: data, oracle")'
 
+qa_listed="$pr_parse_root/listed.md"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_qa/valid.md" "$qa_listed" \
+  't = t.replace("- src/order.ts:10: PARTIAL", "- src/order.ts:10,12-14: PARTIAL")'
+out="$(python3 "$code_review" parse --agent code-qa "$qa_listed" 2>"$pr_parse_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_parse_root/listed.json"
+got="$(pr_record "$pr_parse_root/listed.json" qa.C1 locations)"
+pr_report "pablo-code-review parse code-qa: a coverage line listing several locations expands to one location per spec" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '[{"end": 10, "path": "src/order.ts", "start": 10}, {"end": 14, "path": "src/order.ts", "start": 12}]' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_parse_root/stderr")"
+
+pr_qa_rejects "a coverage line list with an empty element is rejected" "a coverage line is" valid.md \
+  't = t.replace("- src/order.ts:10: PARTIAL", "- src/order.ts:10,: PARTIAL")'
+pr_qa_rejects "a finding header listing several locations is rejected" "a finding header is" valid.md \
+  't = t.replace("1. [BLOCK] src/order.ts:10-14:", "1. [BLOCK] src/order.ts:10,12:")'
+
 rm -rf "$pr_parse_root"
 
 # pablo-code-review parse: the code-reviewer report.

@@ -29,6 +29,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may end with sentence punctuation, which the parser discards, while text after the closing parenthesis is still rejected.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Lens holds one lens or several of them joined by `/` or `,`, each one of the eight, while a token outside the vocabulary is still rejected with its file and line.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: either counter of a refactor-planner `Files in scope` line may carry a detail in parentheses, which the parser discards, while a nested parenthesis or text outside the detail is still rejected with the file and the Scope-order rule.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may anchor several locations of one file as a comma-separated list of line specs after the path, one location of the record each, while a finding header and an Open Question still take a single location.
 
 ## 2026-12-01
 

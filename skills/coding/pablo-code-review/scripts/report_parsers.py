@@ -14,6 +14,7 @@ SCHEMA = "pablo-code-review/parsed/v1"
 
 PATH = r"[^\s|`:]+"
 LINES = r"[1-9]\d*(?:-[1-9]\d*)?"
+LINE_SPECS = f"{LINES}(?:,{LINES})*"
 LOC = f"{PATH}:{LINES}"
 LOCATION = re.compile(rf"(?P<path>{PATH})(?::(?P<start>[1-9]\d*)(?:-(?P<end>[1-9]\d*))?)?")
 
@@ -37,7 +38,7 @@ QA_LABEL = re.compile(r"\s+(?P<label>Failure scenario|Premises|Lens|Prescription
 QA_PRESCRIPTION = re.compile(r"(API change|deterministic check|regression test|none) - .*")
 QA_DIFF_UNAVAILABLE = re.compile(r"DIFF_UNAVAILABLE: \S.*")
 QA_COVERAGE = re.compile(
-    rf"- (?P<where>{LOC}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
+    rf"- (?P<where>{PATH}:{LINE_SPECS}|{LOC}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
     r"(?P<status>COVERED|PARTIAL|NOT COVERED) \((?P<detail>.+)\)[.,;:!?]*"
 )
 QA_QUESTION = re.compile(rf"- (?P<where>{LOC}|{re.escape(NO_FILE)}) - (?P<text>\S.*)")
@@ -176,6 +177,17 @@ def locations_of(number: int, where: str) -> tuple[Location, ...]:
         raise ReportError(number, str(error)) from error
 
 
+def coverage_locations(number: int, where: str) -> tuple[Location, ...]:
+    """The locations of one coverage line: a path, or a path and the comma-separated line specs after it, one location each."""
+    path, colon, specs = where.partition(":")
+    if not colon:
+        return locations_of(number, where)
+    try:
+        return tuple(parse_location(f"{path}:{spec}") for spec in specs.split(","))
+    except ValueError as error:
+        raise ReportError(number, str(error)) from error
+
+
 def numbered_lines(text: str) -> list[Line]:
     """Right-stripped lines with their 1-based numbers, without the blank lines at either end."""
     lines = [(number, raw.rstrip()) for number, raw in enumerate(text.replace("\r\n", "\n").split("\n"), start=1)]
@@ -295,7 +307,7 @@ def coverage_records(body: list[Line]) -> list[Record]:
                 raise ReportError(number, f"`{NO_SUITE}` takes only NOT COVERED")
             records.append(record(key, ref, status, Severity.FYI, f"No integration suite ({detail})", ()))
         elif status != "COVERED":
-            records.append(record(key, ref, status, Severity.GAP, detail, locations_of(number, where), (("Status", status),)))
+            records.append(record(key, ref, status, Severity.GAP, detail, coverage_locations(number, where), (("Status", status),)))
     return records
 
 
