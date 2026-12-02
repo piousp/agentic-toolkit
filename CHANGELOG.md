@@ -27,6 +27,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_model.py`: a diff that touches a non-ASCII path names it unquoted when `prepare` writes it and decoded when it is read, so the manifest, a report citing the real path and the record's location agree and a finding on such a file keeps its severity instead of becoming a question.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may end with sentence punctuation, which the parser discards, while text after the closing parenthesis is still rejected.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Lens holds one lens or several of them joined by `/` or `,`, each one of the eight, while a token outside the vocabulary is still rejected with its file and line.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: either counter of a refactor-planner `Files in scope` line may carry a detail in parentheses, which the parser discards, while a nested parenthesis or text outside the detail is still rejected with the file and the Scope-order rule.
 
 ## 2026-12-01
 

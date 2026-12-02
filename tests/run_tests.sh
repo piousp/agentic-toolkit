@@ -1356,6 +1356,25 @@ pr_rf_variant summary-trailing "a line after the Summary is rejected" \
   'L.insert(len(L) - 1, "trailing prose")' 34 \
   'nothing follows the Summary line'
 
+detail="$pr_rf_root/detail.md"
+python3 - "$pr_rf/valid.md" "$detail" <<'PY'
+import sys
+src, dst = sys.argv[1:]
+L = open(src).read().split("\n")
+L[4] = "- Files in scope: 4 (3 code: src/pay.ts) | Context files read (1-hop): 2 (src/order.ts)"
+open(dst, "w").write("\n".join(L))
+PY
+out="$(python3 "$code_review" parse --agent refactor-planner "$detail" 2>"$pr_rf_root/detail-stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_rf_root/detail.json"
+pr_report "pablo-code-review parse refactor-planner: a parenthetical detail after either Files in scope counter keeps the report" \
+  "$([ "$status" -eq 0 ] && cmp -s "$pr_rf_root/valid.json" "$pr_rf_root/detail.json" && echo 1 || echo 0)" \
+  "exit $status, records differ from the valid fixture, stderr $(cat "$pr_rf_root/detail-stderr")"
+
+pr_rf_variant scope-detail-nested "a nested parenthesis in a Files in scope detail is rejected" \
+  'L[4] = "- Files in scope: 4 (3 code: a (b)) | Context files read (1-hop): 2 (src/order.ts)"' 5 \
+  'Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract'
+
 rm -rf "$pr_rf_root"
 
 # pablo-code-review collect.

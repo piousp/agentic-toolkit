@@ -59,7 +59,7 @@ RF_BLOCKED = "## BLOCKED"
 RF_TITLE = re.compile(r"## Refactor Candidates: .+")
 RF_SCOPE = (
     re.compile(r"- Diff: (?P<diff>caller-supplied|git diff|git diff --cached|git diff main\.\.\.HEAD) \| Base: \S+"),
-    re.compile(r"- Files in scope: \d+ \| Context files read \(1-hop\): \d+"),
+    re.compile(r"- Files in scope: \d+(?: \([^)]*\))? \| Context files read \(1-hop\): \d+(?: \([^)]*\))?"),
     re.compile(r"- Coverage: (complete|partial \(.+\))"),
     re.compile(r"- Out of language scope: .+"),
     re.compile(r"- Out of contract: .+"),
