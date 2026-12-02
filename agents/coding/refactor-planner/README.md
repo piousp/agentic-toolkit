@@ -37,11 +37,25 @@ selector:
 candidates: [...]      # mode: plan only
 conventions: ...       # mode: plan only
 references: <dir>      # mode: detect only: where the agent's own reference files live
+repo: <path>           # the tree every read of context runs against; absent: the working directory
+validate: <command>    # the command the finished draft must pass before this run delivers it
 ```
 
 `references:` exists because a path relative to the prompt resolves against the target repository,
 not against the installation: detection cannot read its own law without it, and a detect dispatch
 that omits it is BLOCKED. Plan mode runs on the law written in the prompt and needs no directory.
+
+`repo:` exists because the tree a dispatch is read against is not always the tree the run stands in:
+it names the path of the repository every read of context runs against, the files of the one-hop
+radius, the tests of a candidate and the greps a count needs among them. Every read goes to that
+path, and the run never changes directory into it; with no `repo:` line the reads are the ones this
+file already describes.
+
+`validate:` exists because a draft the parser would reject is cheaper to correct before it leaves
+than after it is saved: it names the command the finished draft must pass, the candidate block or
+the plan goes to the draft path that line carries, and the validated draft is what the run
+delivers.
+
 A dispatch with no `mode:` line, with a mode this agent does not have, or with both at once is
 `## BLOCKED`, and the `Missing:` line names which of the three it is.
 

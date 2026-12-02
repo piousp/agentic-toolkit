@@ -3918,6 +3918,63 @@ pr_report "pablo-code-review contract: no prompt carries an absolute path or a f
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 
+# pablo-code-review contract: SKILL.md and the two READMEs describe the flow the scripts run, a
+# temporary clone at the PR head and a range read from --repo or from the working directory.
+pc_skill="$ROOT/skills/coding/pablo-code-review/SKILL.md"
+pc_docs=("$pc_skill" "$ROOT/skills/coding/pablo-code-review/README.md" "$ROOT/agents/coding/refactor-planner/README.md")
+# pc_doc_problems <check>: one line per document that breaks that check, nothing when they hold it.
+pc_doc_problems() {
+  python3 - "$1" "$ROOT" <<'PY'
+import sys
+
+check, root = sys.argv[1], sys.argv[2]
+skill = open(f"{root}/skills/coding/pablo-code-review/SKILL.md", encoding="utf-8").read()
+annex = "carries the `collect` stderr lines that name the report of that agent, verbatim"
+
+if check == "dispatch-content":
+    if "one diff file and nothing else" in skill:
+        print("SKILL.md: still says a dispatch names one diff file and nothing else")
+    for needle in ("`repo:`", "`validate:`", "`reviewed head <sha7>, tree <sha7>`"):
+        if needle not in skill:
+            print(f"SKILL.md: does not name {needle}")
+elif check == "parser-message":
+    if "never add the parser's message to a dispatch" in skill:
+        print("SKILL.md: still forbids adding the parser's message to a dispatch")
+    if annex not in skill:
+        print(f"SKILL.md: does not carry the annex rule '{annex}'")
+elif check == "range-repository":
+    if "`--repo`" not in skill:
+        print("SKILL.md: does not name `--repo`")
+    elif not any(
+        "range" in line and "repository" in line and "exits 2" in line and "`--repo`" in line
+        for line in skill.splitlines()
+    ):
+        print("SKILL.md: no line names a range with no repository as an exit 2 asking for `--repo`")
+PY
+}
+# pc_docs_unportable <files>: one line per machine path or file host the documents carry.
+pc_docs_unportable() { grep -HnE -e '/(tmp|home)/' -e 'file://' "$@" | sed "s#$ROOT/##"; }
+
+got="$(pc_doc_problems dispatch-content)"
+pr_report "pablo-code-review contract: SKILL.md names the fields the dispatch file carries" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_doc_problems parser-message)"
+pr_report "pablo-code-review contract: SKILL.md lifts only the parser-message clause of a re-dispatch" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_doc_problems range-repository)"
+pr_report "pablo-code-review contract: SKILL.md names --repo and the exit 2 of a range with no repository" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_docs_unportable "${pc_docs[@]}")"
+pr_report "pablo-code-review contract: no document carries an absolute path or a file host" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 
 if command -v pwsh >/dev/null 2>&1; then

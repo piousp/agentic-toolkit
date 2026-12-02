@@ -47,9 +47,10 @@ because a review of a branch nobody named is a review of a guess.
 
 One lens alone belongs to the agent, not to this skill: `code-reviewer` for quality and style,
 `code-qa` for behavior bugs, `refactor-planner` for structure. Each of the three refuses a whole-PR
-review, and the skill never asks for one; a dispatch names a diff file and nothing else. So a
-question with one lens in it costs one agent, and this pass with its three dispatches would be
-waste.
+review, and the skill never asks for one: the script writes every dispatch, and it carries the diff,
+the `repo:` tree the agent reads, the reviewed-head line when that tree stands elsewhere and the
+`validate:` command of the round. So a question with one lens in it costs one agent, and this pass
+with its three dispatches would be waste.
 
 Two more things it will not do. It never posts, resolves or edits a comment on the PR: it drafts the
 comment, and posting stays with you. It never fixes what it finds, either; `code-implementer` applies
@@ -94,10 +95,12 @@ else in the work directory is script-written, and editing it breaks the next ste
   `agents/coding/` in this repository. Without one of them the round stops at exit 4, after
   `collect`.
 - `python3`, for the script that runs every step.
-- `gh`, authenticated, when the target is a PR URL: the diff, the PR text and the existing comments
-  all come through it. A commit range needs no `gh`.
-- A clone of the repository under review. Run everything from there; `prepare` reads git in the
-  current directory and the agents read the working tree for context.
+- `gh`, authenticated, when the target is a PR URL, and nothing else: the diff, the PR text, the
+  existing comments and the temporary clone all come through it. No local clone is needed, because
+  `prepare` clones the repository at the PR head by itself.
+- A clone of the repository under review when the target is a commit range, passed with `--repo DIR`
+  or reached by running from it: `prepare` reads git in that repository and the agents read its tree
+  for context. A range with neither exits 2 and asks for `--repo`. A commit range needs no `gh`.
 
 ## What it leaves on disk
 
@@ -110,6 +113,10 @@ else in the work directory is script-written, and editing it breaks the next ste
   saved reports, the manifest, the parsed records, the groups, the items and, for `pr-review`,
   the existing comments and the interpretation template. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
+- Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
+  one clone per reviewed repository that the next round of the same PR reuses, and the scratch
+  directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
+  removes either of them automatically, so they are deleted by hand when the space matters.
 
 ## What a person decides
 
