@@ -25,6 +25,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: the coverage pattern drops the single-location alternative the line-list form already accepts, so a later change to that form no longer looks like it governs coverage lines without governing them.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/fixtures/pablo-code-review/gh/bin/gh`, `tests/run_tests.sh`: `prepare` reads a pull request from a temporary clone of its repository left detached at the reviewed head, reuses that clone for the next round, refuses a head that moved or a remote it cannot reach with a cured message, and keeps the working-tree warning for range targets.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` writes into the three dispatch files the tree the agents read and the `validate:` command that parses their own draft, with the reviewed head beside a tree that stands elsewhere, and empties the scratch of a round that is prepared again.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `tests/run_tests.sh`: the three reporting agents read the tree the dispatch names in its `repo:` line and put their draft through the `validate:` command before delivering it, with that draft as the only file they may write, so a report the parser would reject is corrected in the agent's own run instead of failing at `collect`.
 
 ### Fixed
 

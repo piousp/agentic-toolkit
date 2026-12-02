@@ -3822,6 +3822,102 @@ pr_report "refactor-planner contract: both files forbid prose under Scope" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "lacks '$rp_scope_prose_rule': $(printf '%s\n' "$got" | paste -sd ' ' -)"
 
+# pablo-code-review contract: the three reporting agents read the tree the dispatch names and
+# validate their own report before they deliver it.
+pc_prompts=("$ROOT/agents/coding/code-reviewer/AGENT.md" "$ROOT/agents/coding/code-qa/AGENT.md" "$ROOT/agents/coding/refactor-planner/AGENT.md")
+# pc_problems <check>: one line per prompt that breaks that check, nothing when all three hold it.
+pc_problems() {
+  python3 - "$1" "$ROOT" <<'PY'
+import re, sys
+
+check, root = sys.argv[1], sys.argv[2]
+prompts = [(agent, f"{root}/agents/coding/{agent}/AGENT.md")
+           for agent in ("code-reviewer", "code-qa", "refactor-planner")]
+output_heading = {"code-reviewer": "## Output format", "code-qa": "## Output format",
+                  "refactor-planner": "## Final output (non-negotiable)"}
+
+
+def headings(text):
+    """The level-2 headings of the prose and the offset of each; a heading inside a fence is not one."""
+    found, fence, offset = [], False, 0
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and line.startswith("## "):
+            found.append((offset, line))
+        offset += len(line) + 1
+    return found
+
+
+def section(text, heading):
+    """One level-2 section of a prompt, from its heading to the next one."""
+    found = headings(text)
+    for index, (offset, line) in enumerate(found):
+        if line == heading:
+            return text[offset:found[index + 1][0] if index + 1 < len(found) else len(text)]
+    return None
+
+
+for agent, path in prompts:
+    text = open(path, encoding="utf-8").read()
+    names = [line for _, line in headings(text)]
+    body = section(text, "## Report validation")
+    if check == "validation-section":
+        if body is None:
+            print(f"{agent}: no ## Report validation section")
+        elif "parse --agent" not in body or "byte for byte" not in body:
+            print(f"{agent}: the section names neither the validation command nor the byte-for-byte delivery")
+    elif check == "validation-order":
+        if body is None:
+            print(f"{agent}: no ## Report validation section")
+        elif names.index("## Report validation") + 1 >= len(names) or names[names.index("## Report validation") + 1] != output_heading[agent]:
+            print(f"{agent}: ## Report validation does not sit directly before {output_heading[agent]}")
+    elif check == "unnamed-repository":
+        if not re.search(r"`repo:`", text):
+            print(f"{agent}: the prompt does not name the `repo:` line")
+        if not re.search(r"\[NEVER\][^\n]*\bcd\b[^\n]*a repository the dispatch does not name", text):
+            print(f"{agent}: no [NEVER] rule against changing directory into a repository the dispatch does not name")
+        if not re.search(r"`reviewed head <sha7>, tree <sha7>`", text):
+            print(f"{agent}: the prompt does not name the `reviewed head <sha7>, tree <sha7>` line")
+    elif check == "detect-dispatch" and agent == "refactor-planner":
+        blocks = [block for block in re.findall(r"^```.*?\n(.*?)^```", text, re.M | re.S) if block.startswith("mode: detect")]
+        if not blocks:
+            print(f"{agent}: no fenced dispatch block opening with `mode: detect`")
+            continue
+        for field in ("repo:", "validate:"):
+            if not re.search(rf"^{field}", blocks[0], re.M):
+                print(f"{agent}: the dispatch block does not name the top-level `{field}` field")
+PY
+}
+# pc_unportable <files>: one line per machine path or file host the prompts carry; check_portability.sh
+# already forbids the rest, so the temporary directory and the file scheme are what this case adds.
+pc_unportable() { grep -HEn -e '/tmp/' -e 'file://' "$@" | sed "s#$ROOT/##"; }
+
+got="$(pc_problems validation-section)"
+pr_report "pablo-code-review contract: the three prompts validate their report before delivering it" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_problems validation-order)"
+pr_report "pablo-code-review contract: the validation section sits directly before the output section" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_problems unnamed-repository)"
+pr_report "pablo-code-review contract: the three prompts read only the tree the repo: line names" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_problems detect-dispatch)"
+pr_report "pablo-code-review contract: the refactor-planner dispatch names repo: and validate:" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_unportable "${pc_prompts[@]}")"
+pr_report "pablo-code-review contract: no prompt carries an absolute path or a file host" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 
 if command -v pwsh >/dev/null 2>&1; then

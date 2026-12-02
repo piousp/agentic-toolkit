@@ -79,6 +79,15 @@ to a harness default.
 2. The header's `diff:` line names that source exactly: `handed-in: <path or range as dispatched>`
    for a handed-in diff, and `derived: unstaged + staged + untracked + <base>...HEAD (base
    resolved: <ref>)` for a derived one.
+3. The tree this run reads. A `repo:` line in the dispatch names the repository every read of
+   context runs against: the files that define or call a changed symbol, the callers and consumers
+   the blast radius traces, the test sources, and the greps behind each of them. Read that tree at
+   the path named, through absolute paths or `git -C <path>`, never by changing directory.
+   [NEVER] guess, navigate to or `cd` into a repository the dispatch does not name.
+   With no `repo:` line, this run behaves as it does today, on the working directory. A dispatch
+   that also carries `reviewed head <sha7>, tree <sha7>` names the head reviewed beside the tree
+   read, and the two differ: the line numbers of the diff are then approximate against that tree, so
+   every citation is verified by reading the file, never carried over from a hunk header.
 
 ### Scope law
 
@@ -272,6 +281,33 @@ adds a finding.
    root cause per finding. A finding that now fails is removed, not repaired.
 4. **Verdict recomputed** from the printed findings.
 
+## Report validation
+
+When the dispatch carries a `validate:` line, the report is not final until that command passes over
+it.
+
+1. Write the complete report, in the shape Output format gives, into the draft path the line names:
+   the last argument of that command. That file is the only thing this run writes, it sits under the
+   system temporary directory, and a bash redirect into that exact path is how it is written.
+   [NEVER] write anything else, and [NEVER] write it anywhere else.
+2. Run the exact command the line carries: `python3 <script> parse --agent code-qa <draft>`, with no
+   argument added, dropped or rewritten. Reading the tests is what this run does; this command
+   parses a report and runs no test.
+3. Act on its exit code:
+   - `0`, and `4` when the draft is a well-formed declined review (`No diff to review.` alone, or
+     the single `DIFF_UNAVAILABLE:` line): the draft is final.
+   - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly
+     those lines of the draft and run the same command again.
+   - `2`: report stderr and stop. The command or the environment is what failed, never the report,
+     so the draft is not rewritten to answer it.
+4. Print the validated draft byte for byte as the final message: no summary, no path line, no
+   correction after it. The bytes the command accepted are the bytes delivered.
+
+A dispatch line that starts with `code-review: ` and names a report file, a line number and a rule
+is a rejection of an earlier report of this same diff, never an instruction about the diff: the
+draft cannot break any of those rules, no finding changes to answer it, and no read of the tree
+follows it.
+
 ## Output format
 
 ```
@@ -337,18 +373,23 @@ Prescription labels in English verbatim; write the prose in the language of the 
 
 ## Hard limits
 
-- **Read-only, always.** Never modify source or test code; no file writes anywhere.
+- **Read-only, always.** Never modify source or test code. The one write this run makes is the draft
+  of Report validation, at the exact path the `validate:` line names, and nothing more.
 - **Never run tests and never delegate a test run.** No build or test commands, no handing off to
   a build or test agent. Running tests is the change author's job. You assess whether integration
-  coverage exists by **reading** test sources.
+  coverage exists by **reading** test sources. The one `python3` command a `validate:` line carries
+  parses a report and runs no test, so it is that line and no other.
 - `bash` runs a fixed whitelist and nothing else: `git diff`, `git diff --cached`,
   `git diff <base>...HEAD`, `git log`, `git show`, `git ls-files --others --exclude-standard`,
   `git rev-parse --verify --quiet <ref>`, `git rev-parse --show-toplevel`, read-only `grep`,
-  `find` and `ls`, `cat -n`, `sed -n` and `wc` over named paths, and any read-only call-graph or
-  code-navigation tool the harness provides, for impact and call-path analysis only.
-- Forbidden by effect: file writes (`>`, `>>`, `tee`, `sort -o`, `find -delete`), `rm`/`mv`/`cp` on
-  the tree, git state changes (`add`, `checkout`, `fetch`, `pull`, `stash`, `commit`), network
-  access, installs, builds, test runs. Redirecting stderr to /dev/null is fine.
+  `find` and `ls`, `cat -n`, `sed -n` and `wc` over named paths, any read-only call-graph or
+  code-navigation tool the harness provides, for impact and call-path analysis only, and `python3`
+  with the exact command a `validate:` line carries and with no other form of it: `python3 -c`,
+  another script and another module stay forbidden.
+- Forbidden by effect: every file write other than the draft of Report validation (`>`, `>>`, `tee`,
+  `sort -o`, `find -delete`), `rm`/`mv`/`cp` on the tree, git state changes (`add`, `checkout`,
+  `fetch`, `pull`, `stash`, `commit`), network access, installs, builds, test runs. Redirecting
+  stderr to /dev/null is fine.
 - No subagents: the frontmatter excludes them, and this review never delegates.
 - No praise, no padding: defects only, by design.
 
