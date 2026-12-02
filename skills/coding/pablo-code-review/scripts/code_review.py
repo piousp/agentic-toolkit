@@ -44,10 +44,13 @@ THREADS_QUERY = (
 )
 DEFAULT_OUT_DIR = ".code-review"
 EPHEMERAL_ROOT = Path("/tmp/pi/session")
+SCRIPT = Path(__file__).resolve()
 DETECT_DISPATCH = """mode: detect
 selector:
   diff: {{ mode: diff, diff: {diff}, sealed: {sealed} }}
 references: {references}
+repo: {repo}
+{heads}{validate}
 """
 
 
@@ -157,8 +160,8 @@ def resolve_out_dir(arg: str | None, environ: dict[str, str], cwd: Path) -> Path
     return cwd / DEFAULT_OUT_DIR
 
 
-def recreate_work_dir(work: Path, slug: str) -> None:
-    """Empty the round's work dir, unless a manifest in it belongs to another target."""
+def recreate_work_dir(work: Path, slug: str, scratch: Path) -> None:
+    """Empty the round's work dir and its scratch, unless a manifest in it belongs to another target."""
     manifest = work / "manifest.json"
     if manifest.exists():
         try:
@@ -169,6 +172,7 @@ def recreate_work_dir(work: Path, slug: str) -> None:
         if owner != slug:
             raise Guard(f"{work} holds the work of another target", 2)
     shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
 
 
 def slugify(text: str) -> str:
@@ -268,8 +272,8 @@ def pull_request_source(url: str, found: re.Match[str]) -> Source:
     return Source(target, slug, head_sha, run_gh(["pr", "diff", url, "--color", "never"]), context)
 
 
-def clone_pull_request(found: re.Match[str], head_sha: str) -> str:
-    """Leave the temporary clone of the pull request at `head_sha` and return the head the review reads."""
+def clone_pull_request(found: re.Match[str], head_sha: str) -> tuple[Path, str]:
+    """The temporary clone of the pull request, left at `head_sha`, and the head it stands on."""
     remote = clone_url(found)
     try:
         clone = repo_cache.ensure_head(
@@ -280,7 +284,7 @@ def clone_pull_request(found: re.Match[str], head_sha: str) -> str:
         )
     except repo_cache.RepoError as error:
         raise Guard(str(error), 2) from error
-    return run_git(["rev-parse", "HEAD"], clone).strip()
+    return clone, run_git(["rev-parse", "HEAD"], clone).strip()
 
 
 def worktree_head(cwd: Path) -> str | None:
@@ -288,6 +292,29 @@ def worktree_head(cwd: Path) -> str | None:
         return run_git(["rev-parse", "HEAD"], cwd).strip()
     except Guard:
         return None
+
+
+def heads_line(head_sha: str, checkout: str | None) -> str:
+    """The line naming the tree a dispatch reads when it does not stand at the reviewed head; empty otherwise."""
+    return f"reviewed head {head_sha[:7]}, tree {checkout[:7]}\n" if checkout and checkout != head_sha else ""
+
+
+def validate_line(agent: str, scratch: Path) -> str:
+    """The line that parses the draft an agent keeps in the scratch dir of the round."""
+    return f"validate: python3 {SCRIPT} parse --agent {agent} {scratch / f'{agent}.md'}"
+
+
+def report_dispatch(agent: str, work: Path, tree: Path, heads: str, scratch: Path) -> str:
+    """The task of one reporting agent: the diff it reviews, the tree it reads and its validate line."""
+    return f"diff: {work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent, scratch)}\n"
+
+
+def scratch_path(work: Path) -> Path:
+    """The scratch dir of one round, under the cache root; a name the cache refuses is an environment error."""
+    try:
+        return repo_cache.scratch_dir(work.name, repo_cache.cache_root())
+    except repo_cache.RepoError as error:
+        raise Guard(str(error), 2) from error
 
 
 def prepare(args: argparse.Namespace) -> int:
@@ -312,19 +339,32 @@ def prepare(args: argparse.Namespace) -> int:
     if unchanged:
         print_no_change(*previous)
         return 3
-    checkout = clone_pull_request(found, head_sha) if found else worktree_head(repo)
+    if found:
+        tree, checkout = clone_pull_request(found, head_sha)
+    else:
+        tree, checkout = repo, worktree_head(repo)
     work = out_dir / f"{slug}-r{round_number}.work"
+    scratch = scratch_path(work)
     references = references_dir(args.references, os.environ)
     if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
         write_atomic(out_dir / ".gitignore", "*\n")
     if work.exists():
-        recreate_work_dir(work, slug)
+        recreate_work_dir(work, slug, scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
     write_atomic(work / "diff.patch", diff)
+    heads = heads_line(head_sha, checkout)
     for agent in ("code-reviewer", "code-qa"):
-        write_atomic(work / "dispatch" / f"{agent}.txt", f"diff: {work / 'diff.patch'}\n")
+        write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
     write_atomic(
         work / "dispatch" / "refactor-planner.txt",
-        DETECT_DISPATCH.format(diff=work / "diff.patch", sealed=digest(diff), references=references),
+        DETECT_DISPATCH.format(
+            diff=work / "diff.patch",
+            sealed=digest(diff),
+            references=references,
+            repo=tree,
+            heads=heads,
+            validate=validate_line("refactor-planner", scratch),
+        ),
     )
     files = read_diff_files(diff)
     if checkout and checkout != head_sha:

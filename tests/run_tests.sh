@@ -784,6 +784,10 @@ rm -rf "$artifacts"
 code_review="$ROOT/skills/coding/pablo-code-review/scripts/code_review.py"
 pr_refs="$ROOT/agents/coding/refactor-planner/references"
 pr_field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$@" 2>/dev/null; }
+# pr_path <file>: the absolute path of a file, as the script resolves its own path in the dispatch it writes.
+pr_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+# pr_scratch <work name>: the scratch dir of one round, under the cache root of the temp dir the case runs in.
+pr_scratch() { python3 -c 'import sys, tempfile; print(tempfile.gettempdir() + "/pablo-code-review/scratch/" + sys.argv[1])' "$1"; }
 pr_report() {
   local label="$1" ok="$2" detail="$3"
   want "$label" || return 0
@@ -824,19 +828,47 @@ pr_report "pablo-code-review prepare: seals the range diff it writes" \
   "$([ "$status" -eq 0 ] && [ -n "$want" ] && [ "$sealed" = "$want" ] && echo 1 || echo 0)" \
   "exit $status, sealed '$sealed', want '$want', output $out"
 
-want="$(printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\n' "$pr_work" "$want" "$pr_refs")"
+pr_tree="$(git -C "$pr_repo" rev-parse --show-toplevel)"
+pr_script="$(pr_path "$code_review")"
+pr_round_scratch="$(pr_scratch widget-main..feature-r1.work)"
+want="$(printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\nrepo: %s\nvalidate: python3 %s parse --agent refactor-planner %s/refactor-planner.md\n' "$pr_work" "$want" "$pr_refs" "$pr_tree" "$pr_script" "$pr_round_scratch")"
 got="$(cat "$pr_work/dispatch/refactor-planner.txt" 2>/dev/null)"
-pr_report "pablo-code-review prepare: the refactor-planner dispatch carries the seal and the references dir" \
+pr_report "pablo-code-review prepare: the refactor-planner dispatch carries the seal, the references dir, the tree and its validate command" \
   "$([ -n "$got" ] && [ "$got" = "$want" ] && echo 1 || echo 0)" \
   "got '$got', want '$want'"
 
-printf 'diff: %s/diff.patch\n' "$pr_work" > "$pr_root/want-diff-only.txt"
 ok=1
 for agent in code-reviewer code-qa; do
-  cmp -s "$pr_root/want-diff-only.txt" "$pr_work/dispatch/$agent.txt" || ok=0
+  printf 'diff: %s/diff.patch\nrepo: %s\nvalidate: python3 %s parse --agent %s %s/%s.md\n' \
+    "$pr_work" "$pr_tree" "$pr_script" "$agent" "$pr_round_scratch" "$agent" > "$pr_root/want-$agent.txt"
+  cmp -s "$pr_root/want-$agent.txt" "$pr_work/dispatch/$agent.txt" || ok=0
 done
-pr_report "pablo-code-review prepare: code-reviewer and code-qa get only the diff path" "$ok" \
-  "dispatch files differ from $(cat "$pr_root/want-diff-only.txt")"
+pr_report "pablo-code-review prepare: code-reviewer and code-qa get the diff, the tree and their validate command" "$ok" \
+  "dispatch files '$(cat "$pr_work/dispatch/code-reviewer.txt" "$pr_work/dispatch/code-qa.txt" 2>&1 | tr '\n' '|')', want '$(cat "$pr_root/want-code-reviewer.txt" "$pr_root/want-code-qa.txt" 2>&1 | tr '\n' '|' )'"
+
+# A range whose local HEAD is not the reviewed head: the three dispatch files name both heads, once.
+git -C "$pr_repo" checkout -q main
+pr_stale_out="$pr_root/stale-out"
+mkdir "$pr_stale_out"
+pr_reviewed="$(git -C "$pr_repo" rev-parse feature)"
+pr_local="$(git -C "$pr_repo" rev-parse main)"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_stale_out" --references "$pr_refs" 2> "$pr_root/stale.err")"
+status=$?
+pr_stale_work="$pr_stale_out/widget-main..feature-r1.work"
+heads="reviewed head ${pr_reviewed:0:7}, tree ${pr_local:0:7}"
+warning="code-review: warning: working tree is at ${pr_local:0:7}, not the reviewed head ${pr_reviewed:0:7}"
+ok=1
+[ "$status" -eq 0 ] || ok=0
+[ "$(cat "$pr_root/stale.err")" = "$warning" ] || ok=0
+[ "$(wc -l < "$pr_root/stale.err")" -eq 1 ] || ok=0
+for agent in code-reviewer code-qa refactor-planner; do
+  [ "$(grep -cF -- "$heads" "$pr_stale_work/dispatch/$agent.txt" 2>/dev/null)" = 1 ] || ok=0
+done
+[ "$(pr_field "$pr_stale_work/manifest.json" worktree_head)" = "$pr_local" ] || ok=0
+[ "$(pr_field "$pr_stale_work/manifest.json" head_sha)" = "$pr_reviewed" ] || ok=0
+pr_report "pablo-code-review prepare: a range whose local head is not the reviewed head names both heads in the three dispatch files" "$ok" \
+  "exit $status, stderr '$(cat "$pr_root/stale.err" 2>/dev/null)', dispatch '$(cat "$pr_stale_work"/dispatch/*.txt 2>&1 | tr '\n' '|')', want '$heads', worktree_head '$(pr_field "$pr_stale_work/manifest.json" worktree_head)', head_sha '$(pr_field "$pr_stale_work/manifest.json" head_sha)'"
+git -C "$pr_repo" checkout -q feature
 
 pr_empty="$pr_root/empty"
 mkdir "$pr_empty"
@@ -2870,6 +2902,87 @@ got="$(git -C "$pr_g_clone1" rev-parse HEAD 2>&1) $(git -C "$pr_g_clone1" symbol
 pr_report "pablo-code-review prepare: a PR is reviewed from a temporary clone when the cwd is not a repository" \
   "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_g_work1" ] && cmp -s "$pr_g_work1/diff.patch" "$pr_gh_dir/pr.diff" && [ "$got" = "$pr_g_head detached" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', clone holds '$(ls -A "$pr_g_clone1" 2>&1 | tr '\n' ' ')', head '$got', want '$pr_g_head detached', stderr '$(cat "$pr_g_root/one.err" 2>/dev/null)'"
+
+# The three dispatch files name the clone the agents read and the command that validates their report, and the
+# scratch of the round starts empty.
+pr_g_disp_tmp="$(pr_g_tmp dispatch)"
+mkdir "$pr_g_root/dispatch-out"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" --references "$pr_refs" 2> "$pr_g_root/dispatch.err")"
+status=$?
+pr_g_disp_work="$pr_g_root/dispatch-out/acme-widget-pr12-r1.work"
+pr_g_disp_clone="$pr_g_disp_tmp/pablo-code-review/repos/git.example.test/acme/widget"
+pr_g_disp_scratch="$pr_g_disp_tmp/pablo-code-review/scratch/acme-widget-pr12-r1.work"
+ok=1
+[ "$status" -eq 0 ] || ok=0
+for agent in code-reviewer code-qa; do
+  printf 'diff: %s/diff.patch\nrepo: %s\nvalidate: python3 %s parse --agent %s %s/%s.md\n' \
+    "$pr_g_disp_work" "$pr_g_disp_clone" "$pr_script" "$agent" "$pr_g_disp_scratch" "$agent" > "$pr_g_root/want-$agent.txt"
+  cmp -s "$pr_g_root/want-$agent.txt" "$pr_g_disp_work/dispatch/$agent.txt" || ok=0
+done
+printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\nrepo: %s\nvalidate: python3 %s parse --agent refactor-planner %s/refactor-planner.md\n' \
+  "$pr_g_disp_work" "$(pr_field "$pr_g_disp_work/manifest.json" sealed)" "$pr_refs" "$pr_g_disp_clone" "$pr_script" "$pr_g_disp_scratch" > "$pr_g_root/want-refactor-planner.txt"
+cmp -s "$pr_g_root/want-refactor-planner.txt" "$pr_g_disp_work/dispatch/refactor-planner.txt" || ok=0
+[ -z "$(cat "$pr_g_root/dispatch.err" 2>/dev/null)" ] || ok=0
+[ -z "$(grep -l '^reviewed head ' "$pr_g_disp_work"/dispatch/*.txt 2>/dev/null)" ] || ok=0
+[ -d "$pr_g_disp_scratch" ] && [ -z "$(ls -A "$pr_g_disp_scratch")" ] || ok=0
+pr_report "pablo-code-review prepare: a PR dispatch names the clone and the validate command, and the round's scratch starts empty" "$ok" \
+  "exit $status, dispatch '$(cat "$pr_g_disp_work"/dispatch/*.txt 2>&1 | tr '\n' '|' )', want '$(cat "$pr_g_root"/want-*.txt 2>&1 | tr '\n' '|' )', stderr '$(cat "$pr_g_root/dispatch.err" 2>/dev/null)', scratch holds '$(ls -A "$pr_g_disp_scratch" 2>&1)'"
+
+# A draft the agent validated survives a prepare of another round of the target and not a re-prepare of the same round.
+printf 'draft\n' > "$pr_g_disp_scratch/code-reviewer.md"
+(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-other" --references "$pr_refs" > /dev/null 2>&1)
+kept="gone"
+[ -f "$pr_g_disp_scratch/code-reviewer.md" ] && kept="there"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" --references "$pr_refs" 2>&1)"
+status=$?
+ok=1
+[ "$kept" = there ] || ok=0
+[ "$status" -eq 0 ] || ok=0
+[ ! -e "$pr_g_disp_scratch/code-reviewer.md" ] || ok=0
+[ -d "$pr_g_disp_scratch" ] && [ -z "$(ls -A "$pr_g_disp_scratch")" ] || ok=0
+pr_report "pablo-code-review prepare: a draft in the round's scratch survives another round and not a re-prepare of the same one" "$ok" \
+  "exit $status, after the other round the draft was $kept, after the re-prepare the scratch holds '$(ls -A "$pr_g_disp_scratch" 2>&1)', output '$out'"
+
+# pr_g_validate <agent> <report>: writes <report> as the round's <agent>.md, then runs that agent's validate line
+# verbatim, from outside every repository; sets $val_status and $val_out.
+pr_g_validate() {
+  local line
+  line="$(grep -m1 '^validate: ' "$pr_g_val_work/dispatch/$1.txt" | sed 's/^validate: //')"
+  cp "$2" "$pr_g_val_scratch/$1.md"
+  if [ -z "$line" ]; then
+    val_out="the dispatch of $1 carries no validate line"
+    val_status=99
+    return 0
+  fi
+  val_out="$(cd "$pr_g_root" && eval "$line" 2>&1)"
+  val_status=$?
+}
+pr_g_val_tmp="$(pr_g_tmp validate)"
+mkdir "$pr_g_root/validate-out"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_val_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/validate-out" --references "$pr_refs" 2>&1)"
+status=$?
+pr_g_val_work="$pr_g_root/validate-out/acme-widget-pr12-r1.work"
+pr_g_val_scratch="$pr_g_val_tmp/pablo-code-review/scratch/acme-widget-pr12-r1.work"
+ok=1
+detail=""
+for agent in code-reviewer code-qa refactor-planner; do
+  pr_g_validate "$agent" "$FIX/pablo-code-review/reports/$agent/valid.md"
+  [ "$val_status" -eq 0 ] || { ok=0; detail="$detail | $agent: exit $val_status, $val_out"; }
+done
+pr_report "pablo-code-review prepare: the validate line of each dispatch accepts that agent's own report" "$ok" \
+  "exit $status$detail"
+
+sed 's/Lens: data/Lens: guess/' "$FIX/pablo-code-review/reports/code-qa/valid.md" > "$pr_g_root/broken-code-qa.md"
+sed 's/^|---|---|---|---|---|---|---|$/|---|---|---|---|---|/' "$FIX/pablo-code-review/reports/code-reviewer/valid.md" > "$pr_g_root/broken-code-reviewer.md"
+sed 's/### Summary: 2 candidates/### Summary: 3 candidates/' "$FIX/pablo-code-review/reports/refactor-planner/valid.md" > "$pr_g_root/broken-refactor-planner.md"
+ok=1
+detail=""
+for agent in code-reviewer code-qa refactor-planner; do
+  pr_g_validate "$agent" "$pr_g_root/broken-$agent.md"
+  [ "$val_status" -eq 1 ] || { ok=0; detail="$detail | $agent: exit $val_status, $val_out"; }
+done
+pr_report "pablo-code-review prepare: the same validate line refuses a report that breaks its grammar" "$ok" \
+  "exit $status$detail"
 
 pr_g_tmp2="$(pr_g_tmp two)"
 pr_g_clone2="$pr_g_tmp2/pablo-code-review/repos/git.example.test/acme/widget"

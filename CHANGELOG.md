@@ -24,6 +24,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: both say that under `### Scope` only the bullets of the template appear, with no prose paragraph and no extra line, since the parser reads nothing else there.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: the coverage pattern drops the single-location alternative the line-list form already accepts, so a later change to that form no longer looks like it governs coverage lines without governing them.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/fixtures/pablo-code-review/gh/bin/gh`, `tests/run_tests.sh`: `prepare` reads a pull request from a temporary clone of its repository left detached at the reviewed head, reuses that clone for the next round, refuses a head that moved or a remote it cannot reach with a cured message, and keeps the working-tree warning for range targets.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` writes into the three dispatch files the tree the agents read and the `validate:` command that parses their own draft, with the reviewed head beside a tree that stands elsewhere, and empties the scratch of a round that is prepared again.
 
 ### Fixed
 
