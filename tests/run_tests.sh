@@ -3215,6 +3215,9 @@ lines = [
     "error: Authentication failed for remote",
     "fatal: repository not found",
     "fatal: the requested ref does not exist",
+    "fatal: 'nope.git' does not appear to be a git repository",
+    "fatal: couldn't find remote ref refs/pull/9/head",
+    "fatal: no such ref",
     "fatal: unable to access remote: Could not resolve host",
     "fatal: Connection reset by peer",
     "fatal: TRANSPORT ERROR: SSL certificate problem",
@@ -3224,7 +3227,7 @@ print(" | ".join(f"{line} -> {classify(line)}" for line in lines))
 PY
 )"
 pr_report "pablo-code-review repo_cache: classify reads one category from each canonical stderr line" \
-  "$([ "$got" = "fatal: No space left on device -> disk | remote: Disk quota exceeded -> disk | fatal: could not read Username: terminal prompts disabled -> auth | error: Authentication failed for remote -> auth | fatal: repository not found -> not_found | fatal: the requested ref does not exist -> not_found | fatal: unable to access remote: Could not resolve host -> network | fatal: Connection reset by peer -> network | fatal: TRANSPORT ERROR: SSL certificate problem -> network | fatal: something else went wrong -> other" ] && echo 1 || echo 0)" \
+  "$([ "$got" = "fatal: No space left on device -> disk | remote: Disk quota exceeded -> disk | fatal: could not read Username: terminal prompts disabled -> auth | error: Authentication failed for remote -> auth | fatal: repository not found -> not_found | fatal: the requested ref does not exist -> not_found | fatal: 'nope.git' does not appear to be a git repository -> not_found | fatal: couldn't find remote ref refs/pull/9/head -> not_found | fatal: no such ref -> not_found | fatal: unable to access remote: Could not resolve host -> network | fatal: Connection reset by peer -> network | fatal: TRANSPORT ERROR: SSL certificate problem -> network | fatal: something else went wrong -> other" ] && echo 1 || echo 0)" \
   "got '$got'"
 
 rc_root="$(mktemp -d)"
@@ -3280,6 +3283,57 @@ PY
 pr_report "pablo-code-review repo_cache: ensure_head clones, verifies the fetched head, reuses the clone and refuses a moved PR" \
   "$([ "$got" = "path=widget head=$rc_sha detached=1 kept=1 staging=0 refused=ok" ] && echo 1 || echo 0)" \
   "got '$got', want 'path=widget head=$rc_sha detached=1 kept=1 staging=0 refused=ok'"
+
+got="$(python3 - "$rc_scripts" "$rc_root/cache-no-ref" "file://$rc_bare" "refs/pull/99/head" <<'PY' 2>&1
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from repo_cache import RepoError, ensure_head, repo_dir
+
+# The cured categories read English stderr, so git is pinned to the C locale.
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+cache, remote, ref = sys.argv[2:5]
+path = repo_dir("local", "acme", "widget", Path(cache))
+try:
+    ensure_head(remote, path, ref, "0" * 40)
+except RepoError as error:
+    message = str(error)
+    names = message.startswith(f"the remote or the ref does not exist: {remote}")
+    print(f"names={int(names)} ref={int(ref in message)} raw={int('fatal:' in message)} message={message}")
+else:
+    print("no error")
+PY
+)"
+pr_report "pablo-code-review repo_cache: a failed fetch names the remote in the cured phrase and names the ref, never the raw stderr" \
+  "$([ "$got" = "names=1 ref=1 raw=0 message=the remote or the ref does not exist: file://$rc_bare (ref refs/pull/99/head)" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$rc_scripts" "$rc_root/cache-no-remote" "file://$rc_root/nope.git" <<'PY' 2>&1
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from repo_cache import RepoError, ensure_head, repo_dir
+
+# The cured categories read English stderr, so git is pinned to the C locale.
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+cache, remote = sys.argv[2:4]
+path = repo_dir("local", "acme", "widget", Path(cache))
+try:
+    ensure_head(remote, path, "refs/pull/1/head", "0" * 40)
+except RepoError as error:
+    message = str(error)
+    print(f"raw={int('fatal:' in message)} message={message}")
+else:
+    print("no error")
+PY
+)"
+pr_report "pablo-code-review repo_cache: a failed clone names the remote and, for a credential failure, the gh action" \
+  "$([ "$got" = "raw=0 message=git could not authenticate against the remote: file://$rc_root/nope.git (check gh auth status and gh auth setup-git)" ] && echo 1 || echo 0)" \
+  "got '$got'"
 rm -rf "$rc_root"
 
 # refactor-planner references: the files of agents/coding/refactor-planner/references agree with the Language scope table.

@@ -21,7 +21,13 @@ CATEGORIES = (
             re.IGNORECASE,
         ),
     ),
-    ("not_found", re.compile(r"not found|does not exist|no such file or directory", re.IGNORECASE)),
+    (
+        "not_found",
+        re.compile(
+            r"not found|does not exist|no such file or directory|does not appear to be a git repository|couldn't find remote ref|no such ref",
+            re.IGNORECASE,
+        ),
+    ),
     ("network", re.compile(r"could not resolve host|connection|timed out|ssl|tls|network|unreachable|reset by peer", re.IGNORECASE)),
 )
 CURED = {
@@ -31,6 +37,7 @@ CURED = {
     "network": "git could not reach the remote",
     "other": "git failed",
 }
+ACTION = {"auth": " (check gh auth status and gh auth setup-git)"}
 
 
 class RepoError(Exception):
@@ -83,9 +90,10 @@ def run(prefix: list[str], env: dict[str, str], args: list[str], cwd: Path | Non
     return subprocess.run(["git", *prefix, *args], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True, errors="replace")
 
 
-def failure(done: subprocess.CompletedProcess[str], detail: str = "") -> RepoError:
-    """The RepoError one failed git run earns: its cured category, never the raw stderr, with `detail` after it."""
-    return RepoError(f"{CURED[classify(done.stderr)]}{detail}")
+def failure(done: subprocess.CompletedProcess[str], remote: str, detail: str = "") -> RepoError:
+    """The RepoError one failed git run earns: its cured category, the remote it ran against and `detail`, never the raw stderr."""
+    category = classify(done.stderr)
+    return RepoError(f"{CURED[category]}: {remote}{detail}{ACTION.get(category, '')}")
 
 
 def kept(path: Path, remote: str, prefix: list[str], env: dict[str, str]) -> bool:
@@ -106,7 +114,7 @@ def clone(remote: str, path: Path, prefix: list[str], env: dict[str, str]) -> No
     done = run(prefix, env, ["clone", "--depth", "1", "--no-tags", remote, str(staging)])
     if done.returncode != 0:
         shutil.rmtree(staging, ignore_errors=True)
-        raise failure(done)
+        raise failure(done, remote)
     try:
         os.replace(staging, path)
     except OSError as error:
@@ -122,13 +130,13 @@ def ensure_head(remote: str, path: Path, ref: str, expected_sha: str) -> Path:
         clone(remote, path, prefix, env)
     fetched = run(prefix, env, ["fetch", "--depth", "1", "--no-tags", "origin", ref], path)
     if fetched.returncode != 0:
-        raise failure(fetched, f": the ref {ref} is not in {remote}")
+        raise failure(fetched, remote, f" (ref {ref})")
     head = run(prefix, env, ["rev-parse", "FETCH_HEAD"], path)
     if head.returncode != 0:
-        raise failure(head)
+        raise failure(head, remote, f" (expected {expected_sha})")
     if head.stdout.strip() != expected_sha:
         raise RepoError(f"the PR moved while preparing: fetched {head.stdout.strip()}, expected {expected_sha}")
     done = run(prefix, env, ["checkout", "--detach", "--quiet", expected_sha], path)
     if done.returncode != 0:
-        raise failure(done)
+        raise failure(done, remote)
     return path
