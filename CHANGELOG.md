@@ -4,6 +4,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-03
 
+### Added
+
+- `tests/fixtures/pablo-code-review/reports/code-reviewer/`: nine invalid reports pin one broken rule each and two valid ones pin the `repo check` row and a tab-continued bullet.
+
 ### Changed
 
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/code-reviewer/`: the code-reviewer parser checks the two Coverage tables, the tier and the tag a section carries, the order within a tier, a Minor's fix, the declared `derived:` source and the exact headings, and collect warns on a finding that cites a line outside every hunk.
