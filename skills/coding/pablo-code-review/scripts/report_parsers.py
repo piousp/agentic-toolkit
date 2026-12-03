@@ -95,12 +95,41 @@ COUNTED_TIERS = {"blockers": "Blocker", "major": "Major", "minor": "Minor", "nit
 
 
 class ReportError(Exception):
-    """The first line of a report that breaks its grammar, with the rule it breaks."""
+    """One line of a report that breaks its grammar, with the rule it breaks.
+
+    `all` carries every violation one parse pass found, in the order it met them;
+    `line` and `message` keep the first one, so a caller that reads only those
+    keeps its old behaviour.
+    """
 
     def __init__(self, line: int, message: str) -> None:
         super().__init__(f"{line}: {message}")
         self.line = line
         self.message = message
+        self.all: tuple[tuple[int, str], ...] = ((line, message),)
+
+
+class Problems:
+    """The violations of one parse pass, collected instead of raised on the first."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[int, str]] = []
+
+    def add(self, line: int, message: str) -> None:
+        self.items.append((line, message))
+
+    def add_error(self, error: ReportError) -> None:
+        self.add(error.line, error.message)
+
+    def raise_if_any(self) -> None:
+        """Raise one ReportError carrying every violation, or return quietly."""
+        if not self.items:
+            return
+        first_line, first_message = self.items[0]
+        rest = "".join(f"\n{line}: {message}" for line, message in self.items[1:])
+        raised = ReportError(first_line, first_message + rest)
+        raised.all = tuple(self.items)
+        raise raised
 
 
 class Severity(Enum):
@@ -264,102 +293,184 @@ def add_label(number: int, labelled: re.Match[str], fields: list[list]) -> None:
     fields.append([label, text, number])
 
 
-def numbered_findings(body: list[Line]) -> list[Record]:
+def numbered_findings(body: list[Line], problems: Problems) -> list[Record]:
     findings: list[Record] = []
     header: Line | None = None
     found: re.Match[str] | None = None
     fields: list[list] = []
+    broken = False
+    expected = 0
+    last_rank: int | None = None
+
+    def close() -> None:
+        nonlocal header, found, fields, broken
+        if header and found and not broken:
+            try:
+                findings.append(finished_finding(header, found, fields))
+            except ReportError as error:
+                problems.add_error(error)
+        header, found, fields, broken = None, None, [], False
+
     for number, line in body:
         opened = QA_FINDING.fullmatch(line)
         if opened:
-            if header and found:
-                findings.append(finished_finding(header, found, fields))
-            if int(opened["number"]) != len(findings) + 1:
-                raise ReportError(number, f"findings are numbered 1..n, this one should be {len(findings) + 1}")
-            if findings and Severity[opened["severity"]].rank < Severity[findings[-1].severity].rank:
-                raise ReportError(number, "findings run from the most severe to the least")
+            close()
+            expected += 1
+            if int(opened["number"]) != expected:
+                problems.add(number, f"findings are numbered 1..n, this one should be {expected}")
+                broken = True
+            if last_rank is not None and Severity[opened["severity"]].rank < last_rank:
+                problems.add(number, "findings run from the most severe to the least")
+                broken = True
+            last_rank = Severity[opened["severity"]].rank
             header, found, fields = (number, line), opened, []
             continue
         if not line.startswith((" ", "\t")):
-            raise ReportError(number, "a finding header is `N. [BLOCK|HIGH|MEDIUM|LOW] path:lines: defect`, on one line")
+            problems.add(number, "a finding header is `N. [BLOCK|HIGH|MEDIUM|LOW] path:lines: defect`, on one line")
+            close()
+            broken = True
+            continue
+        if broken:
+            continue
         labelled = QA_LABEL.fullmatch(line)
         if labelled:
-            add_label(number, labelled, fields)
-        elif fields:
+            if header is None:
+                problems.add(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
+                broken = True
+                continue
+            try:
+                add_label(number, labelled, fields)
+            except ReportError as error:
+                problems.add_error(error)
+                broken = True
+        elif fields and header is not None:
             fields[-1][1] = (fields[-1][1] + " " + line.strip()).strip()
         else:
-            raise ReportError(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
-    if header and found:
-        findings.append(finished_finding(header, found, fields))
+            problems.add(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
+            broken = True
+    close()
     return findings
 
 
-def coverage_records(body: list[Line]) -> list[Record]:
+def coverage_records(body: list[Line], problems: Problems) -> list[Record]:
     records: list[Record] = []
     for index, (number, line) in enumerate(body, start=1):
         found = QA_COVERAGE.fullmatch(line)
         if not found:
-            raise ReportError(number, f"a coverage line is `- <path[:lines]|{OTHER_PATHS}|{NO_SUITE}>: COVERED|PARTIAL|NOT COVERED (<detail>)`")
+            problems.add(number, f"a coverage line is `- <path[:lines]|{OTHER_PATHS}|{NO_SUITE}>: COVERED|PARTIAL|NOT COVERED (<detail>)`")
+            continue
         where, status, detail = found["where"], found["status"], found["detail"]
         key, ref = f"qa.C{index}", f"coverage line {index}"
         if where == NO_SUITE:
             if status != "NOT COVERED":
-                raise ReportError(number, f"`{NO_SUITE}` takes only NOT COVERED")
+                problems.add(number, f"`{NO_SUITE}` takes only NOT COVERED")
+                continue
             records.append(record(key, ref, status, Severity.FYI, f"No integration suite ({detail})", ()))
         elif status != "COVERED":
-            records.append(record(key, ref, status, Severity.GAP, detail, coverage_locations(number, where), (("Status", status),)))
+            try:
+                locations = coverage_locations(number, where)
+            except ReportError as error:
+                problems.add_error(error)
+                continue
+            records.append(record(key, ref, status, Severity.GAP, detail, locations, (("Status", status),)))
     return records
 
 
-def question_records(heading: Line, body: list[Line]) -> list[Record]:
+def question_records(heading: Line, body: list[Line], problems: Problems) -> list[Record]:
     if not body:
-        raise ReportError(heading[0], "Open Questions holds `- (none)` or one line per question")
+        problems.add(heading[0], "Open Questions holds `- (none)` or one line per question")
+        return []
     if [line for _, line in body] == ["- (none)"]:
         return []
     records: list[Record] = []
     for index, (number, line) in enumerate(body, start=1):
         found = QA_QUESTION.fullmatch(line)
         if not found:
-            raise ReportError(number, f"an open question is `- <path:lines|{NO_FILE}> - <question and lookup>`, or `- (none)` alone")
-        records.append(record(f"qa.Q{index}", f"open question {index}", "QUESTION", Severity.QUESTION, found["text"], locations_of(number, found["where"])))
+            problems.add(number, f"an open question is `- <path:lines|{NO_FILE}> - <question and lookup>`, or `- (none)` alone")
+            continue
+        try:
+            locations = locations_of(number, found["where"])
+        except ReportError as error:
+            problems.add_error(error)
+            continue
+        records.append(record(f"qa.Q{index}", f"open question {index}", "QUESTION", Severity.QUESTION, found["text"], locations))
     return records
 
 
+def heading_or_none(sections: list[tuple[Line, list[Line]]], index: int, heading: str, last: int, problems: Problems) -> tuple[Line, list[Line]] | None:
+    """The heading and body at that index, or the violation recorded and None."""
+    try:
+        return expect_heading(sections, index, heading, last)
+    except ReportError as error:
+        problems.add_error(error)
+        return None
+
+
 def parse_code_qa(text: str) -> Parsed:
+    """Parse one code-qa report, collecting every violation of the pass before raising."""
+    problems = Problems()
+    parsed = _parse_code_qa(text, problems)
+    problems.raise_if_any()
+    assert parsed is not None
+    return parsed
+
+
+def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
     lines = numbered_lines(text)
-    if not lines or not QA_TITLE.fullmatch(lines[0][1]):
-        raise ReportError(lines[0][0] if lines else 1, "the first line is `## Code QA: <context>`")
+    if not lines:
+        problems.add(1, "the first line is `## Code QA: <context>`")
+        return None
+    if not QA_TITLE.fullmatch(lines[0][1]):
+        problems.add(lines[0][0], "the first line is `## Code QA: <context>`")
     last = lines[-1][0]
     header, sections = split_sections(lines[1:])
-    sources = [line[len("diff: "):] for _, line in header if QA_DIFF.fullmatch(line)]
+    sources = [(number, line[len("diff: "):]) for number, line in header if QA_DIFF.fullmatch(line)]
     if len(sources) != 1:
-        raise ReportError(lines[0][0], "the header holds one `diff: handed-in: <source>` or `diff: derived: <source>` line")
-    findings_heading, body = expect_heading(sections, 0, FINDINGS_HEADING, last)
+        problems.add(sources[1][0] if len(sources) > 1 else lines[0][0],
+                     "the header holds one `diff: handed-in: <source>` or `diff: derived: <source>` line")
+    findings = heading_or_none(sections, 0, FINDINGS_HEADING, last, problems)
+    if findings is None:
+        return None
+    findings_heading, body = findings
     if not body:
-        raise ReportError(findings_heading[0], "Findings holds numbered findings or a single declared line")
+        problems.add(findings_heading[0], "Findings holds numbered findings or a single declared line")
+        return None
     opening = body[0][1]
     declined = NO_DIFF if opening == NO_DIFF else opening if QA_DIFF_UNAVAILABLE.fullmatch(opening) else None
     if (declined or opening == NO_DEFECTS) and len(body) != 1:
-        raise ReportError(body[1][0], f"`{opening}` stands alone under Findings")
-    records = [] if declined or opening == NO_DEFECTS else numbered_findings(body)
+        problems.add(body[1][0], f"`{opening}` stands alone under Findings")
+        return None
+    records = [] if declined or opening == NO_DEFECTS else numbered_findings(body, problems)
     if not declined:
-        coverage_heading, coverage = expect_heading(sections, 1, COVERAGE_HEADING, last)
-        if not coverage:
-            raise ReportError(coverage_heading[0], "Integration Coverage holds at least one line")
-        records += coverage_records(coverage)
-        questions_heading, questions = expect_heading(sections, 2, QUESTIONS_HEADING, last)
-        records += question_records(questions_heading, questions)
-    (verdict_number, verdict_line), _ = expect_heading(sections, 1 if declined else 3, "### Verdict", last)
+        coverage = heading_or_none(sections, 1, COVERAGE_HEADING, last, problems)
+        if coverage is None:
+            return None
+        coverage_heading, coverage_body = coverage
+        if not coverage_body:
+            problems.add(coverage_heading[0], "Integration Coverage holds at least one line")
+            return None
+        records += coverage_records(coverage_body, problems)
+        questions = heading_or_none(sections, 2, QUESTIONS_HEADING, last, problems)
+        if questions is None:
+            return None
+        questions_heading, questions_body = questions
+        records += question_records(questions_heading, questions_body, problems)
+    verdict_section = heading_or_none(sections, 1 if declined else 3, "### Verdict", last, problems)
+    if verdict_section is None:
+        return None
+    (verdict_number, verdict_line), _ = verdict_section
     verdict = QA_VERDICT.fullmatch(verdict_line)
     if not verdict:
-        raise ReportError(verdict_number, "the verdict line is `### Verdict: PASS`, `### Verdict: BLOCK` or `### Verdict: NEEDS CLARIFICATION`")
-    if declined:
-        if verdict["verdict"] != "NEEDS CLARIFICATION":
-            raise ReportError(verdict_number, "a review that did not run closes with `### Verdict: NEEDS CLARIFICATION`")
-    elif (verdict["verdict"] == "BLOCK") != any(r.severity in BLOCKING for r in records if r.key.startswith("qa.F")):
-        raise ReportError(verdict_number, "the verdict is BLOCK exactly when a BLOCK or HIGH finding exists")
+        problems.add(verdict_number, "the verdict line is `### Verdict: PASS`, `### Verdict: BLOCK` or `### Verdict: NEEDS CLARIFICATION`")
+        return None
+    if declined and verdict["verdict"] != "NEEDS CLARIFICATION":
+        problems.add(verdict_number, "a review that did not run closes with `### Verdict: NEEDS CLARIFICATION`")
+        return None
+    if not declined and (verdict["verdict"] == "BLOCK") != any(r.severity in BLOCKING for r in records if r.key.startswith("qa.F")):
+        problems.add(verdict_number, "the verdict is BLOCK exactly when a BLOCK or HIGH finding exists")
     status = "reviewed" if not declined else "no_changes" if declined == NO_DIFF else "diff_unavailable"
-    return Parsed("code-qa", status, verdict["verdict"], sources[0], declined, tuple(records))
+    source = sources[0][1] if len(sources) == 1 else None
+    return Parsed("code-qa", status, verdict["verdict"], source, declined, tuple(records))
 
 
 def table_cells(line: str) -> list[str]:

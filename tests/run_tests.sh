@@ -1229,6 +1229,29 @@ pr_qa_rejects "a coverage line list with an empty element is rejected" "a covera
 pr_qa_rejects "a finding header listing several locations is rejected" "a finding header is" valid.md \
   't = t.replace("1. [BLOCK] src/order.ts:10-14:", "1. [BLOCK] src/order.ts:10,12:")'
 
+qa_rules="$pr_qa/valid-rules.md"
+out="$(python3 "$code_review" parse --agent code-qa "$qa_rules" 2>"$pr_parse_root/stderr")"
+status=$?
+keys="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' 2>/dev/null)"
+pr_report "pablo-code-review parse code-qa: the label order, the numbering and the single diff line accept a report" \
+  "$([ "$status" -eq 0 ] && [ "$keys" = "qa.F1,qa.F2,qa.C1,qa.C2" ] && echo 1 || echo 0)" \
+  "exit $status, keys '$keys', stderr $(cat "$pr_parse_root/stderr")"
+
+qa_order="$pr_qa/invalid-label-order.md"
+out="$(python3 "$code_review" parse --agent code-qa "$qa_order" 2>&1)"
+status=$?
+pr_report "pablo-code-review parse code-qa: a label out of order is rejected" \
+  "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $qa_order:8: the labels come once each"* ]] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+qa_multi="$pr_qa/invalid-multiple.md"
+out="$(python3 "$code_review" parse --agent code-qa "$qa_multi" 2>&1)"
+status=$?
+lines="$(printf '%s\n' "$out" | wc -l)"
+pr_report "pablo-code-review parse code-qa: one pass reports every violation, not only the first" \
+  "$([ "$status" -eq 1 ] && [ "$lines" -eq 3 ] && [[ "$out" == "code-review: $qa_multi:3: the header holds one"* ]] && [[ "$out" == *"14: the labels come once each"* ]] && [[ "$out" == *"16: findings are numbered 1..n, this one should be 3"* ]] && echo 1 || echo 0)" \
+  "exit $status, lines $lines, output '$out'"
+
 rm -rf "$pr_parse_root"
 
 # pablo-code-review parse: the code-reviewer report.

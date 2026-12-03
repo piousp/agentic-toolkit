@@ -6,6 +6,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: one code-qa parse pass collects every violation it meets and raises them together, with the first kept on `line` and `message`.
+- `tests/fixtures/pablo-code-review/reports/code-qa/`, `tests/run_tests.sh`: three fixtures pin the label order, the consecutive numbering and the single `diff:` line, and one draft with three violations must report all three.
 - `agents/coding/code-qa/AGENT.md`: the description sends a bare review request with no behavior angle to code-reviewer.
 - `agents/coding/code-qa/AGENT.md`: the build-metadata rule carries no snapshot exception, so a snapshot mismatch is never a finding here.
 - `agents/coding/code-qa/references/prescriptions-examples.md`: the reference keeps one example per prescription branch and drops the gating and the branch definitions the prompt states.
