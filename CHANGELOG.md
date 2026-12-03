@@ -4,10 +4,6 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-03
 
-### Added
-
-- `tests/fixtures/pablo-code-review/reports/code-reviewer/`: nine invalid reports pin one broken rule each and two valid ones pin the `repo check` row and a tab-continued bullet.
-
 ### Changed
 
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads each agent's validated draft from the round's scratch directory and writes every coverage line and each agent's residual risk into `records.json`.
@@ -33,6 +29,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-planner/README.md`: the guide puts the acceptance scenarios and the test lines in `TECHNICAL`, carries the `|none` sentinels, states the precedence over a structural plan and names the mechanical edit it does not plan.
 - `agents/coding/README.md`: the category stops attributing a `STOP-1` to the executor for a plan that overlaps another, points the precedence at the two guides, and routes a mechanical edit to neither planner.
 - `README.md`: the start guide routes a behavior change through `code-planner` before the refactor cycle it feeds.
+- `agents/coding/code-implementer/AGENT.md`: the prompt reads `conventions` from either planner, numbers `D<n>` per plan, calls the suite run the closing check, and counts the three differences of a refactor-plan step.
 - `agents/coding/refactor-planner/AGENT.md`: the prompt drops the `approval` slot, the budget paragraph and the plan-mode validation promise, so a judgment step carries its characterization test and its structure check instead of a human gate.
 - `agents/coding/refactor-planner/AGENT.md`: `conventions` arrives optional and a missing fact is marked `[UNVERIFIED]`, `references/` resolves beside the installed agent when the dispatch omits it, detect admits `git ls-files` for the scope table, and the reference-reading law is stated once.
 - `agents/coding/refactor-planner/README.md`: the guide drops the `approval` slot from the step line and from the flow, confirms a seam when the caller writes the `seam confirmed:` line, and describes `conventions` as optional and `validate:` as a candidate-block contract.
