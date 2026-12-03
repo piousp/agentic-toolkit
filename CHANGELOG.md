@@ -6,6 +6,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `skills/general/writing-agents/SKILL.md`: the rules for writing an agent, derived from `skill:writing-agent-skills` and specialized for the AGENT.md frontmatter, its prompt body and its output contract.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the `findings` subcommand writes the mechanical report `<slug>-r<k>-findings.md` from `items.json` and `manifest.json`, beside the published report and never overwriting it.
 - `skills/coding/pablo-code-review/SKILL.md`: the skill has two modes over the same steps 1-6, `code-review` closing at `findings` and `pr-review` adding steps 7-9, and its description names both outputs with `code-planner` as the suggested reader of the mechanical report.
 - `tests/fixtures/pablo-code-review/pipeline/expected-findings.md`, `tests/run_tests.sh`: the golden of the mechanical report and its six cases.
