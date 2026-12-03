@@ -123,7 +123,7 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 
 ## Output contract
 
-Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DISCARDED` when the run cannot finish. The five blocks of the method, in order: 1 open questions and assumptions, 2 evidence, 3 chosen approach and decisions, 4 contracts and the test plan, 5 steps. The coordinator reads every block before dispatching; `code-implementer` consumes the steps, `Contracts`, the `D<n>` lines and the `Q<n>`/`[ASSUMED]` lines, and nothing else.
+Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DISCARDED` when the run cannot finish. The message opens with the literal line `## PLAN`, the `## TECHNICAL` heading sits at the same level with no heading above it, and both stay in English when the prose does not. The five blocks of the method, in order: 1 open questions and assumptions, 2 evidence, 3 chosen approach and decisions, 4 contracts and the test plan, 5 steps. The coordinator reads every block before dispatching; `code-implementer` consumes the steps, `Contracts`, the `D<n>` lines and the `Q<n>`/`[ASSUMED]` lines, and nothing else.
 
 **PLAN** — what, in which order, and how each step is verified:
 

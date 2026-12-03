@@ -57,6 +57,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/README.md`, `agents/coding/code-planner/README.md`: the category states which planner lands first when both plan the same file, and the code planner gains the guide the other agents already had.
 - `agents/general/analyst/AGENT.md`: the agent replaces the system prompt instead of appending to it.
 - `agents/general/planner/AGENT.md`: the agent carries `thinking: high`.
+- `agents/coding/code-planner/AGENT.md`: the shell states that the message opens with the literal `## PLAN` line, that `## TECHNICAL` sits level with it, and that both headings stay in English when the prose does not.
 
 ## 2026-12-02
 
