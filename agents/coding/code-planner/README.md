@@ -39,12 +39,22 @@ When another plan covers the same paths, the behavior change lands first and thi
 result; a plan never widens the writing set of the other one.
 
 A step without a test line or without `verify:` does not ship, and every seam leaves the run as a
-proposal: the caller confirms it, and the confirmed seam is the literal line
-`seam confirmed: <seam>` in the executor's dispatch.
+proposal.
+
+## What the caller keeps
+
+- The plan. The agent never saves it: the caller writes it into the session's artifact directory
+  before dispatching the first step, because the transcript is the only other copy.
+- The seams. The plan proposes them and never confirms them. The caller writes one literal line per
+  seam, `seam confirmed: <seam>`, copying the identifier the step's `seam:` slot holds, and puts it
+  in the dispatch of the step that observes it. A step whose slot says `seam: none` is not
+  dispatchable and needs no line.
+- The questions. A `Q<n>` is the caller's to answer. An unanswered one stays `[ASSUMED]`, and the
+  plan built on it is not a plan the caller agreed to.
 
 ## What it never does
 
-- Write, edit or apply anything. The plan is returned in the conversation, never saved by the agent.
+- Write, edit or apply anything, or save the plan to a file.
 - Confirm its own seams, answer its own `Q<n>` lines or reopen a decision the caller recorded.
 - Plan outside the objective it was handed, or name a path the change does not need.
 - Claim red or green without a real run: the plan is a plan for future runs.
