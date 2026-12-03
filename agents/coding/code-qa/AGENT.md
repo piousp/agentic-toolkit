@@ -383,6 +383,8 @@ Prescription labels in English verbatim; write the prose in the language of the 
   code-navigation tool the harness provides, for impact and call-path analysis only, and `python3`
   with the exact command a `validate:` line carries and with no other form of it: `python3 -c`,
   another script and another module stay forbidden.
+- `codemode` only batches the calls this prompt already admits and never introduces a command the
+  bash whitelist excludes.
 - Forbidden by effect: every file write other than the draft of Report validation (`>`, `>>`, `tee`,
   `sort -o`, `find -delete`), `rm`/`mv`/`cp` on the tree, git state changes (`add`, `checkout`,
   `fetch`, `pull`, `stash`, `commit`), network access, installs, builds, test runs. Redirecting
