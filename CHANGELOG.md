@@ -14,6 +14,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/references/detection-cues-javascript.md`, `agents/coding/refactor-planner/references/detection-cues-python.md`: the two language cues files, each feeding the A1 to A4 rows with its own greps and its own `Does not count` clauses.
 - `agents/coding/refactor-planner/references/detection.md`, `agents/coding/refactor-planner/AGENT.md`, `skills/coding/pablo-code-review/scripts/review_model.py`: JavaScript and Python get a row of the language table, `.sql` joins the excluded extensions in both the law and the review model, a structural threshold carries its enumerated list on the Evidence line, and `conventions` is frozen by the caller instead of sealed with the selector.
 - `agents/coding/refactor-planner/references/detection-cues-typescript.md`: the duplicate-dispatch cue also names an `as const` object or array as a discriminator.
+- `skills/coding/pablo-refactor/SKILL.md`: the detect and plan steps carry the dispatch block the agent declares field for field, and a caller who stated the partition rule in advance no longer waits for a person at `select`.
+- `agents/coding/README.md`, `agents/coding/code-planner/README.md`: the category states which planner lands first when both plan the same file, and the code planner gains the guide the other agents already had.
 
 ## 2026-12-02
 

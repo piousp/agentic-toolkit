@@ -110,6 +110,19 @@ agent's own reference files: resolve it once from where the agent is installed
 there, ask the caller for the path and stop, because a detect dispatch without it comes back
 BLOCKED.
 
+The dispatch is the block the agent's own prompt declares, field for field:
+
+```
+mode: detect
+selector:
+  diff: { mode: diff, diff: <branch, range or diff path>, sealed: <the seal freeze printed> }
+  area: { mode: area, granularity: <function|class|module|repository>, targets: [<target>], sealed: <the seal freeze printed> }
+references: <the directory resolved above>
+repo: <the tree the agent reads>
+```
+
+Exactly one selector branch, its `sealed` value as printed, and no other field that defines scope.
+
 Transcribe every `RF-n` row of the returned candidate block into
 `<artifacts-dir>/refactor-candidates.json`: a list of objects with four fields, `id`, `category`,
 `priority` and `evidence`. Copy the id, the category, the priority and the evidence as the report
@@ -129,6 +142,10 @@ This is the human point of the cycle. Present the sealed candidate block as it c
 `RF-n` with its category, its priority and its evidence, and wait for the person to choose. Choose
 nothing for them and read no silence as a choice.
 
+A caller who stated the partition rule in advance has already chosen. When that rule exists, apply
+it, record the partition it produces, and say in the cycle's answer which rule drew it; the person
+remains the default for every cycle without one.
+
 Record the complete partition in `<artifacts-dir>/refactor-selection.json`: both halves, `selected`
 and `not_selected`, with every sealed id in exactly one of them.
 
@@ -144,6 +161,20 @@ from `detect` or from `select`, so a revised partition needs no new cycle.
 
 Dispatch `refactor-planner` in `mode: plan` with the scope the freeze sealed, the candidates the
 selection kept, verbatim from the sealed block, and the `conventions` that `status --json` returns.
+The dispatch is the block the agent's own prompt declares:
+
+```
+mode: plan
+selector:
+  diff: { mode: diff, diff: <the same spec>, sealed: <the same seal> }
+  area: { mode: area, granularity: <the same granularity>, targets: [<the same targets>], sealed: <the same seal> }
+candidates: <the selected RF-n rows, verbatim>
+conventions: <the four facts status --json returns>
+repo: <the tree the agent reads>
+```
+
+`conventions` travels because this driver froze them; the agent plans without them when a caller
+invokes it directly, marking each fact it would have named `[UNVERIFIED]`.
 
 Extract the plan's disposition manifest into `<artifacts-dir>/refactor-dispositions.json`: one row
 per selected candidate, carrying the `id`, the `category` and the `priority` copied from the sealed
@@ -175,7 +206,7 @@ A rejection is a stop, never a warning to carry forward.
   a detection dispatch, `select` before a planning dispatch.
 - Never restate the detection or the planning law in this file: no category rows, no thresholds, no
   filter rows, no plan steps, no seams.
-- Never choose for the person at `select`, and never treat a presented block as an accepted one.
+- Never choose for the person at `select`, unless the caller stated the partition rule in advance, and never treat a presented block as an accepted one.
 - Never write the plan to disk, and never edit the state file by hand: the script is its only
   writer.
 - Never open a second cycle in one artifact directory. Archive `refactor-state.json` first, and let
