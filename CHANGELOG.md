@@ -33,6 +33,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `agents/README.md`: the agent keeps no persisted state file, so the report is the only record of a run and the resume contract is gone.
 - `agents/coding/code-implementer/AGENT.md`: the frontmatter pins `thinking: medium`, the level the step runs at, so the session default no longer decides it.
+- `agents/coding/code-implementer/AGENT.md`: the baseline is the repository's own test command at S1, so `preexisting_failures` no longer depends on the file the run picked and a repository without a test command records `unobserved`.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: every report names in `Not verified` the consumers outside the affected suite that this step did not run.
 ### Fixed
 
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: a backwards range in an unresolved entry of a refactor-planner report is rejected with its file and line instead of the unexpected-shape exit.
@@ -48,6 +50,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-implementer/AGENT.md`: an edit a forced test needs is recorded in `files`, replacing the `tests_added[]` field that no state schema, evidence field or output section held.
 - `agents/coding/code-implementer/AGENT.md`: the claim that the seam rules do not apply under `refactor` is gone, and the comment discipline no longer restates the skill that governs it.
 
+- `agents/coding/code-implementer/AGENT.md`: the test framework and the test class come from `conventions` whenever a plan carries that block, instead of claiming a `refactor-planner` plan does.
 ## 2026-12-01
 
 ### Added

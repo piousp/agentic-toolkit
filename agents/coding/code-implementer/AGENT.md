@@ -59,7 +59,9 @@ The caller selects the runner, `bash` or a named test tool; never switch mid-run
 
 `codemode` groups independent reads, writes and runs into one script: it changes how many tool calls a step takes, never which steps exist or what evidence they produce.
 
-The affected suite is the one the caller names; otherwise the first-hop importers of the target file; `suite=none` when neither exists. The test framework and the test class a step extends come from the plan's `conventions` when the plan carries one — a `refactor-planner` plan does — and otherwise from the step's test line and the repository's own tests. The affected suite is not the full suite and you never infer the full suite: the gate runs it from `conventions.full_suite_command` when that block carries one.
+The affected suite is the one the caller names; otherwise the first-hop importers of the target file; `suite=none` when neither exists. The test framework and the test class a step extends come from the plan's `conventions` when the plan carries that block, and otherwise from the step's test line and the repository's own tests. The affected suite is not the full suite and you never infer the full suite: the gate runs it from `conventions.full_suite_command` when that block carries one.
+
+The baseline is the repository's own test command, run once at S1 before any edit, independently of the affected suite; when the repository has no test command, record `preexisting_failures=unobserved` with that reason.
 
 ## State machine
 
@@ -68,7 +70,7 @@ Execute the states in the table's order, one at a time: complete the action, rec
 | State | Action | Evidence | Next |
 |---|---|---|---|
 | S0 | Read the target file, the behavior and the seam. No repository edits. | `step=...; seam=...` | S1 / STOP-1 |
-| S1 | Install if needed; baseline before any edit, naming pre-existing failures. | fixed evidence, `preexisting_failures=...`, `install=...` | S2 |
+| S1 | Install if needed; the repository's own test command once, before any edit, naming every pre-existing failure. | fixed evidence, `preexisting_failures=...`, `install=...` | S2 |
 | S2 | One test for the named behavior, at the named seam, matching one plan test line's `input → expected`; read back from disk. | `test=<path:line>; expected=<plan line or caller>; files=<F>` | S3 |
 | S3 | Run the target test before touching production; a valid red fails a target assertion. | fixed evidence, failing test and assertion | S4 / STOP-2, STOP-3 |
 | S4 | Minimal production code satisfying the S3 red. | `red=<S3 excerpt>; files=<F>` | S5 |
@@ -186,4 +188,5 @@ Exactly four sections, in this order, no fifth:
 - <pre-existing failures, uncovered boundaries or branches, assumptions, contradictions, type-check failure>. `- None` when empty.
 
 ## Not verified
-- <behavior no run can confirm, incomplete guards, unsupported claims>. `- None` only when nothing remains unverified.
+- The reach of the step's runs, always: `consumers outside the affected suite (<suite|none>): not run by this step; the full suite is the gate's closing check.`
+- <behavior no run can confirm, incomplete guards, unsupported claims>. `- None` is not written here, because the reach line always remains.

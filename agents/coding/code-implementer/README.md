@@ -147,7 +147,7 @@ A report with exactly four sections, in this order, and no fifth:
 - `## Changed files`: one line per path, marked created or modified, tests and snapshots included.
 - `## Flags and open questions`: pre-existing failures, a boundary or a branch with no plan test
   line, assumptions, a contradiction between the plan and the code, a failing type-check.
-- `## Not verified`: what no run confirmed.
+- `## Not verified`: the reach of the step's runs, always, and then what no run confirmed.
 
 `## Changed files` and `## Flags and open questions` write `- None` when empty, and
 `## Not verified` writes it only when nothing remains unverified.
