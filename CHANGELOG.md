@@ -28,7 +28,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `tests/run_tests.sh`: the three reporting agents read the tree the dispatch names in its `repo:` line and put their draft through the `validate:` command before delivering it, with that draft as the only file they may write, so a report the parser would reject is corrected in the agent's own run instead of failing at `collect`.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `agents/coding/refactor-planner/README.md`, `tests/run_tests.sh`: the three documents describe the flow the scripts run, a temporary clone at the PR head and a range read from `--repo` or from the working directory, with the fields the dispatch file carries, its `validate:` command and the `collect` lines a re-dispatch annexes, plus the four structural cases that hold them.
 - `skills/coding/pablo-code-review/SKILL.md`, `tests/run_tests.sh`: step 3 saves as `<work>/<agent>.md` the validated draft each agent leaves at the path its dispatch names in `validate:`, reports in one line when the final message is not that text and saves the final message verbatim only for a dispatch with no `validate:` line, with the dispatch rule, the re-dispatch and the terms of the skill telling the same.
+- `agents/coding/code-implementer/AGENT.md`: the prompt is deduplicated from 220 lines to 206, with the mode and class matrix stated once, the entry conditions single-sourced in the canonical `STOP-1` list and the comment discipline left to the declared skill.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the mode and the seam confirmation count wherever the dispatch states them unambiguously, so the literal `mode:` and `seam confirmed:` lines are the usual form and no longer the only one that avoids `STOP-1`.
 
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `agents/README.md`: the agent keeps no persisted state file, so the report is the only record of a run and the resume contract is gone.
+- `agents/coding/code-implementer/AGENT.md`: the frontmatter pins `thinking: medium`, the level the step runs at, so the session default no longer decides it.
 ### Fixed
 
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: a backwards range in an unresolved entry of a refactor-planner report is rejected with its file and line instead of the unexpected-shape exit.
@@ -40,6 +44,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may anchor several locations of one file as a comma-separated list of line specs after the path, one location of the record each, while a finding header and an Open Question still take a single location.
 - `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: a failed clone, fetch or rev-parse names the remote it ran against, a credential failure adds the gh action that cures it, and the stderr git writes for a remote or a ref that is missing now falls in the not found category.
 - `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: every git run of the module is pinned to the C locale, so the cured categories read the stderr git writes under any caller locale, and a credential failure keeps its gh action instead of falling in the generic phrase.
+- `agents/coding/code-implementer/AGENT.md`: the test framework and the test class come from `conventions` only when the plan carries that block, so the rule binds on a `code-planner` step and not only on a `refactor-planner` one.
+- `agents/coding/code-implementer/AGENT.md`: an edit a forced test needs is recorded in `files`, replacing the `tests_added[]` field that no state schema, evidence field or output section held.
+- `agents/coding/code-implementer/AGENT.md`: the claim that the seam rules do not apply under `refactor` is gone, and the comment discipline no longer restates the skill that governs it.
 
 ## 2026-12-01
 
