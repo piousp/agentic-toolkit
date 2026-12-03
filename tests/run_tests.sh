@@ -837,6 +837,13 @@ pr_report "pablo-code-review prepare: the refactor-planner dispatch carries the 
   "$([ -n "$got" ] && [ "$got" = "$want" ] && echo 1 || echo 0)" \
   "got '$got', want '$want'"
 
+
+# Without --out-dir the round lands in the default one, and the line says where.
+out="$(cd "$pr_repo" && env -u PI_SESSION_FILE -u PI_SESSION_ID python3 "$code_review" prepare main..feature --references "$pr_refs" 2> "$pr_root/default.err")"
+status=$?
+pr_report "pablo-code-review prepare: a defaulted out-dir is named before the round is built" \
+  "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_repo/.code-review/widget-main..feature-r1.work" ] && grep -qxF "code-review: default out-dir $pr_repo/.code-review" "$pr_root/default.err" && echo 1 || echo 0)" \
+  "exit $status, stdout '$out', stderr '$(cat "$pr_root/default.err")'"
 ok=1
 for agent in code-reviewer code-qa; do
   printf 'diff: %s/diff.patch\nrepo: %s\nvalidate: python3 %s parse --agent %s %s/%s.md\n' \

@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` names on stderr the out-dir it fell back to before it builds the round, so a round is never written into a directory the caller cannot see.
 - `agents/coding/code-qa/AGENT.md`: the bibliography moves to `references/lenses.md` and a single pointer line stays.
 - `agents/coding/code-qa/references/lenses.md`: the reference carries the sources at its end and its provenance sentence points to that file.
 - `agents/coding/code-qa/AGENT.md`: the hard limits rule `codemode` to batching the calls the prompt admits, never a command the bash whitelist excludes.

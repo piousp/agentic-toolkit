@@ -346,6 +346,8 @@ def prepare(args: argparse.Namespace) -> int:
     work = out_dir / f"{slug}-r{round_number}.work"
     scratch = scratch_path(work)
     references = references_dir(args.references, os.environ)
+    if args.out_dir is None:
+        print(f"{PREFIX}default out-dir {out_dir}", file=sys.stderr)
     if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
         write_atomic(out_dir / ".gitignore", "*\n")
     if work.exists():
