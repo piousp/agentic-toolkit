@@ -118,6 +118,11 @@ else in the work directory is script-written, and editing it breaks the next ste
   directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
   removes either of them automatically, so they are deleted by hand when the space matters.
 
+One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
+in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
+the diff, the dispatches, the saved reports, `records.json` and `groups.json` are the evidence behind
+the report. Nothing else is read once the round closes.
+
 ## What a person decides
 
 Two files, and no script makes them for you: `merge.json` when groups of records overlap, and

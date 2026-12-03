@@ -10,6 +10,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the dispatch forbids a per-call override because the frontmatter is what the round measures, the saved draft is the file the `validate:` line names and never a wrapped final message, and the guide names the one file per round a later reader opens.
 - `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/references/merge.md`: a code-qa report that closed with `NEEDS CLARIFICATION` gates the merged verdict to `NEEDS WORK`, and the merge guide states that gate, the missing `MEDIUM` producer and the unread `Tag` field.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads each agent's validated draft from the round's scratch directory and writes every coverage line and each agent's residual risk into `records.json`.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: a code-qa report keeps its coverage and residual risk on `Parsed`, and the handed-in diff rule is one function that takes the expected source.

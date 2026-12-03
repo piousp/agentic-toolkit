@@ -82,8 +82,8 @@ Each agent's own description refuses a whole-PR review, and this skill never ask
 
 - [NEVER] add a URL, a title, an objective or an instruction to a dispatch.
 - Issue all three in one turn; [NEVER] wait for one agent before dispatching the next.
-- No per-call override: no `timeoutMs`, `thinking`, `model`, `tools`, `skills` or `maxTurns`. Each agent runs on its own frontmatter.
-- Save a validated draft byte for byte. An agent delivers the draft its `validate:` command accepted as the final message: no heading, fence or note added, no line trimmed, and that text is what is saved. A dispatch with no `validate:` line has no draft: its final message is saved byte for byte.
+- No per-call override: no `timeoutMs`, `thinking`, `model`, `tools`, `skills` or `maxTurns`. Each agent runs on its own frontmatter, and that frontmatter is half of what the round measures: an override scores a different agent, so a run that needs one is not this skill's run.
+- Save a validated draft byte for byte. An agent delivers the draft its `validate:` command accepted as the final message: no heading, fence or note added, no line trimmed, and that text is what is saved. The draft is the file the `validate:` line names; a final message that wraps it in a sentence is not that file, and the wrapper is never saved. A dispatch with no `validate:` line has no draft: its final message is saved byte for byte.
 
 ## Re-dispatch
 
