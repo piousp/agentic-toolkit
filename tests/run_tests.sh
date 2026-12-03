@@ -3980,6 +3980,82 @@ pr_report "refactor-planner contract: both files forbid prose under Scope" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "lacks '$rp_scope_prose_rule': $(printf '%s\n' "$got" | paste -sd ' ' -)"
 
+# code-planner contract: the references AGENT.md links exist, every reference is reachable, and the
+# step line of the plan names the same slots the executor reads.
+# cp_problems <agent-dir> <executor-dir>: prints ok, or one sorted line per violation.
+cp_problems() {
+  python3 - "$@" <<'PY'
+import os, re, sys
+
+agent, executor = sys.argv[1], sys.argv[2]
+prompt = open(os.path.join(agent, "AGENT.md"), encoding="utf-8").read()
+executor_prompt = open(os.path.join(executor, "AGENT.md"), encoding="utf-8").read()
+refs = os.path.join(agent, "references")
+problems = []
+
+linked = sorted(set(re.findall(r"\]\(references/([A-Za-z0-9._-]+\.md)\)", prompt)))
+for name in linked:
+    if not os.path.isfile(os.path.join(refs, name)):
+        problems.append(f"AGENT.md: links references/{name}, which references/ does not hold")
+
+for name in sorted(os.listdir(refs)):
+    if name.endswith(".md") and name not in linked:
+        problems.append(f"references/{name}: no link from AGENT.md reaches it")
+
+
+def slots(text):
+    match = re.search(r"N\. <action>(.*?)→ verify: <check>", text)
+    if not match:
+        return None
+    return [part.split(":")[0].strip() for part in match.group(1).split("—") if ":" in part]
+
+
+planned, read = slots(prompt), slots(executor_prompt)
+if planned is None:
+    problems.append("AGENT.md: no step line in the form the executor reads")
+elif read is None:
+    problems.append("executor AGENT.md: no step line in the form the plan emits")
+elif planned != read:
+    problems.append(f"step line: AGENT.md names {planned}, the executor names {read}")
+
+print("\n".join(sorted(problems)) if problems else "ok")
+PY
+}
+
+cp_agent="$ROOT/agents/coding/code-planner"
+cp_executor="$ROOT/agents/coding/code-implementer"
+
+got="$(cp_problems "$cp_agent" "$cp_executor" 2>&1)"
+pr_report "code-planner contract: the real tree has no problem" \
+  "$([ "$got" = ok ] && echo 1 || echo 0)" \
+  "output '$got'"
+
+cp_copy="$(mktemp -d)"
+cp_fresh() { rm -rf "$cp_copy/agent" "$cp_copy/executor"; cp -R "$cp_agent" "$cp_copy/agent"; cp -R "$cp_executor" "$cp_copy/executor"; }
+
+cp_fresh
+rm "$cp_copy/agent/references/test-planning.md"
+got="$(cp_problems "$cp_copy/agent" "$cp_copy/executor" 2>&1)"
+pr_report "code-planner contract: a link to a missing reference is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: links references/test-planning.md, which references/ does not hold' && echo 1 || echo 0)" \
+  "output '$got'"
+
+cp_fresh
+printf '# Notes\n' > "$cp_copy/agent/references/notes.md"
+got="$(cp_problems "$cp_copy/agent" "$cp_copy/executor" 2>&1)"
+pr_report "code-planner contract: a reference no link reaches is reported" \
+  "$(printf '%s\n' "$got" | grep -qxF 'references/notes.md: no link from AGENT.md reaches it' && echo 1 || echo 0)" \
+  "output '$got'"
+
+cp_fresh
+sed 's/ — tests: <T1,T2>//' "$cp_executor/AGENT.md" > "$cp_copy/executor/AGENT.md"
+got="$(cp_problems "$cp_copy/agent" "$cp_copy/executor" 2>&1)"
+pr_report "code-planner contract: a slot the executor stops reading is reported" \
+  "$(printf '%s\n' "$got" | grep -q 'step line: AGENT.md names' && echo 1 || echo 0)" \
+  "output '$got'"
+
+rm -rf "$cp_copy"
+
 # pablo-code-review contract: the three reporting agents read the tree the dispatch names and
 # validate their own report before they deliver it.
 pc_prompts=("$ROOT/agents/coding/code-reviewer/AGENT.md" "$ROOT/agents/coding/code-qa/AGENT.md" "$ROOT/agents/coding/refactor-planner/AGENT.md")

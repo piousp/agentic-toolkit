@@ -7,6 +7,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `tests/fixtures/pablo-code-review/reports/code-reviewer/`: nine invalid reports pin one broken rule each and two valid ones pin the `repo check` row and a tab-continued bullet.
+- `tests/run_tests.sh`: four cases cover the code-planner contract, its reference links and the slots of the step line the executor reads.
 
 ### Changed
 
