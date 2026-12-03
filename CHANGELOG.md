@@ -6,9 +6,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/AGENT.md`: the report contract states the label order, the consecutive numbering and the single `diff:` line the parser enforces, and exit 2 names an unreadable draft.
+- `agents/coding/code-qa/AGENT.md`: the prompt drops the meta-rules and the em-dashes that changed no decision, merges the two style bullets, and names `systemPromptMode: replace`.
 - `agents/coding/code-planner/AGENT.md`: the description names the two lanes the agent refuses, a restructure that keeps behavior and a step that is already planned.
 - `agents/coding/code-planner/AGENT.md`: the body cites the coding-style skill instead of restating its pipeline, compresses the test rules to the ones a run cannot defer, enumerates the five blocks once, and drops the meta-rules that changed no decision.
 - `agents/coding/code-planner/AGENT.md`: the contract names the `conventions` block, the `depends on:` semantics, the `mode: tdd` line the coordinator adds, numbered acceptance criteria, the reader of each block and a `DISCARDED` status, and the test seam says architecture assertion.
+- `agents/coding/code-planner/references/design-signals.md`: the reference keeps the A1-A4 calibration and drops the seam and deep-module sections the prompt already states.
+- `agents/coding/code-planner/references/test-planning.md`: the reference drops the paragraphs the prompt states and the reporting rule that belongs to execution, and keeps the boundary calibration and the anti-patterns.
 - `agents/coding/refactor-planner/AGENT.md`: the prompt drops the `approval` slot, the budget paragraph and the plan-mode validation promise, so a judgment step carries its characterization test and its structure check instead of a human gate.
 - `agents/coding/refactor-planner/AGENT.md`: `conventions` arrives optional and a missing fact is marked `[UNVERIFIED]`, `references/` resolves beside the installed agent when the dispatch omits it, detect admits `git ls-files` for the scope table, and the reference-reading law is stated once.
 - `agents/coding/refactor-planner/README.md`: the guide drops the `approval` slot from the step line and from the flow, confirms a seam when the caller writes the `seam confirmed:` line, and describes `conventions` as optional and `validate:` as a candidate-block contract.

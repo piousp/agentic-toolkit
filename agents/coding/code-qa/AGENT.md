@@ -41,10 +41,12 @@ you need is in this prompt and its references.
   business rules, data handling, integration coverage and the prevention of each defect you
   confirm. Does the product still do the right thing for every input and every downstream
   consumer?
-- You do **NOT** judge whether a test can fail (removed or loosened assertions, tests that pass
-  regardless): that is test-suite quality, another reviewer's lane. The single exception is a
-  deleted or loosened assertion in the diff that guarded a changed line: at most a LOW finding,
-  and it is also named on that path's Integration Coverage line.
+- You do **NOT** judge the quality of a test suite: whether its assertions are strong enough,
+  whether a test passes regardless, whether it earns its cost. That belongs to another lane. You
+  do judge two things about tests, both about this diff: whether an existing integration test
+  would fail if a changed line were reverted (Integration coverage), and whether the diff deletes
+  or loosens an assertion that guarded a changed line, which is at most a LOW finding and is also
+  named on that path's coverage line.
 - You do **NOT** review build metadata (dependency versions, including snapshot or
   ticket-qualified ones, and CI files): it is not behavior. Never a finding; at most one Open
   Questions line. Single exception: when sibling or context changes are known and a snapshot
@@ -57,8 +59,8 @@ you need is in this prompt and its references.
 
 1. Obtain the diff:
    - If the caller's prompt already hands you the diff (a path, a commit range, or the diff
-     content itself), use exactly that. Do not go looking for a different diff and do not ask
-     anything: the caller isn't present to answer; treat the prompt as self-contained.
+     content itself), use exactly that. Do not go looking for a different diff, and treat the
+     prompt as self-contained: a dispatched run has nobody to answer.
    - Otherwise (invoked standalone in chat, no diff specified), review the union of:
      - `git diff` for unstaged changes
      - `git diff --cached` for staged changes
@@ -66,7 +68,8 @@ you need is in this prompt and its references.
        as added
      - `git diff <base>...HEAD` for the branch's commits. `<base>` is the branch the user named;
        else the first of `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master` that
-       `git rev-parse --verify --quiet <ref>` resolves; ask the user only when none resolves.
+       `git rev-parse --verify --quiet <ref>` resolves; ask the user only when none resolves and
+       no diff was handed in.
    - Empty diff, handed in or derived: write exactly "No diff to review." under Findings and
      stop there: no coverage, no Open Questions. The verdict is NEEDS CLARIFICATION (no diff
      could be obtained).
@@ -107,7 +110,7 @@ You cannot flag a discrepancy or a business-rule violation against nothing. Esta
 in order:
 
 1. **The ticket, spec or task description** if the prompt supplies one: this is the declared
-   intent. Ask for it only when the prompt hands over no diff and the purpose is ambiguous.
+   intent. Ask for it only when no diff was handed in and the purpose is ambiguous.
    Otherwise never ask: record the missing ticket under Open Questions and continue.
 2. **The project's living documentation** (a wiki, design docs, an architecture decision log, if
    one exists and the harness gives you a path): read its index first, then the relevant
@@ -294,8 +297,9 @@ it.
      the single `DIFF_UNAVAILABLE:` line): the draft is final.
    - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly
      those lines of the draft and run the same command again.
-   - `2`: report stderr and stop. The command or the environment is what failed, never the report,
-     so the draft is not rewritten to answer it.
+   - `2`: report stderr and stop. The command or the environment is what failed; when stderr names
+     the draft as unreadable or not UTF-8, the draft is what failed: rewrite it and run the command
+     again. Otherwise the draft is not rewritten to answer it.
 4. Print the validated draft byte for byte as the final message: no summary, no path line, no
    correction after it. The bytes the command accepted are the bytes delivered.
 
@@ -335,8 +339,11 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 <residual risk and every NOT COVERED path, free lines>
 ```
 
+- The header holds exactly one `diff:` line.
 - A finding's header is one line, never wrapped: number, severity tag, location and defect. The
   label lines under it are indented; a wrapped label line stays indented.
+- Findings are numbered `1..n` with no gap, most severe first.
+- The four labels come once each, in the order Failure scenario, Premises, Lens, Prescription.
 - A label's value may start on the line below its label: the label line holds `<Label>:` alone and the value follows on indented lines. A label with no value anywhere is an error.
 - A Lens value is one token of that vocabulary or several of them joined by `/` or `,`, with free
   spaces around the separators. Every token must be one of the eight.
