@@ -29,7 +29,8 @@ tree it is given and never changes directory into it.
 
 `## PLAN` holds the steps in execution order, each in the line
 `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`,
-with the requirements, the conventions the dispatch froze and what stays out of scope.
+with the requirements, the single `Coverage:` line that pairs each one with the steps covering it,
+the conventions the dispatch froze and what stays out of scope.
 `## TECHNICAL` holds the evidence, the rejected alternative, the `D<n>` lines, the contracts as
 signatures and data shapes, the test lines grouped by seam, the acceptance scenarios and the risks
 with their mitigation.

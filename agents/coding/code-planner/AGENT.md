@@ -129,7 +129,8 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DI
 
 - **Open questions** and **Assumptions:** the source of the goal (`goal.md` read, `Goal (no goal.md):` or `Goal (assumed):` with its `Status: provisional (goal assumed)`), then the `Q<n>` lines and the `[ASSUMED]` lines. This is block 1 of the method.
 - **Lens:** `code`.
-- **Requirements:** the objective restated as R1..Rn. Every Rk appears in the `covers` of at least one step; an Rk that does not moves to Out of scope with its reason.
+- **Requirements:** the objective restated as R1..Rn.
+- **Coverage:** one line pairing every Rk with the steps whose `covers` cite it, in the form `Coverage: R1 → 2,4; R2 → none`. An Rk with no step moves to Out of scope with its reason, and the coordinator reads this line before dispatching.
 - **Out of scope**, and the **Persistence note** when it applies.
 - **Conventions**, when the dispatch froze them: `test_framework`, `test_layout_naming`, `source_layout_naming` and `full_suite_command`, each with its `path:line`. Read them as facts when the dispatch carries them; when it does not, state the one you read from the repository with its `path:line`.
 - **Steps:** block 5, in execution order, with the complete format `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`.

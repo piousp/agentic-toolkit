@@ -58,6 +58,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/analyst/AGENT.md`: the agent replaces the system prompt instead of appending to it.
 - `agents/general/planner/AGENT.md`: the agent carries `thinking: high`.
 - `agents/coding/code-planner/AGENT.md`: the shell states that the message opens with the literal `## PLAN` line, that `## TECHNICAL` sits level with it, and that both headings stay in English when the prose does not.
+- `agents/coding/code-planner/AGENT.md`: the plan carries one `Coverage:` line pairing each requirement with the steps that cover it, in place of the rule that only asked for the pairing.
+- `agents/coding/code-planner/README.md`: the guide names the `Coverage:` line the plan returns, beside the steps and the conventions.
 
 ## 2026-12-02
 
