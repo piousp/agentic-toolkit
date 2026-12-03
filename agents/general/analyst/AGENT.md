@@ -12,7 +12,7 @@ description: >
 summary: Reviews an artifact against explicit criteria and labels every claim.
 tools: read, bash, grep, find, ls, subagent, codemode
 timeoutMs: 1800000
-systemPromptMode: append
+systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: true
 ---

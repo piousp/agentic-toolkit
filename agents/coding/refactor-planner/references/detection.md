@@ -1,4 +1,7 @@
 # Detection: Structural Candidates in a Frozen Scope
+## Contents
+
+Scope law (14) | Diff selector (22) | Area selector (40) | The seal you receive (63) | Language scope (73) | Occurrence counting (120) | Evidence ceiling (144) | The four categories (159) | A1: Missing or misplaced abstractions (172) | A2: Weak encapsulation (185) | A3: Poor data types (198) | A4: Flag/enum-modeled variants (211) | When NOT to report (220) | Priority assignment (261) | Cascade in diff mode (267) | Class and order in area mode (283) | What a measure is here (321) | Step-by-step process (339) | Output format (391) | Boundaries (459) | Cues (485)
 
 You identify refactor candidates and nothing else: never execute a refactor, and never explain how to
 apply a pattern once one is chosen. A finding's direction line names the target shape and stops there.
@@ -78,11 +81,13 @@ generic cues, `detection-cues-generic.md`. The second table lists the extensions
 | `.ts`, `.tsx`, `.mts`, `.cts` | TypeScript | `detection-cues-typescript.md` | `detection-examples.md` |
 | `.java` | Java | `detection-cues-java.md` | `detection-examples-java.md` |
 | `.scala` | Scala 2 | `detection-cues-scala.md` | `detection-examples-scala.md` |
+| `.js`, `.jsx`, `.mjs`, `.cjs` | JavaScript | `detection-cues-javascript.md` | `detection-examples.md` |
+| `.py` | Python | `detection-cues-python.md` | `detection-examples.md` |
 
 | Category | Excluded extensions |
 |---|---|
 | Docs | `.md`, `.markdown`, `.rst`, `.adoc`, `.txt` |
-| Data and config | `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.csv`, `.tsv`, `.gitignore`, `.gitattributes`, `.editorconfig` |
+| Data and config | `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.csv`, `.tsv`, `.sql`, `.gitignore`, `.gitattributes`, `.editorconfig` |
 | Lockfiles | `.lock`, `.lockfile`, `.sum` |
 | Binaries | `.png`, `.jpg`, `.jpeg`, `.gif`, `.ico`, `.webp`, `.svg`, `.pdf`, `.zip`, `.gz`, `.tar`, `.jar`, `.class`, `.so`, `.dll`, `.dylib`, `.exe`, `.woff`, `.woff2`, `.ttf` |
 | Generated | `.min.js`, `.min.css`, `.map` |
@@ -96,7 +101,7 @@ generic cues, `detection-cues-generic.md`. The second table lists the extensions
 - **Cues per file.** In both selector modes each code file is classified by its own extension. A
   file whose extension a row of the first table maps is read with that row's cues file, in place of
   the generic cues and never beside them, except that a Scala 3 source falls to the generic cues
-   (see the Scala 3 bullet). A code file no row maps (Kotlin, JavaScript, `.sc`, `.sbt`,
+   (see the Scala 3 bullet). A code file no row maps (Kotlin, Ruby, `.sc`, `.sbt`,
   any other language), or whose row names a cues file absent from the references directory, is read
   with `detection-cues-generic.md`.
 - **Scala 3.** A `.scala` file whose own text uses Scala 3-only syntax as syntax, not as an
@@ -135,8 +140,9 @@ candidate.
 - **Structural thresholds.** A row whose threshold counts something no pattern matches — axes of
   change, foreign accessor calls, chain depth, call sites, distinct literals — is measured by
   enumerating its units with `file:line` and counting them, and the measure records the enumerated
-  list with its count. A grep may support the enumeration; it never replaces it, and a hit count
-  alone does not measure that threshold.
+  list with its count, and the `Evidence` line of the finding carries that same list. A grep may
+  support the enumeration; it never replaces it, and a hit count alone does not measure that
+  threshold.
 
 ## Evidence ceiling
 
@@ -168,10 +174,6 @@ stays out of scope: the direction line names the shape and stops.
 
 ### A1: Missing or misplaced abstractions
 
-A class or function carries more than one reason to change, the same shape of logic is copy-pasted
-with only the types or literals differing, it inherits for reuse rather than variation, or it mixes
-separable phases in one body.
-
 | Smell | Detection cue | Evidence to record | Threshold | Governing rule |
 |---|---|---|---|---|
 | Structural duplication (same algorithm, different type) | Two functions or methods identical modulo types: same pipeline shape (`map`/`filter`/`reduce` chains), same control flow, only the types or field accessors differ. At least one copy inside the frozen scope; count the rest with the anchored grep | Both `file:line` spans + "identical modulo type: `<T1>` vs `<T2>`" | 2 or more occurrences | The DRY structural exception: two copies of one algorithm over two types are a missing type parameter, so it is abstracted at the second copy, not the third |
@@ -184,10 +186,6 @@ separable phases in one body.
 | Mixed-phase function (no split phase) | A method in scope does two genuinely separable jobs end to end in one body, with no named structure between them; phase-1 locals feed phase-2 logic across a long body | Method `file:line` + the two phase line ranges, one sentence each | 2 or more independently nameable phases | Separate the pure transformation from the side-effecting steps and sequence them explicitly |
 
 ### A2: Weak encapsulation
-
-State that should be private and self-protecting is instead exposed, mutable, or trusted to be
-validated by every caller; or a method mixes query with mutation, reads ambient state, or reaches
-through a delegate chain.
 
 | Smell | Detection cue | Evidence to record | Threshold | Governing rule |
 |---|---|---|---|---|
@@ -202,11 +200,6 @@ through a delegate chain.
 
 ### A3: Poor data types
 
-Domain concepts are carried by bare primitives or by absence outside the type, expected outcomes are
-signaled by throwing instead of by the return type, a field stores a value it could derive, a mutable
-value is aliased where it should be copied, or a value with a known domain shape crosses a boundary
-untyped.
-
 | Smell | Detection cue | Evidence to record | Threshold | Governing rule |
 |---|---|---|---|---|
 | Primitive obsession | `string`/`number`/`boolean` carrying domain meaning (id, ISO code, currency, email, status) crossing signatures, or the same primitive format validated in several places. Does not count: an opaque identifier the code only passes, stores or compares without adding parsing, validation or formatting; never propose an id wrapper for it | Each signature `file:line` + the domain concept name | Crosses 3 or more signatures in scope, OR validated in 2 or more places | Every value the type can take names a domain case: a `type Email = string` alias brands nothing and buys no safety, while an opaque id adds ceremony only |
@@ -220,9 +213,6 @@ untyped.
 
 ### A4: Flag/enum-modeled variants
 
-A discriminator drives behavior that varies by case, in a shape a closed variant set with exhaustive
-matching would express more directly.
-
 | Smell | Detection cue | Evidence to record | Threshold | Governing rule |
 |---|---|---|---|---|
 | Duplicated dispatch over the same discriminator | Two or more `switch`/`match`/if-else chains over the same enum, flag or string discriminator, where variants carry different data or behavior; the discriminator's declaration is the root-cause line and each dispatch site is an occurrence | Each dispatch `file:line` + the discriminator + variant count | 2 or more dispatch sites | The same decision written twice: behaviors that already exist as alternatives become substitutions (Strategy) instead of repeated branches |
@@ -235,10 +225,8 @@ matching would express more directly.
 Check every candidate against the rows below in this order and stop at the first row that applies:
 N4, N10, N8, N1, N2, N5, N6, N7, N3. Cite only that row, never stacked rows as rhetorical
 reinforcement. If the fact that decides a row lies outside the 1-hop radius or outside this repo,
-stop at N9 instead. A candidate matching N9 moves to Unresolved, or to one Filtered out line, as the
-N9 row says; a candidate matching any other row moves to Filtered out with that row's ID; a candidate
-no row applies to passes to Findings. No candidate is silently dropped. A passing candidate's gate
-note names the closest row and the fact that rules it out.
+stop at N9 instead. A candidate no row applies to passes to Findings, and no candidate is silently
+dropped. A passing candidate's gate note names the closest row and the fact that rules it out.
 
 "Filtered out" describes why this run does not surface the item as a structural refactor candidate in
 this scope. [NEVER] treat it, or a cited row ID, as a claim that the code is wrong, risky, unsafe, or
@@ -360,16 +348,11 @@ Part two orders candidates inside their class, without a cut and without a perce
    stops; never resolve silently.
    Verify: every changed file is listed with its hunks, or every selector maps to a target and the
    target set plus the manifest is recorded.
-2. Build the scope table: one row per file of the frozen scope, with its path, its language and cues file by
-   `### Language scope` (a row's language and cues file, or the file's own extension and the generic
-   cues), and the lines the frozen scope covers. A file that is not
-   code by `### Language scope` (an excluded extension, a generated header, a vendored or
-   build-output directory, a prose file with no extension) gets language `out of language scope` and
-   yields no candidates.
+2. Build the scope table: one row per file of the frozen scope, with its path, its language and its
+   cues file by `### Language scope`, and the lines the frozen scope covers. A file that section
+   keeps out gets language `out of language scope` and yields no candidates.
    Verify: row count == number of files in the frozen scope.
-3. Expand context, 1 hop max: for each symbol in scope you may read (a) its full containing file,
-   (b) files that directly define or use it (a code-navigation or indexing tool if the repo has
-   one, else grep), (c) public signatures, not bodies, of types the lines in scope call.
+3. Expand context, 1 hop max, exactly as `## Evidence ceiling` defines the radius.
    Verify: every context file read maps to a named symbol in scope.
 4. Detection pass A1 over the frozen scope plus context, using the A1 rows and the cues file the
    scope table assigns each file, its language's or the generic one. Record raw candidates: category, smell row, file:line list,
@@ -398,17 +381,15 @@ Part two orders candidates inside their class, without a cut and without a perce
 10. Assign P1/P2/P3 by the Priority assignment table of the selector's mode, then emit the output
     template verbatim.
     Verify: every finding has a category ID, at least 1 file:line inside the frozen scope, a
-    measure, evidence lines in files of one language, a gate note, and a one-line direction; in area mode every finding also carries a
-    `Priority basis` of `root-file`, `multi-file-in-selector`, `contract-in-selector` or
-    `crosses-selector`, agreeing with the class its row assigned; `Coverage` names every file or
-    hunk in scope not read in full, except files listed under `Out of language scope`.
+    measure, a gate note and a one-line direction, its area-mode `Priority basis` agreeing with the
+    class its row assigned, and `Coverage` naming every file or hunk in scope not read in full.
 ```
 
 Read [detection-examples.md](detection-examples.md) before the first detection run: a snippet plus
-the filled block for A1 to A4, one candidate filtered by the gate, and one candidate filtered by N9. When the scope table holds a Java or a Scala 2 file, also read
-[detection-examples-java.md](detection-examples-java.md) or [detection-examples-scala.md](detection-examples-scala.md),
-which give the same blocks in that language. A file read with the generic cues has no examples file
-of its own: the blocks of detection-examples.md show the format its candidates follow.
+the filled block for A1 to A4, one candidate filtered by the gate, and one candidate filtered by
+N9. Also read [detection-examples-java.md](detection-examples-java.md) or
+[detection-examples-scala.md](detection-examples-scala.md) when the scope table holds a file of that
+language. A file read with the generic cues follows the blocks of `detection-examples.md`.
 
 ## Output format
 
@@ -452,7 +433,13 @@ The first two Scope lines are exclusive: emit `Diff: ... | Base: ...` in diff mo
 Targets: ... | Manifest: ...` in area mode, never both, and delete the other. The `Priority basis`
 line belongs to area mode and is deleted in diff mode, which keeps the four values out of a mode
 whose anchor is not a selector. Emit the rest of the template verbatim; the `Out of contract` line
-appears only when Boundaries applies. One bullet per finding field. If there are no findings, still
+appears only when Boundaries applies. Each of the two counters of the `Files in scope` line may
+carry a detail after its number, in parentheses, naming what the count holds, as in `Files in
+scope: 4 (3 code: src/pay.ts) | Context files read (1-hop): 2 (src/order.ts)`. The detail holds no
+parenthesis of its own and no line break, and nothing else may appear on that line. Under `### Scope`
+only the bullets of this template appear, with no prose paragraph and no extra line, and a datum the
+report needs goes inside one of the bullets, where the parser reads it. One bullet per finding
+field. If there are no findings, still
 emit `### Findings` with `- (none)` and the Summary line. An empty scope is a valid result: emit the
 template with `Files in scope: 0` and `- (none)` in every list. List every file or hunk in scope not
 read in full (size, truncation, tool error) in `Coverage: partial`, except files listed under `Out of
@@ -500,14 +487,15 @@ outside what this run produces.
 
 ## Cues
 
-[detection-cues-typescript.md](detection-cues-typescript.md), [detection-cues-java.md](detection-cues-java.md) and
-[detection-cues-scala.md](detection-cues-scala.md) hold the grep-able and readable starting
+[detection-cues-typescript.md](detection-cues-typescript.md), [detection-cues-java.md](detection-cues-java.md),
+[detection-cues-scala.md](detection-cues-scala.md), [detection-cues-javascript.md](detection-cues-javascript.md) and
+[detection-cues-python.md](detection-cues-python.md) hold the grep-able and readable starting
 points for the A1 to A4 rows in their languages, and [detection-cues-generic.md](detection-cues-generic.md)
 holds them in language-neutral terms for every other code file. Each cue feeds the row of its category that it describes, or the row
 named in the last column of the cue; report it under that row's name and threshold. A cue that
 matches no row yields no candidate. These are starting greps, not detectors: read the surrounding
 code before recording a candidate, and a matching grep line without the shape the row describes is not
-evidence. The cues a file is read with apply to it and to no other file. Where a row names a TypeScript form
+evidence. The cues a file is read with apply to it and to no other file. One run's block is that run's result, not a function of the seal: the same scope can yield a different set of candidates, because a cue is a starting point and the judgement belongs to the run. Where a row names a TypeScript form
 (`readonly`, `?.`, `any`, `typeof`, `never`, `Array.prototype.pop`), that form is the row's
 TypeScript instance; in any other file the forms that count, and the instances of the row's own
 `Does not count` clause, are those its cues file, its language's or the generic one, lists under the

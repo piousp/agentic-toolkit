@@ -3,6 +3,8 @@
 # and refuses every other argument list, so a test cannot pass through an unexpected call.
 #   FAKE_GH_FAIL=1          every call fails
 #   FAKE_GH_FAIL_THREADS=1  only the reviewThreads query fails
+#   FAKE_GH_ORIGIN=<url>    the clone URL the repository lookup answers
+#   FAKE_GH_HEAD_OID=<sha>  the head the pull request view reports
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ "${FAKE_GH_FAIL:-}" = 1 ]; then
@@ -14,8 +16,15 @@ url="https://$host/acme/widget/pull/12"
 api="api --hostname $host"
 repo=repos/acme/widget
 case "$*" in
-  "pr view $url --json headRefOid,title,body") cat "$here/pr-view.json" ;;
+  "pr view $url --json headRefOid,title,body")
+    if [ -n "${FAKE_GH_HEAD_OID:-}" ]; then
+      sed "s/\"headRefOid\": \"[^\"]*\"/\"headRefOid\": \"$FAKE_GH_HEAD_OID\"/" "$here/pr-view.json"
+    else
+      cat "$here/pr-view.json"
+    fi
+    ;;
   "pr diff $url --color never") cat "$here/pr.diff" ;;
+  "$api $repo --jq .clone_url") printf '%s\n' "${FAKE_GH_ORIGIN:-https://git.example.test/acme/widget.git}" ;;
   "$api --paginate --slurp $repo/pulls/12/comments") cat "$here/pulls-comments.json" ;;
   "$api --paginate --slurp $repo/pulls/12/reviews") cat "$here/reviews.json" ;;
   "$api --paginate --slurp $repo/issues/12/comments") cat "$here/issue-comments.json" ;;

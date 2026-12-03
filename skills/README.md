@@ -21,6 +21,7 @@ list below is generated from each `SKILL.md`; rules for adding one are in
 | [`pablo-refactor`](./coding/pablo-refactor/SKILL.md) | `coding` | Freeze, detect, select, plan: the driver of the refactor cycle. |
 | [`pablo-goal-discovery`](./general/pablo-goal-discovery/SKILL.md) | `general` | Turns a vague ask into a confirmed goal through numbered decisions. |
 | [`writing-agent-skills`](./general/writing-agent-skills/SKILL.md) | `general` | How to write, tighten and retire an agent skill, from frontmatter to tests. |
+| [`writing-agents`](./general/writing-agents/SKILL.md) | `general` | How to write an AGENT.md: tool whitelist, contract, prompt body, budget. |
 | [`find-pi-session`](./pi-tooling/find-pi-session/SKILL.md) | `pi-tooling` | Finds the current pi session directory so run artifacts land beside it. |
 | [`pablo-humanize-text`](./writing/pablo-humanize-text/SKILL.md) | `writing` | Rewrites a text so it reads as written by a person, in any genre. |
 <!-- GENERATED:END -->

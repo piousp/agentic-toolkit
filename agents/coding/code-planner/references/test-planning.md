@@ -4,23 +4,13 @@ This reference covers unit and component tests that run in process. Integration 
 
 ## Behavior and placement
 
-Separate new behavior from modified behavior before you write a line. New behavior earns new tests. Modified behavior starts by changing the existing test that pinned the previous behavior — that test is the specification of what changed, and it changes first.
+A gap you notice outside the change is reported, not covered. Test the change and nothing adjacent.
 
-Test the change, nothing adjacent: no tests over code the objective does not touch and no tests over a library the repository consumes. A gap you notice outside the change is reported, not covered.
+Place tests by precedent: the existing test class sets framework, naming, fixtures and location. Search for the nearest sibling broadly and independently of the files the objective names, so that "there is no sibling" is a finding rather than an assumption, and declare the conflict when two conventions compete instead of picking one silently.
 
-Place tests by precedent. Reuse the existing test class. When none exists, follow the nearest sibling — the test class for the closest unit of the same kind — as the precedent for framework, naming, fixtures and location. Search broadly, and independently of the files the objective names, so that "there is no sibling" is a finding rather than an assumption; declare the conflict when two conventions compete instead of picking one silently.
-
-When no framework exists for the change, or the repository holds two that could apply, that is a `Q<n>` with a recommended answer. A silent choice of framework is a decision the caller never made.
-
-## Seam confirmation and vertical slices
-
-The test seams of a plan are proposed, not agreed. They stay proposed until someone with authority approves them, and the caller can carry the user's approval back to you; you never convert a proposal into a confirmation on your own.
+## Vertical slices
 
 Plan one tracer bullet per cycle: a single test that fails, the minimal implementation that makes it pass, then the next test. Vertical slicing — one behavior end to end at a time — keeps every step observable; horizontal slicing (all the data layer, then all the service layer) hides the first working path until the end.
-
-During implementation, report by seam: finish one seam before opening the next, so the report names the seam that is done and the behavior it now guarantees.
-
-There is no acceptance criterion per seam. Acceptance is per scenario, `Given-When-Then`, and done is per increment: seams confirmed, boundaries and branches covered, the affected suite green, and the run cited.
 
 ## Boundary and branch coverage
 
@@ -40,16 +30,12 @@ The last group is the one that catches an ordering defect: a guard placed after 
 
 ## Tests worth keeping
 
-A test worth planning is falsifiable (a wrong implementation fails it), reproducible (same input, same result, no ambient state), one logical assertion, simple enough to read in one pass, and about behavior and its reason rather than about the code that delivers it.
-
 Four anti-patterns to keep out of the plan:
 
 - **Implementation-coupled.** Asserts an internal call, a private step or a mock interaction that the behavior does not require.
 - **Tautological.** Computes the expected value with the same code or the same formula the test is checking, so it passes whatever the code does.
 - **Horizontal slicing.** Plans the whole data layer before any behavior is observable, so no test can fail for a reason the plan names.
 - **Side-channel verification.** Checks a log line, a counter raised elsewhere or a file written as a side effect instead of observing the returned behavior.
-
-The expected value comes from an independent source: a known literal, a worked example, or the specification. When none of the three settles it, mark the expectation `[ASSUMED]` in the plan rather than deriving it from the implementation.
 
 ## Principles applied to tests
 
@@ -78,8 +64,8 @@ The red step fails for the behavior under test, not for a compile error, a missi
 
 A new test that comes up green on its first run proves nothing until a mutation check shows it can fail — break the implementation deliberately in your description of the run and confirm the test catches it. A characterization test is the exception: its job is to pin current behavior, not to fail.
 
-The green step is the minimal implementation plus the affected suite, and the plan names the command and the expected result. Where no run happened, the plan says so: no green claim without a real run, and no red claim either.
+The green step is the minimal implementation plus the affected suite, and the plan names the command and the expected result. Where no run happened, the plan says so.
 
-Modified behavior starts with the existing test, and no assertion is deleted or relaxed to reach green. A failure outside the change stops the work and is reported: it is evidence about the system, not an obstacle to route around.
+No assertion is deleted or relaxed to reach green. A failure outside the change stops the work and is reported: it is evidence about the system, not an obstacle to route around.
 
 Source: Matt Pocock, TDD and mocking guidance, adapted here as planning rules rather than implementation instructions.

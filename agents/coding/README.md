@@ -7,6 +7,20 @@ and a plan about a TypeScript one land in the same place.
 
 General task, research and writing plans belong to `general`.
 
+## Two planners, one file
+
+`code-planner` and `refactor-planner` can both plan a change to the same file: one changes behavior,
+the other keeps it and changes structure. `code-planner` never plans a restructure whose behavior
+stays the same, and `refactor-planner` never plans new behavior. When both have a plan over the same
+paths, the behavior change lands first and the structural plan reads the result; a structural step
+dispatched against a file the behavior plan is still changing reaches the executor as a
+contradiction between the plan and the tree, which the run names in `Flags` instead of resolving.
+The caller, not either planner, decides that order; both guides state it beside the refusal that
+routes the work here, and neither plan widens the other's writing set.
+
+A rename, a reformat or another mechanical edit with no decision in it goes to neither planner: it
+is an edit.
+
 ## The flow
 
 The five agents here form one loop: an objective becomes a plan, the plan runs

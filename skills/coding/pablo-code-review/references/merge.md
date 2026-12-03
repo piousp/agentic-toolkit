@@ -30,8 +30,15 @@ One decision per group. `items` partitions the group's keys into subsets; each s
 
 ## What the scripts decide
 
-- The item severity is the highest severity of its members.
+- The item severity is the highest severity of its members. code-reviewer has no `MEDIUM`: a defect it
+  calls Major and one code-qa calls MEDIUM both publish as `HIGH`, so a report that only code-reviewer
+  touched is read as more severe than the same defect found by both.
 - The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then refactor-planner.
+- The `Tag` field of a code-reviewer record travels with the record and no rule here reads it: it never
+  changes a severity, a title or an order.
+- The verdict is `BLOCK` with a `BLOCK` item, `NEEDS WORK` with a `HIGH` item or when the code-qa report
+  closed with `NEEDS CLARIFICATION` (the change carries a risk the review could not settle), and `PASS`
+  otherwise. `MEDIUM`, `LOW`, `NIT`, `QUESTION`, `GAP` and `FYI` never move it.
 - Ids (`B1`, `H2`), order and verdict follow from those.
 
 ## Checked by finalize

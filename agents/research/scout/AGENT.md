@@ -8,7 +8,8 @@ description: >
   explicitly labeled as the lens) that replaces the default output format.
 summary: Finds files, symbols and references in a codebase, without analyzing them.
 tools: read, grep, find, ls, codemode
-systemPromptMode: append
+thinking: off
+systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: false
 ---

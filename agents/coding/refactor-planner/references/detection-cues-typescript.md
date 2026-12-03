@@ -52,7 +52,7 @@ hit without the shape the row describes is not evidence: read the surrounding co
 
 | Cue | Grep or read | Feeds row |
 |---|---|---|
-| Second dispatch over one discriminator | `grep -n "switch (\|case '"` over the same field, `if (x.kind === '...')` chains, or a lookup map keyed by the same field (`Record<Kind, Fn>`); when the discriminator is an `enum` (`grep -n "enum "`), each `switch` over it | Duplicated dispatch over the same discriminator |
+| Second dispatch over one discriminator | `grep -n "switch (\|case '"` over the same field, `if (x.kind === '...')` chains, or a lookup map keyed by the same field (`Record<Kind, Fn>`); when the discriminator is an `enum` (`grep -n "enum "`) or an `as const` object or array of variant keys (`grep -n "as const"`), each `switch` over it | Duplicated dispatch over the same discriminator |
 | Dispatch with no exhausted branch | `switch (x.kind)` over a union with no `never` / `assertNever` default, or an `if`/`else if` narrowing chain over the union | Type-check cascade on a union |
 | Union separated by type tests | `grep -n "typeof \|instanceof \|Array.isArray\| in obj"`: a `type X = A \| B` narrowed with `'field' in obj`, `typeof`, `Array.isArray` or truthiness instead of one shared `kind` literal | Type-check cascade on a union |
 | Mode read at the top of several methods | The same `this.<mode>` or `x.status` field in a guard inside several methods of one class (`grep -n "this\.\(status\|mode\|state\)"`) | Mode field checked across methods |

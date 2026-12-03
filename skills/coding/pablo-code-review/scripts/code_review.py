@@ -2,7 +2,7 @@
 """Mechanical steps of a pull request review, one work directory per round.
 
 Usage:
-  code_review.py prepare <target> [--out-dir DIR] [--references DIR]
+  code_review.py prepare <target> [--out-dir DIR] [--references DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
 
@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import report_parsers
+import repo_cache
 import review_model
 import review_render
 
@@ -43,10 +44,13 @@ THREADS_QUERY = (
 )
 DEFAULT_OUT_DIR = ".code-review"
 EPHEMERAL_ROOT = Path("/tmp/pi/session")
+SCRIPT = Path(__file__).resolve()
 DETECT_DISPATCH = """mode: detect
 selector:
   diff: {{ mode: diff, diff: {diff}, sealed: {sealed} }}
 references: {references}
+repo: {repo}
+{heads}{validate}
 """
 
 
@@ -82,15 +86,29 @@ def run_gh(args: list[str]) -> str:
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
-def range_head_sha(text: str, cwd: Path) -> str:
+def resolve_repository(arg: str | None, cwd: Path) -> Path:
+    """The repository a range is read from: the --repo directory, else the toplevel of the cwd."""
+    directory = cwd if arg is None else Path(os.path.abspath(arg))
+    refused = (
+        f"the --repo directory is not a git repository: {arg}"
+        if arg is not None
+        else "no repository for a range target: pass --repo DIR or run prepare inside the repository"
+    )
+    try:
+        return Path(run_git(["rev-parse", "--show-toplevel"], directory).strip())
+    except Guard as error:
+        raise Guard(refused, 2) from error
+
+
+def range_head_sha(text: str, repo: Path) -> str:
     """Return the commit the range ends at; both of its ends must resolve."""
     refused = Guard(f"not a pull request URL or a resolvable git range: {text}", 2)
     target = RANGE.fullmatch(text)
     if not target:
         raise refused
     try:
-        run_git(["rev-parse", "--verify", "--quiet", f"{target['base']}^{{commit}}"], cwd)
-        return run_git(["rev-parse", "--verify", "--quiet", f"{target['head']}^{{commit}}"], cwd).strip()
+        run_git(["rev-parse", "--verify", "--quiet", f"{target['base']}^{{commit}}"], repo)
+        return run_git(["rev-parse", "--verify", "--quiet", f"{target['head']}^{{commit}}"], repo).strip()
     except Guard as error:
         raise refused from error
 
@@ -142,8 +160,8 @@ def resolve_out_dir(arg: str | None, environ: dict[str, str], cwd: Path) -> Path
     return cwd / DEFAULT_OUT_DIR
 
 
-def recreate_work_dir(work: Path, slug: str) -> None:
-    """Empty the round's work dir, unless a manifest in it belongs to another target."""
+def recreate_work_dir(work: Path, slug: str, scratch: Path) -> None:
+    """Empty the round's work dir and its scratch, unless a manifest in it belongs to another target."""
     manifest = work / "manifest.json"
     if manifest.exists():
         try:
@@ -154,6 +172,7 @@ def recreate_work_dir(work: Path, slug: str) -> None:
         if owner != slug:
             raise Guard(f"{work} holds the work of another target", 2)
     shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
 
 
 def slugify(text: str) -> str:
@@ -202,6 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("target")
     prepare.add_argument("--out-dir")
     prepare.add_argument("--references")
+    prepare.add_argument("--repo")
 
     parse = commands.add_parser("parse", help="parse one agent report")
     parse.add_argument("--agent", choices=AGENTS, required=True)
@@ -223,16 +243,21 @@ class Source:
     context: dict[str, object]
 
 
-def range_source(text: str, cwd: Path) -> Source:
-    head_sha = range_head_sha(text, cwd)
-    repo = Path(run_git(["rev-parse", "--show-toplevel"], cwd).strip()).name
+def range_source(text: str, repo_path: Path) -> Source:
+    head_sha = range_head_sha(text, repo_path)
+    repo = Path(run_git(["rev-parse", "--show-toplevel"], repo_path).strip()).name
     return Source(
         {"kind": "range", "text": text, "repo": repo},
         slugify(f"{repo}-{text}"),
         head_sha,
-        run_git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", text], cwd),
-        {"commits": run_git(["log", "--reverse", "--format=%s", text], cwd).splitlines()},
+        run_git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", text], repo_path),
+        {"commits": run_git(["log", "--reverse", "--format=%s", text], repo_path).splitlines()},
     )
+
+
+def clone_url(found: re.Match[str]) -> str:
+    """The remote of the reviewed repository, as the forge names it."""
+    return run_gh(["api", "--hostname", found["host"], f"repos/{found['org']}/{found['repo']}", "--jq", ".clone_url"]).strip()
 
 
 def pull_request_source(url: str, found: re.Match[str]) -> Source:
@@ -247,6 +272,21 @@ def pull_request_source(url: str, found: re.Match[str]) -> Source:
     return Source(target, slug, head_sha, run_gh(["pr", "diff", url, "--color", "never"]), context)
 
 
+def clone_pull_request(found: re.Match[str], head_sha: str) -> tuple[Path, str]:
+    """The temporary clone of the pull request, left at `head_sha`, and the head it stands on."""
+    remote = clone_url(found)
+    try:
+        clone = repo_cache.ensure_head(
+            remote,
+            repo_cache.repo_dir(found["host"], found["org"], found["repo"], repo_cache.cache_root()),
+            f"refs/pull/{found['number']}/head",
+            head_sha,
+        )
+    except repo_cache.RepoError as error:
+        raise Guard(str(error), 2) from error
+    return clone, run_git(["rev-parse", "HEAD"], clone).strip()
+
+
 def worktree_head(cwd: Path) -> str | None:
     try:
         return run_git(["rev-parse", "HEAD"], cwd).strip()
@@ -254,10 +294,36 @@ def worktree_head(cwd: Path) -> str | None:
         return None
 
 
+def heads_line(head_sha: str, checkout: str | None) -> str:
+    """The line naming the tree a dispatch reads when it does not stand at the reviewed head; empty otherwise."""
+    return f"reviewed head {head_sha[:7]}, tree {checkout[:7]}\n" if checkout and checkout != head_sha else ""
+
+
+def validate_line(agent: str, scratch: Path) -> str:
+    """The line that parses the draft an agent keeps in the scratch dir of the round."""
+    return f"validate: python3 {SCRIPT} parse --agent {agent} {scratch / f'{agent}.md'}"
+
+
+def report_dispatch(agent: str, work: Path, tree: Path, heads: str, scratch: Path) -> str:
+    """The task of one reporting agent: the diff it reviews, the tree it reads and its validate line."""
+    return f"diff: {work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent, scratch)}\n"
+
+
+def scratch_path(work: Path) -> Path:
+    """The scratch dir of one round, under the cache root; a name the cache refuses is an environment error."""
+    try:
+        return repo_cache.scratch_dir(work.name, repo_cache.cache_root())
+    except repo_cache.RepoError as error:
+        raise Guard(str(error), 2) from error
+
+
 def prepare(args: argparse.Namespace) -> int:
     cwd = Path(os.path.abspath(os.getcwd()))
     found = PULL_REQUEST.fullmatch(args.target)
-    source = pull_request_source(args.target, found) if found else range_source(args.target, cwd)
+    if found and args.repo is not None:
+        raise Guard("--repo is for a range target; a pull request is reviewed from its own temporary clone", 2)
+    repo = cwd if found else resolve_repository(args.repo, cwd)
+    source = pull_request_source(args.target, found) if found else range_source(args.target, repo)
     head_sha, diff, slug = source.head_sha, source.diff, source.slug
     if not diff:
         print("No changes to review.")
@@ -273,21 +339,36 @@ def prepare(args: argparse.Namespace) -> int:
     if unchanged:
         print_no_change(*previous)
         return 3
+    if found:
+        tree, checkout = clone_pull_request(found, head_sha)
+    else:
+        tree, checkout = repo, worktree_head(repo)
     work = out_dir / f"{slug}-r{round_number}.work"
+    scratch = scratch_path(work)
     references = references_dir(args.references, os.environ)
+    if args.out_dir is None:
+        print(f"{PREFIX}default out-dir {out_dir}", file=sys.stderr)
     if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
         write_atomic(out_dir / ".gitignore", "*\n")
     if work.exists():
-        recreate_work_dir(work, slug)
+        recreate_work_dir(work, slug, scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
     write_atomic(work / "diff.patch", diff)
+    heads = heads_line(head_sha, checkout)
     for agent in ("code-reviewer", "code-qa"):
-        write_atomic(work / "dispatch" / f"{agent}.txt", f"diff: {work / 'diff.patch'}\n")
+        write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
     write_atomic(
         work / "dispatch" / "refactor-planner.txt",
-        DETECT_DISPATCH.format(diff=work / "diff.patch", sealed=digest(diff), references=references),
+        DETECT_DISPATCH.format(
+            diff=work / "diff.patch",
+            sealed=digest(diff),
+            references=references,
+            repo=tree,
+            heads=heads,
+            validate=validate_line("refactor-planner", scratch),
+        ),
     )
     files = read_diff_files(diff)
-    checkout = worktree_head(cwd)
     if checkout and checkout != head_sha:
         print(f"{PREFIX}warning: working tree is at {checkout[:7]}, not the reviewed head {head_sha[:7]}", file=sys.stderr)
     write_json(
@@ -380,27 +461,63 @@ def refuse(messages: list[str], code: int) -> Guard:
     return Guard(f"\n{PREFIX}".join(messages), code)
 
 
-def handed_in_violations(work: Path, diff: Path, reports: dict[str, str], parsed: dict[str, report_parsers.Parsed]) -> list[str]:
-    """One line per report that does not name this work dir's diff as the diff it reviewed."""
-    expected = {
-        "code-reviewer": f"handed-in: {diff}",
-        "code-qa": f"handed-in: {diff}",
-        "refactor-planner": "caller-supplied",
-    }
-    problems = []
-    for agent in AGENTS:
-        if parsed[agent].diff_source != expected[agent]:
-            line = next(n for n, text in enumerate(reports[agent].splitlines(), start=1) if text.startswith(DIFF_LINE[agent]))
-            problems.append(
-                f"{work / f'{agent}.md'}:{line}: the report must review the handed-in diff: "
-                f"expected `{DIFF_LINE[agent]}{expected[agent]}`"
-            )
-    return problems
+G3_FILE = re.compile(r"^\+\+\+ b/(?P<path>.+)$")
+G3_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
+
+
+def changed_lines(patch: str) -> dict[str, list[tuple[int, int]]]:
+    """The added-line ranges of every file in a patch: what G3 accepts as a changed line."""
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    path = None
+    for line in patch.splitlines():
+        named = G3_FILE.fullmatch(line)
+        if named:
+            path = named["path"].strip()
+            ranges.setdefault(path, [])
+            continue
+        hunk = G3_HUNK.match(line)
+        if hunk and path is not None:
+            start = int(hunk["start"])
+            count = int(hunk["count"]) if hunk["count"] is not None else 1
+            if count:
+                ranges[path].append((start, start + count - 1))
+    return ranges
+
+
+def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> list[str]:
+    """One warning per code-reviewer finding whose cited line sits outside every hunk of its file."""
+    ranges = changed_lines(patch)
+    warnings = []
+    for record in review.records:
+        for location in record.locations:
+            if location.path not in ranges or location.start is None:
+                continue
+            if not any(start <= location.start <= end for start, end in ranges[location.path]):
+                warnings.append(
+                    f"{PREFIX}{work / 'code-reviewer.md'}: {record.key} cites {location.path}:{location.start}, "
+                    "outside every hunk of the diff (G3)"
+                )
+    return warnings
 
 
 def collect(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
-    reports = {agent: read_text(work / f"{agent}.md") for agent in AGENTS}
+    diff = manifest_diff(work, read_manifest(work))
+    scratch = scratch_path(work)
+
+    def report_of(agent: str) -> str:
+        """The agent's validated draft from the round's scratch, or the saved copy when it is not there."""
+        draft = scratch / f"{agent}.md"
+        if draft.is_file() and draft.stat().st_size:
+            return read_text(draft)
+        return read_text(work / f"{agent}.md")
+
+    reports = {agent: report_of(agent) for agent in AGENTS}
+    expected = {
+        "code-reviewer": (DIFF_LINE["code-reviewer"], f"handed-in: {diff}"),
+        "code-qa": (DIFF_LINE["code-qa"], f"handed-in: {diff}"),
+        "refactor-planner": (DIFF_LINE["refactor-planner"], "caller-supplied"),
+    }
     parsed, problems = {}, []
     for agent, text in reports.items():
         try:
@@ -412,11 +529,18 @@ def collect(args: argparse.Namespace) -> int:
     declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in AGENTS if parsed[agent].status != "reviewed"]
     if declined:
         raise refuse(declined, 4)
-    diff = manifest_diff(work, read_manifest(work))
-    problems = handed_in_violations(work, diff, reports, parsed)
+    problems = []
+    for agent, text in reports.items():
+        try:
+            report_parsers.parse_report(agent, text, expected[agent])
+        except report_parsers.ReportError as error:
+            problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
     if problems:
         raise refuse(problems, 1)
-    files = read_diff_files(read_patch(diff))
+    patch = read_patch(diff)
+    files = read_diff_files(patch)
+    for warning in outside_the_diff(work, patch, parsed["code-reviewer"]):
+        print(warning, file=sys.stderr)
     agents = {agent: {"status": one.status, "verdict": one.verdict, "summary": None} for agent, one in parsed.items()}
     agents["refactor-planner"]["summary"] = review_model.refactor_summary(parsed["refactor-planner"].records)
     if not review_model.detect_files(files):
@@ -429,7 +553,12 @@ def collect(args: argparse.Namespace) -> int:
     )
     records = [asdict(record) for record in normalized]
     groups = review_model.candidate_groups(normalized)
-    write_json(work / "records.json", {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records})
+    coverage = {agent: [asdict(entry) for entry in parsed[agent].coverage] for agent in AGENTS}
+    residual = {agent: parsed[agent].residual_risk for agent in AGENTS if parsed[agent].residual_risk}
+    write_json(
+        work / "records.json",
+        {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records, "coverage": coverage, "residual_risk": residual},
+    )
     write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
     print(f"{PREFIX}collect ok; records: {len(records)}; groups: {len(groups)}")
     return 0
@@ -454,7 +583,7 @@ def finalize(args: argparse.Namespace) -> int:
         items = review_model.number(review_model.apply_merge(records, groups, merge))
     except review_model.ContractError as error:
         raise refuse(error.problems, 1) from error
-    outcome, counts = review_model.verdict(items)
+    outcome, counts = review_model.verdict(items, records_doc["agents"])
     manifest = read_manifest(work)
     files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
     node_list = review_model.nodes(files, items)

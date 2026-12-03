@@ -36,7 +36,8 @@ The caller names four facts, the same four in both modes:
 - the result of the step: the behavior to change in `mode: tdd`, the structure to produce in
   `mode: refactor`;
 - the confirmed test seam;
-- the mode, written `mode: tdd` or `mode: refactor`.
+- the mode, `tdd` or `refactor`, stated in the dispatch without ambiguity; the line `mode: tdd` or
+  `mode: refactor` is its usual form, not its only one.
 
 A dispatch for the seam `Cart.checkout` looks like this:
 
@@ -50,9 +51,10 @@ runner: bash
 ```
 
 A plan never confirms its own seams. The caller's approval of the plan is what confirms them, and it
-reaches this agent as one literal line per seam, `seam confirmed: <seam>`, beside the mode. A seam
-named only inside the plan counts as proposed. A dispatch with no mode, or with no such line, gets
-`STOP-1`, and that stop is the agent working as it should.
+reaches this agent as the caller's explicit statement in the dispatch — the line
+`seam confirmed: <seam>`, one per seam, beside the mode, is its usual form. A seam named only inside
+the plan counts as proposed. A dispatch whose mode is absent or ambiguous, or that never states the
+confirmation, gets `STOP-1`, and that stop is the agent working as it should.
 
 The two modes do different work and deliver different evidence:
 
@@ -75,7 +77,7 @@ One dispatch runs one step. Another step of the same plan is another dispatch.
 
 ## What it does in one run
 
-Eight states in a fixed order, with the evidence of each one written to the state file. The run
+Eight states in a fixed order, with the evidence of each one reported at the end. The run
 walks them in that order, and three questions decide the path: is the dispatch complete, does S3
 show the result the mode and the class require, and does every plan test line of the step pass. A
 stop on any of them lands on the report.
@@ -84,7 +86,7 @@ stop on any of them lands on the report.
 flowchart TD
     start(["start: one dispatch"]) --> d0{"four facts, a mode and a confirmed seam?"}
     d0 -->|"no: a fact missing, no mode, a seam the plan only proposed (STOP-1)"| s7
-    d0 -->|"yes"| s0["S0 load or resume state"]
+    d0 -->|"yes"| s0["S0 read the target, the behavior and the seam"]
     s0 --> s1["S1 install if needed, run the baseline"]
     s1 --> s2["S2 write one test at the seam"]
     s2 --> d3{"S3: the result the mode and the class require?"}
@@ -102,7 +104,7 @@ flowchart TD
 
 | State | What it does |
 |---|---|
-| S0 | loads the state file or creates it, and reads the target file, the behavior and the seam |
+| S0 | reads the target file, the behavior and the seam |
 | S1 | installs if needed, runs the baseline before any edit, and names the pre-existing failures |
 | S2 | writes one test at the confirmed seam, matching a plan test line's `input → expected`, and reads it back from disk |
 | S3 | runs that test before touching production, and shows the failure |
@@ -133,28 +135,27 @@ change is `STOP-3` under `mode: tdd`; in a refactor that stop reads the structur
 instead: `null_refactor: true`, or the architecture assertion of a step of shape green at S3 where
 a structural red was required. Three repairs in S5 with no green is `STOP-4`.
 
-The state file is `code-implementer-state.json` inside the session's `.files` directory, never
-inside the repository. When it cannot be written, the run continues without persistence and says so in Flags.
+The run keeps no state file: the report is the record of the run, and a step that needs the
+previous run's evidence is another dispatch.
 
 ## What you get back
 
 A report with exactly four sections, in this order, and no fifth:
 
-- `## State and evidence`: the state reached, the stop if any, the mode, the path of the state
-  file, and one line per executed transition with its command and the evidence it produced.
+- `## State and evidence`: the state reached, the stop if any, the mode, and one line per executed
+  transition with its command and the evidence it produced.
 - `## Changed files`: one line per path, marked created or modified, tests and snapshots included.
 - `## Flags and open questions`: pre-existing failures, a boundary or a branch with no plan test
   line, assumptions, a contradiction between the plan and the code, a failing type-check.
-- `## Not verified`: what no run confirmed.
+- `## Not verified`: the reach of the step's runs, always, and then what no run confirmed.
 
 `## Changed files` and `## Flags and open questions` write `- None` when empty, and
 `## Not verified` writes it only when nothing remains unverified.
 
-Behind the report sits the persisted state: the step and the seam as dispatched, the mode, one
-entry per state with its `done` flag, one `cmd` and one `evidence` entry per run in order, the
-attempt counters, the files touched, and the stop object. That file is what makes a resume
-possible. A dispatch that finds the run finished re-emits the report from the stored evidence,
-with no edit and no run.
+The report is the whole record: the step and the seam as dispatched, the mode, one line per
+state with its command and the evidence that state produced, the files touched, and the stop
+object. Nothing is persisted beside it, and a run that finds nothing to do reports that instead of
+replaying an earlier one.
 
 In `mode: refactor` the evidence adds four fields, and they are what make a null refactor visible:
 
@@ -178,7 +179,7 @@ them.
 - Delete or loosen a test to reach green. Assertions stay, `skip`, `only`, `@Disabled` and a
   snapshot update stay out, an expected literal is never rewritten to match what the run printed,
   and the unit under test is never mocked. Both modes read that prohibition.
-- Mark the step done. The state file records the end of its own run; the work item stays open
+- Mark the step done. The report records the end of its own run; the work item stays open
   until the coordinator reads the result.
 - Write outside the paths its `where:` declares. A step that writes elsewhere lands outside the
   writing set, and the gate reads it as a change outside the set.
@@ -188,8 +189,8 @@ them.
 
 ## Mistakes worth avoiding
 
-- Sending a plan step with the seam the plan proposed and no `seam confirmed:` line. The seam stays
-  proposed, and the dispatch comes back as `STOP-1`.
+- Sending a plan step with the seam the plan proposed and no statement from the caller confirming
+  it. The seam stays proposed, and the dispatch comes back as `STOP-1`.
 - Sending `mode: refactor` with no planned step behind it, expecting a refactor of the agent's
   own. No path exists in that mode without a planned step, so the dispatch is not executable.
 - Sending a step that names the test and not the implementation, or the reverse. One dispatch runs

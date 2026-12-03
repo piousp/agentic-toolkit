@@ -2,30 +2,120 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-03
+
+### Added
+
+- `tests/fixtures/pablo-code-review/reports/code-reviewer/`: nine invalid reports pin one broken rule each and two valid ones pin the `repo check` row and a tab-continued bullet.
+- `tests/run_tests.sh`: four cases cover the code-planner contract, its reference links and the slots of the step line the executor reads.
+
+### Changed
+
+- `agents/coding/refactor-planner/references/detection-examples.md`: a worked example in a language read with the generic cues shows the role tokens a reader instantiates before grepping.
+- `agents/coding/refactor-planner/references/detection.md`, `skills/coding/pablo-refactor/SKILL.md`: the detection block is this run's result and not a function of the seal, so a caller that needs the same rows keeps the sealed block instead of re-running detection.
+- `agents/coding/refactor-planner/AGENT.md`: a step may introduce a symbol or a module that carries logic already present, and never a public surface a consumer outside the module can reach for the first time.
+- `agents/coding/code-qa/AGENT.md`: the description claims a change's integration coverage and sends a question about a suite's own strength to code-reviewer.
+- `agents/coding/code-qa/AGENT.md`: the worked examples are read before the lenses form a finding, not after.
+- `agents/coding/code-qa/AGENT.md`: a finding header that would wrap is shortened rather than continued, because the parser reads physical lines.
+- `agents/coding/code-qa/AGENT.md`: the location and coverage grammars state the path characters, the line floor, the single `(other changed paths)` line and the one closing mark the parser accepts.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` names on stderr the out-dir it fell back to before it builds the round, so a round is never written into a directory the caller cannot see.
+- `agents/coding/code-qa/AGENT.md`: the bibliography moves to `references/lenses.md` and a single pointer line stays.
+- `agents/coding/code-qa/references/lenses.md`: the reference carries the sources at its end and its provenance sentence points to that file.
+- `agents/coding/code-qa/AGENT.md`: the hard limits rule `codemode` to batching the calls the prompt admits, never a command the bash whitelist excludes.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the dispatch forbids a per-call override because the frontmatter is what the round measures, the saved draft is the file the `validate:` line names and never a wrapped final message, and the guide names the one file per round a later reader opens.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/references/merge.md`: a code-qa report that closed with `NEEDS CLARIFICATION` gates the merged verdict to `NEEDS WORK`, and the merge guide states that gate, the missing `MEDIUM` producer and the unread `Tag` field.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads each agent's validated draft from the round's scratch directory and writes every coverage line and each agent's residual risk into `records.json`.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: a code-qa report keeps its coverage and residual risk on `Parsed`, and the handed-in diff rule is one function that takes the expected source.
+- `skills/coding/pablo-code-review/SKILL.md`: the collect step names the scratch draft as the text it decides with and the coverage and residual risk it keeps.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/code-reviewer/`: the code-reviewer parser checks the two Coverage tables, the tier and the tag a section carries, the order within a tier, a Minor's fix, the declared `derived:` source and the exact headings, and collect warns on a finding that cites a line outside every hunk.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the prompt drops the `## Review communication` section, whose rules already live in Process and Hard limits, and the parity test cuts the checklist at `## Final verification pass`.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: one code-qa parse pass collects every violation it meets and raises them together, with the first kept on `line` and `message`.
+- `tests/fixtures/pablo-code-review/reports/code-qa/`, `tests/run_tests.sh`: three fixtures pin the label order, the consecutive numbering and the single `diff:` line, and one draft with three violations must report all three.
+- `agents/coding/code-qa/AGENT.md`: the description sends a bare review request with no behavior angle to code-reviewer.
+- `agents/coding/code-qa/AGENT.md`: the build-metadata rule carries no snapshot exception, so a snapshot mismatch is never a finding here.
+- `agents/coding/code-qa/references/prescriptions-examples.md`: the reference keeps one example per prescription branch and drops the gating and the branch definitions the prompt states.
+- `agents/coding/code-qa/AGENT.md`: the findings section keeps the pointer to the worked examples and drops the sentence that file already carries.
+- `agents/coding/code-reviewer/AGENT.md`: the prompt scopes the example reading to the languages the diff has, states the draft write inside the bash whitelist, restates the snapshot rule as the only statement of it, re-scopes the functionality item, and drops the duplicated, meta and third-person rules.
+- `agents/coding/code-reviewer/AGENT.md`: the frontmatter drops `disallowedTools` and sets `inheritSkills: false`, since no rule comes from an inherited skill.
+- `agents/coding/code-qa/AGENT.md`: the report contract states the label order, the consecutive numbering and the single `diff:` line the parser enforces, and exit 2 names an unreadable draft.
+- `agents/coding/code-qa/AGENT.md`: the prompt drops the meta-rules and the em-dashes that changed no decision, merges the two style bullets, and names `systemPromptMode: replace`.
+- `agents/coding/code-planner/AGENT.md`: the description names the two lanes the agent refuses, a restructure that keeps behavior and a step that is already planned.
+- `agents/coding/code-planner/AGENT.md`: the body cites the coding-style skill instead of restating its pipeline, compresses the test rules to the ones a run cannot defer, enumerates the five blocks once, and drops the meta-rules that changed no decision.
+- `agents/coding/code-planner/AGENT.md`: the contract names the `conventions` block, the `depends on:` semantics, the `mode: tdd` line the coordinator adds, numbered acceptance criteria, the reader of each block and a `DISCARDED` status, and the test seam says architecture assertion.
+- `agents/coding/code-planner/references/design-signals.md`: the reference keeps the A1-A4 calibration and drops the seam and deep-module sections the prompt already states.
+- `agents/coding/code-planner/references/test-planning.md`: the reference drops the paragraphs the prompt states and the reporting rule that belongs to execution, and keeps the boundary calibration and the anti-patterns.
+- `agents/coding/code-planner/README.md`: the guide puts the acceptance scenarios and the test lines in `TECHNICAL`, carries the `|none` sentinels, states the precedence over a structural plan and names the mechanical edit it does not plan.
+- `agents/coding/README.md`: the category stops attributing a `STOP-1` to the executor for a plan that overlaps another, points the precedence at the two guides, and routes a mechanical edit to neither planner.
+- `README.md`: the start guide routes a behavior change through `code-planner` before the refactor cycle it feeds.
+- `agents/coding/code-implementer/AGENT.md`: the prompt reads `conventions` from either planner, numbers `D<n>` per plan, calls the suite run the closing check, and counts the three differences of a refactor-plan step.
+- `agents/coding/refactor-planner/AGENT.md`: the prompt drops the `approval` slot, the budget paragraph and the plan-mode validation promise, so a judgment step carries its characterization test and its structure check instead of a human gate.
+- `agents/coding/refactor-planner/AGENT.md`: `conventions` arrives optional and a missing fact is marked `[UNVERIFIED]`, `references/` resolves beside the installed agent when the dispatch omits it, detect admits `git ls-files` for the scope table, and the reference-reading law is stated once.
+- `agents/coding/refactor-planner/README.md`: the guide drops the `approval` slot from the step line and from the flow, confirms a seam when the caller writes the `seam confirmed:` line, and describes `conventions` as optional and `validate:` as a candidate-block contract.
+- `agents/coding/refactor-planner/references/detection.md`: the detection law gains a contents list with line hints, and its four category intros, its step-by-step process and its gate preamble stop restating the rules their own tables hold.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`: the two plans name the same test seam, `depends on:` is caller metadata the executor does not read, both step classes are labelled with one name, and STOP-1 asks for a test framework in `conventions` or in the repository's own tests.
+- `agents/coding/refactor-planner/references/detection-cues-javascript.md`, `agents/coding/refactor-planner/references/detection-cues-python.md`: the two language cues files, each feeding the A1 to A4 rows with its own greps and its own `Does not count` clauses.
+- `agents/coding/refactor-planner/references/detection.md`, `agents/coding/refactor-planner/AGENT.md`, `skills/coding/pablo-code-review/scripts/review_model.py`: JavaScript and Python get a row of the language table, `.sql` joins the excluded extensions in both the law and the review model, a structural threshold carries its enumerated list on the Evidence line, and `conventions` is frozen by the caller instead of sealed with the selector.
+- `agents/coding/refactor-planner/references/detection-cues-typescript.md`: the duplicate-dispatch cue also names an `as const` object or array as a discriminator.
+- `skills/coding/pablo-refactor/SKILL.md`: the detect and plan steps carry the dispatch block the agent declares field for field, and a caller who stated the partition rule in advance no longer waits for a person at `select`.
+- `agents/coding/README.md`, `agents/coding/code-planner/README.md`: the category states which planner lands first when both plan the same file, and the code planner gains the guide the other agents already had.
+- `agents/general/analyst/AGENT.md`: the agent replaces the system prompt instead of appending to it.
+- `agents/general/planner/AGENT.md`: the agent carries `thinking: high`.
+- `agents/coding/code-planner/AGENT.md`: the shell states that the message opens with the literal `## PLAN` line, that `## TECHNICAL` sits level with it, and that both headings stay in English when the prose does not.
+- `agents/coding/code-planner/AGENT.md`: the plan carries one `Coverage:` line pairing each requirement with the steps that cover it, in place of the rule that only asked for the pairing.
+- `agents/coding/code-planner/README.md`: the guide names the `Coverage:` line the plan returns, beside the steps and the conventions.
+- `agents/coding/code-planner/README.md`: the guide states what the caller keeps, the plan file, one `seam confirmed:` line per seam taken from the plan's identifier, and the answer to each `Q<n>`.
+
 ## 2026-12-02
 
 ### Added
 
+- `skills/general/writing-agents/SKILL.md`: the rules for writing an agent, derived from `skill:writing-agent-skills` and specialized for the AGENT.md frontmatter, its prompt body and its output contract.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the `findings` subcommand writes the mechanical report `<slug>-r<k>-findings.md` from `items.json` and `manifest.json`, beside the published report and never overwriting it.
 - `skills/coding/pablo-code-review/SKILL.md`: the skill has two modes over the same steps 1-6, `code-review` closing at `findings` and `pr-review` adding steps 7-9, and its description names both outputs with `code-planner` as the suggested reader of the mechanical report.
 - `tests/fixtures/pablo-code-review/pipeline/expected-findings.md`, `tests/run_tests.sh`: the golden of the mechanical report and its six cases.
 - `tests/run_tests.sh`: three cases for the continuation of a round, with a published report and without one, and for two continuations rendering the same report.
 - `skills/coding/pablo-code-review/README.md`: the guide for a person using the skill, with the two modes, the pass as a flowchart and what a round leaves on disk.
+- `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: the module that owns the temporary clone of a reviewed repository, with its cache layout, its five stderr classes and the clone left detached on the expected head, and its three cases.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` takes `--repo DIR` for a range target, so git runs in the repository it names, and a pull request with `--repo` is refused.
 
 ### Changed
 
+- `agents/research/scout/AGENT.md`, `agents/research/web-scout/AGENT.md`: both carry `thinking: off`, and scout replaces the system prompt instead of appending to it.
 - `skills/coding/pablo-code-review/`, `tests/fixtures/pablo-code-review/`, `tests/run_tests.sh`: the artifact is renamed from `pablo-pr-review` to `pablo-code-review`, with its `SKILL.md` name and title, its tests, its fixtures and goldens, and the references in `README.md`, `AGENTS.md` and `skills/README.md`.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: the executable is renamed from `pr_review.py`, and every line it prints starts with `code-review: ` instead of `pr-review: `.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: the default out-dir outside pi is `./.code-review/` instead of `./.pr-review/`, and earlier rounds stay reachable with `--out-dir .pr-review`.
 - `skills/coding/pablo-code-review/scripts/`, `skills/coding/pablo-code-review/references/`, `tests/fixtures/pablo-code-review/`: the eight JSON schemas are `pablo-code-review/*/v1`, so a round already in flight needs its `merge.json` or `interpretation.json` re-copied from the template.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/SKILL.md`: `prepare` answers `code-review: continue r<k>; work: <work>` and writes nothing when the round of the current head reached `finalize`, so a re-review resumes at the report instead of dispatching the three agents again, and exit 3 now covers an unchanged head with no round to continue.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: both say that under `### Scope` only the bullets of the template appear, with no prose paragraph and no extra line, since the parser reads nothing else there.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: the coverage pattern drops the single-location alternative the line-list form already accepts, so a later change to that form no longer looks like it governs coverage lines without governing them.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/fixtures/pablo-code-review/gh/bin/gh`, `tests/run_tests.sh`: `prepare` reads a pull request from a temporary clone of its repository left detached at the reviewed head, reuses that clone for the next round, refuses a head that moved or a remote it cannot reach with a cured message, and keeps the working-tree warning for range targets.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` writes into the three dispatch files the tree the agents read and the `validate:` command that parses their own draft, with the reviewed head beside a tree that stands elsewhere, and empties the scratch of a round that is prepared again.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `tests/run_tests.sh`: the three reporting agents read the tree the dispatch names in its `repo:` line and put their draft through the `validate:` command before delivering it, with that draft as the only file they may write, so a report the parser would reject is corrected in the agent's own run instead of failing at `collect`.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `agents/coding/refactor-planner/README.md`, `tests/run_tests.sh`: the three documents describe the flow the scripts run, a temporary clone at the PR head and a range read from `--repo` or from the working directory, with the fields the dispatch file carries, its `validate:` command and the `collect` lines a re-dispatch annexes, plus the four structural cases that hold them.
+- `skills/coding/pablo-code-review/SKILL.md`, `tests/run_tests.sh`: step 3 saves as `<work>/<agent>.md` the validated draft each agent leaves at the path its dispatch names in `validate:`, reports in one line when the final message is not that text and saves the final message verbatim only for a dispatch with no `validate:` line, with the dispatch rule, the re-dispatch and the terms of the skill telling the same.
+- `agents/coding/code-implementer/AGENT.md`: the prompt is deduplicated from 220 lines to 206, with the mode and class matrix stated once, the entry conditions single-sourced in the canonical `STOP-1` list and the comment discipline left to the declared skill.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the mode and the seam confirmation count wherever the dispatch states them unambiguously, so the literal `mode:` and `seam confirmed:` lines are the usual form and no longer the only one that avoids `STOP-1`.
 
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `agents/README.md`: the agent keeps no persisted state file, so the report is the only record of a run and the resume contract is gone.
+- `agents/coding/code-implementer/AGENT.md`: the frontmatter pins `thinking: medium`, the level the step runs at, so the session default no longer decides it.
+- `agents/coding/code-implementer/AGENT.md`: the baseline is the repository's own test command at S1, so `preexisting_failures` no longer depends on the file the run picked and a repository without a test command records `unobserved`.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: every report names in `Not verified` the consumers outside the affected suite that this step did not run.
 ### Fixed
 
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: a backwards range in an unresolved entry of a refactor-planner report is rejected with its file and line instead of the unexpected-shape exit.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads `diff.patch` with the surrogateescape decoding `prepare` wrote it with, so a round survives a diff holding a byte outside UTF-8.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_model.py`: a diff that touches a non-ASCII path names it unquoted when `prepare` writes it and decoded when it is read, so the manifest, a report citing the real path and the record's location agree and a finding on such a file keeps its severity instead of becoming a question.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may end with sentence punctuation, which the parser discards, while text after the closing parenthesis is still rejected.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Lens holds one lens or several of them joined by `/` or `,`, each one of the eight, while a token outside the vocabulary is still rejected with its file and line.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/refactor-planner/references/detection.md`, `tests/run_tests.sh`: either counter of a refactor-planner `Files in scope` line may carry a detail in parentheses, which the parser discards, while a nested parenthesis or text outside the detail is still rejected with the file and the Scope-order rule.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`, `agents/coding/code-qa/AGENT.md`, `tests/run_tests.sh`: a code-qa Integration Coverage line may anchor several locations of one file as a comma-separated list of line specs after the path, one location of the record each, while a finding header and an Open Question still take a single location.
+- `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: a failed clone, fetch or rev-parse names the remote it ran against, a credential failure adds the gh action that cures it, and the stderr git writes for a remote or a ref that is missing now falls in the not found category.
+- `skills/coding/pablo-code-review/scripts/repo_cache.py`, `tests/run_tests.sh`: every git run of the module is pinned to the C locale, so the cured categories read the stderr git writes under any caller locale, and a credential failure keeps its gh action instead of falling in the generic phrase.
+- `agents/coding/code-implementer/AGENT.md`: the test framework and the test class come from `conventions` only when the plan carries that block, so the rule binds on a `code-planner` step and not only on a `refactor-planner` one.
+- `agents/coding/code-implementer/AGENT.md`: an edit a forced test needs is recorded in `files`, replacing the `tests_added[]` field that no state schema, evidence field or output section held.
+- `agents/coding/code-implementer/AGENT.md`: the claim that the seam rules do not apply under `refactor` is gone, and the comment discipline no longer restates the skill that governs it.
 
+- `agents/coding/code-implementer/AGENT.md`: the test framework and the test class come from `conventions` whenever a plan carries that block, instead of claiming a `refactor-planner` plan does.
 ## 2026-12-01
 
 ### Added

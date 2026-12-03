@@ -27,7 +27,7 @@ works too. `python3` 3.9 or newer runs the repository checks.
 | Category | Agents | Skills |
 |---|---|---|
 | `coding` | 5 | 3 |
-| `general` | 4 | 2 |
+| `general` | 4 | 3 |
 | `pi-tooling` | 0 | 1 |
 | `research` | 2 | 0 |
 | `writing` | 0 | 1 |
@@ -48,7 +48,10 @@ Three readings of this catalog, by the kind of work:
   [code-implementer](agents/coding/code-implementer/README.md), one step per
   dispatch, and the numbers a plan cites come from the sealed candidate rows or,
   when a measurement is needed, from the server
-  [refactor-report](mcps/refactor-report/README.md) or its shell recipes.
+  [refactor-report](mcps/refactor-report/README.md) or its shell recipes. A
+  change whose behavior moves is planned first by
+  [code-planner](agents/coding/code-planner/README.md), which returns the
+  ordered steps, the seams it proposes and the test lines each step carries.
 - The catalog as published: [`agents/README.md`](agents/README.md),
   [`skills/README.md`](skills/README.md) and [`mcps/README.md`](mcps/README.md)
   index every artifact with its one-line summary.

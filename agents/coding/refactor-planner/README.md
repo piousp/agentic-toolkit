@@ -35,13 +35,30 @@ selector:
   area: { mode: area, granularity: function|class|module|repository,
           targets: [<path:symbol | dir | "">], sealed: <manifest digest> }
 candidates: [...]      # mode: plan only
-conventions: ...       # mode: plan only
+conventions: ...       # mode: plan only, optional
 references: <dir>      # mode: detect only: where the agent's own reference files live
+repo: <path>           # the tree every read of context runs against; absent: the working directory
+validate: <command>    # the command the finished draft must pass before this run delivers it
 ```
 
 `references:` exists because a path relative to the prompt resolves against the target repository,
-not against the installation: detection cannot read its own law without it, and a detect dispatch
-that omits it is BLOCKED. Plan mode runs on the law written in the prompt and needs no directory.
+not against the installation: detection cannot read its own law without it. A detect dispatch that
+omits the line resolves `references/` beside the installed agent, and a run that finds no
+`detection.md` there is BLOCKED. Plan mode runs on the law written in the prompt and needs no
+directory.
+
+`repo:` exists because the tree a dispatch is read against is not always the tree the run stands in:
+it names the path of the repository every read of context runs against, the files of the one-hop
+radius, the tests of a candidate and the greps a count needs among them. Every read goes to that
+path, and the run never changes directory into it; with no `repo:` line the reads are the ones this
+file already describes.
+
+`validate:` exists because a draft the parser would reject is cheaper to correct before it leaves
+than after it is saved: it names the command the finished candidate block must pass, the block goes
+to the draft path that line carries, and the validated draft is what the run delivers. Only the
+candidate block has a parser: a plan dispatch that carries the line is delivered anyway, with one
+line saying the plan is unvalidated.
+
 A dispatch with no `mode:` line, with a mode this agent does not have, or with both at once is
 `## BLOCKED`, and the `Missing:` line names which of the three it is.
 
@@ -58,12 +75,13 @@ that carries `candidates` is blocked on it.
 `conventions` carries the four facts the caller froze and sealed with the selector —
 `test_framework`, `test_layout_naming`, `source_layout_naming` and `full_suite_command` — each with
 its `path:line` evidence. It is a fact to consume, never a choice to make. This run neither infers
-it nor completes it: a missing field, or a missing one of its four facts, is BLOCKED naming that
-fact, and sources that contradict each other are one `Q<n>` with the conservative recommendation
-tagged `[ASSUMED]`. `candidates` and `conventions` are both required under `mode: plan`, including
-when the candidate list is empty. A `goal.md` and a `decisions.md` named in the dispatch are
-binding: a contradiction between the code and a recorded decision becomes a `Q<n>`, the plan is
-built on the conservative answer, and no decision is reopened.
+it nor completes it: a missing field, or a missing one of its four facts, is marked
+`[UNVERIFIED] <fact>` on every line that would name it, never read off the repository, and sources
+that contradict each other are one `Q<n>` with the conservative recommendation tagged `[ASSUMED]`.
+`candidates` is required under `mode: plan`, including when the candidate list is empty, and
+`conventions` travels with it when the caller has them. A `goal.md` and a `decisions.md` named in
+the dispatch are binding: a contradiction between the code and a recorded decision becomes a
+`Q<n>`, the plan is built on the conservative answer, and no decision is reopened.
 
 ### The two selector branches
 
@@ -190,8 +208,8 @@ flowchart TD
     orient --> decide["2 Decide<br/>one disposition per candidate: dispatched or deferred<br/>priority as delivered<br/>verify: dispatched + deferred = received"]
     decide --> sequence["3 Sequence<br/>steps in dependency order, never by candidate number<br/>verify: no step before the one it depends on"]
     sequence --> table["Disposition table<br/>one row per candidate: category, priority, disposition<br/>Disposition check: received, dispatched, deferred"]
-    table --> steps["Steps<br/>where:, covers:, depends on:, seam:, tests: T-n, approval:, structure_check:<br/>each with its one test line and its verify:"]
-    steps --> close["Closing<br/>every number cites a Measure: from its sealed row<br/>seams proposed, confirmed only by the caller's approval<br/>verify: every step dispatchable, every criterion numbered"]
+    table --> steps["Steps<br/>where:, covers:, depends on:, seam:, tests: T-n, structure_check:<br/>each with its one test line and its verify:"]
+    steps --> close["Closing<br/>every number cites a Measure: from its sealed row<br/>seams proposed, confirmed by the caller writing the dispatch<br/>verify: every step dispatchable, every criterion numbered"]
     close --> shell["## PLAN then ## TECHNICAL"]
 ```
 
@@ -227,17 +245,17 @@ Each step belongs to one of two classes, fixed when the step is written:
 - Step of shape. The candidate decides the structure and the change is mechanical, so an architecture
   assertion can state it before it exists. The executor is dispatched `mode: refactor`, the assertion
   fails first, and the step is verified by it plus the affected suite.
-- Step of judgment. The restructure needs a decision only a person can approve: a public contract
+- Step of judgment. The restructure needs a decision the code does not settle: a public contract
   changes shape, a behavior nobody wrote down has to be inferred, or two defensible structures
-  remain. The step carries `approval: human` and does not run before that approval.
+  remain. Its evidence is a characterization test, and the step declares the `structure_check` that
+  reads the structure it preserves.
 
 Every step line holds the same slots: the action, `where:` with every path the step touches,
-`covers:` naming the `RF-n` it produces, `depends on:`, `seam:`, `tests:`, `approval:`,
-`structure_check:` and `verify:`. `approval` is never absent, `human` on a step of judgment and
-`none` on a step of shape. `seam` is never `none`. `structure_check` is never absent either: `none`
+`covers:` naming the `RF-n` it produces, `depends on:`, `seam:`, `tests:`, `structure_check:` and
+`verify:`. `seam` is never `none`. `structure_check` is never absent either: `none`
 on a step of shape, whose observable is the architecture assertion, and on a step of judgment the
 deterministic command or read with the structural fact it reads. A step that adds a test declares the
-test file in `where:` too, because the approved scope of a write is the declared paths and nothing
+test file in `where:` too, because the declared scope of a write is the declared paths and nothing
 else.
 
 Each step carries exactly one test line, under the seam that covers it and numbered, in this form:
@@ -263,9 +281,8 @@ shape with the rejected alternative, every `D<n>` decision line, the class of ea
 executor mode its dispatch declares, the contracts the steps leave behind as signatures and data
 shapes and never as bodies, the global `Given-When-Then` scenarios, and risks with their mitigation.
 
-The executor mode is declared by the dispatch, and the step states which one it takes. A step of
-shape says `mode: refactor`. A step of judgment says `approval: human`, and its dispatch is written
-only after the approval, always with `mode: refactor`, since a refactor introduces no new behavior.
+The executor mode is declared by the dispatch, and every step states it: `mode: refactor` in both
+classes, since a refactor introduces no new behavior.
 Next to that mode, every dispatch carries one literal line `seam confirmed: <seam>` per seam. A
 dispatch without it returns `STOP-1`, and that stop is the executor working as it should.
 
@@ -287,10 +304,10 @@ assertion that fails on the current structure and passes once the step lands, so
 structural. A step of judgment arrives with a characterization test that passed before the change
 and stays afterwards, so its evidence is about preserved behavior.
 
-A proposed seam is a proposal and nothing else. The plan proposes it, the caller's approval confirms
-it, and no run reaches execution with a seam that only the plan proposed. That is also why the
-dispatch of an approved step repeats the confirmation in words: the approval counts as the
-confirmation of every seam, and the executor reads the line, not the approval.
+A proposed seam is a proposal and nothing else. The plan proposes it, the caller confirms it by
+writing the `seam confirmed:` line into the dispatch, and no run reaches execution with a seam that
+only the plan proposed. The dispatch repeats the confirmation in words, and the executor reads the
+line, not the plan.
 
 A `Q<n>` is an open question the plan did not answer. It names the conservative answer it used,
 tagged `[ASSUMED]`, and the plan completes on that answer. A step blocked by one is marked
@@ -327,15 +344,15 @@ row does not carry is marked `[UNVERIFIED]` instead of being filled in.
 - Sending `candidates` with `mode: detect`, expecting detection to filter a list it was handed. The
   field belongs to the plan, and the run is blocked on it.
 - Sending three of the four `conventions` facts and expecting the fourth to be read off the
-  repository. A missing fact is BLOCKED naming that fact, never completed here.
+  repository. A missing fact is marked `[UNVERIFIED] <fact>`, never completed here.
 - Expecting the `P3` rows to be planned. Detection put them at `P3`, and the deferral carries that
   priority and no other, because the caller compares the follow-up priority against the one
   detection produced.
 - Expecting a `P1` or `P2` candidate whose fix needs production outside the frozen selector to be
   planned here. It is deferred with its detected priority and the reason `deferred-by-plan`, never
   re-planned.
-- Reading a seam in the plan as confirmed. It becomes confirmed at approval, and the executor still
-  returns `STOP-1` on a dispatch that lacks its `seam confirmed:` line.
+- Reading a seam in the plan as confirmed. It becomes confirmed when the caller writes the
+  `seam confirmed:` line, and the executor still returns `STOP-1` on a dispatch that lacks it.
 - Asking for the plan as a file, or for the refactor applied in the same run. The read-only limit
   governs both: the plan is never written to a file, and the part that asks for a change is out of
   scope.

@@ -1,7 +1,8 @@
 # Worked Examples
 
 One resolved example per category, a second one for the A3 "Redundant derived field" row, one
-candidate filtered by the gate, and one candidate filtered by N9. Each example pairs the
+candidate filtered by the gate, one candidate filtered by N9, and one resolved example in a
+language read with the generic cues. Each example pairs the
 before-snippet as it appears in a branch's diff with the exact block the run emits. Priorities
 are the ones the cascade of the run's mode assigns; every example but the last is diff mode, and
 the last one runs in area mode over a declared module.
@@ -132,6 +133,42 @@ alone could never make it P1.
 - Gate: passes; closest row N5 doesn't apply because the discriminator carries 3 variants, not 2 simple ones
 - Refactor direction: replace the numeric status code with a closed set of variants that carry their own payload and dispatch over it exhaustively (direction only, never the how)
 ```
+
+## A2: Public mutable field, in a language read with the generic cues
+
+A file whose language has no cues file of its own is read with `detection-cues-generic.md`, whose
+cues name roles instead of keywords. The roles this row needs are `<field declaration>`,
+`<mutation>`, `<field name>`, `<visibility marker>` and `<self reference>`; in Ruby they are
+`attr_accessor`, an assignment on the receiver, the attribute name, the absence of an accessor that
+only reads, and `self.`. The grep is built from those tokens exactly as the file writes them:
+`grep -n "attr_accessor :\|@[a-z_]* =" lib/cart.rb`.
+
+```ruby
+# lib/cart.rb:3 (touched by this branch)
+class Cart
+  attr_accessor :items, :status
+
+  def initialize(items)
+    @items = items
+    @status = :open
+  end
+
+  def add(item)
+    @items << item
+  end
+end
+```
+
+```markdown
+#### [RF-1] A2 Public mutable field: P2
+- Evidence: `lib/cart.rb:4` (one occurrence in scope; count: `grep -n "attr_accessor :" lib/cart.rb` -> 1 hit), `lib/cart.rb:12` (the field mutated through its writer)
+- Anchored in scope: `lib/cart.rb:4` (added hunk)
+- Gate: passes; closest row N2 doesn't apply because there is one writer rule over one field, not two business rules
+- Refactor direction: the field is written only by the object that owns it, through one method that keeps its invariant (direction only, never the how)
+```
+
+The role list is what a reader of the generic cues instantiates first: without the tokens this file
+actually writes, the same row would be grepped with a keyword the language does not have.
 
 ## Filtered by the gate: speculative Strategy
 
