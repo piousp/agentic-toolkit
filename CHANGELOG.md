@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/refactor-planner/AGENT.md`: a step may introduce a symbol or a module that carries logic already present, and never a public surface a consumer outside the module can reach for the first time.
 - `agents/coding/code-qa/AGENT.md`: the description claims a change's integration coverage and sends a question about a suite's own strength to code-reviewer.
 - `agents/coding/code-qa/AGENT.md`: the worked examples are read before the lenses form a finding, not after.
 - `agents/coding/code-qa/AGENT.md`: a finding header that would wrap is shortened rather than continued, because the parser reads physical lines.
