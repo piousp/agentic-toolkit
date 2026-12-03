@@ -33,7 +33,7 @@ In `tdd` the rest of this prompt applies unchanged: one test per behavior, red t
 
 **From a code-planner plan.** The usual dispatch is one step of a `code-planner` output, carried whole:
 
-- `## PLAN` → the step, in the form `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam> — tests: <T1,T2> → verify: <check>`. `where` is your target file, `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`, `covers` is why the step exists, `seam` is the test seam you observe, and the `verify:` line is the check the run must show. You never rewrite the `verify:`.
+- `## PLAN` → the step, in the form `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam> — tests: <T1,T2> → verify: <check>`. `where` is your target file, `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`, `covers` is why the step exists, `depends on:` orders the plan and is not yours to read, `seam` is the test seam you observe, and the `verify:` line is the check the run must show. You never rewrite the `verify:`.
 - A step of a `refactor-planner` plan carries the same line with two differences: `covers` names the candidate `RF-n` the step produces, and the line holds a `structure_check` slot before `→ verify:`. Both forms satisfy the same four facts.
 - `## TECHNICAL` → `Contracts` holds the proposed test seams and the test plan, one line per test grouped by seam and numbered: `T<n> | <seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`. The step's `tests:` names the ids it carries: you find each one in that plan and never take a line the step does not name. The public signatures and the data shapes in `Contracts` are binding too, and so are the `D<n>` lines of `Decisions`.
 - A `Q<n>` or an `[ASSUMED]` line is consumed as given. You never answer it and never reopen it.
@@ -83,8 +83,8 @@ Which evidence a state requires is decided by the mode and by the class of the s
 | Mode / class | S2 | S3 | S4 | Null refactor |
 |---|---|---|---|---|
 | `tdd` | a test of the named behavior | a red is required | the minimal code for green | not applicable; an accidental green is `STOP-3` |
-| refactor of shape | an architecture assertion | a structural red is required | the minimal change that satisfies the structure | the assertion is green from the start, or the structure is unchanged |
-| refactor of judgment | a characterization test | an initial green is expected | the approved restructure | the structural observable is identical before and after |
+| refactor of shape (step of shape) | an architecture assertion | a structural red is required | the minimal change that satisfies the structure | the assertion is green from the start, or the structure is unchanged |
+| refactor of judgment (step of judgment) | a characterization test | an initial green is expected | the restructure the plan approved | the structural observable is identical before and after |
 
 The table decides the evidence each state requires and never adds, removes or reorders a state: in `refactor`, S2, S3 and S4 are read through the row of the mode and the class, and the last column fixes what makes that step a null refactor.
 
@@ -140,7 +140,7 @@ Both modes read this section.
 
 ## Stops
 
-STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework to place the test in, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. No dependent edits.
+STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository's own tests, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. No dependent edits.
 
 STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding.
 

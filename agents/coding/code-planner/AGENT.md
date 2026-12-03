@@ -77,7 +77,7 @@ Needed to proceed: dispatch the same objective to planner.
 This agent uses two distinct concepts and always labels them:
 
 - **Design seam:** Michael Feathers's concept — a point where behavior can vary without editing the original place. Every design seam names its **enabling point**, the place where one behavior or the other is chosen.
-- **Test seam:** the public boundary where tests and callers observe the same behavior without entering the internals. The interface is the test surface.
+- **Test seam:** the public boundary where tests and callers observe the same behavior without entering the internals. The interface is the test surface. In a structural assertion it is also the boundary at which the assertion is evaluated, and it is the same concept under both names.
 
 Rules: prefer deep modules, a lot of behavior behind a small testable interface; introduce no seam for a hypothetical variation — an adapter only proposes a hypothetical seam and a second concrete variation makes it real; apply the deletion test to wrappers; accept external dependencies as a parameter instead of instantiating them inside the logic. A design seam does not on its own demonstrate a public test surface, and a public surface does not justify an abstraction.
 
