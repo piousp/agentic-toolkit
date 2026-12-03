@@ -6,6 +6,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/references/prescriptions-examples.md`: the reference keeps one example per prescription branch and drops the gating and the branch definitions the prompt states.
+- `agents/coding/code-qa/AGENT.md`: the findings section keeps the pointer to the worked examples and drops the sentence that file already carries.
 - `agents/coding/code-reviewer/AGENT.md`: the prompt scopes the example reading to the languages the diff has, states the draft write inside the bash whitelist, restates the snapshot rule as the only statement of it, re-scopes the functionality item, and drops the duplicated, meta and third-person rules.
 - `agents/coding/code-reviewer/AGENT.md`: the frontmatter drops `disallowedTools` and sets `inheritSkills: false`, since no rule comes from an inherited skill.
 - `agents/coding/code-qa/AGENT.md`: the report contract states the label order, the consecutive numbering and the single `diff:` line the parser enforces, and exit 2 names an unreadable draft.

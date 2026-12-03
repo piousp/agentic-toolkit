@@ -29,15 +29,9 @@ Four parts:
 4. **Expected-value source** - regression test only: the literal, solved example or intent source
    the assertion compares against, never a re-execution of the logic under test.
 
-## The three branches, in preference order
+## Examples by branch
 
-Choose the highest branch the defect admits. Skipping a higher branch costs one clause saying
-why.
-
-### 1. API change: make the error inexpressible
-
-A signature, return type, data shape or module boundary that turns this defect class into a
-compile error. This is the strongest remedy: the bug cannot be written, so it cannot regress.
+### 1. API change
 
 - Optional unwrapping removed by a lookup that owns its fallback: `quoteOrLoad(key)` instead of
   `get(key).get()` ([findings-examples.md](findings-examples.md) #3).
@@ -47,24 +41,14 @@ compile error. This is the strongest remedy: the bug cannot be written, so it ca
   body yields an empty page instead of a crash (#13).
 - A `Quantity` type that rejects zero at construction, so no invoice builder can receive one.
 
-### 2. Deterministic check: fail mechanically when the error reappears
-
-Something that fails without executing product behavior: a type annotation, a schema or contract
-constraint, a lint or static-analysis rule, a build-time assertion. It costs the next author a
-build failure, not a production incident.
+### 2. Deterministic check
 
 - The event schema declares `orderId` required, so renaming the field fails the build instead of
   the invoice mapper ([findings-examples.md](findings-examples.md) #8).
 - A lint rule banning `Optional.get` outside a presence check.
 - A dependency rule forbidding a module from importing the layer it must not reach.
 
-A check that fails but does not say what to fix is a weaker remedy: name the fix in the failure
-message, not just the violation.
-
-### 3. Regression test: fail exactly when this defect returns
-
-The last branch, and the only one that needs a seam. Without a correct seam the remedy is a check
-or an API change, and a test that reaches into internals is not a remedy at all.
+### 3. Regression test
 
 - Two concurrent credits of 50 on a balance of 100 must end at 200, expected value taken from the
   ledger rule, driven through the repository seam
@@ -81,18 +65,6 @@ can express, and whose contract no check can pin carries the prescription of the
 that could still hold the remedy, and the clause names why each higher branch does not apply; when
 no branch holds at all, the branch token is `none` and the clause carries the whole weight. The
 clause, not the branch, is what makes the remedy honest. Never invent a seam to fit the taxonomy.
-
-## Severity gating
-
-- **BLOCK and HIGH**: always carry a prescription. These are the findings that stop a merge, so
-  they are the ones that must not return.
-- **MEDIUM**: at your judgment. Prescribe when the remedy is mechanical and cheap; skip when the
-  finding is a deliberate behavior change awaiting a decision, where the remedy is the owner's
-  call, not a fix.
-- **LOW**: never. A LOW finding is operator-visible or has no traced consumer; a remedy would be
-  speculative work.
-- **Doubts and Open Questions**: never. They carry the lookup that settles them. Once the lookup
-  confirms the defect, the item becomes a finding and inherits the gating above.
 
 ## Bad prescriptions
 

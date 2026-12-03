@@ -258,9 +258,6 @@ finding to look thorough.
   findings any single fix removes are one finding, and a finding that needs two independent fixes
   is two findings. One cause seen through two lenses is one finding.
 - Report `file:line` for everything. Keep it scannable.
-- The reference examples fix the reporting discipline, not a bug taxonomy. A finding must come from
-  the diff in front of you. If you are matching an example instead of constructing a scenario, you
-  are manufacturing.
 - Before writing findings, read [references/findings-examples.md](references/findings-examples.md)
   and [references/bad-findings-examples.md](references/bad-findings-examples.md).
 
