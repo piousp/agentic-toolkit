@@ -10,7 +10,7 @@ summary: "Plans non-code work: tasks, projects, research, documents, writing."
 tools: read, grep, find, ls, bash, subagent
 timeoutMs: 1800000
 systemPromptMode: replace
-thinking: max
+thinking: high
 inheritProjectContext: false
 inheritSkills: true
 ---

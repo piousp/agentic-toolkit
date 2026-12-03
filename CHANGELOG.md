@@ -16,6 +16,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/references/detection-cues-typescript.md`: the duplicate-dispatch cue also names an `as const` object or array as a discriminator.
 - `skills/coding/pablo-refactor/SKILL.md`: the detect and plan steps carry the dispatch block the agent declares field for field, and a caller who stated the partition rule in advance no longer waits for a person at `select`.
 - `agents/coding/README.md`, `agents/coding/code-planner/README.md`: the category states which planner lands first when both plan the same file, and the code planner gains the guide the other agents already had.
+- `agents/general/analyst/AGENT.md`: the agent replaces the system prompt instead of appending to it.
+- `agents/general/planner/AGENT.md`: the agent carries `thinking: high`.
 
 ## 2026-12-02
 
