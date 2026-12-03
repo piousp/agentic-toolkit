@@ -10,6 +10,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads each agent's validated draft from the round's scratch directory and writes every coverage line and each agent's residual risk into `records.json`.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: a code-qa report keeps its coverage and residual risk on `Parsed`, and the handed-in diff rule is one function that takes the expected source.
+- `skills/coding/pablo-code-review/SKILL.md`: the collect step names the scratch draft as the text it decides with and the coverage and residual risk it keeps.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/code-reviewer/`: the code-reviewer parser checks the two Coverage tables, the tier and the tag a section carries, the order within a tier, a Minor's fix, the declared `derived:` source and the exact headings, and collect warns on a finding that cites a line outside every hunk.
 - `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the prompt drops the `## Review communication` section, whose rules already live in Process and Hard limits, and the parity test cuts the checklist at `## Final verification pass`.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: one code-qa parse pass collects every violation it meets and raises them together, with the first kept on `line` and `message`.

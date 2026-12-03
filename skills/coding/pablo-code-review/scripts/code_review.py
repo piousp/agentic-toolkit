@@ -459,24 +459,6 @@ def refuse(messages: list[str], code: int) -> Guard:
     return Guard(f"\n{PREFIX}".join(messages), code)
 
 
-def handed_in_violations(work: Path, diff: Path, reports: dict[str, str], parsed: dict[str, report_parsers.Parsed]) -> list[str]:
-    """One line per report that does not name this work dir's diff as the diff it reviewed."""
-    expected = {
-        "code-reviewer": f"handed-in: {diff}",
-        "code-qa": f"handed-in: {diff}",
-        "refactor-planner": "caller-supplied",
-    }
-    problems = []
-    for agent in AGENTS:
-        if parsed[agent].diff_source != expected[agent]:
-            line = next(n for n, text in enumerate(reports[agent].splitlines(), start=1) if text.startswith(DIFF_LINE[agent]))
-            problems.append(
-                f"{work / f'{agent}.md'}:{line}: the report must review the handed-in diff: "
-                f"expected `{DIFF_LINE[agent]}{expected[agent]}`"
-            )
-    return problems
-
-
 G3_FILE = re.compile(r"^\+\+\+ b/(?P<path>.+)$")
 G3_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 
@@ -518,7 +500,22 @@ def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> l
 
 def collect(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
-    reports = {agent: read_text(work / f"{agent}.md") for agent in AGENTS}
+    diff = manifest_diff(work, read_manifest(work))
+    scratch = scratch_path(work)
+
+    def report_of(agent: str) -> str:
+        """The agent's validated draft from the round's scratch, or the saved copy when it is not there."""
+        draft = scratch / f"{agent}.md"
+        if draft.is_file() and draft.stat().st_size:
+            return read_text(draft)
+        return read_text(work / f"{agent}.md")
+
+    reports = {agent: report_of(agent) for agent in AGENTS}
+    expected = {
+        "code-reviewer": (DIFF_LINE["code-reviewer"], f"handed-in: {diff}"),
+        "code-qa": (DIFF_LINE["code-qa"], f"handed-in: {diff}"),
+        "refactor-planner": (DIFF_LINE["refactor-planner"], "caller-supplied"),
+    }
     parsed, problems = {}, []
     for agent, text in reports.items():
         try:
@@ -530,8 +527,12 @@ def collect(args: argparse.Namespace) -> int:
     declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in AGENTS if parsed[agent].status != "reviewed"]
     if declined:
         raise refuse(declined, 4)
-    diff = manifest_diff(work, read_manifest(work))
-    problems = handed_in_violations(work, diff, reports, parsed)
+    problems = []
+    for agent, text in reports.items():
+        try:
+            report_parsers.parse_report(agent, text, expected[agent])
+        except report_parsers.ReportError as error:
+            problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
     if problems:
         raise refuse(problems, 1)
     patch = read_patch(diff)
@@ -550,7 +551,12 @@ def collect(args: argparse.Namespace) -> int:
     )
     records = [asdict(record) for record in normalized]
     groups = review_model.candidate_groups(normalized)
-    write_json(work / "records.json", {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records})
+    coverage = {agent: [asdict(entry) for entry in parsed[agent].coverage] for agent in AGENTS}
+    residual = {agent: parsed[agent].residual_risk for agent in AGENTS if parsed[agent].residual_risk}
+    write_json(
+        work / "records.json",
+        {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records, "coverage": coverage, "residual_risk": residual},
+    )
     write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
     print(f"{PREFIX}collect ok; records: {len(records)}; groups: {len(groups)}")
     return 0

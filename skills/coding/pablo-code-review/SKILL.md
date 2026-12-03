@@ -37,7 +37,7 @@ With no mode named in the request, the result is the published report. The two f
 - severity: BLOCK, HIGH, MEDIUM, LOW, NIT, GAP, QUESTION, FYI. The verdict is BLOCK with any BLOCK item, NEEDS WORK with any HIGH item, PASS otherwise; FYI is listed apart and never counted;
 - round: one report of a target (`r1`, `r2`); a prior item is an item of an earlier round, cited `r<j>:<id>`;
 - draft: the comment proposed for posting on an item's line;
-- validated draft: the report an agent writes into the scratch directory of the round and parses there with the command its dispatch names in `validate:`; it is the text the parser accepted, and the only text saved as `<work>/<agent>.md`. This skill never spells that path: the `validate:` line is where it is named;
+- validated draft: the report an agent writes into the scratch directory of the round and parses there with the command its dispatch names in `validate:`; it is the text the parser accepted, and the only text saved as `<work>/<agent>.md`. This skill never spells that path: the `validate:` line is where it is named. `collect` reads the draft from the scratch directory when it is still there and the saved copy otherwise, so the text decided with is the text the parser accepted;
 - work directory `<work>`: the directory `prepare` prints, one per round; out-dir: the directory that holds every report and work directory of a target.
 
 ## Target and output
@@ -60,7 +60,7 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
    - Exit 2: report stderr and stop. When it names `detection.md`, ask the user for the refactor-planner references directory, for `--references` on the next run.
 2. In one turn, three dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `refactor-planner` from `<work>/dispatch/refactor-planner.txt`.
 3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md` and `<work>/refactor-planner.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft: its final message is saved verbatim.
-4. `python3 <skill-dir>/scripts/code_review.py collect <work>`. Exit 1: follow Re-dispatch. Exit 4: an agent did not review; report stderr and stop.
+4. `python3 <skill-dir>/scripts/code_review.py collect <work>`. Exit 1: follow Re-dispatch. Exit 4: an agent did not review; report stderr and stop. `collect` reads each validated draft from the scratch directory while it is there and from `<work>/<agent>.md` otherwise, holds the `diff:` line to the diff this round handed in, and writes `records.json` with every Integration Coverage line and each agent's residual risk beside the records, so neither survives only in the draft.
 5. When `<work>/groups.json` lists a group, write `<work>/merge.json`: read [references/merge.md](references/merge.md) first. Both modes need it: `finalize` is what groups records, and both reports are built from its items.
 6. `python3 <skill-dir>/scripts/code_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun.
 

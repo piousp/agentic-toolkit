@@ -209,6 +209,18 @@ class Parsed:
     diff_source: str | None
     detail: str | None
     records: tuple[Record, ...]
+    coverage: tuple["Coverage", ...] = ()
+    residual_risk: str | None = None
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """One Integration Coverage line as written: the status and detail the records may drop."""
+
+    line: int
+    where: str
+    status: str
+    detail: str
 
 
 Line = tuple[int, str]
@@ -259,14 +271,12 @@ def numbered_lines(text: str) -> list[Line]:
 def split_sections(lines: list[Line]) -> tuple[list[Line], list[tuple[Line, list[Line]]]]:
     """The lines before the first `### ` heading, then each heading with its non-blank body.
 
-    Nothing after the verdict heading is read."""
+    The body of the verdict heading is the residual risk, so nothing after it is skipped."""
     header: list[Line] = []
     sections: list[tuple[Line, list[Line]]] = []
     for number, line in lines:
         if line.startswith("### "):
             sections.append(((number, line), []))
-            if line.startswith("### Verdict"):
-                break
         elif sections:
             if line:
                 sections[-1][1].append((number, line))
@@ -470,6 +480,7 @@ def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
         problems.add(body[1][0], f"`{opening}` stands alone under Findings")
         return None
     records = [] if declined or opening == NO_DEFECTS else numbered_findings(body, problems)
+    coverage_entries: tuple[Coverage, ...] = ()
     if not declined:
         coverage = heading_or_none(sections, 1, COVERAGE_HEADING, last, problems)
         if coverage is None:
@@ -479,6 +490,12 @@ def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
             problems.add(coverage_heading[0], "Integration Coverage holds at least one line")
             return None
         records += coverage_records(coverage_body, problems)
+        found_coverage = []
+        for number, line in coverage_body:
+            one = QA_COVERAGE.fullmatch(line)
+            if one:
+                found_coverage.append(Coverage(number, one["where"], one["status"], one["detail"]))
+        coverage_entries = tuple(found_coverage)
         questions = heading_or_none(sections, 2, QUESTIONS_HEADING, last, problems)
         if questions is None:
             return None
@@ -487,7 +504,7 @@ def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
     verdict_section = heading_or_none(sections, 1 if declined else 3, "### Verdict", last, problems)
     if verdict_section is None:
         return None
-    (verdict_number, verdict_line), _ = verdict_section
+    (verdict_number, verdict_line), verdict_body = verdict_section
     verdict = QA_VERDICT.fullmatch(verdict_line)
     if not verdict:
         problems.add(verdict_number, "the verdict line is `### Verdict: PASS`, `### Verdict: BLOCK` or `### Verdict: NEEDS CLARIFICATION`")
@@ -499,7 +516,8 @@ def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
         problems.add(verdict_number, "the verdict is BLOCK exactly when a BLOCK or HIGH finding exists")
     status = "reviewed" if not declined else "no_changes" if declined == NO_DIFF else "diff_unavailable"
     source = sources[0][1] if len(sources) == 1 else None
-    return Parsed("code-qa", status, verdict["verdict"], source, declined, tuple(records))
+    residual = "\n".join(text for _, text in verdict_body).strip() or None
+    return Parsed("code-qa", status, verdict["verdict"], source, declined, tuple(records), coverage_entries, residual)
 
 
 def table_cells(line: str) -> list[str]:
@@ -917,8 +935,15 @@ def parse_refactor_planner(text: str) -> Parsed:
 PARSERS = {"code-qa": parse_code_qa, "code-reviewer": parse_code_reviewer, "refactor-planner": parse_refactor_planner}
 
 
-def parse_report(agent: str, text: str) -> Parsed:
-    return PARSERS[agent](text)
+def parse_report(agent: str, text: str, expected: tuple[str, str] | None = None) -> Parsed:
+    """Parse one report, optionally holding its `diff:` line to the source the caller handed in."""
+    parsed = PARSERS[agent](text)
+    if expected is not None:
+        prefix, source = expected
+        if parsed.diff_source != source:
+            line = next((number for number, raw in enumerate(text.splitlines(), start=1) if raw.startswith(prefix)), 1)
+            raise ReportError(line, f"the report must review the handed-in diff: expected `{prefix}{source}`")
+    return parsed
 
 
 if __name__ == "__main__":
