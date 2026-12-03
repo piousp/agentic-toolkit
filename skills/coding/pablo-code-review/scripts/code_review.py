@@ -581,7 +581,7 @@ def finalize(args: argparse.Namespace) -> int:
         items = review_model.number(review_model.apply_merge(records, groups, merge))
     except review_model.ContractError as error:
         raise refuse(error.problems, 1) from error
-    outcome, counts = review_model.verdict(items)
+    outcome, counts = review_model.verdict(items, records_doc["agents"])
     manifest = read_manifest(work)
     files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
     node_list = review_model.nodes(files, items)

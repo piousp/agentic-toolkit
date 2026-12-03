@@ -4,8 +4,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-03
 
+### Added
+
+- `tests/fixtures/pablo-code-review/reports/code-reviewer/`: nine invalid reports pin one broken rule each and two valid ones pin the `repo check` row and a tab-continued bullet.
+
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/references/merge.md`: a code-qa report that closed with `NEEDS CLARIFICATION` gates the merged verdict to `NEEDS WORK`, and the merge guide states that gate, the missing `MEDIUM` producer and the unread `Tag` field.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `collect` reads each agent's validated draft from the round's scratch directory and writes every coverage line and each agent's residual risk into `records.json`.
 - `skills/coding/pablo-code-review/scripts/report_parsers.py`: a code-qa report keeps its coverage and residual risk on `Parsed`, and the handed-in diff rule is one function that takes the expected source.
 - `skills/coding/pablo-code-review/SKILL.md`: the collect step names the scratch draft as the text it decides with and the coverage and residual risk it keeps.

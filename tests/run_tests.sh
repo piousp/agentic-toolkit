@@ -2014,6 +2014,24 @@ pr_report "pablo-code-review finalize: a merged item keeps the lead's demoted_fr
   "$([ "$got" = "$(printf 'QUESTION HIGH cr.F1\nqa.F1 (%s)\nNEEDS WORK PASS PASS BLOCK' "'code-qa', 'refactor-planner'")" ] && echo 1 || echo 0)" \
   "got '$got'"
 
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import apply_merge, number, verdict
+
+def low(key):
+    return Record(key, "code-qa", key, "x", "LOW", key, (Location("src/a.ts", 3, 3),), (), None)
+
+items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
+gated = {"code-qa": {"status": "reviewed", "verdict": "NEEDS CLARIFICATION"}}
+print(verdict(items)[0], verdict(items, gated)[0])
+PY
+)"
+pr_report "pablo-code-review finalize: a code-qa NEEDS CLARIFICATION gates the merged verdict" \
+  "$([ "$got" = "PASS NEEDS WORK" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
 pr_rejected several merge-several.json \
   'code-review: merge.json: g1: qa.F9 is not a member of g1
 code-review: merge.json: g2: cr.F2 is in no subset
