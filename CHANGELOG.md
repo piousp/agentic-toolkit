@@ -6,6 +6,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/AGENT.md`: the description sends a bare review request with no behavior angle to code-reviewer.
+- `agents/coding/code-qa/AGENT.md`: the build-metadata rule carries no snapshot exception, so a snapshot mismatch is never a finding here.
 - `agents/coding/code-qa/references/prescriptions-examples.md`: the reference keeps one example per prescription branch and drops the gating and the branch definitions the prompt states.
 - `agents/coding/code-qa/AGENT.md`: the findings section keeps the pointer to the worked examples and drops the sentence that file already carries.
 - `agents/coding/code-reviewer/AGENT.md`: the prompt scopes the example reading to the languages the diff has, states the draft write inside the bash whitelist, restates the snapshot rule as the only statement of it, re-scopes the functionality item, and drops the duplicated, meta and third-person rules.
