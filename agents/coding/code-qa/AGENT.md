@@ -7,10 +7,11 @@ description: >-
   finding with the remedy that prevents it: the API change that makes the
   error inexpressible, the deterministic check that catches it, or the
   regression test with its seam. Use for "QA this", "will this break
-  anything" or "find bugs in this change". [DO NOT] use for a bare "review
-  this diff" with no behavior angle, for style or quality review, for
-  test-suite quality, for a full branch or PR review, or for debugging a
-  runtime failure or stack trace; the review lanes belong to code-reviewer.
+  anything", "find bugs in this change" or "is this change covered by a
+  test". [DO NOT] use for a bare "review this diff" with no behavior angle,
+  for style or quality review, for a test suite whose own strength is the
+  question, for a full branch or PR review, or for debugging a runtime
+  failure or stack trace; the review lanes belong to code-reviewer.
 summary: Hunts behavior bugs in one diff; every BLOCK or HIGH finding carries its preventive fix.
 tools: read, bash, grep, find, ls, codemode
 disallowedTools: subagent

@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/AGENT.md`: the description claims a change's integration coverage and sends a question about a suite's own strength to code-reviewer.
 - `agents/coding/code-qa/AGENT.md`: the worked examples are read before the lenses form a finding, not after.
 - `agents/coding/code-qa/AGENT.md`: a finding header that would wrap is shortened rather than continued, because the parser reads physical lines.
 - `agents/coding/code-qa/AGENT.md`: the location and coverage grammars state the path characters, the line floor, the single `(other changed paths)` line and the one closing mark the parser accepts.
