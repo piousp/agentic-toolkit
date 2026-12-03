@@ -2,6 +2,13 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-03
+
+### Changed
+
+- `agents/coding/refactor-planner/AGENT.md`: the prompt drops the `approval` slot, the budget paragraph and the plan-mode validation promise, so a judgment step carries its characterization test and its structure check instead of a human gate.
+- `agents/coding/refactor-planner/AGENT.md`: `conventions` arrives optional and a missing fact is marked `[UNVERIFIED]`, `references/` resolves beside the installed agent when the dispatch omits it, detect admits `git ls-files` for the scope table, and the reference-reading law is stated once.
+
 ## 2026-12-02
 
 ### Added
