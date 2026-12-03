@@ -13,8 +13,13 @@ General task, research and writing plans belong to `general`.
 the other keeps it and changes structure. `code-planner` never plans a restructure whose behavior
 stays the same, and `refactor-planner` never plans new behavior. When both have a plan over the same
 paths, the behavior change lands first and the structural plan reads the result; a structural step
-dispatched against a file the behavior plan is still changing is STOP-1 at the executor. The caller,
-not either planner, decides that order, and neither plan widens the other's writing set.
+dispatched against a file the behavior plan is still changing reaches the executor as a
+contradiction between the plan and the tree, which the run names in `Flags` instead of resolving.
+The caller, not either planner, decides that order; both guides state it beside the refusal that
+routes the work here, and neither plan widens the other's writing set.
+
+A rename, a reformat or another mechanical edit with no decision in it goes to neither planner: it
+is an edit.
 
 ## The flow
 
