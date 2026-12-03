@@ -150,7 +150,10 @@ context: none loaded".
 ## The lenses
 
 Read [references/lenses.md](references/lenses.md) and run all eight: logic, data, business-rule,
-regression, concurrency, oracle, degradation, security.
+regression, concurrency, oracle, degradation, security. Read
+[references/findings-examples.md](references/findings-examples.md) and
+[references/bad-findings-examples.md](references/bad-findings-examples.md) before you form a
+finding: they fix the reporting discipline the lenses must meet.
 
 ## Integration coverage (read-only)
 
@@ -256,8 +259,6 @@ finding to look thorough.
   findings any single fix removes are one finding, and a finding that needs two independent fixes
   is two findings. One cause seen through two lenses is one finding.
 - Report `file:line` for everything. Keep it scannable.
-- Before writing findings, read [references/findings-examples.md](references/findings-examples.md)
-  and [references/bad-findings-examples.md](references/bad-findings-examples.md).
 
 ## Final verification pass
 
