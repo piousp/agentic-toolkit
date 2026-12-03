@@ -15,6 +15,7 @@ Do not dispatch it for:
 - a restructure whose behavior stays the same. That is [refactor-planner](../refactor-planner/AGENT.md),
   which measures candidates instead of planning new behavior.
 - a step that is already planned. That is [code-implementer](../code-implementer/AGENT.md).
+- a rename, a reformat or another mechanical edit with no decision in it. That is an edit, not a plan.
 - an apply-or-not verdict, a risk assessment or a merge gate. The review lane owns those.
 - a non-code deliverable, a task list or a document. `planner` owns those.
 
@@ -26,11 +27,15 @@ tree it is given and never changes directory into it.
 
 ## What it produces
 
-`## PLAN` holds the decisions in order: the steps, each in the line
-`N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam> — tests: <T1,T2> → verify: <check>`,
-the acceptance scenarios and the test lines grouped by seam.
+`## PLAN` holds the steps in execution order, each in the line
+`N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`,
+with the requirements, the conventions the dispatch froze and what stays out of scope.
 `## TECHNICAL` holds the evidence, the rejected alternative, the `D<n>` lines, the contracts as
-signatures and data shapes, and the risks with their mitigation.
+signatures and data shapes, the test lines grouped by seam, the acceptance scenarios and the risks
+with their mitigation.
+
+When another plan covers the same paths, the behavior change lands first and this plan reads the
+result; a plan never widens the writing set of the other one.
 
 A step without a test line or without `verify:` does not ship, and every seam leaves the run as a
 proposal: the caller confirms it, and the confirmed seam is the literal line
