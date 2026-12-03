@@ -129,6 +129,11 @@ Transcribe every `RF-n` row of the returned candidate block into
 wrote them, one string of evidence per row. Invent no row, drop no row, reword no field: the seal
 covers the text you transcribe.
 
+The block is not a function of the seal: two runs over the same sealed scope can return a different
+set of rows, because a cue is a starting point and the judgement is the run's. Present the block as
+it came back and treat it as this run's result; a caller that needs the same rows twice keeps the
+sealed block instead of running detection again.
+
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> detect \
   --candidates <artifacts-dir>/refactor-candidates.json

@@ -11,6 +11,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/refactor-planner/references/detection-examples.md`: a worked example in a language read with the generic cues shows the role tokens a reader instantiates before grepping.
+- `agents/coding/refactor-planner/references/detection.md`, `skills/coding/pablo-refactor/SKILL.md`: the detection block is this run's result and not a function of the seal, so a caller that needs the same rows keeps the sealed block instead of re-running detection.
 - `agents/coding/refactor-planner/AGENT.md`: a step may introduce a symbol or a module that carries logic already present, and never a public surface a consumer outside the module can reach for the first time.
 - `agents/coding/code-qa/AGENT.md`: the description claims a change's integration coverage and sends a question about a suite's own strength to code-reviewer.
 - `agents/coding/code-qa/AGENT.md`: the worked examples are read before the lenses form a finding, not after.

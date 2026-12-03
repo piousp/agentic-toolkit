@@ -495,7 +495,7 @@ holds them in language-neutral terms for every other code file. Each cue feeds t
 named in the last column of the cue; report it under that row's name and threshold. A cue that
 matches no row yields no candidate. These are starting greps, not detectors: read the surrounding
 code before recording a candidate, and a matching grep line without the shape the row describes is not
-evidence. The cues a file is read with apply to it and to no other file. Where a row names a TypeScript form
+evidence. The cues a file is read with apply to it and to no other file. One run's block is that run's result, not a function of the seal: the same scope can yield a different set of candidates, because a cue is a starting point and the judgement belongs to the run. Where a row names a TypeScript form
 (`readonly`, `?.`, `any`, `typeof`, `never`, `Array.prototype.pop`), that form is the row's
 TypeScript instance; in any other file the forms that count, and the instances of the row's own
 `Does not count` clause, are those its cues file, its language's or the generic one, lists under the
