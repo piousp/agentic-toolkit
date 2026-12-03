@@ -17,6 +17,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/research/scout/AGENT.md`, `agents/research/web-scout/AGENT.md`: both carry `thinking: off`, and scout replaces the system prompt instead of appending to it.
 - `skills/coding/pablo-code-review/`, `tests/fixtures/pablo-code-review/`, `tests/run_tests.sh`: the artifact is renamed from `pablo-pr-review` to `pablo-code-review`, with its `SKILL.md` name and title, its tests, its fixtures and goldens, and the references in `README.md`, `AGENTS.md` and `skills/README.md`.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: the executable is renamed from `pr_review.py`, and every line it prints starts with `code-review: ` instead of `pr-review: `.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: the default out-dir outside pi is `./.code-review/` instead of `./.pr-review/`, and earlier rounds stay reachable with `--out-dir .pr-review`.
