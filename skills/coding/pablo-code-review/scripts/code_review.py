@@ -477,6 +477,45 @@ def handed_in_violations(work: Path, diff: Path, reports: dict[str, str], parsed
     return problems
 
 
+G3_FILE = re.compile(r"^\+\+\+ b/(?P<path>.+)$")
+G3_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
+
+
+def changed_lines(patch: str) -> dict[str, list[tuple[int, int]]]:
+    """The added-line ranges of every file in a patch: what G3 accepts as a changed line."""
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    path = None
+    for line in patch.splitlines():
+        named = G3_FILE.fullmatch(line)
+        if named:
+            path = named["path"].strip()
+            ranges.setdefault(path, [])
+            continue
+        hunk = G3_HUNK.match(line)
+        if hunk and path is not None:
+            start = int(hunk["start"])
+            count = int(hunk["count"]) if hunk["count"] is not None else 1
+            if count:
+                ranges[path].append((start, start + count - 1))
+    return ranges
+
+
+def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> list[str]:
+    """One warning per code-reviewer finding whose cited line sits outside every hunk of its file."""
+    ranges = changed_lines(patch)
+    warnings = []
+    for record in review.records:
+        for location in record.locations:
+            if location.path not in ranges or location.start is None:
+                continue
+            if not any(start <= location.start <= end for start, end in ranges[location.path]):
+                warnings.append(
+                    f"{PREFIX}{work / 'code-reviewer.md'}: {record.key} cites {location.path}:{location.start}, "
+                    "outside every hunk of the diff (G3)"
+                )
+    return warnings
+
+
 def collect(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     reports = {agent: read_text(work / f"{agent}.md") for agent in AGENTS}
@@ -495,7 +534,10 @@ def collect(args: argparse.Namespace) -> int:
     problems = handed_in_violations(work, diff, reports, parsed)
     if problems:
         raise refuse(problems, 1)
-    files = read_diff_files(read_patch(diff))
+    patch = read_patch(diff)
+    files = read_diff_files(patch)
+    for warning in outside_the_diff(work, patch, parsed["code-reviewer"]):
+        print(warning, file=sys.stderr)
     agents = {agent: {"status": one.status, "verdict": one.verdict, "summary": None} for agent, one in parsed.items()}
     agents["refactor-planner"]["summary"] = review_model.refactor_summary(parsed["refactor-planner"].records)
     if not review_model.detect_files(files):

@@ -1291,6 +1291,36 @@ pr_report "pablo-code-review parse code-reviewer: a Major without its block is r
   "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $unblocked:25: F2 "* ]] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
+for entry in \
+  "invalid-coverage-missing.md|the Check table holds the 14 checklist sections, in order" \
+  "invalid-coverage-state.md|a Check state is" \
+  "invalid-file-state.md|a File state is" \
+  "invalid-section-tier.md|the tier Nit does not print under Config vs Code" \
+  "invalid-section-tag.md|the tag FP does not belong to Complexity" \
+  "invalid-section-order.md|rows of one tier run in checklist order" \
+  "invalid-minor-fix.md|a Minor's Fix names the replacement in at least three words" \
+  "invalid-derived-source.md|the header holds one" \
+  "invalid-heading-colon.md|expected the heading"; do
+  pr_file="${entry%%|*}"
+  pr_rule="${entry#*|}"
+  out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/$pr_file" 2>&1)"
+  status=$?
+  pr_report "pablo-code-review parse code-reviewer: $pr_file is rejected" \
+    "$([ "$status" -eq 1 ] && [[ "$out" == *"$pr_rule"* ]] && echo 1 || echo 0)" \
+    "exit $status, output '$out'"
+done
+
+for entry in "valid-coverage-skipped.md|8" "valid-tab-continuation.md|8"; do
+  pr_file="${entry%%|*}"
+  pr_want="${entry#*|}"
+  out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/$pr_file" 2>&1)"
+  status=$?
+  got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["records"]))' 2>/dev/null)"
+  pr_report "pablo-code-review parse code-reviewer: $pr_file parses" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$pr_want" ] && echo 1 || echo 0)" \
+    "exit $status, records '$got', output '$(printf '%s' "$out" | head -2)'"
+done
+
 out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/valid-empty.md" 2>&1)"
 status=$?
 got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["records"]))' 2>/dev/null)"
@@ -1311,7 +1341,7 @@ import re, sys
 sys.path.insert(0, sys.argv[1])
 import report_parsers
 lines = open(sys.argv[2], encoding="utf-8").read().split("\n")
-checklist = lines[lines.index("## Checklist"):lines.index("## Review communication")]
+checklist = lines[lines.index("## Checklist"):lines.index("## Final verification pass")]
 headings = tuple(re.sub(r" \(.*\)$", "", line[len("### "):]) for line in checklist if line.startswith("### "))
 print("same" if headings == report_parsers.SECTIONS and len(headings) == 14 else f"differ {headings} {report_parsers.SECTIONS}")
 PY
@@ -1319,6 +1349,93 @@ PY
 pr_report "pablo-code-review parse code-reviewer: parser section names match the agent's checklist" \
   "$([ "$got" = same ] && echo 1 || echo 0)" \
   "$got"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$ROOT/agents/coding/code-reviewer/AGENT.md" <<'PY' 2>&1
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import report_parsers
+text = open(sys.argv[2], encoding="utf-8").read()
+tags = re.search(r"principle tag when its section or item has one, after its\n\s*tier: (.+?)\.", text, re.S)
+tags = tuple(re.findall(r"`([A-Za-z]+)`", tags.group(1))) if tags else ()
+labels = re.search(r"the field labels (Rule(?:,\s*[A-Za-z]+)*(?:\s+and\s+[A-Za-z]+)?)", text, re.S)
+labels = tuple(re.findall(r"[A-Z][a-z]+", labels.group(1))) if labels else ()
+blocks = re.search(r"One block per (Blocker(?:,\s*[A-Za-z]+)*(?:\s+and\s+[A-Za-z]+)?) finding", text, re.S)
+blocks = tuple(re.findall(r"[A-Z][a-z]+", blocks.group(1))) if blocks else ()
+same = tags == report_parsers.TAGS and labels == report_parsers.BULLETS and blocks == report_parsers.BLOCK_TIERS
+print("same" if same else f"differ tags {tags} labels {labels} blocks {blocks} against {report_parsers.TAGS} {report_parsers.BULLETS} {report_parsers.BLOCK_TIERS}")
+PY
+)"
+pr_report "pablo-code-review parse code-reviewer: parser tags, labels and blocked tiers match the prompt" \
+  "$([ "$got" = same ] && echo 1 || echo 0)" \
+  "$got"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import code_review, report_parsers
+patch = "\n".join([
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -8,3 +10,3 @@",
+    " context",
+    "-old",
+    "+new",
+])
+report = "\n".join([
+    "## Review: feature/x",
+    "diff: handed-in: /work/diff.patch",
+    "",
+    "### Findings",
+    "",
+    "| ID | Tier | Tag | Section | Location | Rule | Summary |",
+    "|---|---|---|---|---|---|---|",
+    "| F1 | Major |  | Data Shape | src/a.ts:5 | Data Shape, lookup | The map key has no value equality |",
+    "",
+    "#### F1 — Major — Data Shape",
+    "",
+    "- Rule: Data Shape, lookup",
+    "- Evidence: `m[key]` at src/a.ts:5, read in this run",
+    "- Trigger: a lookup on a copied key",
+    "- Impact: the lookup silently misses",
+    "- Fix: give the key value equality",
+    "- Gate: none",
+    "",
+    "### Coverage",
+    "",
+    "| Check | State |",
+    "|---|---|",
+    "| Red Flags | run |",
+    "| Design & Functionality | run |",
+    "| Data Shape | run |",
+    "| Complexity | run |",
+    "| Boundaries | run |",
+    "| Scope Discipline | run |",
+    "| Abstractions | run |",
+    "| Config vs Code | run |",
+    "| Immutability & FP | run |",
+    "| Error Handling & Resources | run |",
+    "| Structural Code Smells | run |",
+    "| Comments & Documentation | run |",
+    "| Consistency | run |",
+    "| Naming clarity | run |",
+    "",
+    "| File | State |",
+    "|---|---|",
+    "| src/a.ts | run |",
+    "",
+    "### Verdict: NEEDS WORK (0 blockers, 1 major, 0 minor, 0 nits, 0 questions)",
+])
+parsed = report_parsers.parse_report("code-reviewer", report)
+ranges = code_review.changed_lines(patch)
+warnings = [w.split("/w/")[1] for w in code_review.outside_the_diff(Path("/w"), patch, parsed)]
+print(ranges, warnings)
+PY
+)"
+pr_report "pablo-code-review collect: a citation outside every hunk is warned about (G3)" \
+  "$([[ "$got" == *"'src/a.ts': [(10, 12)]"* && "$got" == *"cr.F1 cites src/a.ts:5, outside every hunk of the diff (G3)"* ]] && echo 1 || echo 0)" \
+  "got '$got'"
 
 # pr_cr_rejects <label> <fragment> <python edit of the text t>: the edited valid.md exits 1 with the rule named.
 pr_cr_rejects() {

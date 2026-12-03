@@ -7,6 +7,7 @@ item. A report that breaks its grammar raises ReportError at the first violation
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from enum import Enum
 
@@ -50,6 +51,13 @@ CR_FINDINGS_HEADING = "### Findings"
 CR_COVERAGE_HEADING = "### Coverage"
 CR_HEADER_ROW = "| ID | Tier | Tag | Section | Location | Rule | Summary |"
 CR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){7}")
+CR_COVERAGE_ROW = "| Check | State |"
+CR_FILE_ROW = "| File | State |"
+CR_DELIMITER_2 = re.compile(r"\|(\s*:?-{3,}:?\s*\|){2}")
+CR_REPO_CHECK = "repo check"
+CR_FILE_STATES = ("run", "run (Red Flags and G2 only)")
+CR_DIFF_HANDED = re.compile(r"diff: handed-in: \S.*")
+CR_DIFF_DERIVED = re.compile(r"diff: derived: unstaged \+ staged \+ untracked \+ \S+\.\.\.HEAD \(base resolved: \S+\)")
 CR_BLOCK = re.compile(r"#### (?P<id>F[1-9]\d*) — (?P<tier>Blocker|Major|Minor|Nit|Question|FYI) — (?P<section>.+)")
 CR_BULLET = re.compile(r"- (?P<label>Rule|Evidence|Trigger|Impact|Fix|Gate):(?: (?P<text>.*))?")
 CR_VERDICT = re.compile(
@@ -90,6 +98,27 @@ SECTIONS = (
     "Config vs Code", "Immutability & FP", "Error Handling & Resources", "Structural Code Smells",
     "Comments & Documentation", "Consistency", "Naming clarity",
 )
+# The tiers no gate can produce outside these sections: a Blocker exists only in Red Flags, and a merge never
+# lowers a cluster to Nit, so a Nit outside the four Nit sections has no origin.
+BLOCKER_SECTIONS = ("Red Flags",)
+NIT_SECTIONS = ("Scope Discipline", "Comments & Documentation", "Consistency", "Naming clarity")
+# The tags a section may carry: its own default plus the items that override it inline.
+SECTION_TAGS = {
+    "Red Flags": (),
+    "Design & Functionality": ("DRY", "SOLID", "YAGNI"),
+    "Data Shape": ("Data", "SOLID"),
+    "Complexity": ("KISS",),
+    "Boundaries": ("Boundaries", "FP", "KISS", "SOLID"),
+    "Scope Discipline": (),
+    "Abstractions": ("YAGNI", "KISS"),
+    "Config vs Code": (),
+    "Immutability & FP": ("FP",),
+    "Error Handling & Resources": (),
+    "Structural Code Smells": ("SOLID", "KISS"),
+    "Comments & Documentation": (),
+    "Consistency": (),
+    "Naming clarity": (),
+}
 TIER_SEVERITY = {"Blocker": "BLOCK", "Major": "HIGH", "Minor": "LOW", "Nit": "NIT", "Question": "QUESTION", "FYI": "FYI"}
 COUNTED_TIERS = {"blockers": "Blocker", "major": "Major", "minor": "Minor", "nits": "Nit", "questions": "Question"}
 
@@ -490,38 +519,130 @@ class Row:
     summary: str
 
 
-def index_rows(body: list[Line]) -> tuple[list[Row], list[Line]]:
-    """The index table at the top of the Findings body, and the lines after it."""
+SKIPPED = re.compile(r"skipped \(\S.*\)")
+
+
+def tier_allowed(section: str, tier: str) -> bool:
+    """The tiers a section can carry: a Blocker only in Red Flags, a Nit only where one is born."""
+    if tier == "Blocker":
+        return section in BLOCKER_SECTIONS
+    if tier == "Nit":
+        return section in NIT_SECTIONS
+    return True
+
+
+def tag_allowed(section: str, tag: str) -> bool:
+    """The tags a section can carry: empty, or one of its default and item tags."""
+    return not tag or tag in SECTION_TAGS.get(section, ())
+
+
+def index_rows(body: list[Line], problems: Problems) -> tuple[list[Row], list[Line]]:
+    """The index table at the top of the Findings body, and the lines after it.
+
+    A row that breaks a rule is recorded and skipped, so one pass names every broken row."""
     if not body or body[0][1] != CR_HEADER_ROW:
-        raise ReportError(body[0][0] if body else 1, f"the index starts with the row `{CR_HEADER_ROW}`, or the single line `{NO_FINDINGS}`")
+        problems.add(body[0][0] if body else 1, f"the index starts with the row `{CR_HEADER_ROW}`, or the single line `{NO_FINDINGS}`")
+        return [], []
     if len(body) < 2 or not CR_DELIMITER.fullmatch(body[1][1]):
-        raise ReportError(body[1][0] if len(body) > 1 else body[0][0], "the index header is followed by its delimiter row")
+        problems.add(body[1][0] if len(body) > 1 else body[0][0], "the index header is followed by its delimiter row")
+        return [], []
     rows: list[Row] = []
+    seen = 0
     rest = body[2:]
     while rest and rest[0][1].startswith("|"):
         (number, line), rest = rest[0], rest[1:]
+        seen += 1
         cells = table_cells(line)
         if len(cells) != 7:
-            raise ReportError(number, f"an index row has 7 cells, this one has {len(cells)} (a literal pipe is written `\\|`)")
+            problems.add(number, f"an index row has 7 cells, this one has {len(cells)} (a literal pipe is written `\\|`)")
+            continue
         row = Row(number, *cells)
-        if row.id != f"F{len(rows) + 1}":
-            raise ReportError(number, f"findings are numbered F1..Fn in row order, this one should be F{len(rows) + 1}")
+        broken = False
+        if row.id != f"F{seen}":
+            problems.add(number, f"findings are numbered F1..Fn in row order, this one should be F{seen}")
+            broken = True
         if row.tier not in TIER_SEVERITY:
-            raise ReportError(number, f"the tier is one of {', '.join(TIER_SEVERITY)}")
-        if rows and list(TIER_SEVERITY).index(row.tier) < list(TIER_SEVERITY).index(rows[-1].tier):
-            raise ReportError(number, f"rows run in tier order: {', '.join(TIER_SEVERITY)}")
+            problems.add(number, f"the tier is one of {', '.join(TIER_SEVERITY)}")
+            broken = True
+        elif row.section in SECTIONS and not tier_allowed(row.section, row.tier):
+            problems.add(number, f"the tier {row.tier} does not print under {row.section}")
+            broken = True
         if row.tag and row.tag not in TAGS:
-            raise ReportError(number, f"the tag is empty or one of {', '.join(TAGS)}")
+            problems.add(number, f"the tag is empty or one of {', '.join(TAGS)}")
+            broken = True
+        elif row.section in SECTIONS and not tag_allowed(row.section, row.tag):
+            problems.add(number, f"the tag {row.tag} does not belong to {row.section}")
+            broken = True
         if row.section not in SECTIONS:
-            raise ReportError(number, "the section is one of the 14 checklist sections")
+            problems.add(number, "the section is one of the 14 checklist sections")
+            broken = True
+        elif rows and rows[-1].section in SECTIONS:
+            if row.tier in TIER_SEVERITY and rows[-1].tier in TIER_SEVERITY:
+                if list(TIER_SEVERITY).index(row.tier) < list(TIER_SEVERITY).index(rows[-1].tier):
+                    problems.add(number, f"rows run in tier order: {', '.join(TIER_SEVERITY)}")
+                    broken = True
+                elif row.tier == rows[-1].tier and SECTIONS.index(row.section) < SECTIONS.index(rows[-1].section):
+                    problems.add(number, f"rows of one tier run in checklist order: {row.section} comes before {rows[-1].section}")
+                    broken = True
         if not (row.where == NO_LOCATION or LOCATION.fullmatch(row.where)):
-            raise ReportError(number, f"the location is `path:line`, `path:start-end`, `path` or `{NO_LOCATION}`")
+            problems.add(number, f"the location is `path:line`, `path:start-end`, `path` or `{NO_LOCATION}`")
+            broken = True
         if not row.rule or not row.summary:
-            raise ReportError(number, "the Rule and Summary cells are not empty")
+            problems.add(number, "the Rule and Summary cells are not empty")
+            broken = True
         rows.append(row)
-    if not rows:
-        raise ReportError(rest[0][0] if rest else body[-1][0], "the index holds at least one row")
+    if not rows and not problems.items:
+        problems.add(rest[0][0] if rest else body[-1][0], "the index holds at least one row")
     return rows, rest
+
+
+def coverage_tables(body: list[Line], problems: Problems, heading_line: int) -> None:
+    """The two Coverage tables: the 14 checklist sections in order, then one state per file."""
+    if not body or body[0][1] != CR_COVERAGE_ROW:
+        problems.add(body[0][0] if body else heading_line, f"Coverage opens with `{CR_COVERAGE_ROW}`")
+        return
+    if len(body) < 2 or not CR_DELIMITER_2.fullmatch(body[1][1]):
+        problems.add(body[1][0] if len(body) > 1 else heading_line, "the Check header is followed by its delimiter row")
+        return
+    index = 2
+    checks: list[tuple[int, str, str]] = []
+    while index < len(body) and body[index][1].startswith("|") and body[index][1] != CR_FILE_ROW:
+        number, line = body[index]
+        cells = table_cells(line)
+        if len(cells) != 2:
+            problems.add(number, "a Coverage row has 2 cells")
+        else:
+            checks.append((number, cells[0], cells[1]))
+        index += 1
+    if checks and checks[0][1] == CR_REPO_CHECK:
+        number, _, state = checks.pop(0)
+        if not SKIPPED.fullmatch(state):
+            problems.add(number, f"`{CR_REPO_CHECK}` reads `skipped (<reason>)`")
+    if [name for _, name, _ in checks] != list(SECTIONS):
+        problems.add(checks[0][0] if checks else heading_line, "the Check table holds the 14 checklist sections, in order")
+    for number, _, state in checks:
+        if state != "run" and not SKIPPED.fullmatch(state):
+            problems.add(number, "a Check state is `run` or `skipped (<reason>)`")
+    if index >= len(body) or body[index][1] != CR_FILE_ROW:
+        problems.add(body[index][0] if index < len(body) else heading_line, f"the File table opens with `{CR_FILE_ROW}`")
+        return
+    if index + 1 >= len(body) or not CR_DELIMITER_2.fullmatch(body[index + 1][1]):
+        problems.add(body[index + 1][0] if index + 1 < len(body) else heading_line, "the File header is followed by its delimiter row")
+        return
+    index += 2
+    files = 0
+    while index < len(body):
+        number, line = body[index]
+        index += 1
+        cells = table_cells(line)
+        if len(cells) != 2 or not cells[0]:
+            problems.add(number, "a File row has 2 cells: the path and its state")
+            continue
+        files += 1
+        if cells[1] not in CR_FILE_STATES and not SKIPPED.fullmatch(cells[1]):
+            problems.add(number, "a File state is `run`, `run (Red Flags and G2 only)` or `skipped (<reason>)`")
+    if not files:
+        problems.add(heading_line, "the File table holds one row per file of the diff")
 
 
 def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, list[tuple[str, str]]]:
@@ -536,6 +657,10 @@ def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, lis
             empty = [label for label, text in list(blocks.values())[-1] if not text]
             if empty:
                 raise ReportError(number, f"block {list(blocks)[-1]}: the label {empty[0]} has no text")
+            row = expected[len(blocks) - 1]
+            fix = dict((label, text) for label, text in list(blocks.values())[-1]).get("Fix", "")
+            if row.tier == "Minor" and len(fix.split()) < 3:
+                raise ReportError(number, f"a Minor's Fix names the replacement in at least three words, not `{fix}`")
 
     for number, line in body:
         opened = CR_BLOCK.fullmatch(line)
@@ -553,7 +678,7 @@ def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, lis
         bullet = CR_BULLET.fullmatch(line)
         if bullet:
             list(blocks.values())[-1].append([bullet["label"], bullet["text"] or ""])
-        elif line.startswith("  ") and list(blocks.values())[-1]:
+        elif line.startswith(("  ", "\t")) and list(blocks.values())[-1]:
             list(blocks.values())[-1][-1][1] = (list(blocks.values())[-1][-1][1] + " " + line.strip()).strip()
         else:
             raise ReportError(number, f"a block holds only the bullets {', '.join(BULLETS)}")
@@ -572,41 +697,70 @@ def reviewer_record(row: Row, block: list[tuple[str, str]] | None) -> Record:
 
 
 def parse_code_reviewer(text: str) -> Parsed:
+    """Parse one code-reviewer report, collecting every violation of the pass before raising."""
+    problems = Problems()
+    parsed = _parse_code_reviewer(text, problems)
+    problems.raise_if_any()
+    return parsed
+
+
+def _parse_code_reviewer(text: str, problems: Problems) -> Parsed:
     lines = numbered_lines(text)
     if len(lines) == 1 and lines[0][1] == NO_CHANGES:
         return Parsed("code-reviewer", "no_changes", None, None, NO_CHANGES, ())
     if len(lines) == 1 and QA_DIFF_UNAVAILABLE.fullmatch(lines[0][1]):
         return Parsed("code-reviewer", "diff_unavailable", None, None, lines[0][1], ())
+    empty = Parsed("code-reviewer", "reviewed", None, None, None, ())
     if not lines or not CR_TITLE.fullmatch(lines[0][1]):
-        raise ReportError(lines[0][0] if lines else 1, "the first line is `## Review: <context>`")
+        problems.add(lines[0][0] if lines else 1, "the first line is `## Review: <context>`")
+        return empty
     last = lines[-1][0]
     header, sections = split_sections(lines[1:])
-    sources = [line[len("diff: "):] for _, line in header if QA_DIFF.fullmatch(line)]
+    sources = [line[len("diff: "):] for _, line in header if CR_DIFF_HANDED.fullmatch(line) or CR_DIFF_DERIVED.fullmatch(line)]
     if len(sources) != 1:
-        raise ReportError(lines[0][0], "the header holds one `diff: handed-in: <source>` or `diff: derived: <source>` line")
-    _, body = expect_heading(sections, 0, CR_FINDINGS_HEADING, last)
+        problems.add(lines[0][0], "the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line")
+        return empty
+    if len(sections) != 3:
+        problems.add(sections[3][0][0] if len(sections) > 3 else last, "a report holds `### Findings`, `### Coverage` and `### Verdict:`, in that order and nothing else")
+        return empty
+    findings_heading, body = sections[0]
+    if findings_heading[1] != CR_FINDINGS_HEADING:
+        problems.add(findings_heading[0], f"expected the heading `{CR_FINDINGS_HEADING}`")
+        return empty
+    rows: list[Row] = []
+    blocks: dict[str, list[tuple[str, str]]] = {}
     if [line for _, line in body] == [NO_FINDINGS]:
-        rows: list[Row] = []
-        blocks: dict[str, list[tuple[str, str]]] = {}
+        rows, blocks = [], {}
     else:
-        rows, rest = index_rows(body)
-        blocks = finding_blocks(rows, rest, sections[1][0][0] if len(sections) > 1 else last)
-    expect_heading(sections, 1, CR_COVERAGE_HEADING, last)
-    (number, line), _ = expect_heading(sections, len(sections) - 1, "### Verdict", last)
+        rows, rest = index_rows(body, problems)
+        if rows:
+            try:
+                blocks = finding_blocks(rows, rest, sections[1][0][0])
+            except ReportError as error:
+                problems.add_error(error)
+    coverage_heading, coverage_body = sections[1]
+    if coverage_heading[1] != CR_COVERAGE_HEADING:
+        problems.add(coverage_heading[0], f"expected the heading `{CR_COVERAGE_HEADING}`")
+    else:
+        coverage_tables(coverage_body, problems, coverage_heading[0])
+    (number, line), _ = sections[2]
     verdict = CR_VERDICT.fullmatch(line)
     if not verdict:
-        raise ReportError(number, "the verdict line is `### Verdict: READY|NEEDS WORK (<n> blockers, <n> major, <n> minor, <n> nits, <n> questions)`")
-    tiers = [row.tier for row in rows]
-    if any(int(verdict[word]) != tiers.count(tier) for word, tier in COUNTED_TIERS.items()):
-        raise ReportError(number, "the verdict counts differ from the index rows (FYI is not counted)")
-    if (verdict["verdict"] == "NEEDS WORK") != bool(tiers.count("Blocker") + tiers.count("Major")):
-        raise ReportError(number, "the verdict is NEEDS WORK exactly when a Blocker or a Major exists")
+        problems.add(number, "the verdict line is `### Verdict: READY|NEEDS WORK (<n> blockers, <n> major, <n> minor, <n> nits, <n> questions)`")
+    else:
+        tiers = [row.tier for row in rows]
+        if any(int(verdict[word]) != tiers.count(tier) for word, tier in COUNTED_TIERS.items()):
+            problems.add(number, "the verdict counts differ from the index rows (FYI is not counted)")
+        if (verdict["verdict"] == "NEEDS WORK") != bool(tiers.count("Blocker") + tiers.count("Major")):
+            problems.add(number, "the verdict is NEEDS WORK exactly when a Blocker or a Major exists")
     trailer = [(n, text) for n, text in lines if n > number and text]
     for n, text in trailer:
         if not CR_DATA.fullmatch(text):
-            raise ReportError(n, "only one `Data: <text>` line may follow the verdict")
+            problems.add(n, "only one `Data: <text>` line may follow the verdict")
     if len(trailer) > 1:
-        raise ReportError(trailer[1][0], "only one `Data: <text>` line may follow the verdict")
+        problems.add(trailer[1][0], "only one `Data: <text>` line may follow the verdict")
+    if problems.items:
+        return empty
     records = [reviewer_record(row, blocks.get(row.id)) for row in rows]
     records += [Record("cr.D1", "code-reviewer", "Data", "FYI", "FYI", text, (), (), None) for _, text in trailer]
     return Parsed("code-reviewer", "reviewed", verdict["verdict"], sources[0], None, tuple(records))
@@ -765,3 +919,8 @@ PARSERS = {"code-qa": parse_code_qa, "code-reviewer": parse_code_reviewer, "refa
 
 def parse_report(agent: str, text: str) -> Parsed:
     return PARSERS[agent](text)
+
+
+if __name__ == "__main__":
+    print("report_parsers is a module: run `code_review.py parse --agent <agent> <report>`", file=sys.stderr)
+    raise SystemExit(2)

@@ -382,11 +382,6 @@ Tagged by [Mäntylä–Lassenius bucket](http://lib.tkk.fi/Diss/2009/isbn9789512
 - Variables and functions should directly reference what they do and what they mean
 - Follow conventions (ie. camelCase) from already existing code.
 
-## Review communication
-
-- Write each block for the author who has to act on it: name the impact and the fix, never the
-  person
-
 ## Final verification pass
 
 After the findings are formed and before the report is printed, one pass runs over them. It never
