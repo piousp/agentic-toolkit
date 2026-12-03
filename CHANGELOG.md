@@ -8,6 +8,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `agents/coding/refactor-planner/AGENT.md`: the prompt drops the `approval` slot, the budget paragraph and the plan-mode validation promise, so a judgment step carries its characterization test and its structure check instead of a human gate.
 - `agents/coding/refactor-planner/AGENT.md`: `conventions` arrives optional and a missing fact is marked `[UNVERIFIED]`, `references/` resolves beside the installed agent when the dispatch omits it, detect admits `git ls-files` for the scope table, and the reference-reading law is stated once.
+- `agents/coding/refactor-planner/README.md`: the guide drops the `approval` slot from the step line and from the flow, confirms a seam when the caller writes the `seam confirmed:` line, and describes `conventions` as optional and `validate:` as a candidate-block contract.
 
 ## 2026-12-02
 
