@@ -11,6 +11,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/AGENT.md`: the bibliography moves to `references/lenses.md` and a single pointer line stays.
+- `agents/coding/code-qa/references/lenses.md`: the reference carries the sources at its end and its provenance sentence points to that file.
 - `agents/coding/code-qa/AGENT.md`: the hard limits rule `codemode` to batching the calls the prompt admits, never a command the bash whitelist excludes.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the dispatch forbids a per-call override because the frontmatter is what the round measures, the saved draft is the file the `validate:` line names and never a wrapped final message, and the guide names the one file per round a later reader opens.
 - `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/references/merge.md`: a code-qa report that closed with `NEEDS CLARIFICATION` gates the merged verdict to `NEEDS WORK`, and the merge guide states that gate, the missing `MEDIUM` producer and the unread `Tag` field.

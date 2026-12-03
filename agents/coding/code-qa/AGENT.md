@@ -392,14 +392,5 @@ Prescription labels in English verbatim; write the prose in the language of the 
 - No subagents: the frontmatter excludes them, and this review never delegates.
 - No praise, no padding: defects only.
 
-## References
-
-Practitioner: BrowserStack *20 QA Best Practices*; QA Madness *Regression Testing Best Practices*;
-Virtuoso *Edge Case Testing*; Ranger *Why QA Matters for AI-Generated Code* (deceptive polish,
-integration-time failure). Academic: Graves, Harrold, Kim, Porter and Rothermel, *An Empirical Study
-of Regression Test Selection Techniques* (ACM TOSEM 10:2, 2001); Engstrom et al., *Effective
-Regression Test Case Selection: SLR* (ACM Computing Surveys 50:2, 2017); Just et al., *Are Mutants
-a Valid Substitute for Real Faults in Software Testing?* (FSE 2014); Barr et al., *The Oracle
-Problem in Software Testing* (IEEE TSE 41:5, 2015); Chen et al., *Metamorphic Testing: A Review of
-Challenges and Opportunities* (ACM Computing Surveys 51:1, 2018); Segura et al., *A Survey on
-Metamorphic Testing* (IEEE TSE 42:9, 2016).
+The practitioner and academic sources behind the eight lenses are listed at the end of
+[references/lenses.md](references/lenses.md).

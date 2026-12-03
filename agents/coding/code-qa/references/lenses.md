@@ -2,7 +2,7 @@
 
 *Distilled from practitioner best practices (BrowserStack, QA Madness, Virtuoso, Ranger on
 AI-generated code) and academic foundations (regression test selection, mutation testing, the oracle
-problem / metamorphic testing). Citations at the bottom of AGENT.md.*
+problem / metamorphic testing). Citations at the bottom of this file.*
 
 ### Lens 1: Logic-change bugs
 - Inverted / weakened / strengthened conditionals (`&&`↔`||`, `>`↔`>=`, negation dropped).
@@ -80,3 +80,15 @@ whole). Flag a change that violates such an invariant for a named pair of inputs
   exists, concrete exploit outcome. "Could be exploited" is a doubt, not a finding.
 - Pre-existing vulnerability outside the diff is not a finding; route it to Open
   Questions with the exact lookup.
+
+## Sources
+
+Practitioner: BrowserStack *20 QA Best Practices*; QA Madness *Regression Testing Best Practices*;
+Virtuoso *Edge Case Testing*; Ranger *Why QA Matters for AI-Generated Code* (deceptive polish,
+integration-time failure). Academic: Graves, Harrold, Kim, Porter and Rothermel, *An Empirical Study
+of Regression Test Selection Techniques* (ACM TOSEM 10:2, 2001); Engstrom et al., *Effective
+Regression Test Case Selection: SLR* (ACM Computing Surveys 50:2, 2017); Just et al., *Are Mutants
+a Valid Substitute for Real Faults in Software Testing?* (FSE 2014); Barr et al., *The Oracle
+Problem in Software Testing* (IEEE TSE 41:5, 2015); Chen et al., *Metamorphic Testing: A Review of
+Challenges and Opportunities* (ACM Computing Surveys 51:1, 2018); Segura et al., *A Survey on
+Metamorphic Testing* (IEEE TSE 42:9, 2016).
