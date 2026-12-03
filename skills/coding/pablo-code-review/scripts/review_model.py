@@ -11,7 +11,7 @@ from report_parsers import NO_LOCATION, Location, Record, Severity
 SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3}
 EXCLUDED_EXTENSIONS: tuple[str, ...] = (
     ".md", ".markdown", ".rst", ".adoc", ".txt",
-    ".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf", ".properties", ".env", ".csv", ".tsv",
+    ".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf", ".properties", ".env", ".csv", ".tsv", ".sql",
     ".gitignore", ".gitattributes", ".editorconfig",
     ".lock", ".lockfile", ".sum",
     ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".svg", ".pdf", ".zip", ".gz", ".tar", ".jar",

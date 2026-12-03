@@ -11,6 +11,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/README.md`: the guide drops the `approval` slot from the step line and from the flow, confirms a seam when the caller writes the `seam confirmed:` line, and describes `conventions` as optional and `validate:` as a candidate-block contract.
 - `agents/coding/refactor-planner/references/detection.md`: the detection law gains a contents list with line hints, and its four category intros, its step-by-step process and its gate preamble stop restating the rules their own tables hold.
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`: the two plans name the same test seam, `depends on:` is caller metadata the executor does not read, both step classes are labelled with one name, and STOP-1 asks for a test framework in `conventions` or in the repository's own tests.
+- `agents/coding/refactor-planner/references/detection-cues-javascript.md`, `agents/coding/refactor-planner/references/detection-cues-python.md`: the two language cues files, each feeding the A1 to A4 rows with its own greps and its own `Does not count` clauses.
+- `agents/coding/refactor-planner/references/detection.md`, `agents/coding/refactor-planner/AGENT.md`, `skills/coding/pablo-code-review/scripts/review_model.py`: JavaScript and Python get a row of the language table, `.sql` joins the excluded extensions in both the law and the review model, a structural threshold carries its enumerated list on the Evidence line, and `conventions` is frozen by the caller instead of sealed with the selector.
+- `agents/coding/refactor-planner/references/detection-cues-typescript.md`: the duplicate-dispatch cue also names an `as const` object or array as a discriminator.
 
 ## 2026-12-02
 

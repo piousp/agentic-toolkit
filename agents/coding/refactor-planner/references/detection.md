@@ -81,11 +81,13 @@ generic cues, `detection-cues-generic.md`. The second table lists the extensions
 | `.ts`, `.tsx`, `.mts`, `.cts` | TypeScript | `detection-cues-typescript.md` | `detection-examples.md` |
 | `.java` | Java | `detection-cues-java.md` | `detection-examples-java.md` |
 | `.scala` | Scala 2 | `detection-cues-scala.md` | `detection-examples-scala.md` |
+| `.js`, `.jsx`, `.mjs`, `.cjs` | JavaScript | `detection-cues-javascript.md` | `detection-examples.md` |
+| `.py` | Python | `detection-cues-python.md` | `detection-examples.md` |
 
 | Category | Excluded extensions |
 |---|---|
 | Docs | `.md`, `.markdown`, `.rst`, `.adoc`, `.txt` |
-| Data and config | `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.csv`, `.tsv`, `.gitignore`, `.gitattributes`, `.editorconfig` |
+| Data and config | `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.csv`, `.tsv`, `.sql`, `.gitignore`, `.gitattributes`, `.editorconfig` |
 | Lockfiles | `.lock`, `.lockfile`, `.sum` |
 | Binaries | `.png`, `.jpg`, `.jpeg`, `.gif`, `.ico`, `.webp`, `.svg`, `.pdf`, `.zip`, `.gz`, `.tar`, `.jar`, `.class`, `.so`, `.dll`, `.dylib`, `.exe`, `.woff`, `.woff2`, `.ttf` |
 | Generated | `.min.js`, `.min.css`, `.map` |
@@ -99,7 +101,7 @@ generic cues, `detection-cues-generic.md`. The second table lists the extensions
 - **Cues per file.** In both selector modes each code file is classified by its own extension. A
   file whose extension a row of the first table maps is read with that row's cues file, in place of
   the generic cues and never beside them, except that a Scala 3 source falls to the generic cues
-   (see the Scala 3 bullet). A code file no row maps (Kotlin, JavaScript, `.sc`, `.sbt`,
+   (see the Scala 3 bullet). A code file no row maps (Kotlin, Ruby, `.sc`, `.sbt`,
   any other language), or whose row names a cues file absent from the references directory, is read
   with `detection-cues-generic.md`.
 - **Scala 3.** A `.scala` file whose own text uses Scala 3-only syntax as syntax, not as an
@@ -138,8 +140,9 @@ candidate.
 - **Structural thresholds.** A row whose threshold counts something no pattern matches — axes of
   change, foreign accessor calls, chain depth, call sites, distinct literals — is measured by
   enumerating its units with `file:line` and counting them, and the measure records the enumerated
-  list with its count. A grep may support the enumeration; it never replaces it, and a hit count
-  alone does not measure that threshold.
+  list with its count, and the `Evidence` line of the finding carries that same list. A grep may
+  support the enumeration; it never replaces it, and a hit count alone does not measure that
+  threshold.
 
 ## Evidence ceiling
 
@@ -484,8 +487,9 @@ outside what this run produces.
 
 ## Cues
 
-[detection-cues-typescript.md](detection-cues-typescript.md), [detection-cues-java.md](detection-cues-java.md) and
-[detection-cues-scala.md](detection-cues-scala.md) hold the grep-able and readable starting
+[detection-cues-typescript.md](detection-cues-typescript.md), [detection-cues-java.md](detection-cues-java.md),
+[detection-cues-scala.md](detection-cues-scala.md), [detection-cues-javascript.md](detection-cues-javascript.md) and
+[detection-cues-python.md](detection-cues-python.md) hold the grep-able and readable starting
 points for the A1 to A4 rows in their languages, and [detection-cues-generic.md](detection-cues-generic.md)
 holds them in language-neutral terms for every other code file. Each cue feeds the row of its category that it describes, or the row
 named in the last column of the cue; report it under that row's name and threshold. A cue that
