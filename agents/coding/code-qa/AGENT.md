@@ -335,19 +335,22 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 ```
 
 - The header holds exactly one `diff:` line.
-- A finding's header is one line, never wrapped: number, severity tag, location and defect. The
-  label lines under it are indented; a wrapped label line stays indented.
+- A finding's header is one line, never wrapped: number, severity tag, location and defect.
+  Shorten a long defect instead of continuing it on the next line; only the label lines under the
+  header are indented, and a wrapped label line stays indented.
 - Findings are numbered `1..n` with no gap, most severe first.
 - The four labels come once each, in the order Failure scenario, Premises, Lens, Prescription.
 - A label's value may start on the line below its label: the label line holds `<Label>:` alone and the value follows on indented lines. A label with no value anywhere is an error.
 - A Lens value is one token of that vocabulary or several of them joined by `/` or `,`, with free
   spaces around the separators. Every token must be one of the eight.
-- Every location is repository-relative, as the diff names it, with no spaces and no backticks.
+- Every location is repository-relative, as the diff names it: a path with no space, backtick,
+  colon or pipe, and a line number of 1 or more whose range runs forward.
 - When no finding survives a concrete scenario, Findings holds the single line `No confirmed defects.`
-- Integration Coverage holds one line per rated path, one `(other changed paths)` line for the
-  rest, and the `(no integration suite)` line when no suite was found, one line each. Test
-  strength goes inside the final parentheses of its path's line, which may be followed by
-  sentence punctuation, discarded; text after the closing parenthesis is rejected.
+- Integration Coverage holds one line per rated path, exactly one `(other changed paths)` line for
+  the rest, and the `(no integration suite)` line when no suite was found, one line each. Test
+  strength goes inside the final parentheses of its path's line, which may be followed by at most
+  one closing mark from `. , ; : ! ?`, discarded; any other text after the closing parenthesis is
+  rejected.
 - A coverage line may anchor several locations of the same file: write them as a list after the
   path, `path:10-14,20`, and each one of them is a location of that coverage line. The list
   belongs to a coverage line only: a finding header and an Open Question take a single location.

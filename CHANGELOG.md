@@ -11,6 +11,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-qa/AGENT.md`: a finding header that would wrap is shortened rather than continued, because the parser reads physical lines.
+- `agents/coding/code-qa/AGENT.md`: the location and coverage grammars state the path characters, the line floor, the single `(other changed paths)` line and the one closing mark the parser accepts.
 - `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: `prepare` names on stderr the out-dir it fell back to before it builds the round, so a round is never written into a directory the caller cannot see.
 - `agents/coding/code-qa/AGENT.md`: the bibliography moves to `references/lenses.md` and a single pointer line stays.
 - `agents/coding/code-qa/references/lenses.md`: the reference carries the sources at its end and its provenance sentence points to that file.
