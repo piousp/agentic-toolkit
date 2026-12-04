@@ -14,6 +14,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/SKILL.md`: posting the drafts needs the user's express authorization for that round, instead of being forbidden outright.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the flowchart runs top to bottom.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: one tier is shown by default, BLOCK with HIGH and GAP first, and the tiers left out are named at the end.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the front matter and the counts line carry the whole round whatever tier is shown.

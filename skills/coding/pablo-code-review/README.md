@@ -58,9 +58,10 @@ the `repo:` tree the agent reads, the reviewed-head line when that tree stands e
 `validate:` command of the round. So a question with one lens in it costs one agent, and this pass
 with its three dispatches would be waste.
 
-Two more things it will not do. It never posts, resolves or edits a comment on the PR: it drafts the
-comment, and posting stays with you. It never fixes what it finds, either; `code-implementer` applies
-a change, one approved step per dispatch.
+It drafts the comment; posting it needs your express word for that round. The round asks first,
+naming the target, how many comments and which ids, and posts only what you approved: it never posts,
+resolves or edits a comment by itself. Nor does it fix what it finds; `code-implementer` applies a
+change, one approved step per dispatch.
 
 ## The pass
 
