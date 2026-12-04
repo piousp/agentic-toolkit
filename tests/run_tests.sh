@@ -2823,6 +2823,22 @@ pr_excerpt "a quoted diff header resets the paths, so its lines stay out of the 
   'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n+x = 1\ndiff --git "a/\303\274.ts" "b/\303\274.ts"\n--- "a/\303\274.ts"\n+++ "b/\303\274.ts"\n@@ -1,1 +1,1 @@\n+y = 2' \
   '+x = 1'
 
+pr_excerpt "a fragment of a file whose header git quoted is read through the quoted path" \
+  'docs/café.md:1' \
+  'diff --git "a/docs/caf\303\251.md" "b/docs/caf\303\251.md"\n--- "a/docs/caf\303\251.md"\n+++ "b/docs/caf\303\251.md"\n@@ -1,1 +1,1 @@\n+x = 1' \
+  '+x = 1'
+
+# pr_is_utf8 <file>: the file decodes as UTF-8, as previous_round reads a report.
+pr_is_utf8() { python3 -c 'import sys; open(sys.argv[1], encoding="utf-8").read()' "$1"; }
+
+# A byte outside UTF-8 inside a fragment leaves a report the next round can read.
+pr_variant non-utf8-fragment \
+  'patch = open(work + "/diff.patch", "rb").read()
+open(work + "/diff.patch", "wb").write(patch.replace(b"return receipt;", b"return receipt\xe9;"))'
+pr_report "pablo-code-review render: a byte outside UTF-8 in a fragment leaves a report the next round can read" \
+  "$([ "$status" -eq 0 ] && pr_is_utf8 "$pr_vrep" && grep -q 'return receipt' "$pr_vrep" && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+
 pr_variant bad-block 'items_doc["nodes"][0]["path"] = "src/a\nb.ts"'
 pr_report "pablo-code-review render: a rendered flowchart that fails validation exits 1 and writes no file" \
   "$([ "$status" -eq 1 ] && printf '%s\n' "$pr_render_out" | head -n 1 | grep -q '^code-review: mermaid: line ' && [ ! -e "$pr_vrep" ] && echo 1 || echo 0)" \

@@ -6,6 +6,7 @@ import json
 import re
 
 from report_parsers import NO_LOCATION, Location, Severity, parse_location
+from review_model import DIFF_HEADER, unquoted
 
 FILE = "interpretation.json"
 EM_DASH = "\u2014"
@@ -48,9 +49,9 @@ class RenderError(Exception):
         self.problems = problems
 
 
-DIFF_GIT = re.compile(r"^diff --git a/(?P<old>.+) b/(?P<new>.+)$")
-DIFF_NEW = re.compile(r"^\+\+\+ b/(?P<path>.+)$")
-DIFF_OLD = re.compile(r"^--- a/(?P<path>.+)$")
+DIFF_NEW = re.compile(r'^\+\+\+ (?P<quote>"?)b/(?P<path>.+?)(?P=quote)$')
+DIFF_OLD = re.compile(r'^--- (?P<quote>"?)a/(?P<path>.+?)(?P=quote)$')
+SURROGATE = re.compile("[\udc80-\udcff]")
 DEV_NULL_OLD = "--- /dev/null"
 DEV_NULL_NEW = "+++ /dev/null"
 HUNK_HEAD = re.compile(r"^@@ -(?P<old>\d+)(?:,\d+)? \+(?P<new>\d+)(?:,\d+)? @@")
@@ -353,10 +354,11 @@ def excerpt(diff: str, location: Location) -> list[str]:
     old_no = new_no = 0
     counting = False
     for line in diff.split("\n"):
-        named = DIFF_GIT.fullmatch(line)
         if line.startswith("diff --git "):
-            old_path = named["old"].strip() if named else None
-            new_path = named["new"].strip() if named else None
+            header = DIFF_HEADER.fullmatch(line)
+            quoted = bool(header["newquote"]) if header else False
+            old_path = unquoted(header["old"], quoted) if header else None
+            new_path = unquoted(header["new"], quoted) if header else None
             counting = False
             continue
         head = HUNK_HEAD.match(line)
@@ -370,9 +372,11 @@ def excerpt(diff: str, location: Location) -> list[str]:
             elif line == DEV_NULL_NEW:
                 new_path = None
             elif DIFF_OLD.fullmatch(line):
-                old_path = DIFF_OLD.fullmatch(line)["path"].strip()
+                named = DIFF_OLD.fullmatch(line)
+                old_path = unquoted(named["path"], bool(named["quote"]))
             elif DIFF_NEW.fullmatch(line):
-                new_path = DIFF_NEW.fullmatch(line)["path"].strip()
+                named = DIFF_NEW.fullmatch(line)
+                new_path = unquoted(named["path"], bool(named["quote"]))
             continue
         if line.startswith("-"):
             if start <= old_no <= end:
@@ -399,7 +403,8 @@ def excerpt_block(diff: str, item: dict) -> str | None:
     if not lines:
         return None
     marker = fence_marker(lines)
-    return "\n".join([f"{marker}{fence_info(location.path)}"] + lines + [marker])
+    clean = [SURROGATE.sub("\ufffd", line) for line in lines]
+    return "\n".join([f"{marker}{fence_info(location.path)}"] + clean + [marker])
 
 
 def shown_severities(items: list[dict], wanted: set[str] | None) -> set[str]:
