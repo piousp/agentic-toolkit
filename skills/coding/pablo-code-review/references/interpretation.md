@@ -35,7 +35,7 @@ One entry for every id except FYI, which has none, whether or not the report sho
 
 - `explanation`: plain language for a reader who skips the diff: what the changed code did, what it does now, why the item matters. Build it only from the members' fields and the lines they cite, and write it as the synthesis of them: the report prints this text and no longer repeats the fields of each agent, which stay in the mechanical report of the round. A merged item explains the shared root cause; a QUESTION explains what is unknown and what settles it. Several lines are allowed, but no line starts with `#` and there is no code fence.
 - `example`: one worked case with real-looking values: the input, each step through the changed code, the wrong result, taken from the item's own scenario, trigger or evidence. A non-empty string for BLOCK, HIGH and MEDIUM; a string or null for the rest.
-- `fix`: the repair, as one fenced code block and nothing around it, or `null` when the repair is not concrete or does not fit one block. It follows the example in the report and never goes to the pull request. A GAP always carries the test it asks for, and `render` rejects a GAP without one. A QUESTION is free: `null` until the answer says which repair is right, a block when the doubt does not change the repair. The block needs no located anchor: a whole-file gap and a fix that spans several files can still show one.
+- `fix`: the repair, as one fenced code block and nothing around it, or `null` when the repair is not concrete or does not fit one block. It follows the example in the report and never goes to the pull request. A GAP always carries the test it asks for, and `render` rejects a GAP without one. A QUESTION is free: `null` until the answer says which repair is right, a block when the doubt does not change the repair. The block needs no located anchor: a whole-file gap and a fix that spans several files can still show one. Open it with the language of the code (```` ```ts ````, ```` ```java ````): the html highlights by it. Do it as a best effort, never a requirement: `render` accepts a bare opening fence and writes it as ```` ```text ```` (the same fallback covers a fence in `example` and in `draft`), and a language the highlighter does not know shows as plain text.
 - `draft`: see [draft-comments.md](draft-comments.md).
 - `existing_comment`: see the next section.
 
@@ -74,7 +74,7 @@ Each line is one `interpretation.json: <path>: <problem>` message on stderr, wit
 | `items` holds every non-FYI id and no other; each entry has exactly the five keys | render |
 | `explanation` non-empty, no line starting with `#`, no code fence | render |
 | `example` a non-empty string for BLOCK, HIGH and MEDIUM, a string or null otherwise | render |
-| `fix` null or exactly one fenced block: the opening line, some lines, the closing fence; never null on a GAP | render |
+| `fix` null or exactly one fenced block: the opening line, some lines, the closing fence; never null on a GAP. A missing language is not checked: the opening fence becomes `text` | render |
 | `draft` rules of [draft-comments.md](draft-comments.md) marked render | render |
 | `existing_comment` null without a checked `comments.json`, else null or an id present in it | render |
 | `prior` holds every manifest id once, none unknown; status is open, resolved or outdated | render |

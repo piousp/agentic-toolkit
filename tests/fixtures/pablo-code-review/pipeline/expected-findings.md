@@ -6,35 +6,37 @@ head_sha: "0123456789abcdef0123456789abcdef01234567"
 verdict: "BLOCK"
 ---
 
-# Code review findings: https://git.example.test/acme/widget/pull/12
+# Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
 
 - Round: r1 (head 0123456)
-- Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+- Code review findings: https://git.example.test/acme/widget/pull/12
 - Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner 1 candidates, 1 unresolved
 
 ## Findings
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
-| B1 | BLOCK | src/pay.ts:30-32 (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | src/order.ts:12 (+1) | code-qa, code-reviewer | The catch block returns an empty total |
-| L1 | LOW | src/order.ts:15 | code-reviewer | Branch a \| b can be one lookup |
-| L2 | LOW | src/pay.ts:31-33 | code-qa | the retry count is read from a mutable module variable |
-| N1 | NIT | src/new-util.ts:3 | code-reviewer | Rename tmp to roundedCents |
-| G1 | GAP | src/order.ts:10 | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
+| B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |
+| H1 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+| L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
+| L2 | LOW | [pay.ts:31-33](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L31-L33) | code-qa | the retry count is read from a mutable module variable |
+| N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
+| G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
-| Q1 | QUESTION | src/new-util.ts:5 | code-qa | Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding |
-| Q2 | QUESTION | src/new-util.ts:5 | refactor-planner | Mutable internals escaping: missing fact: whether another module mutates the returned array |
-| Q3 | QUESTION | src/other.ts:7 | code-reviewer | The exported signature drops a parameter its caller still passes |
+| Q1 | QUESTION | [new-util.ts:5](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L5) | code-qa | Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding |
+| Q2 | QUESTION | [new-util.ts:5](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L5) | refactor-planner | Mutable internals escaping: missing fact: whether another module mutates the returned array |
+| Q3 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
 | Q4 | QUESTION | — | code-qa | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner |
 
 ### FYI (not counted)
-- F1 —: A dependency version moved in the lockfile (code-reviewer)
-- F2 —: Data: package cycle between src/order.ts and src/other.ts (code-reviewer)
+| ID | Location | Sources | Title |
+|---|---|---|---|
+| F1 | — | code-reviewer | A dependency version moved in the lockfile |
+| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
 
 ## Detail
-### B1 BLOCK src/pay.ts:30-32: a retry after a gateway timeout charges the card twice
+### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice
 Sources: code-qa #1 (BLOCK); refactor-planner RF-1 (P1)
-Locations: src/pay.ts:30, src/pay.ts:30-32, src/pay.ts:44
+Locations: [pay.ts:30](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30), [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32), [pay.ts:44](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L44)
 Merge reason: The retry smell is the cause of the double charge; the logging gap is separate.
 
 **code-qa #1**
@@ -50,9 +52,9 @@ Merge reason: The retry smell is the cause of the double charge; the logging gap
 - Gate: passes; closest row N2 doesn't apply because both copies apply the same line-total rule over the same two fields, so a change to that rule changes both
 - Refactor direction: one line-total function generic over a line type carrying `amount` and `quantity` (direction only, never the how)
 
-### H1 HIGH src/order.ts:12: The catch block returns an empty total
+### H1 HIGH order.ts:12: The catch block returns an empty total
 Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)
-Locations: src/order.ts:10-14, src/order.ts:12
+Locations: [order.ts:10-14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10-L14), [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12)
 Merge reason: Both agents describe the same discount clamp defect.
 
 **code-qa #2**
@@ -69,7 +71,7 @@ Merge reason: Both agents describe the same discount clamp defect.
 - Fix: rethrow the error or return a failed result the caller checks
 - Gate: none
 
-### L1 LOW src/order.ts:15: Branch a | b can be one lookup
+### L1 LOW order.ts:15: Branch a | b can be one lookup
 Sources: code-reviewer F3 (Minor)
 
 **code-reviewer F3**
@@ -82,7 +84,7 @@ Sources: code-reviewer F3 (Minor)
 - Fix: replace the two ifs with `const rate = rates[kind] ?? 0;`
 - Gate: G2 kept it as Minor
 
-### L2 LOW src/pay.ts:31-33: the retry count is read from a mutable module variable
+### L2 LOW pay.ts:31-33: the retry count is read from a mutable module variable
 Sources: code-qa #3 (LOW)
 Merge reason: The retry smell is the cause of the double charge; the logging gap is separate.
 
@@ -91,14 +93,14 @@ Merge reason: The retry smell is the cause of the double charge; the logging gap
 - Premises: src/pay.ts:31-33 (diff)
 - Lens: regression
 
-### N1 NIT src/new-util.ts:3: Rename tmp to roundedCents
+### N1 NIT new-util.ts:3: Rename tmp to roundedCents
 Sources: code-reviewer F4 (Nit)
 
 **code-reviewer F4**
 - Section: Naming clarity
 - Rule: Naming clarity, vague name
 
-### G1 GAP src/order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not
+### G1 GAP order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not
 Sources: code-qa coverage line 1 (PARTIAL)
 
 **code-qa coverage line 1**
@@ -110,18 +112,18 @@ Sources: code-qa coverage line 3 (NOT COVERED)
 **code-qa coverage line 3**
 - Status: NOT COVERED
 
-### Q1 QUESTION src/new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding
+### Q1 QUESTION new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding
 Sources: code-qa open question 1 (QUESTION)
 Merge reason: Two questions about the same line that ask different things.
 
-### Q2 QUESTION src/new-util.ts:5: Mutable internals escaping: missing fact: whether another module mutates the returned array
+### Q2 QUESTION new-util.ts:5: Mutable internals escaping: missing fact: whether another module mutates the returned array
 Sources: refactor-planner RF-U1 (RF-U)
 Merge reason: Two questions about the same line that ask different things.
 
 **refactor-planner RF-U1**
 - Resolves via: grep across repos for callers of `readItems`
 
-### Q3 QUESTION src/other.ts:7: The exported signature drops a parameter its caller still passes
+### Q3 QUESTION other.ts:7: The exported signature drops a parameter its caller still passes
 Sources: code-reviewer F1 (Major)
 Outside the diff: reported as HIGH
 

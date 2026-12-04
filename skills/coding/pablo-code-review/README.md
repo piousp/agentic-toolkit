@@ -18,7 +18,7 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
+| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The two files are siblings in the
@@ -31,6 +31,39 @@ back, and `render --show` adds the severities it names to the tier already shown
 file. The round document beside it and the counts line carry the whole round, so hiding a tier never
 loses it from the next round. Asking for a tier of a report already delivered writes
 `<slug>-r<k>-added.md` with only what that request brought, so nothing is printed twice.
+
+In `pr-review`, `render` also writes `<slug>-r<k>.html` beside the report and prints its path; nothing
+opens it. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
+collapses the report by section (Flow, Findings, FYI, Explanation, Prior rounds), with expand all and
+collapse all buttons that act on those sections only; the findings of the Explanation are plain, not
+collapsible. The ID of a finding in the Findings table links to its explanation (`#B1`), whose section
+opens when the link is followed or the page is loaded with that anchor; FYI ids stay plain, they have no
+explanation. `Sources:` and `Locations:` are on separate lines. Only http and https links are kept. It embeds the report text and renders it in the browser with `marked`,
+`mermaid` and `highlight.js` loaded from jsdelivr at pinned versions with integrity hashes, so it needs
+network access; without it, the page falls back to the raw Markdown. Code blocks are highlighted by the
+language of their fence (Scala, Groovy and `.properties` come as separate language files;
+the light or dark theme follows the browser): when the highlighter is not loaded, or does not know the
+language, the block stays plain text. Raw HTML in the report is shown as text.
+
+Every code fence of the published report declares a language. A fragment uses the suffix of its file
+and `text` when the path has none; a `fix` should open with the language of its code, and a bare
+opening fence is written as `text` by `render`, never rejected. `code-review` writes no
+html.
+
+A report opens with the verdict as its first heading, `# Verdict: BLOCK (1 block, ...)`, then a subtitle
+`## [Open the interactive version (HTML)](./<slug>-r<k>.html)`: a relative link to the page `render` writes
+beside the report. A relative link opens the local file in editors that follow links, such as VS Code, and
+does not work on GitHub or anywhere the `.html` is not next to the `.md`. The page, being that version, omits
+the subtitle, and the added part and the findings file, which have no page, do not carry it. The list under
+the verdict names the round, what was reviewed (`PR review: <url>`), the agents and the objectives. Locations are
+short and linked: a table row or a `Locations:` line shows the file name (with its parent directory only
+where two paths of the report share a name, as the flowchart does) and the line spec, and links to the
+file at the reviewed head, `<web_base>/blob/<head sha>/<path>#L30-L32`. `web_base` is the repository web URL: for a
+pull request it comes from the target URL, so reports of rounds prepared before the key existed link too;
+for a range target `prepare` reads `git remote get-url origin` (https, ssh `git@host:org/repo` and
+`ssh://` forms, `.git` and credentials dropped) and stores it in the manifest as `web_base`. When no web
+URL can be derived, or an item has no path, the location is plain text and nothing fails. The headings of
+the explanations carry the short name as plain text.
 
 The findings file carries no flowchart, no explanation and no draft comment. It does carry the
 verdict and its counts, which the scripts settle from the severities. That is what makes it a clean

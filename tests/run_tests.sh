@@ -6,6 +6,8 @@
 
 set -uo pipefail
 
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+export TMPDIR
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIX="$ROOT/tests/fixtures"
 cd "$ROOT" || exit 2
@@ -805,7 +807,7 @@ pr_commit() {
     git -C "$1" -c user.name=t -c user.email=t -c commit.gpgsign=false commit -qm "$2"
 }
 
-pr_root="$(mktemp -d)"
+pr_root="$(cd "$(mktemp -d)" && pwd -P)"
 pr_repo="$pr_root/widget"
 mkdir -p "$pr_repo/src"
 git -C "$pr_repo" init -q
@@ -1043,11 +1045,28 @@ status=$?
 pr_report "pablo-code-review prepare: --repo is refused for a pull request" \
   "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: --repo is for a range target; a pull request is reviewed from its own temporary clone' ] && [ -z "$(ls -A "$pr_root/repo-pr-out")" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/repo-pr-out")'"
+# prepare stores the web URL of a range target from the origin remote.
+pr_at=@
+pr_wb_prepare() {
+  local name="$1" remote="$2" dir="$pr_root/wb-$1"
+  cp -R "$pr_repo" "$dir"
+  rm -rf "$dir/.code-review"
+  [ -n "$remote" ] && git -C "$dir" remote add origin "$remote"
+  (cd "$dir" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/wb-$1-out" --references "$pr_refs" > /dev/null 2>&1)
+  python3 -c 'import glob, json, sys; m = json.load(open(glob.glob(sys.argv[1] + "/*.work/manifest.json")[0])); print(m["web_base"])' "$pr_root/wb-$1-out" 2>/dev/null
+}
+pr_report "pablo-code-review prepare: an ssh origin is stored as the https web URL" \
+  "$([ "$(pr_wb_prepare ssh "git$pr_at"'git.example.test:acme/widget.git')" = 'https://git.example.test/acme/widget' ] && echo 1 || echo 0)" "web_base wrong"
+pr_report "pablo-code-review prepare: an https origin is stored without .git and without credentials" \
+  "$([ "$(pr_wb_prepare https 'https://bot:secret'"$pr_at"'git.example.test/acme/widget.git')" = 'https://git.example.test/acme/widget' ] && ! grep -rq secret "$pr_root/wb-https-out" && echo 1 || echo 0)" "web_base wrong or credentials stored"
+pr_report "pablo-code-review prepare: a repository with no origin stores no web_base and prepare still succeeds" \
+  "$([ "$(pr_wb_prepare none '')" = 'None' ] && echo 1 || echo 0)" "web_base wrong"
+
 rm -rf "$pr_root"
 
 # pablo-code-review parse: the code-qa report.
 pr_qa="$FIX/pablo-code-review/reports/code-qa"
-pr_parse_root="$(mktemp -d)"
+pr_parse_root="$(cd "$(mktemp -d)" && pwd -P)"
 # pr_record <parsed.json> <key> <field>: the field of one record, as sorted JSON.
 pr_record() {
   python3 -c 'import json, sys
@@ -1264,7 +1283,7 @@ rm -rf "$pr_parse_root"
 
 # pablo-code-review parse: the code-reviewer report.
 pr_cr="$FIX/pablo-code-review/reports/code-reviewer"
-pr_cr_root="$(mktemp -d)"
+pr_cr_root="$(cd "$(mktemp -d)" && pwd -P)"
 
 out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/valid.md" 2>"$pr_cr_root/stderr")"
 status=$?
@@ -1494,7 +1513,7 @@ rm -rf "$pr_cr_root"
 
 # pablo-code-review parse: the refactor-planner report.
 pr_rf="$FIX/pablo-code-review/reports/refactor-planner"
-pr_rf_root="$(mktemp -d)"
+pr_rf_root="$(cd "$(mktemp -d)" && pwd -P)"
 
 out="$(python3 "$code_review" parse --agent refactor-planner "$pr_rf/valid.md" 2>"$pr_rf_root/stderr")"
 status=$?
@@ -1611,7 +1630,7 @@ rm -rf "$pr_rf_root"
 
 # pablo-code-review collect.
 pr_pipe="$FIX/pablo-code-review/pipeline/acme-widget-pr12-r1.work"
-pr_c_root="$(mktemp -d)"
+pr_c_root="$(cd "$(mktemp -d)" && pwd -P)"
 # pr_work <name>: a copy of the pipeline work dir whose reports name its own diff; prints its path.
 pr_work() {
   local dir="$pr_c_root/$1" file
@@ -2176,7 +2195,7 @@ pr_render_rejected() {
   want "pablo-code-review render: $2" || return 0
   pr_render "$1" "$3"
   pr_report "pablo-code-review render: $2" \
-    "$([ "$status" -eq 1 ] && [ "$pr_render_out" = "$4" ] && [ ! -e "$pr_c_root/render-$1/acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
+    "$([ "$status" -eq 1 ] && [ "$pr_render_out" = "$4" ] && [ ! -e "$pr_c_root/render-$1/acme-widget-pr12-r1.md" ] && [ ! -e "$pr_c_root/render-$1/acme-widget-pr12-r1.html" ] && echo 1 || echo 0)" \
   "exit $status, output $pr_render_out"
 }
 
@@ -2562,6 +2581,7 @@ pr_pipeline() {
 }
 
 pr_golden="$FIX/pablo-code-review/pipeline/expected-report.md"
+pr_blob="https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567"
 pr_g="$pr_c_root/golden"
 pr_pipeline "$pr_g"
 status=$?
@@ -2570,7 +2590,12 @@ pr_report "pablo-code-review render: the report equals the golden" \
   "$([ "$status" -eq 0 ] && cmp -s "$pr_rep" "$pr_golden" && echo 1 || echo 0)" \
   "exit $status, $(diff "$pr_golden" "$pr_rep" 2>&1 | head -10)"
 pr_report "pablo-code-review render: the success line names the report and the verdict" \
-  "$([ "$(cat "$pr_g/render.out" 2>/dev/null)" = "code-review: report $pr_rep; verdict: BLOCK" ] && echo 1 || echo 0)" \
+  "$([ "$(head -n 1 "$pr_g/render.out" 2>/dev/null)" = "code-review: report $pr_rep; verdict: BLOCK" ] && echo 1 || echo 0)" \
+  "output $(cat "$pr_g/render.out" 2>/dev/null)"
+pr_html="$pr_g/acme-widget-pr12-r1.html"
+pr_report "pablo-code-review render: the output prints the path of the html companion and nothing else" \
+  "$([ "$(cat "$pr_g/render.out" 2>/dev/null)" = "code-review: report $pr_rep; verdict: BLOCK
+code-review: html $pr_html" ] && [ -s "$pr_html" ] && echo 1 || echo 0)" \
   "output $(cat "$pr_g/render.out" 2>/dev/null)"
 
 # --show widens the report to the tiers the ladder leaves out; the widened round has its own golden.
@@ -2592,6 +2617,64 @@ pr_report "pablo-code-review render: an unknown --show value is an invocation er
   "$([ "$status" -eq 2 ] && grep -q '^code-review: --show takes severities' "$pr_g_all/show-bad.out" && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_g_all/show-bad.out")"
 
+# pr_py <script> <args>...: runs a Python check over files, prints 1 or 0.
+pr_py() {
+  python3 - "$@" <<'PY' 2>&1 || echo 0
+import json, re, sys
+exec(sys.argv[1])
+PY
+}
+
+# The divider: one `---` between consecutive finding blocks of the Explanation, none before the first or after the last.
+pr_divider_check='
+def check(path):
+    text = open(path).read()
+    lines = text.split("\n")
+    start = lines.index("## Explanation")
+    body = lines[start + 1 :]
+    heads = [n for n, line in enumerate(body) if re.match(r"### [A-Z]+[0-9]+ ", line)]
+    bars = [n for n, line in enumerate(body) if line == "---"]
+    if len(bars) != len(heads) - 1 or not heads or body[0].startswith("---"):
+        return 0
+    if any(not (body[n - 1] == "" and body[n + 1] == "") for n in bars):
+        return 0
+    if any(not (heads[k] < bars[k] < heads[k + 1]) for k in range(len(bars))):
+        return 0
+    if text.rstrip("\n").endswith("---") or lines.count("---") != len(bars) + 2:
+        return 0
+    return 1
+'
+pr_report "pablo-code-review render: the default report has one divider between findings, none before the first or after the last" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_divider_check" "$pr_rep")" "divider count or position wrong"
+pr_report "pablo-code-review render: the widened report has one divider between findings, none before the first or after the last" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_divider_check" "$pr_rep_all")" "divider count or position wrong"
+pr_report "pablo-code-review render: the front matter of a report with dividers still reads back" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_model; d = review_model.read_front_matter(open(sys.argv[3]).read()); print(1 if d["round"] == 1 and d["head_sha"].startswith("0123456") else 0)' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_rep_all")" "front matter unreadable"
+
+# The html companion: it carries every tier, whatever the .md shows, and embeds the report text without its front matter.
+pr_html_payload='
+def payload(path):
+    page = open(path).read()
+    found = re.findall(r"<script type=\"application/json\" id=\"report\">(.*?)</script>", page, re.S)
+    return json.loads(found[0]) if len(found) == 1 else None
+def without_front(path):
+    lines = open(path).read().split("\n")
+    body = "\n".join(lines[lines.index("---", 1) + 1 :]).lstrip("\n")
+    return re.sub(r"^## \[Open the interactive version \(HTML\)\]\(\./[^()\s]+\.html\)\n\n", "", body, count=1, flags=re.M)
+'
+pr_report "pablo-code-review render: the html payload is the widened report minus its front matter, and equals the golden of every tier" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a == without_front(sys.argv[4]) and a is not None and a.startswith(\"# Verdict: BLOCK (\") else 0)" "$pr_html_payload" "$pr_html" "$FIX/pablo-code-review/pipeline/expected-report-all.md")" "payload differs"
+pr_report "pablo-code-review render: the html carries tiers the default .md leaves out" \
+  "$(grep -q '^### L1 LOW' "$pr_html" 2>/dev/null; [ $? -ne 0 ] && echo 0 || echo 1)" "html lacks the LOW item"
+pr_report "pablo-code-review render: the default .md still hides the tiers the html carries" \
+  "$(grep -q '^## Not shown' "$pr_rep" && ! grep -q '^### L1 LOW' "$pr_rep" && echo 1 || echo 0)" "md changed"
+pr_report "pablo-code-review render: the html pins marked and mermaid to exact versions on jsdelivr" \
+  "$(grep -q 'src="https://cdn.jsdelivr.net/npm/marked@[0-9][0-9.]*/lib/marked.umd.min.js"' "$pr_html" && grep -q 'src="https://cdn.jsdelivr.net/npm/mermaid@[0-9][0-9.]*/dist/mermaid.min.js"' "$pr_html" && [ "$(grep -c 'src="https://cdn.jsdelivr.net/npm/\(marked\|mermaid\)@' "$pr_html")" = 2 ] && ! grep -Eq '@(latest|next|[0-9]+)/' "$pr_html" && echo 1 || echo 0)" "unpinned or missing script"
+pr_report "pablo-code-review render: the html pins the versions the renderer records" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render as r; page = open(sys.argv[3]).read(); print(1 if "marked@" + r.MARKED_VERSION + "/" in page and "mermaid@" + r.MERMAID_VERSION + "/" in page and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", r.MARKED_VERSION) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", r.MERMAID_VERSION) else 0)' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_html")" "version mismatch"
+pr_report "pablo-code-review render: the html page structure: noscript fallback, mermaid initialised without autostart, collapsible findings and expand/collapse buttons" \
+  "$([ "$(grep -c '<noscript><pre>' "$pr_html")" = 1 ] && grep -q 'startOnLoad: false' "$pr_html" && grep -q 'mermaid.run(' "$pr_html" && grep -q 'document.createElement("details")' "$pr_html" && grep -q 'Expand all' "$pr_html" && grep -q 'Collapse all' "$pr_html" && grep -q 'prefers-color-scheme: dark' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && ! grep -q 'OPEN_FINDING' "$pr_html" && grep -q 'querySelectorAll("#out > details")' "$pr_html" && echo 1 || echo 0)" "structure string missing"
+
 # --show adds to the tier already shown: asking for LOW never drops the default tier.
 pr_g_low="$pr_c_root/golden-show-low"
 mkdir -p "$pr_g_low"
@@ -2600,7 +2683,7 @@ env PYTHONHASHSEED=0 python3 "$code_review" render "$pr_g_low/w" --show low > "$
 status=$?
 pr_rep_low="$pr_g_low/acme-widget-pr12-r1.md"
 pr_report "pablo-code-review render: --show adds the tier it names and keeps the one shown" \
-  "$([ "$status" -eq 0 ] && grep -qxF -- '### B1 BLOCK src/pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep_low" && grep -qxF -- '### L1 LOW src/order.ts:15: Branch a | b can be one lookup' "$pr_rep_low" && ! grep -qxF -- '### N1 NIT src/new-util.ts:3: Rename tmp to roundedCents' "$pr_rep_low" && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && grep -qxF -- '### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep_low" && grep -qxF -- '### L1 LOW order.ts:15: Branch a | b can be one lookup' "$pr_rep_low" && ! grep -qxF -- '### N1 NIT new-util.ts:3: Rename tmp to roundedCents' "$pr_rep_low" && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_g_low/render.out")"
 
 # A diff byte outside UTF-8 survives the render: it is read as surrogateescape, like prepare wrote it.
@@ -2614,8 +2697,8 @@ pr_report "pablo-code-review render: a byte outside UTF-8 in the diff does not s
   "$([ "$status" -eq 0 ] && [ -f "$pr_g_bytes/acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_g_bytes/render.out")"
 
-pr_d1="$(mktemp -d)"
-pr_d2="$(mktemp -d)"
+pr_d1="$(cd "$(mktemp -d)" && pwd -P)"
+pr_d2="$(cd "$(mktemp -d)" && pwd -P)"
 pr_pipeline "$pr_d1" 1
 status1=$?
 pr_pipeline "$pr_d2" 2
@@ -2642,7 +2725,7 @@ PY
 pr_has() { [ -f "$pr_rep" ] && grep -qxF -- "$1" "$pr_rep"; }
 pr_has_all() { [ -f "$pr_rep_all" ] && grep -qxF -- "$1" "$pr_rep_all"; }
 pr_report "pablo-code-review render: a pipe in a table cell is escaped" \
-  "$(pr_has_all '| L1 | LOW | src/order.ts:15 | code-reviewer | Branch a \| b can be one lookup |' && echo 1 || echo 0)" "line missing"
+  "$(pr_has_all '| L1 | LOW | [order.ts:15]('"$pr_blob"'/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |' && echo 1 || echo 0)" "line missing"
 pr_report "pablo-code-review render: a demoted item prints the outside-the-diff line" \
   "$(pr_has_all 'Outside the diff: reported as HIGH' && echo 1 || echo 0)" "line missing"
 pr_report "pablo-code-review render: a draft with a code block renders as a quoted fenced block" \
@@ -2654,7 +2737,7 @@ pr_report "pablo-code-review render: the suggested fix sits under the example" \
 pr_report "pablo-code-review render: an item whose location is outside the diff carries no fragment" \
   "$([ "$(awk '/^### Q3 QUESTION/,/^### Q4 QUESTION/' "$pr_rep_all" | grep -cx '```')" = 0 ] && echo 1 || echo 0)" "fragment present"
 pr_report "pablo-code-review render: the default tiers leave the lower ones out and name them at the end" \
-  "$([ "$(grep -cx '^### B1 BLOCK src/pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep")" = 1 ] && ! grep -qx '### L1 LOW src/order.ts:15: Branch a | b can be one lookup' "$pr_rep" && pr_has '## Not shown' && pr_has '- LOW: 2 items (L1, L2); ask "show the LOW items"' && pr_has '- NIT: 1 item (N1); ask "show the NIT items"' && pr_has '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"' && echo 1 || echo 0)" "tier filter did not hold"
+  "$([ "$(grep -cx '^### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep")" = 1 ] && ! grep -qx '### L1 LOW order.ts:15: Branch a | b can be one lookup' "$pr_rep" && pr_has '## Not shown' && pr_has '- LOW: 2 items (L1, L2); ask "show the LOW items"' && pr_has '- NIT: 1 item (N1); ask "show the NIT items"' && pr_has '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"' && echo 1 || echo 0)" "tier filter did not hold"
 pr_report "pablo-code-review render: the machine half of the round is written beside the report" \
   "$([ -f "$pr_g/acme-widget-pr12-r1.items.json" ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$pr_g/acme-widget-pr12-r1.items.json")" = 11 ] && ! grep -q '^items: ' "$pr_rep" && echo 1 || echo 0)" "machinery file missing or the header still carries the items"
 pr_report "pablo-code-review render: the published report carries the synthesis, not the fields of each agent" \
@@ -2679,7 +2762,7 @@ pr_render_expr "a node text longer than the budget is cut with an ellipsis" \
   "f.py: $(printf 'y%.0s' $(seq 71))..."
 
 pr_report "pablo-code-review render: no node line of the golden exceeds the budget" \
-  "$([ "$(awk '/^```mermaid/,/^```$/' "$pr_rep" | awk 'length > 84' | wc -l)" = 0 ] && echo 1 || echo 0)" "a node line is too wide"
+  "$([ "$(awk '/^```mermaid/,/^```$/' "$pr_rep" | awk 'length > 84' | wc -l | tr -d ' ')" = 0 ] && echo 1 || echo 0)" "a node line is too wide"
 
 # --add brings one tier into a report already delivered and writes only what it brings.
 pr_g_add="$pr_c_root/golden-add"
@@ -2689,11 +2772,11 @@ env PYTHONHASHSEED=0 python3 "$code_review" render "$pr_g_add/w" --add question 
 status=$?
 pr_rep_add="$pr_g_add/acme-widget-pr12-r1-added.md"
 pr_report "pablo-code-review render: --add writes only the tier it brings and the updated Not shown list" \
-  "$([ "$status" -eq 0 ] && [ -f "$pr_rep_add" ] && grep -qx '## Added: QUESTION' "$pr_rep_add" && grep -q '^| Q1 | QUESTION | src/new-util.ts:5 ' "$pr_rep_add" && ! grep -q '^| B1 |' "$pr_rep_add" && grep -qx '## Not shown' "$pr_rep_add" && grep -qx -- '- NIT: 1 item (N1); ask "show the NIT items"' "$pr_rep_add" && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ -f "$pr_rep_add" ] && grep -qx '## Added: QUESTION' "$pr_rep_add" && grep -qF -- '| Q1 | QUESTION | [new-util.ts:5]('"$pr_blob"'/src/new-util.ts#L5) | ' "$pr_rep_add" && ! grep -q '^| B1 |' "$pr_rep_add" && grep -qx '## Not shown' "$pr_rep_add" && grep -qx -- '- NIT: 1 item (N1); ask "show the NIT items"' "$pr_rep_add" && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_g_add/render.out")"
 
 pr_report "pablo-code-review render: --add leaves the report itself carrying the tier it brought" \
-  "$([ "$status" -eq 0 ] && grep -qxF -- '### Q1 QUESTION src/new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding' "$pr_g_add/acme-widget-pr12-r1.md" && echo 1 || echo 0)" "the widened report is missing the tier"
+  "$([ "$status" -eq 0 ] && grep -qxF -- '### Q1 QUESTION new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding' "$pr_g_add/acme-widget-pr12-r1.md" && echo 1 || echo 0)" "the widened report is missing the tier"
 
 env PYTHONHASHSEED=0 python3 "$code_review" render "$pr_g_add/w" --show low --add question > "$pr_g_add/both.out" 2>&1
 status=$?
@@ -2772,8 +2855,243 @@ for node in items_doc["nodes"]:
 doc["items"] = {}' \
   'No findings.' \
   '### FYI (not counted)' \
-  '- F1 —: A dependency version moved in the lockfile (code-reviewer)' \
-  '- Verdict: PASS (0 block, 0 high, 0 medium, 0 low, 0 nit, 0 gap, 0 question; FYI not counted: 2)'
+  '| ID | Location | Sources | Title |' \
+  '| F1 | — | code-reviewer | A dependency version moved in the lockfile |' \
+  '| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |' \
+  '# Verdict: PASS (0 block, 0 high, 0 medium, 0 low, 0 nit, 0 gap, 0 question; FYI not counted: 2)'
+
+pr_variant_has fyi-escape "an FYI title with a pipe is escaped in its table row and the old bullet form is gone" \
+  'next(i for i in items_doc["items"] if i["severity"] == "FYI")["title"] = "Lock | file moved"' \
+  '| ID | Location | Sources | Title |' \
+  '| F1 | — | code-reviewer | Lock \| file moved |'
+pr_report "pablo-code-review render: the FYI section holds a table with one row per FYI item and no bullet" \
+  "$(pr_py 'text = open(sys.argv[2]).read().split("\n"); n = text.index("### FYI (not counted)"); rows = []; k = n + 1
+while k < len(text) and text[k].startswith("|"):
+    rows.append(text[k]); k += 1
+print(1 if rows[0] == "| ID | Location | Sources | Title |" and rows[1] == "|---|---|---|---|" and len(rows) == 4 and not any(l.startswith("- F") for l in text) else 0)' "$pr_rep")" "FYI table wrong"
+pr_variant script-in-finding \
+  'doc["items"]["H1"]["explanation"] = "Quote </script><script>alert(1)</script> and <!-- here <img src=x onerror=alert(2)>"
+next(i for i in items_doc["items"] if i["id"] == "H1")["title"] = "T </script><script>alert(3)</script>"'
+pr_xss_html="${pr_vrep%.md}.html"
+pr_report "pablo-code-review render: a finding with </script> and <script> does not become live markup in the html" \
+  "$([ "$status" -eq 0 ] && [ -s "$pr_xss_html" ] && ! grep -qF '<script>alert' "$pr_xss_html" && ! grep -qF '<!--' "$pr_xss_html" && ! grep -qF '<img src=x' "$pr_xss_html" && [ "$(grep -o '</script>' "$pr_xss_html" | wc -l | tr -d ' ')" = 8 ] && [ "$(grep -o '<script' "$pr_xss_html" | wc -l | tr -d ' ')" = 8 ] && grep -qF '&lt;script&gt;alert(1)' "$pr_xss_html" && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+pr_report "pablo-code-review render: the escaped payload still round-trips to the widened report text, script markup included" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '</script><script>alert(1)</script>' in a and '<!-- here' in a else 0)" "$pr_html_payload" "$pr_xss_html")" "payload lost the text"
+pr_report "pablo-code-review render: the html renderer neutralizes raw html tokens and javascript links" \
+  "$(grep -q 'html: (token) => escapeHtml(token.text)' "$pr_xss_html" && grep -q 'SAFE_URL = /^https?:' "$pr_xss_html" && grep -q '!SAFE_URL.test(token.href)) token.href = ""' "$pr_xss_html" && ! grep -q 'javascript:' "$pr_xss_html" && echo 1 || echo 0)" "sanitizer missing"
+pr_variant bad-interpretation 'del doc["mermaid"]["edges"][0]["from"]'
+pr_report "pablo-code-review render: no html is written when the render fails validation" \
+  "$([ "$status" -eq 1 ] && [ ! -e "$pr_vrep" ] && [ ! -e "${pr_vrep%.md}.html" ] && echo 1 || echo 0)" "exit $status"
+
+# The header: the verdict is the first line of the body, and what was reviewed moves into the list under it.
+pr_header_check='
+def check(path, title, html=None):
+    lines = open(path).read().split("\n")
+    body = [l for l in lines[lines.index("---", 1) + 1 :] if l != ""]
+    first = body[0]
+    verdict = re.fullmatch(r"# Verdict: (BLOCK|HIGH|NEEDS WORK|PASS|[A-Z ]+) \(1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2\)", first)
+    bullets = [l for l in body[1:] if l.startswith("- ")]
+    if html:
+        if body[1] != "## [Open the interactive version (HTML)](./" + html + ")":
+            return 0
+        body = body[:1] + body[2:]
+    ok = verdict and body[1].startswith("- Round: r1 ") and body[2] == "- " + title + ": https://git.example.test/acme/widget/pull/12" and body[3].startswith("- Agents: ")
+    ok = ok and not any(l.startswith("- Verdict:") or l.startswith("# PR review") or l.startswith("# Code review findings") for l in body)
+    return 1 if ok and len([l for l in body if l.startswith("# ")]) == 1 else 0
+'
+pr_report "pablo-code-review render: the first line of the report body is the verdict heading and the PR review bullet follows the round" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], \"PR review\", \"acme-widget-pr12-r1.html\"))" "$pr_header_check" "$pr_rep")" "header wrong"
+pr_report "pablo-code-review render: the widened report carries the same header" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], \"PR review\", \"acme-widget-pr12-r1.html\"))" "$pr_header_check" "$pr_rep_all")" "header wrong"
+pr_report "pablo-code-review findings: the mechanical report carries the same header with its own bullet" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], \"Code review findings\"))" "$pr_header_check" "$FIX/pablo-code-review/pipeline/expected-findings.md")" "header wrong"
+pr_report "pablo-code-review render: the subtitle under the verdict links by relative path to the html written beside the report" \
+  "$([ "$(grep -c '^## \[Open the interactive version (HTML)\](\./' "$pr_rep")" = 1 ] && [ "$(grep -c '^## \[Open the interactive version (HTML)\](\./' "$pr_rep_all")" = 1 ] && [ "$(sed -n '/^## \[Open the interactive/p' "$pr_rep")" = "## [Open the interactive version (HTML)](./$(basename "$pr_html"))" ] && [ "$(dirname "$pr_html")" = "$(dirname "$pr_rep")" ] && [ -s "$pr_html" ] && [ "$(sed -n '10,12p' "$pr_rep" | grep -c .)" = 2 ] && echo 1 || echo 0)" "subtitle missing, misplaced or pointing elsewhere"
+pr_report "pablo-code-review render: the html payload does not carry the subtitle, and the html is not linked to itself" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and 'Open the interactive version' not in a and a.startswith('# Verdict: ') and a.split(chr(10))[2].startswith('- Round: ') else 0)" "$pr_html_payload" "$pr_html")" "payload carries the subtitle"
+pr_report "pablo-code-review findings and added part: the files with no html beside them carry no subtitle" \
+  "$(! grep -q 'interactive version' "$FIX/pablo-code-review/pipeline/expected-findings.md" && ! grep -q 'interactive version' "$pr_rep_add" && echo 1 || echo 0)" "subtitle present"
+pr_report "pablo-code-review render: the html title is the PR review line, not the verdict" \
+  "$(grep -q '^<title>PR review: https://git.example.test/acme/widget/pull/12</title>$' "$pr_html" && echo 1 || echo 0)" "title wrong"
+
+# Locations: short names and links to the head.
+pr_places='review_render.Places({"src/a.ts": "a.ts", "src/my file#1.ts": "my file#1.ts", "src/a|b_c.ts": "a|b_c.ts", "x/i.md": "x/i.md"}, %s, "abc123")'
+pr_render_expr "a location of a pull request links to the blob at the head with its line range" \
+  "${pr_places/\%s/\"https://github.com/org/repo\"}.link(review_render.Location(\"src/a.ts\", 30, 32))" \
+  '[a.ts:30-32](https://github.com/org/repo/blob/abc123/src/a.ts#L30-L32)'
+pr_render_expr "a single line links with #L<n> and a location with no line links with no fragment" \
+  "${pr_places/\%s/\"https://github.com/org/repo\"}.link(review_render.Location(\"src/a.ts\", 7, 7)) + ' ' + ${pr_places/\%s/\"https://github.com/org/repo\"}.link(review_render.Location(\"src/a.ts\", None, None))" \
+  '[a.ts:7](https://github.com/org/repo/blob/abc123/src/a.ts#L7) [a.ts](https://github.com/org/repo/blob/abc123/src/a.ts)'
+pr_render_expr "a path with a space and a # is URL-encoded in the link and kept readable in its text" \
+  "${pr_places/\%s/\"https://git.example.test/org/repo\"}.link(review_render.Location(\"src/my file#1.ts\", 3, 5))" \
+  '[my file#1.ts:3-5](https://git.example.test/org/repo/blob/abc123/src/my%20file%231.ts#L3-L5)'
+pr_render_expr "a repository with no web URL shows the short name as plain text" \
+  "${pr_places/\%s/None}.link(review_render.Location(\"src/a.ts\", 30, 32))" \
+  'a.ts:30-32'
+pr_render_expr "a table cell links the short name, escapes Markdown characters of its text and encodes the path in the url" \
+  "review_render.location_cell({'location': 'src/a_b*c.ts:9', 'locations': [{}, {}]}, review_render.Places({'src/a_b*c.ts': 'a_b*c.ts'}, 'https://h/o/r', 'abc123'))" \
+  '[a\_b\*c.ts:9](https://h/o/r/blob/abc123/src/a_b%2Ac.ts#L9) (+1)'
+pr_render_expr "a pipe in the link text is escaped by the table cell and encoded in the url" \
+  "review_render.cell(${pr_places/\%s/\"https://h/o/r\"}.link(review_render.Location(\"src/a|b_c.ts\", 9, 9)))" \
+  '[a\|b\_c.ts:9](https://h/o/r/blob/abc123/src/a%7Cb_c.ts#L9)'
+pr_render_expr "a location with no path stays plain" \
+  "${pr_places/\%s/\"https://h/o/r\"}.primary('—') + review_render.location_cell({'location': '—', 'locations': []}, ${pr_places/\%s/\"https://h/o/r\"})" \
+  '——'
+pr_render_expr "the web URL of a pull request target comes from its URL parts, with no stored key needed" \
+  'review_render.manifest_web_base({"target": {"kind": "pr", "host": "github.twdcgrid.net", "org": "O", "repo": "r", "text": "x"}})' \
+  'https://github.twdcgrid.net/O/r'
+pr_render_expr "the web URL of a range target is the stored web_base, and none when the key is absent" \
+  'review_render.manifest_web_base({"target": {"kind": "range"}, "web_base": "https://h/o/r"}), review_render.manifest_web_base({"target": {"kind": "range"}})' \
+  "('https://h/o/r', None)"
+pr_render_expr "an https remote gives its web URL without .git and without credentials" \
+  'review_render.web_base_from_remote("https://user:tok" + chr(64) + "git.example.test/acme/widget.git\n"), review_render.web_base_from_remote("https://git.example.test/acme/widget/")' \
+  "('https://git.example.test/acme/widget', 'https://git.example.test/acme/widget')"
+pr_render_expr "an ssh remote gives its https web URL, in scp form and in ssh:// form" \
+  'review_render.web_base_from_remote("git" + chr(64) + "git.example.test:acme/widget.git"), review_render.web_base_from_remote("ssh://git" + chr(64) + "git.example.test:2222/acme/widget.git"), review_render.web_base_from_remote("git.example.test:acme/widget")' \
+  "('https://git.example.test/acme/widget', 'https://git.example.test/acme/widget', 'https://git.example.test/acme/widget')"
+pr_render_expr "a remote that names no host and repository gives no web URL" \
+  'review_render.web_base_from_remote("/srv/git/widget.git"), review_render.web_base_from_remote("ftp://host/o/r"), review_render.web_base_from_remote(""), review_render.web_base_from_remote("https://host/onlyone")' \
+  "(None, None, None, None)"
+pr_render_expr "two paths that share a file name show their parent directory, and deeper when the parents also match" \
+  'review_render.short_paths(["a/x/i.md", "b/x/i.md", "c/j.md", "i.md"])' \
+  "{'a/x/i.md': 'a/x/i.md', 'b/x/i.md': 'b/x/i.md', 'c/j.md': 'j.md', 'i.md': 'i.md'}"
+
+# The links of a real round: the manifest target gives the base, and a range target uses what prepare stored.
+pr_variant_has link-pr "a pull request round links each location to the head in every table and Locations line" \
+  '' \
+  "| B1 | BLOCK | [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |" \
+  "Locations: [pay.ts:30]($pr_blob/src/pay.ts#L30), [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32), [pay.ts:44]($pr_blob/src/pay.ts#L44)" \
+  "| G2 | GAP | — | code-qa | src/new-util.ts has no test |" \
+  "| F1 | — | code-reviewer | A dependency version moved in the lockfile |" \
+  "### G2 GAP —: src/new-util.ts has no test"
+pr_variant_has link-old-manifest "a pull request manifest with no web_base key still gets links" \
+  'manifest.pop("web_base", None)' \
+  "| G1 | GAP | [order.ts:10]($pr_blob/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
+pr_variant_has link-range-stored "a range round links with the web_base prepare stored" \
+  'manifest["target"] = {"kind": "range", "text": "main..feature", "repo": "widget"}; manifest["web_base"] = "https://git.example.test/acme/widget"' \
+  "| G1 | GAP | [order.ts:10]($pr_blob/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
+pr_variant_has link-range-none "a range round with no web_base shows short names as plain text, without an error" \
+  'manifest["target"] = {"kind": "range", "text": "main..feature", "repo": "widget"}; manifest.pop("web_base", None)' \
+  "| B1 | BLOCK | pay.ts:30-32 (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |" \
+  "Locations: pay.ts:30, pay.ts:30-32, pay.ts:44"
+pr_report "pablo-code-review render: a round with no web URL has no link in the report" \
+  "$([ "$status" -eq 0 ] && ! grep -q '](http' "$pr_vrep" && echo 1 || echo 0)" "a link was written"
+pr_variant_has short-collision "two paths of the report with the same file name show their directory in the tables, the heading, the Locations line and the diagram" \
+  'item = next(i for i in items_doc["items"] if i["id"] == "H1"); item["location"] = "lib/order.ts:12"; item["locations"] = [{"path": "lib/order.ts", "start": 10, "end": 14}, {"path": "lib/order.ts", "start": 12, "end": 12}]' \
+  "| H1 | HIGH | [lib/order.ts:12]($pr_blob/lib/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |" \
+  "| G1 | GAP | [src/order.ts:10]($pr_blob/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |" \
+  "### H1 HIGH lib/order.ts:12: The catch block returns an empty total" \
+  "### G1 GAP src/order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not" \
+  "Locations: [lib/order.ts:10-14]($pr_blob/lib/order.ts#L10-L14), [lib/order.ts:12]($pr_blob/lib/order.ts#L12)" \
+  '  n2["src/order.ts: order total calculation (H1, L1, G1)"]'
+pr_variant_has link-hostile-path "a path with brackets and parentheses cannot close the link text or the url" \
+  'item = next(i for i in items_doc["items"] if i["id"] == "G1"); item["location"] = "src/x](evil)y.ts:10"; item["locations"] = [{"path": "src/x](evil)y.ts", "start": 10, "end": 10}]' \
+  "| G1 | GAP | [x\\](evil)y.ts:10]($pr_blob/src/x%5D%28evil%29y.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
+
+# The html: findings are plain, the sections collapse, ids link to their headings.
+pr_report "pablo-code-review render: the html does not wrap findings in details and its details are the sections" \
+  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement(\"details\")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
+pr_report "pablo-code-review render: the expand and collapse buttons act on the top-level sections only" \
+  "$(grep -q 'document.querySelectorAll("#out > details")' "$pr_html" && ! grep -q 'querySelectorAll("#out details")' "$pr_html" && echo 1 || echo 0)" "buttons reach nested blocks"
+pr_report "pablo-code-review render: the html gives finding headings their id and turns listed ids into anchors" \
+  "$(grep -q 'FINDING_HEAD = /^(\[A-Z\]+\[0-9\]+) (BLOCK|HIGH|MEDIUM|LOW|NIT|GAP|QUESTION) /' "$pr_html" && grep -q 'heading.id = found\[1\]' "$pr_html" && grep -q 'link.href = "#" + id' "$pr_html" && grep -q 'ids.has(id)' "$pr_html" && grep -q 'h3\[id\] { scroll-margin-top: 4rem; }' "$pr_html" && echo 1 || echo 0)" "anchor logic missing"
+pr_report "pablo-code-review render: the html opens the sections that hold the target on load and on hash navigation" \
+  "$(grep -q 'addEventListener("hashchange", reveal)' "$pr_html" && grep -q 'closest("details")' "$pr_html" && grep -q 'box.open = true' "$pr_html" && grep -q 'scrollIntoView()' "$pr_html" && echo 1 || echo 0)" "hash handling missing"
+pr_report "pablo-code-review render: the html puts Sources and Locations on separate lines through the renderer, with the .md untouched" \
+  "$(grep -q 'breaks: true' "$pr_html" && grep -qx '^Sources: code-qa #1 (BLOCK); refactor-planner RF-1 (P1)$' "$pr_rep" && grep -q '^Locations: \[pay.ts:30\]' "$pr_rep" && echo 1 || echo 0)" "line break handling missing"
+pr_report "pablo-code-review render: the html links open outside the page and only http and https urls survive the renderer" \
+  "$(grep -q 'link.rel = "noopener noreferrer"' "$pr_html" && grep -q 'SAFE_URL = /^https?:' "$pr_html" && echo 1 || echo 0)" "link hardening missing"
+pr_report "pablo-code-review render: the markdown links of the report reach the html payload" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '[pay.ts:30-32](' + sys.argv[4] + '/src/pay.ts#L30-L32)' in a else 0)" "$pr_html_payload" "$pr_html" "$pr_blob")" "link missing in the payload"
+pr_report "pablo-code-review render: the script of the html is valid JavaScript" \
+  "$(command -v node > /dev/null 2>&1 && { python3 -c 'import re, sys; print(re.findall(r"<script>(.*?)</script>", open(sys.argv[1]).read(), re.S)[-1])' "$pr_html" > "$pr_c_root/page.js"; node --check "$pr_c_root/page.js" > /dev/null 2>&1 && echo 1 || echo 0; } || echo 1)" "script does not parse"
+
+# Syntax highlighting of the html and the language of every fence.
+pr_render_expr "a fragment of a file with no usable suffix declares text, one with a plain suffix declares it" \
+  '",".join(review_render.fence_info(path) for path in ("Makefile", "src/a.", "src/a.waytoolongsuffix", "dir.d/LICENSE", "src/a.ts"))' \
+  'text,text,text,text,ts'
+pr_render_expr "a bare opening fence declares text and its closing fence stays" \
+  'repr(review_render.declare_fences("```\nx\n```"))' \
+  "'\`\`\`text\\nx\\n\`\`\`'"
+pr_render_expr "an opening fence that has a language is kept" \
+  'repr(review_render.declare_fences("```kotlin\nx\n```"))' \
+  "'\`\`\`kotlin\\nx\\n\`\`\`'"
+pr_render_expr "a longer fence is closed only by a fence at least as long, and a fence line inside it is content" \
+  'repr(review_render.declare_fences("````\n```\nx\n````"))' \
+  "'\`\`\`\`text\\n\`\`\`\\nx\\n\`\`\`\`'"
+pr_fence_check='
+def check(path):
+    closer, bare, opened = None, 0, 0
+    for line in open(path).read().split("\n"):
+        line = re.sub(r"^(> ?)+", "", line)
+        found = re.match(r"^(`{3,})(.*)$", line)
+        if closer is None:
+            if found:
+                opened += 1
+                closer = found.group(1)
+                bare += 0 if found.group(2).strip() else 1
+        elif found and not found.group(2).strip() and len(found.group(1)) >= len(closer):
+            closer = None
+    return opened, bare
+'
+pr_report "pablo-code-review render: every code fence of the golden reports declares a language" \
+  "$(pr_py "exec(sys.argv[2]); print(1 if all(check(f)[1] == 0 and check(f)[0] > 0 for f in sys.argv[3:]) else 0)" "$pr_fence_check" "$pr_rep" "$pr_rep_all" "$FIX/pablo-code-review/pipeline/expected-report-all.md" "$pr_golden")" "a bare fence in a golden or a report"
+pr_variant fix-bare-fence 'doc["items"]["B1"]["fix"] = "```\nconst requestId = idempotencyKey(order.id);\n```"
+doc["items"]["H1"]["example"] = "Input:\n```\nx\n```"'
+pr_report "pablo-code-review render: a fix and an example with a bare opening fence are rendered with text, never rejected" \
+  "$([ "$status" -eq 0 ] && [ -f "$pr_vrep" ] && [ "$(grep -cx -- '```text' "$pr_vrep")" = 2 ] && grep -qxF -- 'Example: Input:' "$pr_vrep" && echo 1 || echo 0)" "exit $status, output $pr_render_out"
+pr_render_expr "a draft with a bare opening fence is quoted with text, the closing fence stays" \
+  'repr(review_render.draft_block("Why not?\n```\nx\n```"))' \
+  "'> Draft comment: Why not?\\n> \`\`\`text\\n> x\\n> \`\`\`'"
+pr_report "pablo-code-review render: after the bare fence fallback no fence of the report or the html payload is bare" \
+  "$(pr_py "exec(sys.argv[2]); exec(sys.argv[3]); a = payload(sys.argv[4]); open(sys.argv[6], 'w').write(a); print(1 if check(sys.argv[5])[1] == 0 and check(sys.argv[6])[1] == 0 and '\`\`\`text' in a else 0)" "$pr_fence_check" "$pr_html_payload" "${pr_vrep%.md}.html" "$pr_vrep" "$pr_c_root/fix-bare-payload.txt")" "a bare fence remains"
+pr_variant fix-with-language 'doc["items"]["B1"]["fix"] = "```kotlin\nval rate = rates[kind] ?: 0\n```"'
+pr_report "pablo-code-review render: a fix that declares a language keeps it and gets no text fence" \
+  "$([ "$status" -eq 0 ] && grep -qx -- '```kotlin' "$pr_vrep" && ! grep -qx -- '```text' "$pr_vrep" && echo 1 || echo 0)" "exit $status, output $pr_render_out"
+pr_report "pablo-code-review render: the fix shape rule is unchanged, a bare fix fence is accepted by validation and a prose fix is still rejected" \
+  "$([ "$(pr_validate 'doc["items"]["L1"]["fix"] = "```\nx\n```"' | grep -c 'items.L1.fix')" = 0 ] && [ "$(pr_validate 'doc["items"]["L1"]["fix"] = "rename it"' | grep -c 'items.L1.fix: must be null or one fenced code block')" = 1 ] && echo 1 || echo 0)" "the fix validation changed"
+pr_report "pablo-code-review render: the mermaid fence stays mermaid" \
+  "$([ "$(grep -cx -- '```mermaid' "$pr_rep")" = 1 ] && echo 1 || echo 0)" "mermaid fence changed"
+
+pr_hljs_check='
+sys.path.insert(0, sys.argv[2]); import review_render as r
+page = open(sys.argv[3]).read()
+ok = re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", r.HLJS_VERSION) is not None
+base = "https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@" + r.HLJS_VERSION
+ok = ok and r.HLJS_BASE == base and r.HLJS_URL == base + "/highlight.min.js"
+ok = ok and "<script src=\"" + r.HLJS_URL + "\" integrity=\"" + r.HLJS_SRI + "\" crossorigin=\"anonymous\"></script>" in page
+sri = re.compile(r"sha384-[A-Za-z0-9+/]{64}=?")
+ok = ok and sri.fullmatch(r.HLJS_SRI) is not None
+ok = ok and len(r.HLJS_LANGUAGES) >= 1 and "scala" in dict(r.HLJS_LANGUAGES)
+for name, value in r.HLJS_LANGUAGES:
+    ok = ok and sri.fullmatch(value) is not None and "<script src=\"" + base + "/languages/" + name + ".min.js\" integrity=\"" + value + "\" crossorigin=\"anonymous\"></script>" in page
+for scheme, theme, value in r.HLJS_THEMES:
+    ok = ok and sri.fullmatch(value) is not None and "<link rel=\"stylesheet\" href=\"" + base + "/styles/" + theme + ".min.css\" integrity=\"" + value + "\" crossorigin=\"anonymous\" media=\"" + r.HLJS_MEDIA[scheme] + "\">" in page
+ok = ok and [s for s, t, v in r.HLJS_THEMES] == ["light", "dark"]
+ok = ok and not re.search(r"@(latest|next|[0-9]+)/", page) and not re.search(r"cdn[.]jsdelivr[.]net/gh/|unpkg|cdnjs", page)
+print(1 if ok else 0)
+'
+pr_report "pablo-code-review render: the html pins highlight.js, its language files and its two themes with the versions and integrity hashes the renderer records" \
+  "$(pr_py 'exec(sys.argv[4])' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_html" "$pr_hljs_check")" "highlight.js assets missing or unpinned"
+pr_report "pablo-code-review render: the highlight call covers the pre > code blocks, skips mermaid, maps aliases and leaves a block plain when hljs, the language or the call is missing" \
+  "$(grep -q 'out.querySelectorAll("pre > code")' "$pr_html" && grep -q 'classList.contains("mermaid")' "$pr_html" && grep -q 'hljs.highlightElement(block)' "$pr_html" && [ "$(grep -c 'hljs.highlightElement' "$pr_html")" = 1 ] && grep -q 'typeof hljs === "undefined"' "$pr_html" && grep -q '!hljs.getLanguage(lang)' "$pr_html" && grep -q 'FENCE_ALIASES = {' "$pr_html" && grep -q 'sbt: "scala"' "$pr_html" && grep -q 'catch (error) { console.error(error); }' "$pr_html" && grep -q 'FENCE_LANG = /^\[a-z0-9+#._-\]{1,20}\$/' "$pr_html" && echo 1 || echo 0)" "highlight guard missing"
+pr_report "pablo-code-review render: the highlight call runs after marked renders and mermaid blocks keep their own path" \
+  "$(python3 -c '
+import re, sys
+page = open(sys.argv[1]).read()
+js = re.findall(r"<script>(.*?)</script>", page, re.S)[-1]
+print(1 if js.index("marked.parse(markdown)") < js.index("highlightCode();") < js.index("mermaid.run(") and "<pre class=\"mermaid\">" in js else 0)' "$pr_html")" "order wrong"
+pr_variant hostile-code 'doc["items"]["B1"]["fix"] = "```ts\nconst s = \"</script><img src=x onerror=alert(7)>\";\n```"
+doc["items"]["H1"]["example"] = "```text\n<!-- </script><script>alert(8)</script> -->\n```"'
+pr_hostile_html="${pr_vrep%.md}.html"
+pr_report "pablo-code-review render: hostile text inside code blocks stays inert in the html and still round-trips in the payload" \
+  "$([ "$status" -eq 0 ] && [ -s "$pr_hostile_html" ] && ! grep -qF '<img src=x' "$pr_hostile_html" && ! grep -qF '<script>alert' "$pr_hostile_html" && ! grep -qF '<!-- ' "$pr_hostile_html" && [ "$(grep -o '</script>' "$pr_hostile_html" | wc -l | tr -d ' ')" = 8 ] && [ "$(grep -o '<script' "$pr_hostile_html" | wc -l | tr -d ' ')" = 8 ] && pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '<img src=x onerror=alert(7)>' in a and '<script>alert(8)</script>' in a else 0)" "$pr_html_payload" "$pr_hostile_html" | grep -qx 1 && grep -q 'code: (token) =>' "$pr_hostile_html" && grep -q 'escapeHtml(token.text) + "</code></pre>' "$pr_hostile_html" && echo 1 || echo 0)" "hostile code text became live"
+pr_variant link-injection \
+  'doc["items"]["H1"]["explanation"] = "See [click](javascript:alert(1)) and ![p](data:text/html,x) and [v](vbscript:x) and <a href=\"javascript:alert(2)\">z</a>"'
+pr_inj_html="${pr_vrep%.md}.html"
+pr_report "pablo-code-review render: hostile links in a finding stay text in the payload and never become markup in the page" \
+  "$([ "$status" -eq 0 ] && ! grep -q '<a href="javascript' "$pr_inj_html" && ! grep -q '<a href=\\"javascript' "$pr_inj_html" && grep -qF '[click](javascript:alert(1))' "$pr_inj_html" && grep -q 'SAFE_URL = /^https?:' "$pr_inj_html" && grep -q 'html: (token) => escapeHtml(token.text)' "$pr_inj_html" && echo 1 || echo 0)" "exit $status, output $pr_render_out"
 
 pr_variant_has prior-table "the prior rounds table and front matter carry the status of each prior item" \
   'manifest["prior"] = [{"id": "r1:H1", "title": "The catch block returns an empty total", "severity": "HIGH", "location": "src/order.ts:12"}, {"id": "r1:B1", "title": "Retry | duplicates", "severity": "BLOCK", "location": "src/pay.ts:30"}]
@@ -2801,14 +3119,14 @@ pr_variant_has quote-path "a double quote in a path is written as #quot; in the 
 pr_variant_has medium-tier "a round with no BLOCK, HIGH or GAP falls to the MEDIUM tier" \
   'for i in [j for j in items_doc["items"] if j["severity"] != "FYI"]:
     i["severity"] = {"BLOCK": "MEDIUM", "HIGH": "MEDIUM", "GAP": "LOW"}.get(i["severity"], i["severity"])' \
-  '| B1 | MEDIUM | src/pay.ts:30-32 (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |' \
+  '| B1 | MEDIUM | [pay.ts:30-32]('"$pr_blob"'/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |' \
   '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"'
 
 pr_variant_has low-tier "a round with nothing above LOW shows LOW and NIT together" \
   'for i in [j for j in items_doc["items"] if j["severity"] != "FYI"]:
     i["severity"] = {"BLOCK": "LOW", "HIGH": "LOW", "GAP": "LOW", "MEDIUM": "LOW"}.get(i["severity"], i["severity"])' \
-  '| L1 | LOW | src/order.ts:15 | code-reviewer | Branch a \| b can be one lookup |' \
-  '| N1 | NIT | src/new-util.ts:3 | code-reviewer | Rename tmp to roundedCents |' \
+  '| L1 | LOW | [order.ts:15]('"$pr_blob"'/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |' \
+  '| N1 | NIT | [new-util.ts:3]('"$pr_blob"'/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |' \
   '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"'
 
 pr_variant question-only \
@@ -2968,7 +3286,7 @@ found="$pr_c_root/find-no-interpretation/acme-widget-pr12-r1-findings.md"
 out="$(python3 "$code_review" findings "$dir" 2>&1)"
 status=$?
 pr_report "pablo-code-review findings: a work with no interpretation.json and no comments.json is rendered" \
-  "$([ "$status" -eq 0 ] && [ ! -e "$dir/interpretation.json" ] && [ ! -e "$dir/comments.json" ] && [ ! -e "$pr_c_root/find-no-interpretation/acme-widget-pr12-r1.md" ] && [ -s "$found" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ ! -e "$dir/interpretation.json" ] && [ ! -e "$dir/comments.json" ] && [ ! -e "$pr_c_root/find-no-interpretation/acme-widget-pr12-r1.md" ] && [ ! -e "$pr_c_root/find-no-interpretation/acme-widget-pr12-r1.html" ] && [ -s "$found" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', the out-dir holds '$(ls "$pr_c_root/find-no-interpretation" 2>/dev/null)'"
 
 dir="$(pr_finalized find-golden)"
@@ -3022,7 +3340,7 @@ pr_report "pablo-code-review findings: the findings report carries no flowchart,
   "matches: $(grep -in 'mermaid\|Objectives:\|Draft comment\|## Explanation' "$found" 2>&1 | head -3)"
 
 # pablo-code-review rounds: the latest report of a target decides the round.
-pr_rr_root="$(mktemp -d)"
+pr_rr_root="$(cd "$(mktemp -d)" && pwd -P)"
 pr_rr_repo="$pr_rr_root/widget"
 mkdir -p "$pr_rr_repo/src"
 git -C "$pr_rr_repo" init -q
@@ -3037,6 +3355,8 @@ pr_commit "$pr_rr_repo" change
 pr_rr_base="$(git -C "$pr_rr_repo" rev-parse main)"
 pr_rr_head="$(git -C "$pr_rr_repo" rev-parse feature)"
 pr_rr_template="$FIX/pablo-code-review/rounds/r1-template.md"
+pr_report "pablo-code-review rounds: the round template reads in the new header form and the next round still finds its prior round" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import code_review; from pathlib import Path; r = code_review.previous_round(Path(sys.argv[3]), "acme-widget-pr12"); print(1 if r and r[0] == 1 and r[1]["head_sha"].startswith("0123456") and len(r[2]["items"]) == 11 and open(sys.argv[3] + "/acme-widget-pr12-r1.md").read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") and open(sys.argv[4]).read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") else 0)' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_g" "$pr_rr_template")" "prior round unreadable"
 # pr_split_round <report>: move the item list of a hand-written report into the machinery file beside it, as render writes it.
 pr_split_round() {
   python3 - "$1" <<'PY'
@@ -3278,7 +3598,7 @@ rm -rf "$pr_rr_root"
 
 # pablo-code-review prepare for a pull request, through the fake gh.
 pr_gh_dir="$FIX/pablo-code-review/gh"
-pr_g_root="$(mktemp -d)"
+pr_g_root="$(cd "$(mktemp -d)" && pwd -P)"
 pr_g_repo="$pr_g_root/widget"
 mkdir -p "$pr_g_repo/src"
 git -C "$pr_g_repo" init -q
@@ -3810,7 +4130,7 @@ pr_report "pablo-code-review agent-docs: every code-qa Open Question example is 
   "$(printf '%s\n' "$got" | wc -l | tr -d ' ') violations: $(printf '%s\n' "$got" | sed "s#$ROOT/##" | paste -sd ' ' -)"
 
 # The example report is assembled from lines of the references: finding 1 of findings-examples.md, a coverage line and a doubt.
-pr_docs_root="$(mktemp -d)"
+pr_docs_root="$(cd "$(mktemp -d)" && pwd -P)"
 {
   printf '## Code QA: example\ndiff: handed-in: example.patch\n\n### Findings (most severe first)\n'
   awk '$0 == "1. [BLOCK] services/orders/ShipmentService.kt:88: audit gate narrowed from OR to AND" { on = 1 } on && /^```/ { exit } on' "$pr_qa_refs/findings-examples.md"
