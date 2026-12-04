@@ -34,6 +34,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the fragment is fenced with a marker longer than any backtick run it holds, so a fence inside the fragment no longer closes its own block.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a file header the diff grammar does not read resets the paths, so the lines after it stay out of the file before it.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the draft shape and the fix shape share one fence predicate.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `wanted_tiers` names the flag parser, one letter away from the tier set it feeds.
+- `skills/coding/pablo-code-review/README.md`: the tier paragraph wraps at the file's width.
 - `skills/general/writing-agents/SKILL.md`: the `summary` value is quoted, so the frontmatter parses and the skill loads.
 
 ## 2026-12-03

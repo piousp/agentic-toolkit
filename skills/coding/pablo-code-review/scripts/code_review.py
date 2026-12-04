@@ -237,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def shown_tiers(text: str | None) -> set[str] | None:
+def wanted_tiers(text: str | None) -> set[str] | None:
     """The severities `--show` names, lower case accepted, or None when the flag is absent."""
     if text is None:
         return None
@@ -683,7 +683,7 @@ def render(args: argparse.Namespace) -> int:
         raise refuse(problems, 1)
     try:
         report = review_render.render_report(
-            manifest, items_doc, interpretation, comments, read_patch(manifest_diff(work, manifest)), shown_tiers(args.show)
+            manifest, items_doc, interpretation, comments, read_patch(manifest_diff(work, manifest)), wanted_tiers(args.show)
         )
     except review_render.RenderError as error:
         raise refuse(error.problems, 1) from error

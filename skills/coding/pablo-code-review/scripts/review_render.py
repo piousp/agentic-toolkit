@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from report_parsers import NO_LOCATION, Severity, parse_location
+from report_parsers import NO_LOCATION, Location, Severity, parse_location
 
 FILE = "interpretation.json"
 EM_DASH = "\u2014"
@@ -279,14 +279,13 @@ def is_one_fenced_block(text: str) -> bool:
 def prose_then_block(text: str) -> bool:
     """True when the text is one line of prose and then exactly one fenced block, and nothing else."""
     lines = text.split("\n")
-    return (
-        len(lines) >= 3
-        and "```" not in lines[0]
-        and lines[1].startswith("```")
-        and "```" not in lines[1][3:]
-        and lines[-1] == "```"
-        and not any("```" in line for line in lines[2:-1])
-    )
+    return len(lines) > 1 and "```" not in lines[0] and is_one_fenced_block("\n".join(lines[1:]))
+
+
+def fence_marker(lines: list[str]) -> str:
+    """A fence longer than any backtick run in the lines, so a fragment line never closes its own block."""
+    longest = max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0)
+    return "`" * max(3, longest + 1)
 
 
 def validate_mermaid(block: str) -> list[str]:
@@ -344,7 +343,7 @@ def fence_info(path: str) -> str:
     return suffix if FENCE_INFO.fullmatch(suffix) else ""
 
 
-def excerpt(diff: str, location: object) -> list[str]:
+def excerpt(diff: str, location: Location) -> list[str]:
     """The diff lines of one location, markers kept: removed lines by their old number, every other by its new one."""
     start, end = location.start, location.end if location.end is not None else location.start
     if start is None:
@@ -355,8 +354,9 @@ def excerpt(diff: str, location: object) -> list[str]:
     counting = False
     for line in diff.split("\n"):
         named = DIFF_GIT.fullmatch(line)
-        if named:
-            old_path, new_path = named["old"].strip(), named["new"].strip()
+        if line.startswith("diff --git "):
+            old_path = named["old"].strip() if named else None
+            new_path = named["new"].strip() if named else None
             counting = False
             continue
         head = HUNK_HEAD.match(line)
@@ -398,8 +398,8 @@ def excerpt_block(diff: str, item: dict) -> str | None:
     lines = excerpt(diff, location)
     if not lines:
         return None
-    info = fence_info(location.path)
-    return "\n".join([f"```{info}"] + lines + ["```"])
+    marker = fence_marker(lines)
+    return "\n".join([f"{marker}{fence_info(location.path)}"] + lines + [marker])
 
 
 def shown_severities(items: list[dict], wanted: set[str] | None) -> set[str]:

@@ -2798,6 +2798,31 @@ pr_excerpt "a removed line that looks like a header is not read as one" \
   'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n const a = 1;\n--- a/fake\n+const c = 3;' \
   '--- a/fake~+const c = 3;'
 
+# pr_fence <label> <lines with \n for each newline> <expected marker>: the fence a fragment is written with.
+pr_fence() {
+  want "pablo-code-review render: $1" || return 0
+  local got
+  got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$2" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import review_render
+print(review_render.fence_marker(sys.argv[2].split(chr(10))))
+PY
+)"
+  pr_report "pablo-code-review render: $1" "$([ "$got" = "$3" ] && echo 1 || echo 0)" "got '$got', want '$3'"
+}
+
+pr_fence "a fragment holding a bare fence gets a longer marker" 'a\n```\nb' '````'
+
+pr_fence "a fragment holding four backticks gets five" 'a\n````\nb' '`````'
+
+pr_fence "a fragment with no fence keeps three backticks" 'a\nb' '```'
+
+pr_excerpt "a quoted diff header resets the paths, so its lines stay out of the file before it" \
+  'a.ts:1' \
+  'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n+x = 1\ndiff --git "a/\303\274.ts" "b/\303\274.ts"\n--- "a/\303\274.ts"\n+++ "b/\303\274.ts"\n@@ -1,1 +1,1 @@\n+y = 2' \
+  '+x = 1'
+
 pr_variant bad-block 'items_doc["nodes"][0]["path"] = "src/a\nb.ts"'
 pr_report "pablo-code-review render: a rendered flowchart that fails validation exits 1 and writes no file" \
   "$([ "$status" -eq 1 ] && printf '%s\n' "$pr_render_out" | head -n 1 | grep -q '^code-review: mermaid: line ' && [ ! -e "$pr_vrep" ] && echo 1 || echo 0)" \
