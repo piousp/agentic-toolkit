@@ -34,6 +34,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a quoted `diff --git` header is read through the same decoder the manifest uses, so its items get their fragment.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a byte outside UTF-8 in a fragment reaches the report as U+FFFD, so the next round can read the previous report.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the fragment is fenced with a marker longer than any backtick run it holds, so a fence inside the fragment no longer closes its own block.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: a file header the diff grammar does not read resets the paths, so the lines after it stay out of the file before it.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the draft shape and the fix shape share one fence predicate.
