@@ -7,10 +7,12 @@ verdict: "BLOCK"
 prior: []
 ---
 
-# PR review: https://git.example.test/acme/widget/pull/12
+# Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+
+## [Open the interactive version (HTML)](./acme-widget-pr12-r1.html)
 
 - Round: r1 (head 0123456)
-- Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+- PR review: https://git.example.test/acme/widget/pull/12
 - Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner 1 candidates, 1 unresolved
 - Objectives:
   1. Clamp discounts so an order total never goes below zero.
@@ -29,19 +31,21 @@ flowchart TD
 ## Findings
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
-| B1 | BLOCK | src/pay.ts:30-32 (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | src/order.ts:12 (+1) | code-qa, code-reviewer | The catch block returns an empty total |
-| G1 | GAP | src/order.ts:10 | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
+| B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |
+| H1 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+| G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
 
 ### FYI (not counted)
-- F1 —: A dependency version moved in the lockfile (code-reviewer)
-- F2 —: Data: package cycle between src/order.ts and src/other.ts (code-reviewer)
+| ID | Location | Sources | Title |
+|---|---|---|---|
+| F1 | — | code-reviewer | A dependency version moved in the lockfile |
+| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
 
 ## Explanation
-### B1 BLOCK src/pay.ts:30-32: a retry after a gateway timeout charges the card twice
+### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice
 Sources: code-qa #1 (BLOCK); refactor-planner RF-1 (P1)
-Locations: src/pay.ts:30, src/pay.ts:30-32, src/pay.ts:44
+Locations: [pay.ts:30](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30), [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32), [pay.ts:44](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L44)
 
 ```ts
 +    if (receipt.ok) return receipt;
@@ -64,9 +68,11 @@ for (let attempt = 0; attempt < retries; attempt++) {
 
 > Draft comment: If the gateway times out after a charge succeeds, the retry sends a new idempotency key and the customer pays twice. Could we create the key once per order and reuse it on every retry attempt, timeouts included, so the gateway deduplicates?
 
-### H1 HIGH src/order.ts:12: The catch block returns an empty total
+---
+
+### H1 HIGH order.ts:12: The catch block returns an empty total
 Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)
-Locations: src/order.ts:10-14, src/order.ts:12
+Locations: [order.ts:10-14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10-L14), [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12)
 
 ```ts
 +    return 0;
@@ -89,7 +95,9 @@ Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_
 
 > Draft comment: +1, same concern as jdoe above. Could we rethrow after logging so the order page shows the failure?
 
-### G1 GAP src/order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not
+---
+
+### G1 GAP order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not
 Sources: code-qa coverage line 1 (PARTIAL)
 
 ```ts
@@ -106,6 +114,8 @@ test("a discount above the subtotal leaves a total of zero", () => {
 ```
 
 > Draft comment: Could we add a test where the discount is larger than the subtotal, since that is the case the clamp was added for?
+
+---
 
 ### G2 GAP —: src/new-util.ts has no test
 Sources: code-qa coverage line 3 (NOT COVERED)

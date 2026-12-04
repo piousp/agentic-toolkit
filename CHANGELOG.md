@@ -13,6 +13,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/run_tests.sh`: the node name, the node budget and the added part each have their case.
 - `skills/general/writing-agent-skills/SKILL.md`: three rules cover the quoted value, the folded description and the YAML parse before delivery.
 - `tests/fixtures/yaml-bad/`: a skill whose plain `summary` carries `": "` proves the frontmatter gate fails when it should.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: `render` writes the HTML companion `<slug>-r<k>.html` with every tier, rendered in the browser by `marked` and `mermaid` pinned on jsdelivr with integrity hashes, collapsible by section, with the finding ids linked to their explanation.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the HTML companion highlights its code blocks with `highlight.js` pinned on jsdelivr with integrity hashes, with the Scala, Groovy and properties grammars and a light and a dark theme, and leaves a block plain when the highlighter or the language is missing.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the FYI items are listed apart in a table and a divider separates the findings of the Explanation.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a location shows the short file name and links to the file at the reviewed head.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `prepare` stores the `web_base` of a range target, read from the `origin` remote, in the manifest.
+- `tests/run_tests.sh`: the divider, the FYI table, the HTML companion, the highlighting, the fence languages, the linked locations and `web_base` each have their case.
 
 ### Changed
 
@@ -41,6 +47,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `.github/workflows/ci.yml`: both jobs install pyyaml before the checks run.
 - `tests/run_tests.sh`: one case pins the frontmatter gate on a file a regex reader accepts.
 - `scripts/install.sh`: the executable bit is committed, so the script runs directly as well as through `sh`.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the report opens with the `# Verdict:` heading and a subtitle that links the HTML companion, and the review target moves into the list under them.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: every code fence of the report declares a language: a fragment uses the suffix of its file and `text` when it has none, and a bare opening fence of a `fix`, an `example` or a `draft` is written as `text` instead of rejected.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `render` writes the HTML companion from the report with every tier and prints its path.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the HTML companion, the verdict-first header, the linked locations, the highlighting with its offline fallback and the declared fence language are described.
+- `skills/coding/pablo-code-review/references/interpretation.md`: the `fix` block opens with its language as a best effort and a missing one becomes `text`.
+- `tests/fixtures/pablo-code-review/pipeline/`, `tests/fixtures/pablo-code-review/rounds/r1-template.md`: the goldens carry the verdict-first header, the linked short locations, the FYI table and the dividers.
 
 ### Fixed
 
@@ -52,6 +64,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `wanted_tiers` names the flag parser, one letter away from the tier set it feeds.
 - `skills/coding/pablo-code-review/README.md`: the tier paragraph wraps at the file's width.
 - `skills/general/writing-agents/SKILL.md`: the `summary` value is quoted, so the frontmatter parses and the skill loads.
+- `tests/run_tests.sh`: the runner resolves the physical temporary directory and trims the padding of `wc -l`, so the cases that compare paths and counts pass on macOS.
 
 ## 2026-12-03
 

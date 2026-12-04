@@ -8,10 +8,10 @@ items: [{"id": "B1", "location": "src/pay.ts:30-32", "severity": "BLOCK", "title
 prior: []
 ---
 
-# PR review: https://git.example.test/acme/widget/pull/12
+# Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
 
 - Round: r1 (head @HEAD@)
-- Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+- PR review: https://git.example.test/acme/widget/pull/12
 - Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner 1 candidates, 1 unresolved
 - Objectives:
   1. Clamp discounts so an order total never goes below zero.

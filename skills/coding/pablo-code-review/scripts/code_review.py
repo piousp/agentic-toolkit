@@ -274,6 +274,17 @@ class Source:
     context: dict[str, object]
 
 
+def web_base_of(source: Source, repo_path: Path) -> str | None:
+    """The web URL of the reviewed repository: from the pull request URL, else from the `origin` remote; None when neither names one."""
+    from_target = review_render.manifest_web_base({"target": source.target})
+    if from_target is not None or source.target["kind"] == "pr":
+        return from_target
+    try:
+        return review_render.web_base_from_remote(run_git(["remote", "get-url", "origin"], repo_path))
+    except Guard:
+        return None
+
+
 def range_source(text: str, repo_path: Path) -> Source:
     head_sha = range_head_sha(text, repo_path)
     repo = Path(run_git(["rev-parse", "--show-toplevel"], repo_path).strip()).name
@@ -410,6 +421,7 @@ def prepare(args: argparse.Namespace) -> int:
             "slug": slug,
             "round": round_number,
             "head_sha": head_sha,
+            "web_base": web_base_of(source, repo),
             "worktree_head": checkout,
             "diff": "diff.patch",
             "sealed": digest(diff),
@@ -704,6 +716,9 @@ def render(args: argparse.Namespace) -> int:
     diff = read_patch(manifest_diff(work, manifest))
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
+        everything = review_render.render_report(
+            manifest, items_doc, interpretation, comments, diff, set(review_render.TIERS)
+        )
         part = (
             review_render.render_added(manifest, items_doc, interpretation, comments, diff, added)
             if added is not None
@@ -714,12 +729,16 @@ def render(args: argparse.Namespace) -> int:
     path = work.parent / f"{manifest['slug']}-r{manifest['round']}.md"
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
+    page = path.with_suffix(".html")
+    write_atomic(page, review_render.render_html(everything))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
+        print(f"{PREFIX}html {page}")
         return 0
     added_path = work.parent / f"{manifest['slug']}-r{manifest['round']}-added.md"
     write_atomic(added_path, part)
     print(f"{PREFIX}report {path}; added {added_path}; verdict: {items_doc['verdict']}")
+    print(f"{PREFIX}html {page}")
     return 0
 
 

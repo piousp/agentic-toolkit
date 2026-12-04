@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
+from dataclasses import dataclass
+from urllib.parse import quote
 
 from report_parsers import NO_LOCATION, Location, Severity, parse_location
 from review_model import DIFF_HEADER, unquoted
@@ -41,6 +44,36 @@ COUNT_WORDS = (
     ("GAP", "gap"),
     ("QUESTION", "question"),
 )
+MARKED_VERSION = "18.4.0"
+MARKED_URL = f"https://cdn.jsdelivr.net/npm/marked@{MARKED_VERSION}/lib/marked.umd.min.js"
+MARKED_SRI = "sha384-vUaRGFVkFr7ghgFFXA20LIKbnOaZrNCljqd6HicD59YWjoGgJ6OaDtqar9i3ZFao"
+MERMAID_VERSION = "12.4.1"
+MERMAID_URL = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js"
+MERMAID_SRI = "sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO"
+HLJS_VERSION = "11.12.0"
+HLJS_BASE = f"https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@{HLJS_VERSION}"
+HLJS_URL = f"{HLJS_BASE}/highlight.min.js"
+HLJS_SRI = "sha384-wjfDDhOPPdjtva8vWBhWeVprSpmxisEu5aYT3q1JyACqXpdKpo3PWZTMVq24MBix"
+# Languages the common build lacks and the team writes: Scala (MDOM, MDOD), Groovy (Jenkins), .properties.
+# The official build has no HCL or Terraform grammar, so those fences stay plain text.
+HLJS_LANGUAGES = (
+    ("scala", "sha384-VG8NRHHYMlILj7B8QIlb/1n4TKGng3TJrMaQMl9nzBwjaDyItiwrn73r4C5UKCIa"),
+    ("groovy", "sha384-T3pAOCMtlhvbttiHMLES5r/LSOZUGYphLrWRjZt+2XskLDHrwjQQzJShJanN1D2Q"),
+    ("properties", "sha384-xHbFPM8P0rCZ1js6aFBqwyDdUMK35/FEbVS6ZSdPtDjssqs17QJ2/M9kWJJUbm3D"),
+)
+HLJS_THEMES = (
+    ("light", "github", "sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L"),
+    ("dark", "github-dark", "sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH"),
+)
+HLJS_MEDIA = {"light": "not all and (prefers-color-scheme: dark)", "dark": "(prefers-color-scheme: dark)"}
+FENCE_LINE = re.compile(r"^(`{3,})(.*)$")
+FALLBACK_INFO = "text"
+DIVIDER = "---"
+FYI_HEADING = "### FYI (not counted)"
+REPORT_TITLE = "PR review"
+HTML_LINK_TEXT = "Open the interactive version (HTML)"
+HTML_LINK_LINE = re.compile(r"## \[" + re.escape(HTML_LINK_TEXT) + r"\]\(\./[^()\s]+\.html\)")
+FINDINGS_TITLE = "Code review findings"
 class RenderError(Exception):
     """The report cannot be written: the violations it would carry."""
 
@@ -315,16 +348,99 @@ def validate_mermaid(block: str) -> list[str]:
     return problems
 
 
-def where(location: dict) -> str:
-    """The display form of one location: `p:s`, `p:s-e` or `p`."""
-    start, end = location["start"], location["end"]
-    if start is None:
-        return location["path"]
-    return f"{location['path']}:{start}" if start == end else f"{location['path']}:{start}-{end}"
-
-
 def cell(text: str) -> str:
     return text.replace("|", "\\|")
+
+
+REMOTE_HTTP = re.compile(r"(?P<scheme>https?)://(?:[^/@\s]*@)?(?P<host>[^/@:\s]+)(?P<port>:[0-9]+)?/(?P<path>[^?#\s]+)")
+REMOTE_SSH = re.compile(r"ssh://(?:[^/@\s]+@)?(?P<host>[^/@:\s]+)(?::[0-9]+)?/(?P<path>[^?#\s]+)")
+REMOTE_SCP = re.compile(r"(?:[^/@:\s]+@)?(?P<host>[^/@:\s]+):(?P<path>[^/\s][^?#\s]*)")
+LINK_TEXT_SPECIAL = re.compile(r"([\\`*_\[\]<>])")
+
+
+def repo_path(path: str) -> str | None:
+    """`org/repo` of a remote path without its `.git` and slashes; None unless it has an owner and a name."""
+    path = path.strip("/")
+    path = path[:-4] if path.endswith(".git") else path
+    return path if "/" in path and all(path.split("/")) else None
+
+
+def web_base_from_remote(remote: str) -> str | None:
+    """The web URL of the repository a remote names (https, ssh:// or scp-like), without credentials; None when not derivable."""
+    remote = remote.strip()
+    found = REMOTE_HTTP.fullmatch(remote)
+    if found and repo_path(found["path"]):
+        return f"{found['scheme']}://{found['host']}{found['port'] or ''}/{repo_path(found['path'])}"
+    found = REMOTE_SSH.fullmatch(remote) or REMOTE_SCP.fullmatch(remote)
+    if found and repo_path(found["path"]):
+        return f"https://{found['host']}/{repo_path(found['path'])}"
+    return None
+
+
+def manifest_web_base(manifest: dict) -> str | None:
+    """The repository web URL of a round: from the pull request target, else the `web_base` prepare stored, else None."""
+    target = manifest["target"]
+    if target.get("kind") == "pr" and all(target.get(key) for key in ("host", "org", "repo")):
+        return f"https://{target['host']}/{target['org']}/{target['repo']}"
+    stored = manifest.get("web_base")
+    return stored if isinstance(stored, str) and stored else None
+
+
+@dataclass(frozen=True)
+class Places:
+    """How the report writes a location: the short name of its file, linked to the head when the repository has a web URL."""
+
+    names: dict[str, str]
+    web_base: str | None
+    head: str
+
+    def spec(self, location: Location) -> str:
+        """The display form of one location: `name:s`, `name:s-e` or `name`, the name being the short one."""
+        name = self.names.get(location.path, location.path)
+        if location.start is None:
+            return name
+        return f"{name}:{location.start}" if location.start == location.end else f"{name}:{location.start}-{location.end}"
+
+    def url(self, location: Location) -> str | None:
+        if self.web_base is None:
+            return None
+        fragment = ""
+        if location.start is not None:
+            end = location.end if location.end is not None else location.start
+            fragment = f"#L{location.start}" if location.start == end else f"#L{location.start}-L{end}"
+        return f"{self.web_base}/blob/{self.head}/{quote(location.path, safe='/')}{fragment}"
+
+    def link(self, location: Location) -> str:
+        """The location as a Markdown link, or as plain text when the repository has no web URL."""
+        url, text = self.url(location), self.spec(location)
+        return text if url is None else "[" + LINK_TEXT_SPECIAL.sub(r"\\\1", text) + f"]({url})"
+
+    def plain(self, text: str) -> str:
+        """The primary location of an item as text: shortened; text that is no location (the em dash) stays as it is."""
+        try:
+            return self.spec(parse_location(text)) if text != NO_LOCATION else text
+        except ValueError:
+            return text
+
+    def primary(self, text: str) -> str:
+        """The primary location of an item as the tables show it: a link when it can be, else plain."""
+        try:
+            return self.link(parse_location(text)) if text != NO_LOCATION else text
+        except ValueError:
+            return text
+
+
+def places_of(manifest: dict, items_doc: dict) -> Places:
+    """The places of one round: short names over every path the report mentions, so tables, lines and diagram agree."""
+    paths = [node["path"] for node in items_doc["nodes"]]
+    for item in items_doc["items"]:
+        paths += [location["path"] for location in item["locations"]]
+        if item["location"] != NO_LOCATION:
+            try:
+                paths.append(parse_location(item["location"]).path)
+            except ValueError:
+                pass
+    return Places(short_paths(sorted(set(paths))), manifest_web_base(manifest), manifest["head_sha"])
 
 
 def one_line(value: object) -> str:
@@ -340,9 +456,25 @@ def node_index(name: str) -> int:
 
 
 def fence_info(path: str) -> str:
-    """The info string of a fragment: the file suffix when it is a plain word, nothing otherwise."""
+    """The info string of a fragment: the file suffix when it is a plain word, `text` otherwise."""
     suffix = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
-    return suffix if FENCE_INFO.fullmatch(suffix) else ""
+    return suffix if FENCE_INFO.fullmatch(suffix) else FALLBACK_INFO
+
+
+def declare_fences(text: str) -> str:
+    """The text with `text` on every opening fence that has no info string; closing fences and declared ones stay."""
+    lines = text.split("\n")
+    closer = None
+    for number, line in enumerate(lines):
+        found = FENCE_LINE.match(line)
+        if closer is None:
+            if found:
+                closer = found.group(1)
+                if not found.group(2).strip():
+                    lines[number] = closer + FALLBACK_INFO
+        elif found and not found.group(2).strip() and len(found.group(1)) >= len(closer):
+            closer = None
+    return "\n".join(lines)
 
 
 def diff_git_paths(line: str) -> tuple[str | None, str | None]:
@@ -455,19 +587,25 @@ def not_shown_block(hidden: list[dict]) -> str | None:
 
 
 def short_paths(paths: list[str]) -> dict[str, str]:
-    """Each path's display name: the file name, with the directory only where two files share that name."""
-    bases: dict[str, int] = {}
-    for path in paths:
-        bases[path.rsplit("/", 1)[-1]] = bases.get(path.rsplit("/", 1)[-1], 0) + 1
-    names: dict[str, str] = {}
-    for path in paths:
-        base = path.rsplit("/", 1)[-1]
-        if bases[base] == 1:
-            names[path] = base
-            continue
-        parent = path.rsplit("/", 1)[0] if "/" in path else ""
-        names[path] = f"{parent.rsplit('/', 1)[-1]}/{base}" if parent else base
-    return names
+    """Each path's display name: the file name, with parent directories added, one at a time, only where two paths share the name."""
+    unique = list(dict.fromkeys(paths))
+    depth = dict.fromkeys(unique, 1)
+
+    def name(path: str) -> str:
+        return "/".join(path.split("/")[-depth[path] :])
+
+    while True:
+        groups: dict[str, list[str]] = {}
+        for path in unique:
+            groups.setdefault(name(path), []).append(path)
+        grown = False
+        for group in (group for group in groups.values() if len(group) > 1):
+            for path in group:
+                if depth[path] < len(path.split("/")):
+                    depth[path] += 1
+                    grown = True
+        if not grown:
+            return {path: name(path) for path in unique}
 
 
 def node_text(name: str, label: str, ids: list[str]) -> str:
@@ -481,10 +619,9 @@ def node_text(name: str, label: str, ids: list[str]) -> str:
     return text[: NODE_BUDGET - 3].rstrip(" ,:") + "..."
 
 
-def mermaid_block(nodes: list[dict], mermaid: dict) -> str:
-    """The flowchart lines: one node per file, then the edges by node index."""
+def mermaid_block(nodes: list[dict], mermaid: dict, names: dict[str, str]) -> str:
+    """The flowchart lines: one node per file under its short name, then the edges by node index."""
     lines = [FLOWCHART]
-    names = short_paths([node["path"] for node in nodes])
     for node in nodes:
         text = node_text(names[node["path"]], mermaid["nodes"][node["node"]], node["ids"])
         lines.append(f'  {node["node"]}["{text}"]')
@@ -494,15 +631,25 @@ def mermaid_block(nodes: list[dict], mermaid: dict) -> str:
     return "\n".join(lines)
 
 
-def summary_lines(manifest: dict, items_doc: dict) -> list[str]:
-    """The lines a round carries on its own: its number, its verdict with the counts and the three agents."""
-    head = manifest["head_sha"]
+def verdict_heading(items_doc: dict) -> str:
+    """The first line of a report body: the verdict and the counts it rests on."""
     counts = items_doc["counts"]
     tally = ", ".join(f"{counts[name]} {word}" for name, word in COUNT_WORDS)
+    return f"# Verdict: {items_doc['verdict']} ({tally}; FYI not counted: {counts['FYI']})"
+
+
+def html_link_line(manifest: dict) -> str:
+    """The subtitle of a published report: a relative link to the html written beside it, which has the same base name."""
+    return f"## [{HTML_LINK_TEXT}](./{manifest['slug']}-r{manifest['round']}.html)"
+
+
+def summary_lines(manifest: dict, items_doc: dict, title: str) -> list[str]:
+    """The lines a round carries on its own: its number, what was reviewed (`title`: target) and the three agents."""
+    head = manifest["head_sha"]
     agents = items_doc["agents"]
     lines = [
         f"- Round: r{manifest['round']} (head {head[:7]})",
-        f"- Verdict: {items_doc['verdict']} ({tally}; FYI not counted: {counts['FYI']})",
+        f"- {title}: {manifest['target']['text']}",
         f"- Agents: code-reviewer {agents['code-reviewer']['verdict']}, code-qa {agents['code-qa']['verdict']}, "
         f"refactor-planner {agents['refactor-planner']['summary']}",
     ]
@@ -512,8 +659,8 @@ def summary_lines(manifest: dict, items_doc: dict) -> list[str]:
 
 
 def header_block(manifest: dict, items_doc: dict, interpretation: dict, comments: dict | None) -> str:
-    """The header of the published report: the lines of the round, then what the judgment added."""
-    lines = summary_lines(manifest, items_doc)
+    """The list under the verdict of the published report: the lines of the round, then what the judgment added."""
+    lines = summary_lines(manifest, items_doc, REPORT_TITLE)
     if comments is not None and comments["status"] == "not_checked":
         lines.append(f"- Existing comments: not checked ({comments['reason']})")
     lines.append("- Objectives:")
@@ -526,13 +673,20 @@ def report_order(items_doc: dict) -> list[dict]:
     return sorted(items_doc["items"], key=lambda item: (Severity[item["severity"]].rank, int(item["id"][1:])))
 
 
-def fyi_block(items: list[dict]) -> str | None:
-    """The FYI list of a round, or None when the round holds none."""
+def location_cell(item: dict, places: Places) -> str:
+    """The location of an item as the tables show it: the primary one as a short link, and how many more it has."""
+    extra = len(item["locations"]) - 1
+    return cell(places.primary(item["location"]) + (f" (+{extra})" if extra > 0 else ""))
+
+
+def fyi_block(items: list[dict], places: Places) -> str | None:
+    """The FYI table of a round, or None when the round holds none."""
     fyi = [item for item in items if item["severity"] == "FYI"]
     if not fyi:
         return None
-    lines = ["### FYI (not counted)"]
-    lines += [f"- {item['id']} {item['location']}: {item['title']} ({', '.join(item['sources'])})" for item in fyi]
+    lines = [FYI_HEADING, "| ID | Location | Sources | Title |", "|---|---|---|---|"]
+    for item in fyi:
+        lines.append(f"| {item['id']} | {location_cell(item, places)} | {cell(', '.join(item['sources']))} | {cell(item['title'])} |")
     return "\n".join(lines)
 
 
@@ -574,15 +728,13 @@ def prior_block(rows: list[dict]) -> str:
     return f"## Prior rounds\n{prior_table(rows)}"
 
 
-def findings_block(listed: list[dict]) -> str:
+def findings_block(listed: list[dict], places: Places) -> str:
     if not listed:
         return "## Findings\nNo findings."
     lines = ["## Findings", "| ID | Severity | Location | Sources | Title |", "|---|---|---|---|---|"]
     for item in listed:
-        extra = len(item["locations"]) - 1
-        location = item["location"] + (f" (+{extra})" if extra > 0 else "")
         lines.append(
-            f"| {item['id']} | {item['severity']} | {cell(location)} | {cell(', '.join(item['sources']))} | {cell(item['title'])} |"
+            f"| {item['id']} | {item['severity']} | {location_cell(item, places)} | {cell(', '.join(item['sources']))} | {cell(item['title'])} |"
         )
     return "\n".join(lines)
 
@@ -593,16 +745,16 @@ def already_raised(comment: dict) -> str:
 
 
 def draft_block(draft: str) -> str:
-    first, *rest = draft.split("\n")
+    first, *rest = declare_fences(draft).split("\n")
     return "\n".join([f"> Draft comment: {first}"] + [("> " + line).rstrip() for line in rest])
 
 
-def item_head(item: dict) -> list[str]:
-    """The heading of one item and the lines under it: its sources, its locations and its demotion."""
+def item_head(item: dict, places: Places) -> list[str]:
+    """The heading of one item (its short location, no link) and the lines under it: sources, locations and demotion."""
     sources = "; ".join(f"{member['source']} {member['ref']} ({member['agent_severity']})" for member in item["members"])
-    lines = [f"### {item['id']} {item['severity']} {item['location']}: {item['title']}", f"Sources: {sources}"]
+    lines = [f"### {item['id']} {item['severity']} {places.plain(item['location'])}: {item['title']}", f"Sources: {sources}"]
     if len(item["locations"]) > 1:
-        lines.append("Locations: " + ", ".join(where(location) for location in item["locations"]))
+        lines.append("Locations: " + ", ".join(places.link(Location(**location)) for location in item["locations"]))
     if item["demoted_from"]:
         lines.append(f"Outside the diff: reported as {item['demoted_from']}")
     return lines
@@ -617,17 +769,17 @@ def member_blocks(item: dict) -> list[str]:
     ]
 
 
-def explanation_blocks(item: dict, entry: dict, comments: dict | None, diff: str) -> list[str]:
+def explanation_blocks(item: dict, entry: dict, comments: dict | None, diff: str, places: Places) -> list[str]:
     """The blocks of one item's explanation, in report order: the synthesis, never the members' fields again."""
-    blocks = ["\n".join(item_head(item))]
+    blocks = ["\n".join(item_head(item, places))]
     fragment = excerpt_block(diff, item)
     if fragment:
         blocks.append(fragment)
     blocks.append(entry["explanation"])
     if entry["example"] is not None:
-        blocks.append(f"Example: {entry['example']}")
+        blocks.append(f"Example: {declare_fences(entry['example'])}")
     if entry["fix"] is not None:
-        blocks.append("Suggested fix:\n" + entry["fix"])
+        blocks.append("Suggested fix:\n" + declare_fences(entry["fix"]))
     if entry["existing_comment"] is not None:
         blocks.append(already_raised(next(c for c in comments["comments"] if c["id"] == entry["existing_comment"])))
     if entry["draft"] is not None:
@@ -640,12 +792,13 @@ def render_added(
 ) -> str:
     """The part of a report a later request brings in: the rows, the explanations and the Not shown list that follows."""
     items = report_order(items_doc)
+    places = places_of(manifest, items_doc)
     listed = [item for item in items if item["severity"] in added]
     shown = shown_severities(items, added)
     hidden = [item for item in items if item["severity"] != "FYI" and item["severity"] not in shown]
     blocks = [f"## Added: {', '.join(sorted(added, key=lambda name: Severity[name].rank))}"]
-    blocks.append(findings_block(listed).replace("## Findings", "", 1).lstrip("\n") if listed else "No items in the tiers added.")
-    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff) for item in listed]
+    blocks.append(findings_block(listed, places).replace("## Findings", "", 1).lstrip("\n") if listed else "No items in the tiers added.")
+    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff, places) for item in listed]
     blocks += [block for group in explained for block in group]
     tail = not_shown_block(hidden)
     if tail:
@@ -675,6 +828,7 @@ def front_matter(rows: list[tuple[str, object]]) -> str:
 def render_findings(manifest: dict, items_doc: dict) -> str:
     """The mechanical report of one round, from the manifest and the items alone."""
     items = report_order(items_doc)
+    places = places_of(manifest, items_doc)
     listed = [item for item in items if item["severity"] != "FYI"]
     front = [
         ("skill", "pablo-code-review"),
@@ -683,15 +837,15 @@ def render_findings(manifest: dict, items_doc: dict) -> str:
         ("head_sha", manifest["head_sha"]),
         ("verdict", items_doc["verdict"]),
     ]
-    blocks = [front_matter(front), f"# Code review findings: {manifest['target']['text']}"]
-    blocks.append("\n".join(summary_lines(manifest, items_doc)))
-    blocks.append(findings_block(listed))
-    fyi = fyi_block(items)
+    blocks = [front_matter(front), verdict_heading(items_doc)]
+    blocks.append("\n".join(summary_lines(manifest, items_doc, FINDINGS_TITLE)))
+    blocks.append(findings_block(listed, places))
+    fyi = fyi_block(items, places)
     if fyi:
         blocks.append(fyi)
     detail = []
     for item in listed:
-        lines = item_head(item)
+        lines = item_head(item, places)
         if item["merge_reason"]:
             lines.append(f"Merge reason: {item['merge_reason']}")
         detail += ["\n".join(lines)] + member_blocks(item)
@@ -708,6 +862,7 @@ def render_report(
 ) -> str:
     """The report text for one round; the interpretation is already validated, and `show` widens the tiers shown."""
     items = report_order(items_doc)
+    places = places_of(manifest, items_doc)
     shown = shown_severities(items, show)
     listed = [item for item in items if item["severity"] in shown]
     hidden = [item for item in items if item["severity"] != "FYI" and item["severity"] not in shown]
@@ -721,24 +876,263 @@ def render_report(
         ("prior", rows),
     ]
     blocks = [front_matter(front)]
-    blocks.append(f"# PR review: {manifest['target']['text']}")
+    blocks.append(verdict_heading(items_doc))
+    blocks.append(html_link_line(manifest))
     blocks.append(header_block(manifest, items_doc, interpretation, comments))
     if rows:
         blocks.append(prior_block(rows))
-    flow = mermaid_block(items_doc["nodes"], interpretation["mermaid"])
+    flow = mermaid_block(items_doc["nodes"], interpretation["mermaid"], places.names)
     problems = validate_mermaid(flow)
     if problems:
         raise RenderError(problems)
     blocks.append("\n".join(["## Flow", "```mermaid", flow, "```"]))
-    blocks.append(findings_block(listed))
-    fyi = fyi_block(items)
+    blocks.append(findings_block(listed, places))
+    fyi = fyi_block(items, places)
     if fyi:
         blocks.append(fyi)
-    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff) for item in listed]
+    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff, places) for item in listed]
     if explained:
         explained[0][0] = "## Explanation\n" + explained[0][0]
-    blocks += [block for group in explained for block in group]
+    for number, group in enumerate(explained):
+        if number:
+            blocks.append(DIVIDER)
+        blocks += group
     tail = not_shown_block(hidden)
     if tail:
         blocks.append(tail)
     return "\n\n".join(blocks) + "\n"
+
+
+def without_front_matter(report: str) -> str:
+    """The report after its front matter block and the blank line that follows it."""
+    lines = report.split("\n")
+    close = lines.index(DIVIDER, 1)
+    return "\n".join(lines[close + 1 :]).lstrip("\n")
+
+
+def without_html_link(markdown: str) -> str:
+    """The Markdown without the line that links to the html and the blank line after it: the page is that version."""
+    lines = markdown.split("\n")
+    kept: list[str] = []
+    skip_blank = found = False
+    for line in lines:
+        if not found and HTML_LINK_LINE.fullmatch(line):
+            skip_blank = found = True
+            continue
+        if skip_blank and line == "":
+            skip_blank = False
+            continue
+        skip_blank = False
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def script_json(text: str) -> str:
+    """A JSON string safe inside a script element: no `</script>`, no `<!--`, no raw line separators."""
+    payload = json.dumps(text, ensure_ascii=False)
+    for char, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        payload = payload.replace(char, escaped)
+    return payload
+
+
+HTML_STYLE = """
+:root { color-scheme: light dark; --fg: #1f2328; --bg: #fff; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --accent: #0969da; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1; --line: #3d444d; --code: #161b22; --accent: #4493f8; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; margin: 0; }
+table { border-collapse: collapse; margin: .75rem 0; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: .3rem .6rem; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .875em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: .75rem; overflow-x: auto; }
+code { background: var(--code); border-radius: 4px; padding: .1em .3em; } pre code { background: none; padding: 0; }
+pre code.hljs { background: none; padding: 0; }
+pre.mermaid { background: none; border: none; text-align: center; }
+blockquote { margin: .75rem 0; padding: 0 1rem; border-left: 4px solid var(--line); color: var(--muted); }
+a { color: var(--accent); }
+.bar { position: sticky; top: 0; background: var(--bg); padding: .5rem 0; border-bottom: 1px solid var(--line); z-index: 1; }
+.bar button { font: inherit; margin-right: .5rem; padding: .2rem .7rem; }
+details { border: 1px solid var(--line); border-radius: 6px; margin: .75rem 0; padding: 0 .9rem; }
+details[open] { padding-bottom: .4rem; }
+details > summary { cursor: pointer; padding: .5rem 0; }
+details > summary > h2, details > summary > h3 { display: inline; }
+h3[id] { scroll-margin-top: 4rem; }
+hr { border: none; border-top: 1px solid var(--line); margin: 1rem 0; }
+"""
+
+HTML_SCRIPT = """
+const markdown = JSON.parse(document.getElementById("report").textContent);
+const out = document.getElementById("out");
+const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const OPEN_SECTIONS = ["Flow", "Findings", "Explanation"];
+const FINDING_HEAD = /^([A-Z]+[0-9]+) (BLOCK|HIGH|MEDIUM|LOW|NIT|GAP|QUESTION) /;
+const SAFE_URL = /^https?:\\/\\//i;
+const FENCE_LANG = /^[a-z0-9+#._-]{1,20}$/;
+const FENCE_ALIASES = { sbt: "scala", sc: "scala", gradle: "groovy", gvy: "groovy", jenkinsfile: "groovy", htm: "xml", pom: "xml", conf: "ini" };
+const PLAIN_LANGS = ["text", "txt", "plaintext"];
+function showRaw() {
+  const pre = document.createElement("pre");
+  pre.textContent = markdown;
+  out.replaceChildren(pre);
+}
+function details(summary, nodes, open) {
+  const box = document.createElement("details");
+  box.open = open;
+  const head = document.createElement("summary");
+  head.append(summary);
+  box.append(head, ...nodes);
+  return box;
+}
+function section(heading, nodes) {
+  const title = heading.textContent.trim();
+  if (title === "Explanation") return [details(heading, nodes, true)];
+  const cut = nodes.findIndex((node) => node.tagName === "H3");
+  const rest = cut < 0 ? [] : nodes.slice(cut);
+  const mine = cut < 0 ? nodes : nodes.slice(0, cut);
+  const boxes = [details(heading, mine, OPEN_SECTIONS.includes(title))];
+  if (rest.length) boxes.push(details(rest[0], rest.slice(1), false));
+  return boxes;
+}
+function structure() {
+  const nodes = Array.from(out.children);
+  const first = nodes.findIndex((node) => node.tagName === "H2");
+  if (first < 0) return;
+  const parts = nodes.slice(0, first);
+  let heading = null;
+  let body = [];
+  const flush = () => { if (heading) parts.push(...section(heading, body)); };
+  for (const node of nodes.slice(first)) {
+    if (node.tagName === "H2") { flush(); heading = node; body = []; }
+    else body.push(node);
+  }
+  flush();
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  for (const [label, open] of [["Expand all", true], ["Collapse all", false]]) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.addEventListener("click", () => document.querySelectorAll("#out > details").forEach((box) => { box.open = open; }));
+    bar.append(button);
+  }
+  out.replaceChildren(...parts.slice(0, first), bar, ...parts.slice(first));
+}
+function highlightCode() {
+  if (typeof hljs === "undefined") return;
+  out.querySelectorAll("pre > code").forEach((block) => {
+    try {
+      if (block.parentElement.classList.contains("mermaid")) return;
+      const found = /(?:^|\\s)language-(\\S+)/.exec(block.className);
+      const raw = found ? found[1] : "";
+      const lang = FENCE_ALIASES[raw] || raw;
+      if (!lang || PLAIN_LANGS.includes(lang) || !hljs.getLanguage(lang)) return;
+      block.className = "language-" + lang;
+      hljs.highlightElement(block);
+    } catch (error) { console.error(error); }
+  });
+}
+function externalLinks() {
+  out.querySelectorAll("a[href]").forEach((link) => { link.rel = "noopener noreferrer"; link.target = "_blank"; });
+}
+function anchors() {
+  const ids = new Set();
+  out.querySelectorAll("h3").forEach((heading) => {
+    const found = FINDING_HEAD.exec(heading.textContent);
+    if (found) { heading.id = found[1]; ids.add(found[1]); }
+  });
+  out.querySelectorAll("tr").forEach((row) => {
+    const first = row.cells[0];
+    const id = first && first.tagName === "TD" ? first.textContent.trim() : "";
+    if (!ids.has(id)) return;
+    const link = document.createElement("a");
+    link.href = "#" + id;
+    link.textContent = id;
+    first.replaceChildren(link);
+  });
+}
+function reveal() {
+  let target = null;
+  try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (error) { return; }
+  if (!target) return;
+  for (let box = target.closest("details"); box; box = box.parentElement && box.parentElement.closest("details")) box.open = true;
+  target.scrollIntoView();
+}
+function codeClass(info) {
+  const lang = (info || "").trim().split(/\\s+/)[0].toLowerCase();
+  return FENCE_LANG.test(lang) ? ' class="language-' + lang + '"' : "";
+}
+async function main() {
+  if (typeof marked === "undefined") return showRaw();
+  marked.use({
+    breaks: true,
+    renderer: {
+      html: (token) => escapeHtml(token.text),
+      code: (token) => token.lang === "mermaid"
+        ? '<pre class="mermaid">' + escapeHtml(token.text) + "</pre>\\n"
+        : "<pre><code" + codeClass(token.lang) + ">" + escapeHtml(token.text) + "</code></pre>\\n",
+    },
+    walkTokens: (token) => {
+      if ((token.type === "link" || token.type === "image") && !SAFE_URL.test(token.href)) token.href = "";
+    },
+  });
+  out.innerHTML = marked.parse(markdown);
+  highlightCode();
+  if (typeof mermaid !== "undefined") {
+    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
+    try { await mermaid.run({ querySelector: "pre.mermaid" }); } catch (error) { console.error(error); }
+  }
+  externalLinks();
+  anchors();
+  structure();
+  window.addEventListener("hashchange", reveal);
+  reveal();
+}
+main().catch((error) => { console.error(error); showRaw(); });
+"""
+
+
+HLJS_STYLE_LINKS = "\n".join(
+    f'<link rel="stylesheet" href="{HLJS_BASE}/styles/{theme}.min.css" integrity="{sri}" crossorigin="anonymous" media="{HLJS_MEDIA[scheme]}">'
+    for scheme, theme, sri in HLJS_THEMES
+)
+HLJS_SCRIPTS = "\n".join(
+    [f'<script src="{HLJS_URL}" integrity="{HLJS_SRI}" crossorigin="anonymous"></script>']
+    + [
+        f'<script src="{HLJS_BASE}/languages/{name}.min.js" integrity="{sri}" crossorigin="anonymous"></script>'
+        for name, sri in HLJS_LANGUAGES
+    ]
+)
+
+
+def render_html(report: str) -> str:
+    """The companion page of a report: its Markdown without the front matter, rendered in the browser."""
+    markdown = without_html_link(without_front_matter(report))
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(report_title(markdown))}</title>
+{HLJS_STYLE_LINKS}
+<style>{HTML_STYLE}</style>
+</head>
+<body>
+<main>
+<div id="out"><noscript><pre>{html.escape(markdown)}</pre></noscript></div>
+</main>
+<script type="application/json" id="report">{script_json(markdown)}</script>
+<script src="{MARKED_URL}" integrity="{MARKED_SRI}" crossorigin="anonymous"></script>
+<script src="{MERMAID_URL}" integrity="{MERMAID_SRI}" crossorigin="anonymous"></script>
+{HLJS_SCRIPTS}
+<script>{HTML_SCRIPT}</script>
+</body>
+</html>
+"""
+
+
+def report_title(markdown: str) -> str:
+    """The page title: what was reviewed (the `PR review` line of the header), else the first heading."""
+    lines = markdown.split("\n")
+    reviewed = next((line[2:] for line in lines if line.startswith(f"- {REPORT_TITLE}: ")), None)
+    return reviewed or next((line[2:] for line in lines if line.startswith("# ")), REPORT_TITLE)
