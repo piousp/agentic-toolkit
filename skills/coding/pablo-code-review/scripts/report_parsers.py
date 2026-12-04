@@ -169,7 +169,7 @@ class Severity(Enum):
     MEDIUM = (2, "M", True, 1, True)
     LOW = (3, "L", True, 1, False)
     NIT = (4, "N", True, 1, False)
-    GAP = (5, "G", False, 1, False)
+    GAP = (5, "G", True, 1, False)
     QUESTION = (6, "Q", True, 1, False)
     FYI = (7, "F", False, 1, False)
 

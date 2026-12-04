@@ -5,19 +5,22 @@ from __future__ import annotations
 import json
 import re
 
-from report_parsers import NO_LOCATION, Severity
+from report_parsers import NO_LOCATION, Severity, parse_location
 
 FILE = "interpretation.json"
 EM_DASH = "\u2014"
 MAX_WORDS = 42
 SCHEMA = "pablo-code-review/interpretation/v1"
-ITEM_KEYS = {"explanation", "example", "draft", "existing_comment"}
+ITEM_KEYS = {"explanation", "example", "fix", "draft", "existing_comment"}
 PRIOR_KEYS = {"id", "status", "reason", "current_id"}
 EDGE_FIELDS = ("from", "to", "label")
 MERMAID_KEYS = ("nodes", "edges")
 PRIOR_STATUSES = ("open", "resolved", "outdated")
 TOP_KEYS = {"schema", "objectives", "mermaid", "items", "prior"}
-FLOWCHART = "flowchart LR"
+FLOWCHART = "flowchart TD"
+LADDER = (("BLOCK", "HIGH", "GAP"), ("MEDIUM",), ("LOW", "NIT"))
+TIERS = ("BLOCK", "HIGH", "GAP", "MEDIUM", "LOW", "NIT", "QUESTION")
+FIX_SHAPE = "must be null or one fenced code block: the opening line, some lines, the closing fence"
 NODE_LINE = re.compile(r'  (?P<node>n\d+)\["(?:[^"\n]|#quot;)+"\]')
 EDGE_LINE = re.compile(r"  (?P<from>n\d+) -->(?:\|[A-Za-z0-9 .,:/_()+=?!'-]{1,40}\|)? (?P<to>n\d+)")
 NODE_LABEL = re.compile(r"[A-Za-z0-9 .,:/_()+=?!'-]{1,60}")
@@ -44,6 +47,14 @@ class RenderError(Exception):
         super().__init__("; ".join(problems))
         self.problems = problems
 
+
+DIFF_GIT = re.compile(r"^diff --git a/(?P<old>.+) b/(?P<new>.+)$")
+DIFF_NEW = re.compile(r"^\+\+\+ b/(?P<path>.+)$")
+DIFF_OLD = re.compile(r"^--- a/(?P<path>.+)$")
+DEV_NULL_OLD = "--- /dev/null"
+DEV_NULL_NEW = "+++ /dev/null"
+HUNK_HEAD = re.compile(r"^@@ -(?P<old>\d+)(?:,\d+)? \+(?P<new>\d+)(?:,\d+)? @@")
+FENCE_INFO = re.compile(r"[A-Za-z0-9+#._-]{1,12}")
 
 STATUS_WORD = {"review": "review", "issue": "comment"}
 HEDGE = re.compile(
@@ -211,25 +222,22 @@ def item_problems(name: str, entry: dict, item: dict, comments: dict | None) -> 
         problems.append(f"{FILE}: items.{name}.example: must be a string or null")
     draft = entry["draft"]
     existing = entry["existing_comment"]
+    fix = entry["fix"]
+    if fix is not None and (not isinstance(fix, str) or not is_one_fenced_block(fix)):
+        problems.append(f"{FILE}: items.{name}.fix: {FIX_SHAPE}")
+    elif severity == "GAP" and fix is None:
+        problems.append(f"{FILE}: items.{name}.fix: must be a code block for GAP: the test it asks for")
     if existing is not None and (comments is None or comments["status"] != "checked"):
         problems.append(f"{FILE}: items.{name}.existing_comment: must be null when comments.json is absent or not checked")
     elif existing is not None and existing not in [c["id"] for c in comments["comments"]]:
         problems.append(f"{FILE}: items.{name}.existing_comment: comment id {existing} is not in comments.json")
-    if severity == "GAP" and draft is not None:
-        problems.append(f"{FILE}: items.{name}.draft: must be null for GAP")
-    elif severity != "GAP" and (not isinstance(draft, str) or not draft.strip()):
+    if Severity[severity].draft_required and (not isinstance(draft, str) or not draft.strip()):
         problems.append(f"{FILE}: items.{name}.draft: must be a non-empty string")
+    elif not Severity[severity].draft_required and draft is not None:
+        problems.append(f"{FILE}: items.{name}.draft: must be null for {severity}")
     if isinstance(draft, str):
         lines = draft.split("\n")
-        if (len(lines) == 1 and "```" in draft) or (
-            len(lines) > 1
-            and not (
-                lines[1].startswith("```")
-                and "```" not in lines[1][3:]
-                and lines[-1] == "```"
-                and not any("```" in inner for inner in lines[2:-1])
-            )
-        ):
+        if not (len(lines) == 1 and "```" not in draft) and not prose_then_block(draft):
             problems.append(f"{FILE}: items.{name}.draft: {SHAPE}")
         if len(lines) > 1 and lines[1].startswith("```") and not has_one_anchor(item["locations"]):
             problems.append(f"{FILE}: items.{name}.draft: {ANCHOR}")
@@ -254,6 +262,31 @@ def item_problems(name: str, entry: dict, item: dict, comments: dict | None) -> 
 def has_one_anchor(locations: list[dict]) -> bool:
     """True when the item has exactly one location and it carries a line or a range."""
     return len(locations) == 1 and locations[0]["start"] is not None
+
+
+def is_one_fenced_block(text: str) -> bool:
+    """True when the text is exactly one fenced code block: the opening line, some lines, the closing fence."""
+    lines = text.split("\n")
+    return (
+        len(lines) >= 3
+        and lines[0].startswith("```")
+        and "```" not in lines[0][3:]
+        and lines[-1] == "```"
+        and not any("```" in line for line in lines[1:-1])
+    )
+
+
+def prose_then_block(text: str) -> bool:
+    """True when the text is one line of prose and then exactly one fenced block, and nothing else."""
+    lines = text.split("\n")
+    return (
+        len(lines) >= 3
+        and "```" not in lines[0]
+        and lines[1].startswith("```")
+        and "```" not in lines[1][3:]
+        and lines[-1] == "```"
+        and not any("```" in line for line in lines[2:-1])
+    )
 
 
 def validate_mermaid(block: str) -> list[str]:
@@ -303,6 +336,93 @@ def escape_quote(path: str) -> str:
 
 def node_index(name: str) -> int:
     return int(name[1:])
+
+
+def fence_info(path: str) -> str:
+    """The info string of a fragment: the file suffix when it is a plain word, nothing otherwise."""
+    suffix = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
+    return suffix if FENCE_INFO.fullmatch(suffix) else ""
+
+
+def excerpt(diff: str, location: object) -> list[str]:
+    """The diff lines of one location, markers kept: removed lines by their old number, every other by its new one."""
+    start, end = location.start, location.end if location.end is not None else location.start
+    if start is None:
+        return []
+    found: list[str] = []
+    old_path = new_path = None
+    old_no = new_no = 0
+    counting = False
+    for line in diff.split("\n"):
+        named = DIFF_GIT.fullmatch(line)
+        if named:
+            old_path, new_path = named["old"].strip(), named["new"].strip()
+            counting = False
+            continue
+        head = HUNK_HEAD.match(line)
+        if head:
+            counting = location.path in (old_path, new_path)
+            old_no, new_no = int(head["old"]), int(head["new"])
+            continue
+        if not counting:
+            if line == DEV_NULL_OLD:
+                old_path = None
+            elif line == DEV_NULL_NEW:
+                new_path = None
+            elif DIFF_OLD.fullmatch(line):
+                old_path = DIFF_OLD.fullmatch(line)["path"].strip()
+            elif DIFF_NEW.fullmatch(line):
+                new_path = DIFF_NEW.fullmatch(line)["path"].strip()
+            continue
+        if line.startswith("-"):
+            if start <= old_no <= end:
+                found.append(line)
+            old_no += 1
+        elif line.startswith(("+", " ")):
+            if start <= new_no <= end:
+                found.append(line)
+            old_no, new_no = old_no + 1, new_no + 1
+    while found and not found[0][1:].strip():
+        found.pop(0)
+    while found and not found[-1][1:].strip():
+        found.pop()
+    return found
+
+
+def excerpt_block(diff: str, item: dict) -> str | None:
+    """The fragment of the diff at the item's primary location, or None when the diff does not carry it."""
+    try:
+        location = parse_location(item["location"])
+    except ValueError:
+        return None
+    lines = excerpt(diff, location)
+    if not lines:
+        return None
+    info = fence_info(location.path)
+    return "\n".join([f"```{info}"] + lines + ["```"])
+
+
+def shown_severities(items: list[dict], wanted: set[str] | None) -> set[str]:
+    """The severities the report shows: the first ladder tier the round holds, plus what `--show` adds."""
+    present = {item["severity"] for item in items if item["severity"] != "FYI"}
+    shown: set[str] = set()
+    for tier in LADDER:
+        if present & set(tier):
+            shown = present & set(tier)
+            break
+    return shown if wanted is None else shown | (present & wanted)
+
+
+def not_shown_block(hidden: list[dict]) -> str | None:
+    """The closing reminder: each severity the report left out, its ids and what to ask for it."""
+    if not hidden:
+        return None
+    lines = ["## Not shown", "Items outside the tiers this report shows by default. Ask for any of them:"]
+    for severity in sorted({item["severity"] for item in hidden}, key=lambda name: Severity[name].rank):
+        ids = [item["id"] for item in hidden if item["severity"] == severity]
+        plural = "s" if len(ids) > 1 else ""
+        lines.append(f'- {severity}: {len(ids)} item{plural} ({", ".join(ids)}); ask "show the {severity} items"')
+    return "\n".join(lines)
 
 
 def mermaid_block(nodes: list[dict], mermaid: dict) -> str:
@@ -442,13 +562,18 @@ def member_blocks(item: dict) -> list[str]:
     ]
 
 
-def explanation_blocks(item: dict, entry: dict, comments: dict | None) -> list[str]:
+def explanation_blocks(item: dict, entry: dict, comments: dict | None, diff: str) -> list[str]:
     """The blocks of one item's explanation, in report order."""
     blocks = ["\n".join(item_head(item))]
+    fragment = excerpt_block(diff, item)
+    if fragment:
+        blocks.append(fragment)
     blocks += member_blocks(item)
     blocks.append(entry["explanation"])
     if entry["example"] is not None:
         blocks.append(f"Example: {entry['example']}")
+    if entry["fix"] is not None:
+        blocks.append("Suggested fix:\n" + entry["fix"])
     if entry["existing_comment"] is not None:
         blocks.append(already_raised(next(c for c in comments["comments"] if c["id"] == entry["existing_comment"])))
     if entry["draft"] is not None:
@@ -492,10 +617,16 @@ def render_findings(manifest: dict, items_doc: dict) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-def render_report(manifest: dict, items_doc: dict, interpretation: dict, comments: dict | None) -> str:
-    """The report text for one round; the interpretation is already validated."""
+def render_report(
+    manifest: dict, items_doc: dict, interpretation: dict, comments: dict | None, diff: str = "", show: set[str] | None = None
+) -> str:
+    """The report text for one round; the interpretation is already validated, and `show` widens the tiers shown."""
     items = report_order(items_doc)
-    listed = [item for item in items if item["severity"] != "FYI"]
+    shown = shown_severities(items, show)
+    listed = [item for item in items if item["severity"] in shown]
+    hidden = [item for item in items if item["severity"] != "FYI" and item["severity"] not in shown]
+    # The front matter is what the next round reads as its prior items: it carries the whole round, never the tiers shown.
+    carried = [item for item in items if item["severity"] != "FYI"]
     rows = prior_rows(manifest, interpretation)
     front = [
         ("skill", "pablo-code-review"),
@@ -505,7 +636,7 @@ def render_report(manifest: dict, items_doc: dict, interpretation: dict, comment
         ("verdict", items_doc["verdict"]),
         (
             "items",
-            [{"id": i["id"], "location": i["location"], "severity": i["severity"], "title": i["title"]} for i in listed],
+            [{"id": i["id"], "location": i["location"], "severity": i["severity"], "title": i["title"]} for i in carried],
         ),
         ("prior", rows),
     ]
@@ -523,8 +654,11 @@ def render_report(manifest: dict, items_doc: dict, interpretation: dict, comment
     fyi = fyi_block(items)
     if fyi:
         blocks.append(fyi)
-    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments) for item in listed]
+    explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff) for item in listed]
     if explained:
         explained[0][0] = "## Explanation\n" + explained[0][0]
     blocks += [block for group in explained for block in group]
+    tail = not_shown_block(hidden)
+    if tail:
+        blocks.append(tail)
     return "\n\n".join(blocks) + "\n"

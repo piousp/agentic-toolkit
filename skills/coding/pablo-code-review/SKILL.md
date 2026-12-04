@@ -8,7 +8,8 @@ description: >-
   the detail each agent reported and the prior items, with no judgment file, a
   natural input for code-planner. Mode pr-review adds the judgment and writes
   the published report: verdict, flowchart of the changed files, explained
-  findings and draft comments, tracking prior items when the head moves. With
+  findings with the fragment they cite, a suggested fix and draft comments,
+  tracking prior items when the head moves. With
   no mode named, the published report is the result. Use for "review this PR",
   "review <PR URL>", "review a..b", "code review this diff" or a re-review of
   the same target. Needs the three agents installed, python3, and an
@@ -23,7 +24,7 @@ summary: Reviews a PR or commit range with three agents; a findings report or th
 Review one pull request or one git commit range. Three agents review the same diff; scripts parse their reports, merge and order the findings, and write one file per round. Steps 1-6 are the same in both modes:
 
 - code-review: the round ends at step 7 with `findings`, which writes the mechanical report `<out-dir>/<slug>-r<k>-findings.md`: the ids, the severities, the locations, the sources, the detail each agent reported and the prior items. No judgment file, no flowchart, no draft comment. It is a natural input for `code-planner`.
-- pr-review: steps 7-9 add the judgment and write the published report `<out-dir>/<slug>-r<k>.md`: the verdict, the flowchart of the changed files, one explanation per item and one draft comment. Two JSON files carry the judgment the scripts cannot make, and the scripts validate them.
+- pr-review: steps 7-9 add the judgment and write the published report `<out-dir>/<slug>-r<k>.md`: the verdict, the flowchart of the changed files, the fragment of the diff each item cites, one explanation per item with its suggested fix and one draft comment. Two JSON files carry the judgment the scripts cannot make, and the scripts validate them.
 
 With no mode named in the request, the result is the published report. The two files coexist: one round can be read in both modes and neither file overwrites the other.
 
@@ -37,6 +38,8 @@ With no mode named in the request, the result is the published report. The two f
 - severity: BLOCK, HIGH, MEDIUM, LOW, NIT, GAP, QUESTION, FYI. The verdict is BLOCK with any BLOCK item, NEEDS WORK with any HIGH item, PASS otherwise; FYI is listed apart and never counted;
 - round: one report of a target (`r1`, `r2`); a prior item is an item of an earlier round, cited `r<j>:<id>`;
 - draft: the comment proposed for posting on an item's line;
+- fix: the code block proposed under an item's example, the shape a repair takes; it is advice for the report and never goes to the PR;
+- fragment: the lines of the diff at an item's location, written by the script under the item's title, markers kept; an item whose location is outside the diff or carries no line has none;
 - validated draft: the report an agent writes into the scratch directory of the round and parses there with the command its dispatch names in `validate:`; it is the text the parser accepted, and the only text saved as `<work>/<agent>.md`. This skill never spells that path: the `validate:` line is where it is named. `collect` reads the draft from the scratch directory when it is still there and the saved copy otherwise, so the text decided with is the text the parser accepted;
 - work directory `<work>`: the directory `prepare` prints, one per round; out-dir: the directory that holds every report and work directory of a target.
 
@@ -72,7 +75,9 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
 
 7. PR targets only: `python3 <skill-dir>/scripts/code_review.py comments <work>`. A `comments not checked` line is not an error; matching is skipped and the report says so.
 8. Read `items.json`, `manifest.json`, `comments.json` when present, and `diff.patch`. Copy `interpretation.template.json` to `interpretation.json` and fill it: read [references/interpretation.md](references/interpretation.md) and [references/draft-comments.md](references/draft-comments.md) first.
-9. `python3 <skill-dir>/scripts/code_review.py render <work>`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: read the report file at the path `render` printed, and make the final message that file's complete content, verbatim: front matter, header, Prior rounds, the Mermaid block, the Findings table, the FYI list and every explanation with its draft comment. Print nothing before or after it, no summary and no path line; [NEVER] shorten, reorder or re-explain it. The user must not have to ask for any part of it.
+9. `python3 <skill-dir>/scripts/code_review.py render <work> [--show SEVERITIES]`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: read the report file at the path `render` printed, and make the final message that file's complete content, verbatim: front matter, header, Prior rounds, the Mermaid block, the Findings table, the FYI list, every explanation with its fragment, its suggested fix and its draft comment, and the closing Not shown list. Print nothing before or after it, no summary and no path line; [NEVER] shorten, reorder or re-explain it. The user must not have to ask for any part of it.
+
+   The report shows one tier by default, the first the round holds: BLOCK, HIGH and GAP together, then MEDIUM alone, then LOW and NIT together. FYI is always listed apart; QUESTION is shown only when asked for. The tiers left out are named at the end under Not shown, with their ids and the phrase that brings them back. `--show low,question` adds the severities it names to the tier already shown and rewrites the same file, so the default tier never disappears by asking for a lower one. The front matter and the counts line always carry the whole round, so a re-review never loses a hidden item.
 
 A round read in both modes runs the steps of both: the shared six, then `findings`, then the three above.
 
@@ -115,7 +120,7 @@ Two files in the work directory are the coordinator's to write, and no others: `
 | File | When | It may | It may not | Rules |
 |---|---|---|---|---|
 | `merge.json`, schema `pablo-code-review/merge/v1` | step 5, both modes, only when `groups.json` lists a group | merge or split the records of each group, one line of reason per group | create, drop or rename a record; choose a severity, a title or an order | [references/merge.md](references/merge.md) |
-| `interpretation.json`, schema `pablo-code-review/interpretation/v1` | step 8, mode pr-review only | state the objectives, label the flowchart, explain each item with its example and draft, match an existing comment, classify each prior item | add or drop an id; change a severity, a location or the verdict | [references/interpretation.md](references/interpretation.md), [references/draft-comments.md](references/draft-comments.md) |
+| `interpretation.json`, schema `pablo-code-review/interpretation/v1` | step 8, mode pr-review only | state the objectives, label the flowchart, explain each item with its example, its suggested fix and its draft, match an existing comment, classify each prior item | add or drop an id; change a severity, a location or the verdict | [references/interpretation.md](references/interpretation.md), [references/draft-comments.md](references/draft-comments.md) |
 
 Mode code-review reads one reference, [references/merge.md](references/merge.md), at step 5. Mode pr-review reads that one there too and reads the other two at step 8. A reference file is never split by mode.
 

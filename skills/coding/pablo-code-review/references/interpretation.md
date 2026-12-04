@@ -15,7 +15,7 @@ Start from `interpretation.template.json`: it holds every key, so fill values an
 {"schema": "pablo-code-review/interpretation/v1",
  "objectives": ["<one line>"],
  "mermaid": {"nodes": {"n1": "<label>"}, "edges": [{"from": "n1", "to": "n2", "label": "<label or null>"}]},
- "items": {"B1": {"explanation": "...", "example": "...", "draft": "...", "existing_comment": null}},
+ "items": {"B1": {"explanation": "...", "example": "...", "fix": "...", "draft": "...", "existing_comment": null}},
  "prior": [{"id": "r1:B1", "status": "open", "reason": null, "current_id": "B1"}]}
 ```
 
@@ -27,14 +27,15 @@ One line per purpose the change sets out to serve, read from `context` and check
 
 - One label per template node, one node per file the diff leaves in place (`items.json` `nodes` gives the path and the item ids). The label says what the file does in this change: 1-60 characters from letters, digits, space and `. , : / _ ( ) + = ? ! ' -`.
 - Edges only where a diff line shows one changed file calling, importing or feeding another. The label names what passes (1-40 characters, same set) or is null.
-- No self-loop, no duplicate pair, no unknown node. The renderer adds the paths and the ids and keeps the chart flat.
+- The chart runs top to bottom (`flowchart TD`). No self-loop, no duplicate pair, no unknown node. The renderer adds the paths and the ids and keeps the chart flat.
 
 ## items
 
-One entry for every id except FYI, which has none.
+One entry for every id except FYI, which has none, whether or not the report shows it: the tiers filter what is printed, never what is written, and `--show` reads these entries when a lower tier is asked for. The fragment under each title is not written here: the script takes it from `diff.patch` at the item's primary location.
 
 - `explanation`: plain language for a reader who skips the diff: what the changed code did, what it does now, why the item matters. Build it only from the members' fields and the lines they cite. A merged item explains the shared root cause; a QUESTION explains what is unknown and what settles it. Several lines are allowed, but no line starts with `#` and there is no code fence.
 - `example`: one worked case with real-looking values: the input, each step through the changed code, the wrong result, taken from the item's own scenario, trigger or evidence. A non-empty string for BLOCK, HIGH and MEDIUM; a string or null for the rest.
+- `fix`: the repair, as one fenced code block and nothing around it, or `null` when the repair is not concrete or does not fit one block. It follows the example in the report and never goes to the pull request. A GAP always carries the test it asks for, and `render` rejects a GAP without one. A QUESTION is free: `null` until the answer says which repair is right, a block when the doubt does not change the repair. The block needs no located anchor: a whole-file gap and a fix that spans several files can still show one.
 - `draft`: see [draft-comments.md](draft-comments.md).
 - `existing_comment`: see the next section.
 
@@ -70,15 +71,17 @@ Each line is one `interpretation.json: <path>: <problem>` message on stderr, wit
 | `objectives` a non-empty list of single non-empty lines | render |
 | `mermaid.nodes` names exactly the template nodes; labels 1-60 characters from the allowed set | render |
 | Edges have `from`, `to`, `label`; known nodes, no self-loop, no duplicate pair; label null or 1-40 characters | render |
-| `items` holds every non-FYI id and no other; each entry has exactly the four keys | render |
+| `items` holds every non-FYI id and no other; each entry has exactly the five keys | render |
 | `explanation` non-empty, no line starting with `#`, no code fence | render |
 | `example` a non-empty string for BLOCK, HIGH and MEDIUM, a string or null otherwise | render |
+| `fix` null or exactly one fenced block: the opening line, some lines, the closing fence; never null on a GAP | render |
 | `draft` rules of [draft-comments.md](draft-comments.md) marked render | render |
 | `existing_comment` null without a checked `comments.json`, else null or an id present in it | render |
 | `prior` holds every manifest id once, none unknown; status is open, resolved or outdated | render |
 | `reason` null or one non-empty line; `current_id` only with `open`, naming a non-FYI item | render |
 | Labels describe the file's role in this change; edges follow real diff lines | judgment |
 | The explanation and example hold only what the members' fields and the diff support | judgment |
+| The `fix` is a concrete repair of the item, small enough to read, and the one the item's members point at | judgment |
 | The match is the same file and the same problem; no match on doubt | judgment |
 | `existing_comment` is a candidate, or a review or issue comment that names file and problem | judgment |
 | No match for a comment that restates an earlier draft of this target | judgment |

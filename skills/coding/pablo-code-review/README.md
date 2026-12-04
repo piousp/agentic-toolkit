@@ -18,11 +18,17 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one explanation per item and one draft comment |
+| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one explanation per item with the fragment it cites, a suggested fix and a draft comment |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The two files are siblings in the
 out-dir and neither overwrites the other, so one round can be read both ways.
+
+The published report shows one tier at a time: BLOCK, HIGH and GAP together, then MEDIUM alone, then
+LOW and NIT together, whichever the round holds first. FYI is always listed apart and QUESTION waits
+to be asked for. What is left out is named at the end, with its ids and the phrase that brings it
+back, and `render --show` adds the severities it names to the tier already shown, rewriting the same file. The front matter and the
+counts line always carry the whole round, so hiding a tier never loses it from the next round.
 
 The findings file carries no flowchart, no explanation and no draft comment. It does carry the
 verdict and its counts, which the scripts settle from the severities. That is what makes it a clean

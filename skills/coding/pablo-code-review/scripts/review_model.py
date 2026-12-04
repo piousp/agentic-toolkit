@@ -382,7 +382,7 @@ def template(items: tuple[Item, ...], node_list: list[dict[str, object]], prior:
         "objectives": [],
         "mermaid": {"nodes": {node["node"]: "" for node in node_list}, "edges": []},
         "items": {
-            item.id: {"explanation": "", "example": None, "draft": None, "existing_comment": None}
+            item.id: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None}
             for item in items
             if item.severity != "FYI"
         },

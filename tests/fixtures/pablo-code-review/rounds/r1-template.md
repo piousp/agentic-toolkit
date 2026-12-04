@@ -19,7 +19,7 @@ prior: []
 
 ## Flow
 ```mermaid
-flowchart LR
+flowchart TD
   n1["src/new-util.ts: new rounding helper (N1, Q1, Q2)"]
   n2["src/order.ts: order total calculation (H1, L1, G1)"]
   n3["src/pay.ts: payment retry (B1, L2)"]

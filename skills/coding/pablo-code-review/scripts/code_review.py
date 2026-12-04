@@ -227,9 +227,25 @@ def build_parser() -> argparse.ArgumentParser:
     parse.add_argument("--agent", choices=AGENTS, required=True)
     parse.add_argument("report")
 
-    for name in ("collect", "finalize", "comments", "render", "findings"):
+    for name in ("collect", "finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
+    publish = commands.add_parser("render", help="write the published report")
+    publish.add_argument("work")
+    publish.add_argument(
+        "--show", help="comma-separated severities to show; without it the report shows the first tier the round holds"
+    )
     return parser
+
+
+def shown_tiers(text: str | None) -> set[str] | None:
+    """The severities `--show` names, lower case accepted, or None when the flag is absent."""
+    if text is None:
+        return None
+    names = {name.strip().upper() for name in text.split(",") if name.strip()}
+    unknown = sorted(names - set(review_render.TIERS))
+    if not names or unknown:
+        raise Guard(f"--show takes severities from {', '.join(review_render.TIERS)}: {' '.join(unknown) or 'nothing'}", 2)
+    return names
 
 
 @dataclass(frozen=True)
@@ -666,7 +682,9 @@ def render(args: argparse.Namespace) -> int:
     if problems:
         raise refuse(problems, 1)
     try:
-        report = review_render.render_report(manifest, items_doc, interpretation, comments)
+        report = review_render.render_report(
+            manifest, items_doc, interpretation, comments, read_patch(manifest_diff(work, manifest)), shown_tiers(args.show)
+        )
     except review_render.RenderError as error:
         raise refuse(error.problems, 1) from error
     path = work.parent / f"{manifest['slug']}-r{manifest['round']}.md"
