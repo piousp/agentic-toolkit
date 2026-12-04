@@ -15,6 +15,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `scripts/check_repo.py`: the frontmatter block goes through a real YAML parser before any field is extracted, and pyyaml is required by the check.
 - `.github/workflows/ci.yml`: both jobs install pyyaml before the checks run.
 - `tests/run_tests.sh`: one case pins the frontmatter gate on a file a regex reader accepts.
+- `scripts/install.sh`: the executable bit is committed, so the script runs directly as well as through `sh`.
 
 ### Fixed
 
