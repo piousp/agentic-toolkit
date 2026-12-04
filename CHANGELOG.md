@@ -9,11 +9,21 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the report writes the diff fragment under each item title and the suggested fix under its example.
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `render --show` widens the report to the severities it names.
 - `tests/fixtures/pablo-code-review/pipeline/expected-report-all.md`: the widened report of the pipeline round is pinned.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `render --add` brings a tier into a report already delivered and writes the added part in `<slug>-r<k>-added.md`.
+- `tests/run_tests.sh`: the node name, the node budget and the added part each have their case.
 - `skills/general/writing-agent-skills/SKILL.md`: three rules cover the quoted value, the folded description and the YAML parse before delivery.
 - `tests/fixtures/yaml-bad/`: a skill whose plain `summary` carries `": "` proves the frontmatter gate fails when it should.
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the item list leaves the report header and travels in `<slug>-r<k>.items.json`, the round document the next round reads.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a node shows the file name, keeping the directory only on a collision, and no node outgrows the width the diagram draws.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the explanation is the synthesis the judgment writes, and the fields of each agent stay in the mechanical report.
+- `skills/coding/pablo-code-review/scripts/review_model.py`: the front matter keeps the round head and the prior rows; the item list moved to the round document.
+- `skills/coding/pablo-code-review/SKILL.md`: step 9 names `--add` and the round document, and the file lists carry the two new siblings.
+- `skills/coding/pablo-code-review/references/interpretation.md`: the explanation is written as a synthesis and the node text follows the diagram width.
+- `skills/coding/pablo-code-review/README.md`: the report table and the tier paragraph name the round document and the added part.
+- `tests/run_tests.sh`: the hand-written rounds write their round document, and the goldens carry no item list in the header.
 - `skills/coding/pablo-code-review/SKILL.md`: posting the drafts needs the user's express authorization for that round, instead of being forbidden outright.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the flowchart runs top to bottom.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: one tier is shown by default, BLOCK with HIGH and GAP first, and the tiers left out are named at the end.

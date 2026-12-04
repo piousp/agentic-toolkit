@@ -2625,6 +2625,20 @@ pr_report "pablo-code-review render: two full runs are byte-identical" \
   "exit $status1/$status2, $(diff "$pr_d1/acme-widget-pr12-r1.md" "$pr_d2/acme-widget-pr12-r1.md" 2>&1 | head -10)"
 rm -rf "$pr_d1" "$pr_d2"
 
+# pr_render_expr <label> <python expression over review_render> <expected>: one pure function of the renderer, printed.
+pr_render_expr() {
+  want "pablo-code-review render: $1" || return 0
+  local got
+  got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$2" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import review_render
+print(eval(sys.argv[2]))
+PY
+)"
+  pr_report "pablo-code-review render: $1" "$([ "$got" = "$3" ] && echo 1 || echo 0)" "got '$got', want '$3'"
+}
+
 pr_has() { [ -f "$pr_rep" ] && grep -qxF -- "$1" "$pr_rep"; }
 pr_has_all() { [ -f "$pr_rep_all" ] && grep -qxF -- "$1" "$pr_rep_all"; }
 pr_report "pablo-code-review render: a pipe in a table cell is escaped" \
@@ -2641,6 +2655,51 @@ pr_report "pablo-code-review render: an item whose location is outside the diff 
   "$([ "$(awk '/^### Q3 QUESTION/,/^### Q4 QUESTION/' "$pr_rep_all" | grep -cx '```')" = 0 ] && echo 1 || echo 0)" "fragment present"
 pr_report "pablo-code-review render: the default tiers leave the lower ones out and name them at the end" \
   "$([ "$(grep -cx '^### B1 BLOCK src/pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep")" = 1 ] && ! grep -qx '### L1 LOW src/order.ts:15: Branch a | b can be one lookup' "$pr_rep" && pr_has '## Not shown' && pr_has '- LOW: 2 items (L1, L2); ask "show the LOW items"' && pr_has '- NIT: 1 item (N1); ask "show the NIT items"' && pr_has '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"' && echo 1 || echo 0)" "tier filter did not hold"
+pr_report "pablo-code-review render: the machine half of the round is written beside the report" \
+  "$([ -f "$pr_g/acme-widget-pr12-r1.items.json" ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$pr_g/acme-widget-pr12-r1.items.json")" = 11 ] && ! grep -q '^items: ' "$pr_rep" && echo 1 || echo 0)" "machinery file missing or the header still carries the items"
+pr_report "pablo-code-review render: the published report carries the synthesis, not the fields of each agent" \
+  "$([ -f "$pr_rep" ] && ! grep -qx '\*\*code-qa #1\*\*' "$pr_rep" && ! grep -q '^- Failure scenario: ' "$pr_rep" && echo 1 || echo 0)" "member fields present"
+pr_report "pablo-code-review findings: the mechanical report still carries the fields of each agent" \
+  "$(grep -qxF -- '**code-qa #1**' "$FIX/pablo-code-review/pipeline/expected-findings.md" && echo 1 || echo 0)" "member fields missing"
+
+pr_render_expr "a node shows the file name when no other file shares it" \
+  'review_render.short_paths(["a/b/c.ts", "a/d.ts"])' \
+  "{'a/b/c.ts': 'c.ts', 'a/d.ts': 'd.ts'}"
+
+pr_render_expr "a node shows its directory when two files share the file name" \
+  'review_render.short_paths(["x/i.md", "y/i.md"])' \
+  "{'x/i.md': 'x/i.md', 'y/i.md': 'y/i.md'}"
+
+pr_render_expr "a node text longer than the budget drops the ids" \
+  'review_render.node_text("f.py", "x" * 70, ["H1"])' \
+  "f.py: $(printf 'x%.0s' $(seq 70))"
+
+pr_render_expr "a node text longer than the budget is cut with an ellipsis" \
+  'review_render.node_text("f.py", "y" * 90, [])' \
+  "f.py: $(printf 'y%.0s' $(seq 71))..."
+
+pr_report "pablo-code-review render: no node line of the golden exceeds the budget" \
+  "$([ "$(awk '/^```mermaid/,/^```$/' "$pr_rep" | awk 'length > 84' | wc -l)" = 0 ] && echo 1 || echo 0)" "a node line is too wide"
+
+# --add brings one tier into a report already delivered and writes only what it brings.
+pr_g_add="$pr_c_root/golden-add"
+mkdir -p "$pr_g_add"
+cp -R "$pr_g_all/w" "$pr_g_add/w"
+env PYTHONHASHSEED=0 python3 "$code_review" render "$pr_g_add/w" --add question > "$pr_g_add/render.out" 2>&1
+status=$?
+pr_rep_add="$pr_g_add/acme-widget-pr12-r1-added.md"
+pr_report "pablo-code-review render: --add writes only the tier it brings and the updated Not shown list" \
+  "$([ "$status" -eq 0 ] && [ -f "$pr_rep_add" ] && grep -qx '## Added: QUESTION' "$pr_rep_add" && grep -q '^| Q1 | QUESTION | src/new-util.ts:5 ' "$pr_rep_add" && ! grep -q '^| B1 |' "$pr_rep_add" && grep -qx '## Not shown' "$pr_rep_add" && grep -qx -- '- NIT: 1 item (N1); ask "show the NIT items"' "$pr_rep_add" && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_g_add/render.out")"
+
+pr_report "pablo-code-review render: --add leaves the report itself carrying the tier it brought" \
+  "$([ "$status" -eq 0 ] && grep -qxF -- '### Q1 QUESTION src/new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding' "$pr_g_add/acme-widget-pr12-r1.md" && echo 1 || echo 0)" "the widened report is missing the tier"
+
+env PYTHONHASHSEED=0 python3 "$code_review" render "$pr_g_add/w" --show low --add question > "$pr_g_add/both.out" 2>&1
+status=$?
+pr_report "pablo-code-review render: --show and --add together are refused" \
+  "$([ "$status" -eq 2 ] && grep -q '^code-review: --show and --add' "$pr_g_add/both.out" && echo 1 || echo 0)" "exit $status, output $(cat "$pr_g_add/both.out")"
+
 pr_report "pablo-code-review render: a report that shows every tier carries no Not shown section" \
   "$([ -f "$pr_rep_all" ] && ! grep -qx '## Not shown' "$pr_rep_all" && echo 1 || echo 0)" "section present"
 pr_report "pablo-code-review render: the already-raised line carries author, link and status" \
@@ -2737,7 +2796,7 @@ pr_variant_golden items-reversed "items are written sorted by severity and id wh
 
 pr_variant_has quote-path "a double quote in a path is written as #quot; in the flowchart" \
   'items_doc["nodes"][0]["path"] = "src/a\"b.ts"' \
-  '  n1["src/a#quot;b.ts: new rounding helper (N1, Q1, Q2)"]'
+  '  n1["a#quot;b.ts: new rounding helper (N1, Q1, Q2)"]'
 
 pr_variant_has medium-tier "a round with no BLOCK, HIGH or GAP falls to the MEDIUM tier" \
   'for i in [j for j in items_doc["items"] if j["severity"] != "FYI"]:
@@ -2817,6 +2876,16 @@ pr_fence "a fragment holding a bare fence gets a longer marker" 'a\n```\nb' '```
 pr_fence "a fragment holding four backticks gets five" 'a\n````\nb' '`````'
 
 pr_fence "a fragment with no fence keeps three backticks" 'a\nb' '```'
+
+pr_excerpt "a removed line keeps its old number across two change groups in one hunk" \
+  'a.ts:1-4' \
+  'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,4 +1,4 @@\n a\n-b\n+B\n c\n-d\n+D' \
+  ' a~-b~+B~ c~-d~+D'
+
+pr_excerpt "a diff line that looks like a file header inside a skipped hunk is not read as one" \
+  'a.ts:1-2' \
+  'diff --git a/other.ts b/other.ts\n--- a/other.ts\n+++ b/other.ts\n@@ -1,1 +1,2 @@\n x\n+++ b/a.ts\n@@ -1,0 +2,1 @@\n+leak\ndiff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n+y = 2' \
+  '+y = 2'
 
 pr_excerpt "a quoted diff header resets the paths, so its lines stay out of the file before it" \
   'a.ts:1' \
@@ -2968,10 +3037,34 @@ pr_commit "$pr_rr_repo" change
 pr_rr_base="$(git -C "$pr_rr_repo" rev-parse main)"
 pr_rr_head="$(git -C "$pr_rr_repo" rev-parse feature)"
 pr_rr_template="$FIX/pablo-code-review/rounds/r1-template.md"
+# pr_split_round <report>: move the item list of a hand-written report into the machinery file beside it, as render writes it.
+pr_split_round() {
+  python3 - "$1" <<'PY'
+import json, sys
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().split("\n")
+end = lines.index("---", 1)
+items, prior, kept = None, None, []
+for line in lines[1:end]:
+    key, _, value = line.partition(": ")
+    if key == "items":
+        items = json.loads(value)
+    else:
+        if key == "prior":
+            prior = json.loads(value)
+        kept.append(line)
+round_number = next(json.loads(line.partition(": ")[2]) for line in kept if line.startswith("round: "))
+doc = {"schema": "pablo-code-review/round/v1", "round": round_number, "items": items, "prior": prior}
+open(path, "w", encoding="utf-8").write("\n".join(["---"] + kept + lines[end:]))
+open(path[:-3] + ".items.json", "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
+PY
+}
+
 # pr_rr_report <out-dir> <head sha> [round] [target]: the round-1 template as the report of that round and target, with that head.
 pr_rr_report() {
   mkdir -p "$1"
   sed -e "s#@HEAD@#$2#g" -e "s#^round: 1\$#round: ${3:-1}#" "$pr_rr_template" > "$1/widget-${4:-main..feature}-r${3:-1}.md"
+  pr_split_round "$1/widget-${4:-main..feature}-r${3:-1}.md"
 }
 # pr_rr_prepare <out-dir> [target]: runs prepare in the temp repo; sets $pr_rr_status, $pr_rr_stdout and $pr_rr_stderr.
 pr_rr_prepare() {
@@ -3391,12 +3484,14 @@ pr_report "pablo-code-review prepare: a gh failure is an environment error" \
 pr_g_round() {
   mkdir -p "$1"
   sed -e "s#@HEAD@#$2#g" -e "s#^round: 1\$#round: $3#" "$FIX/pablo-code-review/rounds/r1-template.md" > "$1/acme-widget-pr12-r$3.md"
+  pr_split_round "$1/acme-widget-pr12-r$3.md"
 }
 pr_g_round "$pr_g_root/same" "$pr_g_head" 1
 out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp same)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" --references "$pr_refs" 2>/dev/null)"
 status=$?
 pr_report "pablo-code-review prepare: a PR whose head is unchanged since the last round writes nothing" \
-  "$([ "$status" -eq 3 ] && [ "$(printf '%s\n' "$out" | sed -n 1p)" = "No changes since round r1 (head ${pr_g_head:0:7})." ] && [ "$(ls -A "$pr_g_root/same")" = 'acme-widget-pr12-r1.md' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 3 ] && [ "$(printf '%s\n' "$out" | sed -n 1p)" = "No changes since round r1 (head ${pr_g_head:0:7})." ] && [ "$(ls -A "$pr_g_root/same")" = "acme-widget-pr12-r1.items.json
+acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
   "exit $status, stdout '$out', out-dir holds '$(ls -A "$pr_g_root/same")'"
 
 pr_g_round "$pr_g_root/moved" "ffffffffffffffffffffffffffffffffffffffff" 1

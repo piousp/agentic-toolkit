@@ -179,8 +179,13 @@ def slugify(text: str) -> str:
     return SLUG_NOISE.sub("-", text).strip("-")
 
 
-def previous_round(out_dir: Path, slug: str) -> tuple[int, dict] | None:
-    """The highest-numbered report of the target in the out-dir, with its front matter; work dirs never count."""
+def round_path(report: Path) -> Path:
+    """The machine half of a round: its item list and prior rows, beside the report it belongs to."""
+    return report.with_suffix(".items.json")
+
+
+def previous_round(out_dir: Path, slug: str) -> tuple[int, dict, dict] | None:
+    """The highest-numbered report of the target, with its front matter and its machine half; work dirs never count."""
     pattern = re.compile(re.escape(slug) + r"-r([0-9]+)\.md")
     reports = []
     for path in out_dir.iterdir() if out_dir.is_dir() else ():
@@ -190,15 +195,22 @@ def previous_round(out_dir: Path, slug: str) -> tuple[int, dict] | None:
     if not reports:
         return None
     number, path = max(reports)
+    halves = round_path(path)
+    if not halves.is_file():
+        raise Guard(f"{path}: the round has no {halves.name} beside it", 2)
     try:
-        return number, review_model.read_front_matter(read_text(path))
+        front_matter = review_model.read_front_matter(read_text(path))
     except ValueError as error:
         raise Guard(f"{path}: {error}", 2) from error
+    try:
+        return number, front_matter, review_model.read_round(read_text(halves))
+    except ValueError as error:
+        raise Guard(f"{halves}: {error}", 2) from error
 
 
-def print_no_change(number: int, front_matter: dict) -> None:
+def print_no_change(number: int, front_matter: dict, round_doc: dict) -> None:
     print(f"No changes since round r{number} (head {front_matter['head_sha'][:7]}).\n")
-    print(review_render.prior_table(review_model.status_rows(front_matter)))
+    print(review_render.prior_table(review_model.status_rows(round_doc)))
 
 
 def continuable_work(out_dir: Path, slug: str, head_sha: str, number: int) -> Path | None:
@@ -233,6 +245,9 @@ def build_parser() -> argparse.ArgumentParser:
     publish.add_argument("work")
     publish.add_argument(
         "--show", help="comma-separated severities to show; without it the report shows the first tier the round holds"
+    )
+    publish.add_argument(
+        "--add", help="comma-separated severities to add to the report already delivered; writes the added part apart"
     )
     return parser
 
@@ -402,7 +417,7 @@ def prepare(args: argparse.Namespace) -> int:
             "files": [asdict(changed) for changed in files],
             "detect_files": review_model.detect_files(files),
             "context": source.context,
-            "prior": review_model.prior_set(previous[1]) if previous else [],
+            "prior": review_model.prior_set(previous[2]) if previous else [],
         },
     )
     print(f"{PREFIX}prepared r{round_number}; work: {work}")
@@ -681,15 +696,30 @@ def render(args: argparse.Namespace) -> int:
     )
     if problems:
         raise refuse(problems, 1)
+    asked = wanted_tiers(args.show)
+    added = wanted_tiers(args.add)
+    if asked is not None and added is not None:
+        raise Guard("--show and --add are one call each: --show rewrites the report, --add brings a tier into it", 2)
+    shown = added if added is not None else asked
+    diff = read_patch(manifest_diff(work, manifest))
     try:
-        report = review_render.render_report(
-            manifest, items_doc, interpretation, comments, read_patch(manifest_diff(work, manifest)), wanted_tiers(args.show)
+        report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
+        part = (
+            review_render.render_added(manifest, items_doc, interpretation, comments, diff, added)
+            if added is not None
+            else None
         )
     except review_render.RenderError as error:
         raise refuse(error.problems, 1) from error
     path = work.parent / f"{manifest['slug']}-r{manifest['round']}.md"
     write_atomic(path, report)
-    print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
+    write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
+    if part is None:
+        print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
+        return 0
+    added_path = work.parent / f"{manifest['slug']}-r{manifest['round']}-added.md"
+    write_atomic(added_path, part)
+    print(f"{PREFIX}report {path}; added {added_path}; verdict: {items_doc['verdict']}")
     return 0
 
 
