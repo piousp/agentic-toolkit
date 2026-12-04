@@ -7,10 +7,14 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `skills/general/writing-agent-skills/SKILL.md`: three rules cover the quoted value, the folded description and the YAML parse before delivery.
+- `tests/fixtures/yaml-bad/`: a skill whose plain `summary` carries `": "` proves the frontmatter gate fails when it should.
 
 ### Changed
 
 - `skills/general/writing-agents/SKILL.md`: the frontmatter section and the checklist carry the quoting rule.
+- `scripts/check_repo.py`: the frontmatter block goes through a real YAML parser before any field is extracted, and pyyaml is required by the check.
+- `.github/workflows/ci.yml`: both jobs install pyyaml before the checks run.
+- `tests/run_tests.sh`: one case pins the frontmatter gate on a file a regex reader accepts.
 
 ### Fixed
 

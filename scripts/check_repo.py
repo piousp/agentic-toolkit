@@ -14,6 +14,12 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:
+    print("check_repo: pyyaml is required (python3 -m pip install pyyaml)", file=sys.stderr)
+    sys.exit(2)
+
 CATEGORY_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 SKILL_REF_RE = re.compile(r"skill:([a-z0-9][a-z0-9-]*)")
@@ -23,7 +29,12 @@ MAX_SUMMARY = 100
 
 
 def parse_frontmatter(text):
-    """Return (fields, error). Handles plain scalars and folded blocks."""
+    """Return (fields, error). Validates the block as YAML, then reads the fields.
+
+    A regex reader accepts a plain scalar carrying `": "`, which YAML reads as a
+    nested mapping, so the artifact fails to load while the check reports it as
+    fine. The block goes through a real parser before any field is extracted.
+    """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None, "missing frontmatter block"
@@ -34,6 +45,13 @@ def parse_frontmatter(text):
             break
     if end is None:
         return None, "unterminated frontmatter block"
+
+    try:
+        parsed = yaml.safe_load("\n".join(lines[1:end]))
+    except yaml.YAMLError as error:
+        return None, f"frontmatter is not valid YAML: {' '.join(str(error).split())}"
+    if not isinstance(parsed, dict):
+        return None, "frontmatter is not a YAML mapping"
 
     raw = {}
     key = None
