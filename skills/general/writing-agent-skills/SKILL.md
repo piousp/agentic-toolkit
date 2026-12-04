@@ -26,6 +26,12 @@ A skill is a folder: `SKILL.md` (required) plus optional `scripts/`, `references
 - Loaded on demand: files under `scripts/`, `references/`, `assets/`.
 - [ALWAYS] reference those files by relative path ("read `references/first.md`").
 
+The frontmatter is YAML, and a key it cannot parse drops the skill from the session. The body is never reached, so nothing in it can explain the absence.
+
+- [MUST] quote every value that carries `": "` or starts with `[`, `{`, `*`, `&`, `!`, `|`, `>`. `summary: How to write an AGENT.md: tools` reads as a nested mapping and the file fails to parse; `summary: "How to write an AGENT.md: tools"` does not.
+- [MUST] use the `>` block marker for a `description` that runs past one line, with the continuation lines indented under it.
+- [MUST] parse the frontmatter with a real YAML parser before delivering: `python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]).read().split("---")[1])' SKILL.md`. A regex reader passes over the same defect, so a repository check built on one is not this check.
+
 This skill covers writing and structure only. A skill's own test suite is a separate concern with its own method.
 
 ## 2. Description

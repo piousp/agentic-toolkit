@@ -2,6 +2,20 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-04
+
+### Added
+
+- `skills/general/writing-agent-skills/SKILL.md`: three rules cover the quoted value, the folded description and the YAML parse before delivery.
+
+### Changed
+
+- `skills/general/writing-agents/SKILL.md`: the frontmatter section and the checklist carry the quoting rule.
+
+### Fixed
+
+- `skills/general/writing-agents/SKILL.md`: the `summary` value is quoted, so the frontmatter parses and the skill loads.
+
 ## 2026-12-03
 
 ### Added

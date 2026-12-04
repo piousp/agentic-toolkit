@@ -8,7 +8,7 @@ description: >
   [DO NOT] trigger for writing a skill (load skill:writing-agent-skills), for
   editing an existing agent's reference files, or for prose that is not an
   agent.
-summary: How to write an AGENT.md: tool whitelist, contract, prompt body, budget.
+summary: "How to write an AGENT.md: tool whitelist, contract, prompt body, budget."
 ---
 
 # Writing Agents
@@ -77,6 +77,7 @@ the harness the agent is written for.
 - `thinking`, `maxTurns`, `timeoutMs`: budget, not hope. Set them from the worst legitimate job, and raise them rather than teach the agent to work around a cut. A run truncated by a timeout returns a partial report that reads complete.
 - `skills`: only skills published alongside the agent, each one visible in the `description`.
 - [NEVER] commit a `model:` value. A model id belongs to an account and a budget, not to an artifact; document the reasoning level the agent expects in the body instead.
+- [MUST] quote or fold any value that carries `": "`. `summary: How to write an AGENT.md: tools` parses as a nested mapping and the file never loads, silently: the agent is absent from the session and the only trace is a load warning. `skill:writing-agent-skills` holds the rest of the YAML rules.
 
 The `description` does two jobs: it routes the dispatch and it is the only
 qualification the caller sees. Say what the agent takes in, what it returns,
@@ -148,3 +149,4 @@ artifacts make to it. [NEVER] leave a stub directory with a note in it.
 - The contract names its statuses, and its headings are literal where a parser reads them.
 - Every term the prompt uses is defined inside the agent, since the context it inherits is not there.
 - If the repository has its own checks, run them; if it keeps an index or a changelog, update them in the same commit as the agent.
+- The frontmatter parses with a real YAML parser. A repository check that reads the block with a regex will pass over `": "` inside a plain scalar, and the agent still does not load.
