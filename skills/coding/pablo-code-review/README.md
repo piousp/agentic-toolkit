@@ -18,11 +18,19 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one explanation per item and one draft comment |
+| `pr-review` | `<slug>-r<k>.md` | verdict, flowchart of the changed files, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The two files are siblings in the
 out-dir and neither overwrites the other, so one round can be read both ways.
+
+The published report shows one tier at a time: BLOCK, HIGH and GAP together, then MEDIUM alone, then
+LOW and NIT together, whichever the round holds first. FYI is always listed apart and QUESTION waits
+to be asked for. What is left out is named at the end, with its ids and the phrase that brings it
+back, and `render --show` adds the severities it names to the tier already shown, rewriting the same
+file. The round document beside it and the counts line carry the whole round, so hiding a tier never
+loses it from the next round. Asking for a tier of a report already delivered writes
+`<slug>-r<k>-added.md` with only what that request brought, so nothing is printed twice.
 
 The findings file carries no flowchart, no explanation and no draft comment. It does carry the
 verdict and its counts, which the scripts settle from the severities. That is what makes it a clean
@@ -52,9 +60,10 @@ the `repo:` tree the agent reads, the reviewed-head line when that tree stands e
 `validate:` command of the round. So a question with one lens in it costs one agent, and this pass
 with its three dispatches would be waste.
 
-Two more things it will not do. It never posts, resolves or edits a comment on the PR: it drafts the
-comment, and posting stays with you. It never fixes what it finds, either; `code-implementer` applies
-a change, one approved step per dispatch.
+It drafts the comment; posting it needs your express word for that round. The round asks first,
+naming the target, how many comments and which ids, and posts only what you approved: it never posts,
+resolves or edits a comment by itself. Nor does it fix what it finds; `code-implementer` applies a
+change, one approved step per dispatch.
 
 ## The pass
 

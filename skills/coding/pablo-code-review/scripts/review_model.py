@@ -382,7 +382,7 @@ def template(items: tuple[Item, ...], node_list: list[dict[str, object]], prior:
         "objectives": [],
         "mermaid": {"nodes": {node["node"]: "" for node in node_list}, "edges": []},
         "items": {
-            item.id: {"explanation": "", "example": None, "draft": None, "existing_comment": None}
+            item.id: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None}
             for item in items
             if item.severity != "FYI"
         },
@@ -390,7 +390,9 @@ def template(items: tuple[Item, ...], node_list: list[dict[str, object]], prior:
     }
 
 
-FRONT_ROWS = {
+ROUND_KEYS = ("schema", "round", "items", "prior")
+ROUND_SCHEMA = "pablo-code-review/round/v1"
+ROUND_ROWS = {
     "items": {"id", "location", "severity", "title"},
     "prior": {"current_id", "id", "reason", "status", "title"},
 }
@@ -408,40 +410,55 @@ def read_front_matter(text: str) -> dict:
             doc[key] = json.loads(value)
         except ValueError:
             raise ValueError(f"line {number}: front matter must be `key: <one-line JSON>`") from None
-    for name, keys in FRONT_ROWS.items():
-        rows = doc.get(name)
-        if not isinstance(rows, list) or any(not isinstance(row, dict) or set(row) != keys for row in rows):
-            raise ValueError(f"front matter {name} must be a list of objects with {', '.join(sorted(keys))}")
     if not isinstance(doc.get("head_sha"), str) or not isinstance(doc.get("round"), int):
         raise ValueError("front matter needs a string head_sha and an integer round")
     return doc
 
 
-def round_items(front_matter: dict) -> list[dict]:
+def read_round(text: str) -> dict:
+    """The machine half of a round: its item list and its prior rows, kept beside the report; a bad file is a ValueError."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise ValueError("not valid JSON") from None
+    if not isinstance(doc, dict) or set(doc) != set(ROUND_KEYS):
+        raise ValueError(f"must be an object with exactly {', '.join(ROUND_KEYS)}")
+    if doc["schema"] != ROUND_SCHEMA:
+        raise ValueError(f'schema must be "{ROUND_SCHEMA}"')
+    if not isinstance(doc["round"], int):
+        raise ValueError("round must be an integer")
+    for name, keys in ROUND_ROWS.items():
+        rows = doc[name]
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or set(row) != keys for row in rows):
+            raise ValueError(f"{name} must be a list of objects with {', '.join(sorted(keys))}")
+    return doc
+
+
+def round_items(round_doc: dict) -> list[dict]:
     """The items of a round under the ids the next round knows them by."""
-    return [{**item, "id": f"r{front_matter['round']}:{item['id']}"} for item in front_matter["items"]]
+    return [{**item, "id": f"r{round_doc['round']}:{item['id']}"} for item in round_doc["items"]]
 
 
-def prior_set(front_matter: dict) -> list[dict]:
+def prior_set(round_doc: dict) -> list[dict]:
     """The prior items of the next round: this round's items, then its rows still open and not found again."""
     carried = [
         {"id": row["id"], "title": row["title"], "severity": None, "location": None}
-        for row in front_matter["prior"]
+        for row in round_doc["prior"]
         if row["status"] == "open" and row["current_id"] is None
     ]
     unique: dict[str, dict] = {}
-    for row in round_items(front_matter) + carried:
+    for row in round_items(round_doc) + carried:
         unique.setdefault(row["id"], row)
     return list(unique.values())
 
 
-def status_rows(front_matter: dict) -> list[dict]:
+def status_rows(round_doc: dict) -> list[dict]:
     """The rows of the no-change table: this round's items as open, then its prior rows as they stand."""
     items = [
         {"id": item["id"], "title": item["title"], "status": "open", "reason": None, "current_id": None}
-        for item in round_items(front_matter)
+        for item in round_items(round_doc)
     ]
-    return items + front_matter["prior"]
+    return items + round_doc["prior"]
 
 
 def thread_states(page: dict) -> dict[int, tuple[bool, bool]]:

@@ -6,11 +6,36 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the report writes the diff fragment under each item title and the suggested fix under its example.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `render --show` widens the report to the severities it names.
+- `tests/fixtures/pablo-code-review/pipeline/expected-report-all.md`: the widened report of the pipeline round is pinned.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `render --add` brings a tier into a report already delivered and writes the added part in `<slug>-r<k>-added.md`.
+- `tests/run_tests.sh`: the node name, the node budget and the added part each have their case.
 - `skills/general/writing-agent-skills/SKILL.md`: three rules cover the quoted value, the folded description and the YAML parse before delivery.
 - `tests/fixtures/yaml-bad/`: a skill whose plain `summary` carries `": "` proves the frontmatter gate fails when it should.
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the item list leaves the report header and travels in `<slug>-r<k>.items.json`, the round document the next round reads.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a node shows the file name, keeping the directory only on a collision, and no node outgrows the width the diagram draws.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the explanation is the synthesis the judgment writes, and the fields of each agent stay in the mechanical report.
+- `skills/coding/pablo-code-review/scripts/review_model.py`: the front matter keeps the round head and the prior rows; the item list moved to the round document.
+- `skills/coding/pablo-code-review/SKILL.md`: step 9 names `--add` and the round document, and the file lists carry the two new siblings.
+- `skills/coding/pablo-code-review/references/interpretation.md`: the explanation is written as a synthesis and the node text follows the diagram width.
+- `skills/coding/pablo-code-review/README.md`: the report table and the tier paragraph name the round document and the added part.
+- `tests/run_tests.sh`: the hand-written rounds write their round document, and the goldens carry no item list in the header.
+- `skills/coding/pablo-code-review/SKILL.md`: posting the drafts needs the user's express authorization for that round, instead of being forbidden outright.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the flowchart runs top to bottom.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: one tier is shown by default, BLOCK with HIGH and GAP first, and the tiers left out are named at the end.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the front matter and the counts line carry the whole round whatever tier is shown.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: a GAP item carries the draft that asks for its test.
+- `skills/coding/pablo-code-review/scripts/review_model.py`: the interpretation template carries a `fix` for every item.
+- `skills/coding/pablo-code-review/SKILL.md`: step 9 and the judgment table cover the tiers, the fragment, the fix and the closing list.
+- `skills/coding/pablo-code-review/references/interpretation.md`: the `fix` rule, the derived fragment and the top-to-bottom chart are written down.
+- `skills/coding/pablo-code-review/references/draft-comments.md`: GAP leaves the null rule and joins the question tone.
+- `skills/coding/pablo-code-review/README.md`: the published report names its tiers and what one round carries.
+- `tests/run_tests.sh`: the tier ladder, the fragment, the fix, the GAP draft and `--show` each have their case.
+- `tests/fixtures/pablo-code-review/`: the pipeline and rounds fixtures carry the `fix` key and the GAP drafts.
 - `skills/general/writing-agents/SKILL.md`: the frontmatter section and the checklist carry the quoting rule.
 - `scripts/check_repo.py`: the frontmatter block goes through a real YAML parser before any field is extracted, and pyyaml is required by the check.
 - `.github/workflows/ci.yml`: both jobs install pyyaml before the checks run.
@@ -19,6 +44,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a quoted `diff --git` header is read through the same decoder the manifest uses, so its items get their fragment.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a byte outside UTF-8 in a fragment reaches the report as U+FFFD, so the next round can read the previous report.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the fragment is fenced with a marker longer than any backtick run it holds, so a fence inside the fragment no longer closes its own block.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a file header the diff grammar does not read resets the paths, so the lines after it stay out of the file before it.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the draft shape and the fix shape share one fence predicate.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `wanted_tiers` names the flag parser, one letter away from the tier set it feeds.
+- `skills/coding/pablo-code-review/README.md`: the tier paragraph wraps at the file's width.
 - `skills/general/writing-agents/SKILL.md`: the `summary` value is quoted, so the frontmatter parses and the skill loads.
 
 ## 2026-12-03
