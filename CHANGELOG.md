@@ -20,6 +20,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/builder/AGENT.md`: the MCP wildcard leaves the tool list, `codemode` is named as the way to the MCP tools, and the report prints a verified line, a timed-out result and its headings verbatim.
 - `agents/general/planner/AGENT.md`: the turn budget is set, skills are no longer inherited, the delivered plan prints a `COMPLETED` or `PARTIAL` status, and the timeout is named as the hard cut.
 - `agents/general/worker/AGENT.md`: the MCP wildcard leaves the tool list, the turn budget is set, `inheritSkills` is documented, and the fail-closed adds the `LENS_CONFLICT` line.
+- `agents/research/scout/AGENT.md`: the turn budget and timeout are set, `thinking` is quoted so YAML does not read it as a boolean, and a forbidden demand ends with the `ERROR` status.
 
 ## 2026-12-04
 
