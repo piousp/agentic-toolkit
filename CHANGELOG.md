@@ -9,6 +9,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `scripts/audit_findings.py`: every finding of an audit report is judged against the artifact it audits and its verdict is the highest probability among valid, invalid and uncertain.
 - `tests/fixtures/findings/`, `tests/run_tests.sh`: the accepted verdict, the exact tie, the missing answer, the state that carries the audited artifact and the report with no findings each have their case.
 
+### Fixed
+
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the turn budget is set and the README stops promising a `- None` line the contract forbids.
+
 ## 2026-12-04
 
 ### Added
