@@ -21,6 +21,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/planner/AGENT.md`: the turn budget is set, skills are no longer inherited, the delivered plan prints a `COMPLETED` or `PARTIAL` status, and the timeout is named as the hard cut.
 - `agents/general/worker/AGENT.md`: the MCP wildcard leaves the tool list, the turn budget is set, `inheritSkills` is documented, and the fail-closed adds the `LENS_CONFLICT` line.
 - `agents/research/scout/AGENT.md`: the turn budget and timeout are set, `thinking` is quoted so YAML does not read it as a boolean, and a forbidden demand ends with the `ERROR` status.
+- `agents/research/web-scout/AGENT.md`: the output prints a status for a complete pass and for a partial one, the description names what the agent refuses, the fail-closed names a lens that asks for a tool outside the whitelist, and the timeout is set.
 
 ## 2026-12-04
 
