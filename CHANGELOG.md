@@ -28,6 +28,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/general/pablo-goal-discovery/SKILL.md`: the provenance note and the meta remarks leave the body and the closing rule keeps its marker without the aside.
 - `skills/general/writing-agent-skills/SKILL.md`: the quoted-value rule names the block-scalar exception, the relative-path rule is stated once, and the source section with its external link is gone.
 - `skills/general/writing-agents/SKILL.md`: the rule forbids a `model` value tied to one account instead of forbidding the field outright.
+- `skills/pi-tooling/find-pi-session/SKILL.md`: the artifacts directory is described as the script builds it, with the extension replaced by `.files`.
 
 ## 2026-12-04
 
