@@ -13,6 +13,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `AGENTS.md`: the portability rule forbids the absolute path that depends on a machine or an account, and admits the fixed POSIX constant a published contract has to name.
 
+- `agents/general/planner/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/research/web-scout/AGENT.md`, `docs/conventions.md`: the fail-closed case a lens causes has one name, `LENS_CONFLICT`, apart from the `LENS_MISSING` of an absent lens.
+
 ### Fixed
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the turn budget is set and the README stops promising a `- None` line the contract forbids.
