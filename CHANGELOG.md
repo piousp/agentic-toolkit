@@ -24,6 +24,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/research/web-scout/AGENT.md`: the output prints a status for a complete pass and for a partial one, the description names what the agent refuses, the fail-closed names a lens that asks for a tool outside the whitelist, and the timeout is set.
 - `skills/coding/pablo-code-review/SKILL.md`: the report and step 9 bullets are split by subject and the rule for a dispatch with no validated draft is stated once.
 - `skills/coding/pablo-coding-style/SKILL.md`, `skills/coding/pablo-coding-style/references/gof/mechanics.md`, `skills/coding/pablo-coding-style/references/gof/scala.md`: "principal" replaces "principle", the duplicated comment rule becomes a pointer, and the padding adverbs are gone.
+- `skills/coding/pablo-refactor/SKILL.md`: the parenthetical replaces the em dashes and the rule that keeps the plan out of a file is stated once.
 
 ## 2026-12-04
 
