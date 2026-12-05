@@ -23,6 +23,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/research/scout/AGENT.md`: the turn budget and timeout are set, `thinking` is quoted so YAML does not read it as a boolean, and a forbidden demand ends with the `ERROR` status.
 - `agents/research/web-scout/AGENT.md`: the output prints a status for a complete pass and for a partial one, the description names what the agent refuses, the fail-closed names a lens that asks for a tool outside the whitelist, and the timeout is set.
 - `skills/coding/pablo-code-review/SKILL.md`: the report and step 9 bullets are split by subject and the rule for a dispatch with no validated draft is stated once.
+- `skills/coding/pablo-coding-style/SKILL.md`, `skills/coding/pablo-coding-style/references/gof/mechanics.md`, `skills/coding/pablo-coding-style/references/gof/scala.md`: "principal" replaces "principle", the duplicated comment rule becomes a pointer, and the padding adverbs are gone.
 
 ## 2026-12-04
 
