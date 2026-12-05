@@ -18,6 +18,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/refactor-planner/references/detection.md`: the turn budget is set, the fallback for the reference directory names no machine path, the README lists the JavaScript and Python cues files, and the contents index matches its headings.
 - `agents/general/analyst/AGENT.md`: the turn budget is set and a lens that contradicts the whitelist ends the run with the `LENS_CONFLICT` line.
 - `agents/general/builder/AGENT.md`: the MCP wildcard leaves the tool list, `codemode` is named as the way to the MCP tools, and the report prints a verified line, a timed-out result and its headings verbatim.
+- `agents/general/planner/AGENT.md`: the turn budget is set, skills are no longer inherited, the delivered plan prints a `COMPLETED` or `PARTIAL` status, and the timeout is named as the hard cut.
 
 ## 2026-12-04
 
