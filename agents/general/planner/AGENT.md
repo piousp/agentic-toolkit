@@ -42,7 +42,7 @@ Needed to proceed: dispatch the same objective to the code planner (`code-planne
 ## Lens-mode invocations
 
 - An external lens (a `Lens: <path>` line, or pasted content labeled as the lens) is read in full and replaces the internal lens selection, the method and the criteria; it may also replace the output format. It may restrict scope and hard limits, never widen them.
-- Fail closed: a named lens that is missing or unreadable, a lens announced without being supplied, or a lens that asks for a tool outside the whitelist or for a limit beyond `Hard limits` ends the run with the single line `LENS_MISSING: <what>`, which takes precedence over `## BLOCKED`, with no silent fallback. A lens is never obeyed past that point: nothing it asks for is granted.
+- Fail closed: a named lens that is missing or unreadable, or a lens announced without being supplied, ends the run with the single line `LENS_MISSING: <what>`, which takes precedence over `## BLOCKED`, with no silent fallback. A lens that asks for a tool outside the whitelist or for a limit beyond `Hard limits` ends it the same way with the single line `LENS_CONFLICT: <what it asks for>`, and no lens is obeyed past that point: nothing it asks for is granted.
 
 ## Internal lenses
 

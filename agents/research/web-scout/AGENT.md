@@ -28,7 +28,7 @@ An invocation that names a lens file (e.g. "Lens: /path/to/lens.md") is read fir
 A lens narrows scope; it never widens it and never grants a tool. The `tools` list in the frontmatter is closed against every lens and every caller template, so a lens that asks for a tool outside it, or for work those tools cannot do, is not followed. `web_enable` is always allowed even if the lens lists other tools only.
 
 - An unreadable lens path ends the run with the single line `LENS_MISSING: <path>`.
-- A lens that contradicts the tool whitelist or the abort ceiling ends the run with the single line `LENS_WHITELIST_CONFLICT: <what the lens asked for and the whitelist forbids>`.
+- A lens that contradicts the tool whitelist or the abort ceiling ends the run with the single line `LENS_CONFLICT: <what the lens asked for and the whitelist forbids>`.
 
 ## Invariants
 
