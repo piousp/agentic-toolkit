@@ -1,7 +1,7 @@
 ---
 name: pablo-refactor
 description: >-
-  Run the four-state refactor cycle — freeze, detect, select, plan — over one
+  Run the four-state refactor cycle (freeze, detect, select, plan) over one
   declared scope and return the consolidated plan in the conversation. Use for
   "what should I refactor here", "is a refactor worth it in this change", or any
   ask that names a scope and wants its refactor candidates turned into a plan.
@@ -22,8 +22,7 @@ the agent writes from the selected rows. `refactor-planner` is dispatched twice,
 `mode: detect` and once in `mode: plan`; four transitions of the state machine sit around and
 between those two dispatches.
 
-The cycle returns the consolidated plan verbatim in the conversation. The plan is the deliverable,
-and it never lands in a file.
+The cycle returns the consolidated plan verbatim in the conversation. The plan is the deliverable.
 
 ## Session artifact directory
 
@@ -211,8 +210,8 @@ A rejection is a stop, never a warning to carry forward.
   a detection dispatch, `select` before a planning dispatch.
 - Never restate the detection or the planning law in this file: no category rows, no thresholds, no
   filter rows, no plan steps, no seams.
-- Never choose for the person at `select`, unless the caller stated the partition rule in advance, and never treat a presented block as an accepted one.
-- Never write the plan to disk, and never edit the state file by hand: the script is its only
+- Never treat a presented block as an accepted one.
+- Never edit the state file by hand: the script is its only
   writer.
 - Never open a second cycle in one artifact directory. Archive `refactor-state.json` first, and let
   `freeze` start the next cycle in a clean directory.

@@ -20,9 +20,6 @@ prompt, discovery decisions, constraints, and success criteria, written to
 `goal.md` with the first `decisions.md` entry. Uses the mattpocock grilling
 method. Coordinator-only: no subagent cast beyond fact-lookup scouts.
 
-Grilling method sourced from mattpocock/skills; adapted (recommendation-first,
-emoji markers, confirmation before writes, no auto-advance).
-
 ## Session working directory
 
 This skill writes session-scoped artifacts (`goal.md`, `decisions.md`) to the
@@ -34,9 +31,8 @@ python3 <find-pi-session-dir>/scripts/find_pi_session.py --create
 ```
 
 Use the printed path literally wherever `<session-dir>` appears below; shell
-variables do not survive across tool calls. The dependency is deliberate and
-checked by the repository: without `skill:find-pi-session`, this skill cannot
-write its artifacts.
+variables do not survive across tool calls. Without `skill:find-pi-session`,
+this skill cannot write its artifacts.
 
 ## Entry conditions
 
@@ -82,7 +78,7 @@ ordering) are assumed and flagged as explicit assumptions in `goal.md`.
 **No progress.** If the frontier did not shrink, state that in the next header
 and propose closing the remainder with recommendations flagged as assumptions.
 
-**Recommended answers.** [ALWAYS] give a recommendation for every question -
+**Recommended answers.** [ALWAYS] give a recommendation for every question:
 the user should be able to answer "recommended" for the whole round. [NEVER]
 ask open-ended questions without one.
 
@@ -125,7 +121,7 @@ After Step 0, a frontier question that needs an environment fact (filesystem,
 tools, docs, web) is [NEVER] asked of the user, even for a single-file read;
 the user is asked only **decisions**. [ALWAYS] dispatch `scout` or `web-scout`
 and treat the running exploration as an **unsettled prerequisite**: only
-downstream questions wait; the rest proceed. Non-blocking by design.
+downstream questions wait; the rest proceed.
 
 ## Exit criteria
 
@@ -185,4 +181,4 @@ subagent write into `<session-dir>`.
 ## Critical
 
 **[NEVER]** proceed to implementation if this skill is called.
-**[NEVER]** skip the grilling, that's *the whole point* of this skill
+**[NEVER]** skip the grilling.

@@ -88,7 +88,7 @@ object Parser {
 ```
 
 This is idiomatic Scala regardless of whether you think of it as "the Factory Method pattern":
-the companion object's `apply`/named factory method is simply where construction logic for a type
+the companion object's `apply`/named factory method is where construction logic for a type
 lives.
 
 ## Patterns that still earn their keep in Scala

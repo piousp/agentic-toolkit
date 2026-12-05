@@ -6,8 +6,7 @@ prohibidas adaptadas al idioma.
 
 Objetivo: texto que suene escrito por una persona, no generado por un modelo.
 Las reglas valen para todo tipo de escritura: comentarios de código,
-revisiones de PR, resúmenes, ajustes, correos y redacción académica. Nada
-aquí es específico de un solo dominio.
+revisiones de PR, resúmenes, ajustes, correos y redacción académica.
 
 ## Antes de escribir
 

@@ -20,6 +20,7 @@ inheritProjectContext: true
 inheritSkills: true
 timeoutMs: 1800000
 thinking: medium
+maxTurns: 60
 skills: pablo-coding-style
 ---
 

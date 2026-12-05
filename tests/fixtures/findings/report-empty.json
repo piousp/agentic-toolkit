@@ -1,0 +1,7 @@
+{
+  "artifact": "agents/coding/code-qa/AGENT.md",
+  "kind": "agent",
+  "audited_with": "writing-agents",
+  "verdict": "The artifact holds.",
+  "findings": []
+}

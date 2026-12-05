@@ -1,7 +1,7 @@
 ---
 name: pablo-coding-style
 description: >-
-  Pablo's coding style and the principles behind it: YAGNI, then KISS, then DRY, then SOLID, plus FP, GoF and small surgical changes. Use when writing, editing or refactoring code, or when another skill loads or cites it as its principle source. [DO NOT] trigger on its own for prose, docs, planning, test design, "simplify this" or "clean this up" requests that ask for a plan rather than the edit, or vague requests.
+  Pablo's coding style and the principles behind it: YAGNI, then KISS, then DRY, then SOLID, plus FP, GoF and small surgical changes. Use when writing, editing or refactoring code, or when another skill loads or cites it as its principal source. [DO NOT] trigger on its own for prose, docs, planning, test design, "simplify this" or "clean this up" requests that ask for a plan rather than the edit, or vague requests.
 summary: "The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical edits."
 ---
 
@@ -11,10 +11,8 @@ summary: "The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical
 
 - [ALWAYS] prefer simple and readable code over elegant and terse code.
 - [ALWAYS] prefer explicit and to the point code over smart and implicit code.
-- [NEVER] explain or justify the implementation or the design in a comment. A comment arguing
-  for the code is a code smell: the reason lives in the code itself — a name, a type, a smaller
-  function, a test — never in prose. Code that needs that much explaining is rewritten, not
-  annotated; see [Comments](#comments).
+- [NEVER] explain or justify the implementation or the design in a comment. Code that needs that
+  much explaining is rewritten, not annotated; see [Comments](#comments).
 - [ALWAYS] reuse existing code over writing new code. The less written, the fewer bugs introduced.
 
 ## Coding Principles

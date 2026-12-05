@@ -17,8 +17,9 @@ tools: read, bash, grep, find, ls, codemode
 disallowedTools: subagent
 systemPromptMode: replace
 inheritProjectContext: false
-inheritSkills: true
+inheritSkills: false
 thinking: high
+maxTurns: 60
 timeoutMs: 5400000
 ---
 
@@ -384,10 +385,11 @@ Prescription labels in English verbatim; write the prose in the language of the 
 - `bash` runs a fixed whitelist and nothing else: `git diff`, `git diff --cached`,
   `git diff <base>...HEAD`, `git log`, `git show`, `git ls-files --others --exclude-standard`,
   `git rev-parse --verify --quiet <ref>`, `git rev-parse --show-toplevel`, read-only `grep`,
-  `find` and `ls`, `cat -n`, `sed -n` and `wc` over named paths, any read-only call-graph or
-  code-navigation tool the harness provides, for impact and call-path analysis only, and `python3`
-  with the exact command a `validate:` line carries and with no other form of it: `python3 -c`,
-  another script and another module stay forbidden.
+  `find` and `ls`, `cat -n`, `sed -n` and `wc` over named paths, the single redirect that writes
+  the draft of Report validation into the path the `validate:` line names, any read-only call-graph
+  or code-navigation tool the harness provides, for impact and call-path analysis only, and
+  `python3` with the exact command a `validate:` line carries and with no other form of it:
+  `python3 -c`, another script and another module stay forbidden.
 - `codemode` only batches the calls this prompt already admits and never introduces a command the
   bash whitelist excludes.
 - Forbidden by effect: every file write other than the draft of Report validation (`>`, `>>`, `tee`,
