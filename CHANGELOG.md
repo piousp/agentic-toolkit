@@ -15,6 +15,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-planner/AGENT.md`: the turn budget is set, the composition rule cites `pablo-coding-style` with its Algebraic Data Types exception instead of restating it, and `inheritSkills` says what it inherits.
 - `agents/coding/code-qa/AGENT.md`: skills are no longer inherited, the turn budget is set, and the bash whitelist admits the single redirect that writes the validated draft.
 - `agents/coding/code-reviewer/AGENT.md`: `codemode` leaves the tool list, the turn budget is set, the `-C <path>` form is admitted, and the code-2 path prints the `DIFF_UNAVAILABLE` token instead of leaving the caller to infer a status.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/refactor-planner/references/detection.md`: the turn budget is set, the fallback for the reference directory names no machine path, the README lists the JavaScript and Python cues files, and the contents index matches its headings.
 
 ## 2026-12-04
 
