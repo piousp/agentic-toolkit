@@ -46,7 +46,7 @@ The tables at the end of the index files are produced by `scripts/gen_index.py`.
 
 ## Portability rules
 
-Forbidden in every committed file: absolute paths, IP addresses, subnets, MAC addresses, hostnames, email addresses, credentials, and provider- or model-specific ids tied to one account. Personal-context material (home network, private projects, academic work tied to a thesis pipeline) stays out of this repository entirely.
+Forbidden in every committed file: absolute paths that depend on one machine or one account (a home directory, a working directory, a mount point, a path carrying a host or user name), IP addresses, subnets, MAC addresses, hostnames, email addresses, credentials, and provider- or model-specific ids tied to one account. A fixed POSIX constant that a published contract must name does not qualify: `/tmp/pi/session` and `/dev/null` read the same on every machine. Personal-context material (home network, private projects, academic work tied to a thesis pipeline) stays out of this repository entirely.
 
 ## Checks before finishing
 
