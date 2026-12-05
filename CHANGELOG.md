@@ -26,6 +26,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-coding-style/SKILL.md`, `skills/coding/pablo-coding-style/references/gof/mechanics.md`, `skills/coding/pablo-coding-style/references/gof/scala.md`: "principal" replaces "principle", the duplicated comment rule becomes a pointer, and the padding adverbs are gone.
 - `skills/coding/pablo-refactor/SKILL.md`: the parenthetical replaces the em dashes and the rule that keeps the plan out of a file is stated once.
 - `skills/general/pablo-goal-discovery/SKILL.md`: the provenance note and the meta remarks leave the body and the closing rule keeps its marker without the aside.
+- `skills/general/writing-agent-skills/SKILL.md`: the quoted-value rule names the block-scalar exception, the relative-path rule is stated once, and the source section with its external link is gone.
 
 ## 2026-12-04
 
