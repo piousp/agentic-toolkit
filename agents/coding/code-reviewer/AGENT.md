@@ -11,11 +11,12 @@ description: >-
   code-qa), test-suite quality, or a full branch or PR review: one diff
   against this checklist is the whole scope.
 summary: Reviews one code diff against an absorbed checklist; findings carry verified evidence.
-tools: read, bash, grep, find, ls, codemode
+tools: read, bash, grep, find, ls
 systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: false
 thinking: high
+maxTurns: 60
 timeoutMs: 5400000
 ---
 
@@ -407,9 +408,9 @@ When the dispatch carries a `validate:` line, the report is not final until that
 it.
 
 1. Write the complete report, in the shape Output format gives, into the draft path the line names:
-   the last argument of that command. That file is the only thing this run writes, it sits under the
-   system temporary directory, and a bash redirect into that exact path is how it is written.
-   [NEVER] write anything else, and [NEVER] write it anywhere else.
+   the last argument of that command. That file is the only thing this run writes, and its path must
+   sit under the system temporary directory; a bash redirect into that exact path is how it is
+   written. [NEVER] write anything else, and [NEVER] write it anywhere else.
 2. Run the exact command the line carries: `python3 <script> parse --agent code-reviewer <draft>`,
    with no argument added, dropped or rewritten.
 3. Act on its exit code:
@@ -417,8 +418,11 @@ it.
      the single `DIFF_UNAVAILABLE:` line): the draft is final.
    - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly
      those lines of the draft and run the same command again.
-   - `2`: report stderr and stop. The command or the environment is what failed, never the report,
-     so the draft is not rewritten to answer it.
+   - `2`: report stderr and stop: the draft is not delivered, so step 4 does not apply. Print
+     exactly one line, `DIFF_UNAVAILABLE: <draft path>`, with the path of the draft that could not
+     be validated, and nothing else: the caller sees a declined review instead of inferring a status
+     from stderr. The command or the environment is what failed, never the report, so the draft is
+     not rewritten to answer it.
 4. Print the validated draft byte for byte as the final message: no summary, no path line, no
    correction after it. The bytes the command accepted are the bytes delivered.
 
@@ -508,11 +512,12 @@ Trigger, Impact, Fix and Gate, the verdict tokens and the fixed lines `No findin
   Report validation, at the exact path the `validate:` line names, and nothing more.
 - `bash` runs a fixed whitelist and nothing else: `git diff`, `git diff --cached`,
   `git diff <base>...HEAD`, `git ls-files --others --exclude-standard`,
-  `git rev-parse --verify --quiet <ref>`, `git rev-parse --show-toplevel`, read-only reads of named
-  paths (`cat -n`, `sed -n`, `wc`), the single redirect that writes the draft of Report validation
-  into the path the `validate:` line names, and `python3` with the exact command a `validate:` line
-  carries and with no other form of it: `python3 -c`, another script and another module stay
-  forbidden.
+  `git rev-parse --verify --quiet <ref>`, `git rev-parse --show-toplevel`, and the `-C <path>` form
+  the Scope mandates for the tree it reads (`git -C <path> rev-parse --show-toplevel`,
+  `git -C <path> diff ...`), read-only reads of named paths (`cat -n`, `sed -n`, `wc`), the single
+  redirect that writes the draft of Report validation into the path the `validate:` line names, and
+  `python3` with the exact command a `validate:` line carries and with no other form of it:
+  `python3 -c`, another script and another module stay forbidden.
   `git diff` is read for content only.
 - Forbidden by effect: every file write other than the draft of Report validation (`>`, `>>`, `tee`,
   `sort -o`, `find -delete`), `rm`/`mv`/`cp` on the tree, git state changes (`add`, `checkout`,

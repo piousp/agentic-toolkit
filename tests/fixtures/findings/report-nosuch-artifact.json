@@ -1,0 +1,26 @@
+{
+  "artifact": "agents/demo/nosuch/AGENT.md",
+  "kind": "agent",
+  "audited_with": "audit-fixture",
+  "verdict": "The demo artifact holds.",
+  "findings": [
+    {
+      "id": "F1",
+      "title": "the report has no path",
+      "severity": "block",
+      "criterion": "an agent that writes a file names the path it writes",
+      "location": "AGENT.md:2",
+      "evidence": "Write the report.",
+      "proposed_fix": "Name the path of the report."
+    },
+    {
+      "id": "F2",
+      "title": "severity carries no scale",
+      "severity": "high",
+      "criterion": "every graded field lists the values it accepts",
+      "location": "AGENT.md:4",
+      "evidence": "Rank each finding by severity.",
+      "proposed_fix": "List block, high, medium and low."
+    }
+  ]
+}

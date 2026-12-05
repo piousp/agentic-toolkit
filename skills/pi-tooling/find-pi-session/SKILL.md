@@ -36,6 +36,6 @@ python3 scripts/find_pi_session.py --require  # fail when it does not exist
 
 ## Paths
 
-- Persistent session: the session file's sibling, with `.files` where the file
-  has `.jsonl`.
+- Persistent session: the session file's sibling, with its extension replaced
+  by `.files`.
 - Ephemeral session: `/tmp/pi/session/<PI_SESSION_ID>`.

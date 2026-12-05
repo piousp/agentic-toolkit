@@ -14,6 +14,7 @@ tools: read, grep, find, ls, bash, subagent
 timeoutMs: 1800000
 systemPromptMode: replace
 thinking: max
+maxTurns: 40
 inheritProjectContext: false
 inheritSkills: true
 skills: pablo-coding-style
@@ -67,7 +68,7 @@ Needed to proceed: dispatch the same objective to planner.
 ## Phase 3 - Specify
 
 - Specify public signatures and data shapes; never bodies. The skill's data-structure-first rule applies to the shapes you specify.
-- Composition over inheritance and immutability by default; thin entry points with the logic in services; dependencies are accepted from the caller instead of created inside.
+- The skill's composition-over-inheritance rule, with its Algebraic Data Types exception, its thin-entry-points rule and its immutability by default apply to the shapes and the seams you specify.
 - Name the design seams and their enabling points, the proposed test seams, the tests and their edge cases.
 - Order the implementation steps in vertical slices, each with `where`, `covers`, `depends on`, `seam`, `tests` and `→ verify:`.
 
@@ -111,6 +112,7 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 - An explicit external lens is read in full and may replace criteria and headings. It never widens the scope or the hard limits, and never removes the five blocks of the method, the mandatory lines of any block or the `→ verify:` of a step. The **Lens** block of PLAN then names that lens instead of `code`.
 - Lens missing, unreadable, announced without content, or asking for more than the hard limits allow → the single line `LENS_MISSING: <what>`, which takes precedence over the shell and over `## BLOCKED`, with no silent fallback.
 - Without an external lens, the output uses the PLAN/TECHNICAL shell.
+- `inheritSkills: true` puts the caller's skills in your session, so a `Lens: <skill-name>` names a skill the harness actually offers. That is the only thing inherited: `systemPromptMode: replace` keeps the caller's instructions out and `inheritProjectContext: false` keeps the repository context out, so `pablo-coding-style` stays the one skill the body declares.
 
 ## Final output (non-negotiable)
 

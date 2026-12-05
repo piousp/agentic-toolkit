@@ -11,7 +11,7 @@ summary: How to write, tighten and retire an agent skill, from frontmatter to te
 
 # Writing Agent Skills
 
-One rule overrides the rest when writing a skill:
+These three rules override the rest when writing a skill:
 
 - [NEVER] write meta references, self-thoughts, or anything in the body that is not an instruction.
 - [ALWAYS] keep it simple: simplicity is the goal, not a side effect.
@@ -28,7 +28,7 @@ A skill is a folder: `SKILL.md` (required) plus optional `scripts/`, `references
 
 The frontmatter is YAML, and a key it cannot parse drops the skill from the session. The body is never reached, so nothing in it can explain the absence.
 
-- [MUST] quote every value that carries `": "` or starts with `[`, `{`, `*`, `&`, `!`, `|`, `>`. `summary: How to write an AGENT.md: tools` reads as a nested mapping and the file fails to parse; `summary: "How to write an AGENT.md: tools"` does not.
+- [MUST] quote every value that carries `": "` or starts with `[`, `{`, `*`, `&`, `!`, `|`, `>`. A `>` block scalar is the exception: it needs no quotes, which is why the multi-line `description` uses one. `summary: How to write an AGENT.md: tools` reads as a nested mapping and the file fails to parse; `summary: "How to write an AGENT.md: tools"` does not.
 - [MUST] use the `>` block marker for a `description` that runs past one line, with the continuation lines indented under it.
 - [MUST] parse the frontmatter with a real YAML parser before delivering: `python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]).read().split("---")[1])' SKILL.md`. A regex reader passes over the same defect, so a repository check built on one is not this check.
 
@@ -67,7 +67,7 @@ Every line costs tokens, shapes behavior, and has to be maintained.
 - Body of `SKILL.md` under ~500 lines.
 - Split multi-topic skills into `references/*.md` files the agent loads only when needed.
 - If a reference file exceeds 500 lines, put a table of contents with line hints at the top.
-- If the skill is multi-staged, put each stage in its own file under `stages/` (a convention some skills use, not part of the layout) and reference them from `SKILL.md` by relative path.
+- If the skill is multi-staged, put each stage in its own file under `stages/` (a convention some skills use, not part of the layout).
 
 Shrinking a skill that grew too long is the same job in reverse: same rules, fewer words. Summarizing is a different job, and it loses rules.
 
@@ -102,7 +102,3 @@ When step order is fragile, that is not a skill problem: write a script in `scri
 ## 7. Keeping versus retiring
 
 Retire a skill when its `description` no longer fits the routing window, or when another skill or the base model covers its capability. Retirement deletes the directory and cleans the references other skills make to it. [NEVER] leave a stub folder behind.
-
-## Source
-
-Distilled from Philipp Schmid, "8 Tips for Writing Agent Skills", https://www.philschmid.de/agent-skills-tips. The original carries the full prose and examples.

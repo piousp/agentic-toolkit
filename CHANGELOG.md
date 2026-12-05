@@ -2,6 +2,35 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-05
+
+### Added
+
+- `scripts/audit_findings.py`: every finding of an audit report is judged against the artifact it audits and its verdict is the highest probability among valid, invalid and uncertain.
+- `tests/fixtures/findings/`, `tests/run_tests.sh`: the accepted verdict, the exact tie, the missing answer, the state that carries the audited artifact and the report with no findings each have their case.
+
+### Fixed
+
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the turn budget is set and the README stops promising a `- None` line the contract forbids.
+- `agents/coding/code-planner/AGENT.md`: the turn budget is set, the composition rule cites `pablo-coding-style` with its Algebraic Data Types exception instead of restating it, and `inheritSkills` says what it inherits.
+- `agents/coding/code-qa/AGENT.md`: skills are no longer inherited, the turn budget is set, and the bash whitelist admits the single redirect that writes the validated draft.
+- `agents/coding/code-reviewer/AGENT.md`: `codemode` leaves the tool list, the turn budget is set, the `-C <path>` form is admitted, and the code-2 path prints the `DIFF_UNAVAILABLE` token instead of leaving the caller to infer a status.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/refactor-planner/references/detection.md`: the turn budget is set, the fallback for the reference directory names no machine path, the README lists the JavaScript and Python cues files, and the contents index matches its headings.
+- `agents/general/analyst/AGENT.md`: the turn budget is set and a lens that contradicts the whitelist ends the run with the `LENS_CONFLICT` line.
+- `agents/general/builder/AGENT.md`: the MCP wildcard leaves the tool list, `codemode` is named as the way to the MCP tools, and the report prints a verified line, a timed-out result and its headings verbatim.
+- `agents/general/planner/AGENT.md`: the turn budget is set, skills are no longer inherited, the delivered plan prints a `COMPLETED` or `PARTIAL` status, and the timeout is named as the hard cut.
+- `agents/general/worker/AGENT.md`: the MCP wildcard leaves the tool list, the turn budget is set, `inheritSkills` is documented, and the fail-closed adds the `LENS_CONFLICT` line.
+- `agents/research/scout/AGENT.md`: the turn budget and timeout are set, `thinking` is quoted so YAML does not read it as a boolean, and a forbidden demand ends with the `ERROR` status.
+- `agents/research/web-scout/AGENT.md`: the output prints a status for a complete pass and for a partial one, the description names what the agent refuses, the fail-closed names a lens that asks for a tool outside the whitelist, and the timeout is set.
+- `skills/coding/pablo-code-review/SKILL.md`: the report and step 9 bullets are split by subject and the rule for a dispatch with no validated draft is stated once.
+- `skills/coding/pablo-coding-style/SKILL.md`, `skills/coding/pablo-coding-style/references/gof/mechanics.md`, `skills/coding/pablo-coding-style/references/gof/scala.md`: "principal" replaces "principle", the duplicated comment rule becomes a pointer, and the padding adverbs are gone.
+- `skills/coding/pablo-refactor/SKILL.md`: the parenthetical replaces the em dashes and the rule that keeps the plan out of a file is stated once.
+- `skills/general/pablo-goal-discovery/SKILL.md`: the provenance note and the meta remarks leave the body and the closing rule keeps its marker without the aside.
+- `skills/general/writing-agent-skills/SKILL.md`: the quoted-value rule names the block-scalar exception, the relative-path rule is stated once, and the source section with its external link is gone.
+- `skills/general/writing-agents/SKILL.md`: the rule forbids a `model` value tied to one account instead of forbidding the field outright.
+- `skills/pi-tooling/find-pi-session/SKILL.md`: the artifacts directory is described as the script builds it, with the extension replaced by `.files`.
+- `skills/writing/pablo-humanize-text/SKILL.md`, `skills/writing/pablo-humanize-text/SKILL.es.md`: the negative case uses the `[DO NOT]` form and the meta sentence leaves the English copy and its mirror.
+
 ## 2026-12-04
 
 ### Added

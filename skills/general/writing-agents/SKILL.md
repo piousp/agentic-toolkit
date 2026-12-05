@@ -76,7 +76,7 @@ the harness the agent is written for.
 - `inheritProjectContext`, `inheritSkills`: `false` by default. With `false` the prompt resolves no term outside itself, so no rule may live in repository documentation.
 - `thinking`, `maxTurns`, `timeoutMs`: budget, not hope. Set them from the worst legitimate job, and raise them rather than teach the agent to work around a cut. A run truncated by a timeout returns a partial report that reads complete.
 - `skills`: only skills published alongside the agent, each one visible in the `description`.
-- [NEVER] commit a `model:` value. A model id belongs to an account and a budget, not to an artifact; document the reasoning level the agent expects in the body instead.
+- [NEVER] commit a `model:` value that ties the agent to one account or provider. A model id belongs to an account and a budget, not to an artifact; document the reasoning level the agent expects in the body instead.
 - [MUST] quote or fold any value that carries `": "`. `summary: How to write an AGENT.md: tools` parses as a nested mapping and the file never loads, silently: the agent is absent from the session and the only trace is a load warning. `skill:writing-agent-skills` holds the rest of the YAML rules.
 
 The `description` does two jobs: it routes the dispatch and it is the only
@@ -144,7 +144,7 @@ artifacts make to it. [NEVER] leave a stub directory with a note in it.
 ## 8. Checklist before delivering
 
 - `name` equals the directory name, and the description routes and states the dependency if there is one.
-- `tools` is a closed list, `model` is absent, and the budget fields are set from the job.
+- `tools` is a closed list, no `model:` value ties the agent to one account, and the budget fields are set from the job.
 - What the agent must not do is written down, and the lane boundary with the neighbouring agent is named.
 - The contract names its statuses, and its headings are literal where a parser reads them.
 - Every term the prompt uses is defined inside the agent, since the context it inherits is not there.
