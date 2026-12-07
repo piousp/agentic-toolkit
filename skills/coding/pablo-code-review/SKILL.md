@@ -4,19 +4,16 @@ description: >-
   Review a pull request URL or a git commit range in one pass: the
   code-reviewer, code-qa and refactor-planner agents review the same diff and
   the scripts write one file per round, in one of two modes. Mode code-review
-  ends at the mechanical findings report: ids, severities, locations, sources,
-  the detail each agent reported and the prior items, with no judgment file, a
-  natural input for code-planner. Mode pr-review adds the judgment and writes
-  the published report: verdict, flowchart of the changed files, explained
-  findings with the fragment they cite, a suggested fix and draft comments,
-  tracking prior items when the head moves. With
-  no mode named, the published report is the result. Use for "review this PR",
-  "review <PR URL>", "review a..b", "code review this diff" or a re-review of
-  the same target. Needs the three agents installed, python3, and an
-  authenticated gh for a PR URL. [DO NOT] use for one lens alone (dispatch that
-  agent), to summarize a PR, to check its status, or to fix what the review
-  finds. Posting the drafts needs the user's express authorization for that
-  round: the skill asks first and never posts by itself.
+  ends at the mechanical findings report (ids, severities, locations, sources,
+  details, prior items) and feeds code-planner. Mode pr-review adds judgment
+  and writes the published report: verdict, flowchart, explained findings, a
+  suggested fix and draft comments. With no mode named, the published report is
+  the result. Use for "review this PR", "review <PR URL>", "review a..b",
+  "code review this diff" or a re-review. Needs the three agents installed,
+  python3, and an authenticated gh for a PR URL. [DO NOT] use for one lens
+  alone (dispatch that agent), to summarize a PR, to check its status, or to
+  fix what the review finds. Posting drafts needs the user's express
+  authorization for that round: the skill asks first and never posts by itself.
 summary: Reviews a PR or commit range with three agents; a findings report or the full report.
 ---
 
