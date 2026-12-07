@@ -8,7 +8,6 @@ description: >
   explicitly labeled as the lens) that replaces the default output format.
 summary: Finds files, symbols and references in a codebase, without analyzing them.
 tools: read, grep, find, ls, codemode
-maxTurns: 20
 timeoutMs: 1800000
 thinking: "off"
 systemPromptMode: replace

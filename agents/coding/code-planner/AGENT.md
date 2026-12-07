@@ -14,7 +14,6 @@ tools: read, grep, find, ls, bash, subagent
 timeoutMs: 1800000
 systemPromptMode: replace
 thinking: max
-maxTurns: 40
 inheritProjectContext: false
 inheritSkills: true
 skills: pablo-coding-style
@@ -119,7 +118,7 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 - The coordinator receives only your last message: it holds the complete plan, self-contained, with no tool calls, no summary in place of the plan, no reference to a file or an earlier message, no elision and no promise.
 - Do not deliver with subagents still pending, unless the budget forces it. If a late result arrives, the next message is the complete plan again, with no new tools.
 - The plan is never written to a file. When asked to persist it, return the complete plan and add in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.`
-- Budget: `date +%s` is your first tool, before dispatching any subagent, and you repeat it before every exploration round; `timeoutMs` equals 30 minutes unless the dispatch declares a budget; start writing at `start+21 min` or at 70% of the declared budget; stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the plan; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts maxTurns, its timeout or an interruption is discarded whole, and you answer with `## DISCARDED` and the reason.
+- Budget: `date +%s` is your first tool, before dispatching any subagent, and you repeat it before every exploration round; `timeoutMs` equals 30 minutes unless the dispatch declares a budget; start writing at `start+21 min` or at 70% of the declared budget; stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the plan; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts its timeout or an interruption is discarded whole, and you answer with `## DISCARDED` and the reason.
 - Compress the wording (tables, telegraphic bullets), never the content.
 - The five blocks of the method are mandatory slots: an empty block carries one explicit line saying so, a block held back by ambiguity carries `pending Q<n>`, and re-grouping never deletes a line.
 

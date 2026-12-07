@@ -3,23 +3,22 @@ name: worker
 description: >
   General-purpose executor for any task the coordinator delegates that no other
   agent covers: writing, local research that also produces changes, shell
-  commands, file operations. Tools: read/write/edit/bash/grep/find/ls/codemode,
-  which also reaches MCP tools; no web search, no subagents. No project-specific
-  context. Use for tasks that don't fit a specialized agent. Accepts an optional
-  lens (`Lens: <path>` or `Lens: <skill-name>`) that overrides its default method
-  and output contract.
+  commands, file operations. Tools: read/write/edit/bash/grep/find/ls/codemode
+  plus MCP tools; no web search, no subagents. No project-specific context. Use
+  for tasks that don't fit a specialized agent. Accepts an optional lens
+  (`Lens: <path>` or `Lens: <skill-name>`) that overrides its default method and
+  output contract.
   [DO NOT] use for code as the deliverable: a code change that justifies a plan
   belongs to the planning lane, and one too small to plan is the coordinator's
   own work. [DO NOT] use for planning (use planner or code-planner), read-only
   analysis (use analyst), recon (use scout), anything needing the web (use
   web-scout), or builds, compiles and test runs (use builder).
 summary: Executes one delegated non-code task end to end and reports what it did.
-tools: read, write, edit, bash, grep, find, ls, codemode
+tools: read, write, edit, bash, grep, find, ls, codemode, mcp__*
 systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: true
 thinking: medium
-maxTurns: 50
 timeoutMs: 1800000
 ---
 

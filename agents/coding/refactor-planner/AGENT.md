@@ -18,7 +18,6 @@ tools: read, grep, find, ls, bash, subagent
 timeoutMs: 5400000
 systemPromptMode: replace
 thinking: high
-maxTurns: 60
 inheritProjectContext: false
 inheritSkills: true
 skills: pablo-coding-style

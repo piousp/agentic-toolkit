@@ -16,7 +16,6 @@ systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: false
 thinking: high
-maxTurns: 60
 timeoutMs: 5400000
 ---
 
