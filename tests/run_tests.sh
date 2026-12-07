@@ -3122,7 +3122,7 @@ pr_variant_has link-hostile-path "a path with brackets and parentheses cannot cl
 
 # The html: findings are plain, the sections collapse, ids link to their headings.
 pr_report "pablo-code-review render: the html does not wrap findings in details and its details are the sections" \
-  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement(\"details\")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
+  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
 pr_report "pablo-code-review render: the expand and collapse buttons act on the top-level sections only" \
   "$(grep -q 'document.querySelectorAll("#out > details")' "$pr_html" && ! grep -q 'querySelectorAll("#out details")' "$pr_html" && echo 1 || echo 0)" "buttons reach nested blocks"
 pr_report "pablo-code-review render: the html gives finding headings their id and turns listed ids into anchors" \

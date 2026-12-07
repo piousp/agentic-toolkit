@@ -11,6 +11,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/planner/AGENT.md`: skills are inherited again, a skill name is admitted as a lens, and the body says what the inheritance covers.
 - `agents/coding/code-planner/AGENT.md`, `agents/general/planner/AGENT.md`: the discarded-run line names the timeout instead of a turn limit the frontmatter no longer sets.
 
+### Fixed
+
+- `tests/run_tests.sh`: the details pattern drops the stray backslash that made `grep` warn twice on every run.
+
 ### Removed
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/code-reviewer/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/builder/AGENT.md`, `agents/general/planner/AGENT.md`, `agents/general/worker/AGENT.md`, `agents/research/scout/AGENT.md`, `agents/research/web-scout/AGENT.md`: `maxTurns` leaves every frontmatter, because an exhausted turn limit fails the run instead of truncating it and `timeoutMs` is the wall a long job needs.
