@@ -15,7 +15,7 @@ abstractions" principle for patterns exactly as for any other abstraction.
 
 Use the 12 patterns below, the ones that recur in typical Java/Scala service code, rather than
 reaching for the full 23-pattern catalog. Skip the other 11: they're either redundant given
-Scala's language features, ceremony for problems service code rarely has, or simply haven't come
+Scala's language features, ceremony for problems service code rarely has, or haven't come
 up; see "Boundaries" at the end for the full list and reasoning. If a real need for one of them
 arises, raise it as an explicit design decision, the same way the FP mechanics' Boundaries section (`../fp/mechanics.md`)
 treats adding an FP library.
@@ -103,7 +103,7 @@ This reference covers 12 of the 23 GoF patterns. The remaining 11 are deliberate
 | Flyweight | Memory-optimization for very large numbers of fine-grained objects; service-code data volumes rarely make this a real constraint. |
 | Proxy | The lazy-loading/access-control/remote-object need is already met by a client class, a caching layer, or framework-level AOP (e.g., Spring); a hand-rolled Proxy duplicates existing infrastructure. |
 | Interpreter | For building little languages/expression evaluators; service code rarely defines or evaluates its own grammar. |
-| Iterator | Fully subsumed by Java's enhanced `for`/`Iterable` and Scala's collections library; a custom `Iterator` is essentially never justified in either language. |
+| Iterator | Fully subsumed by Java's enhanced `for`/`Iterable` and Scala's collections library; a custom `Iterator` is never justified in either language. |
 | Mediator | Many-to-many object communication is already handled at the architecture level by messaging/queue infrastructure when the system has one; a Mediator *class* rarely adds value inside a single service. |
 | Memento | Undo/snapshot-restore for long-lived, user-undoable in-memory state; service code rarely holds that kind of state. |
 

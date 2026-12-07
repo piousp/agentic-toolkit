@@ -1,0 +1,20 @@
+{
+  "answers": {
+    "finding_F1": {
+      "type": "choice",
+      "probabilities": {
+        "valid": 0.8,
+        "invalid": 0.1,
+        "uncertain": 0.1
+      }
+    },
+    "finding_F3": {
+      "type": "choice",
+      "probabilities": {
+        "valid": 0.75,
+        "invalid": 0.15,
+        "uncertain": 0.1
+      }
+    }
+  }
+}

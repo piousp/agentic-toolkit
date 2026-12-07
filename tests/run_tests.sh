@@ -146,6 +146,137 @@ git -C "$tmp" -c user.name=t -c user.email=t -c commit.gpgsign=false commit -qm 
 expect "check_overlap judges the artifact a commit added" 1 python3 scripts/check_overlap.py --root "$tmp" --response-file "$FIX/overlap/added.json" --added-since HEAD~1
 rm -rf "$tmp"
 
+# audit_findings judges the findings of one report: the saved response stands
+# in for the model, so no case here opens a connection.
+af="$FIX/findings"
+out="$(python3 scripts/audit_findings.py --response-file "$af/valid.json" "$af/report.json" 2>&1)"
+status=$?
+ok=1
+[ "$status" -eq 0 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F1 valid valid 0.8000 invalid 0.1000 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F2 valid valid 0.7000 invalid 0.2000 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F3 valid valid 0.7500 invalid 0.1500 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 3 valid, 0 invalid, 0 uncertain' || ok=0
+if [ "$ok" -eq 1 ]; then
+  pass "audit_findings accepts findings the judge holds valid"
+else
+  fail "audit_findings accepts findings the judge holds valid" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+out="$(python3 scripts/audit_findings.py --response-file "$af/mixed.json" "$af/report.json" 2>&1)"
+status=$?
+ok=1
+[ "$status" -eq 1 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F2 invalid valid 0.1000 invalid 0.8000 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F3 uncertain valid 0.2000 invalid 0.2000 uncertain 0.6000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 1 valid, 1 invalid, 1 uncertain' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 2 finding(s) to fix' || ok=0
+if [ "$ok" -eq 1 ]; then
+  pass "audit_findings reports a report with a finding to fix"
+else
+  fail "audit_findings reports a report with a finding to fix" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+out="$(python3 scripts/audit_findings.py --response-file "$af/tie.json" "$af/report.json" 2>&1)"
+status=$?
+ok=1
+[ "$status" -eq 1 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F1 uncertain valid 0.4500 invalid 0.4500 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 2 valid, 0 invalid, 1 uncertain' || ok=0
+if [ "$ok" -eq 1 ]; then
+  pass "audit_findings reads an exact tie as uncertain"
+else
+  fail "audit_findings reads an exact tie as uncertain" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+out="$(python3 scripts/audit_findings.py --response-file "$af/missing-answer.json" "$af/report.json" 2>&1)"
+status=$?
+if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -qxF -- 'audit_findings: the response has no answer for finding_F2'; then
+  pass "audit_findings rejects a response without an answer"
+else
+  fail "audit_findings rejects a response without an answer" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+out="$(python3 scripts/audit_findings.py --response-file "$af/bad-probability.json" "$af/report.json" 2>&1)"
+status=$?
+if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -qxF -- 'audit_findings: the probability for valid in finding_F1 is not a number'; then
+  pass "audit_findings rejects a probability that is not a number"
+else
+  fail "audit_findings rejects a probability that is not a number" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py "$af/report-empty.json" 2>&1)"
+status=$?
+ok=1
+[ "$status" -eq 0 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md: skipped, no findings' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 0 valid, 0 invalid, 0 uncertain' || ok=0
+if [ "$ok" -eq 1 ]; then
+  pass "audit_findings skips a report without findings"
+else
+  fail "audit_findings skips a report without findings" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+# The probabilities are printed as they arrive: they do not sum to 1 here, and
+# the confidence block contradicts nothing because it is never read.
+out="$(python3 scripts/audit_findings.py --response-file "$af/unsummed.json" "$af/report.json" 2>&1)"
+status=$?
+ok=1
+[ "$status" -eq 0 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F1 valid valid 0.3000 invalid 0.2000 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 3 valid, 0 invalid, 0 uncertain' || ok=0
+if [ "$ok" -eq 1 ]; then
+  pass "audit_findings reads probabilities that do not sum to 1"
+else
+  fail "audit_findings reads probabilities that do not sum to 1" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+# The state carries the artifact the report audited, exactly as it sits under
+# --root, beside the report's own metadata.
+out="$(python3 -c '
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "scripts")
+from audit_findings import load_report, request_body
+
+report = load_report(Path(sys.argv[2]), Path(sys.argv[1]))
+state = request_body("judge-model", report, report["findings"], ["finding_F1", "finding_F2"])["state"]
+want = {
+    "artifact": "agents/demo/demo/AGENT.md",
+    "kind": "agent",
+    "audited_with": "audit-fixture",
+    "verdict": "The demo artifact holds.",
+    "artifact_text": "\n# Demo agent\n\nname: demo\n\nA line that keeps its trailing space. \n\nLast line without a closing newline",
+}
+print("exact" if state == want else json.dumps(state, sort_keys=True))
+' "$af/tree" "$af/report-tree.json" 2>&1)"
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "exact" ]; then
+  pass "audit_findings puts the audited artifact in the state"
+else
+  fail "audit_findings puts the audited artifact in the state" "exit $status, output: $out"
+fi
+
+# A report whose artifact is not under --root stops the check as a usage error,
+# before any configuration is read.
+out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-nosuch-artifact.json" 2>&1)"
+status=$?
+if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^audit_findings: cannot read the artifact agents/demo/nosuch/AGENT.md: '; then
+  pass "audit_findings rejects a report whose artifact is not there"
+else
+  fail "audit_findings rejects a report whose artifact is not there" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
+# An artifact that is there but cannot be read as text stops the check the same
+# way.
+out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-directory-artifact.json" 2>&1)"
+status=$?
+if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^audit_findings: cannot read the artifact agents/demo/demo: '; then
+  pass "audit_findings rejects an artifact it cannot read"
+else
+  fail "audit_findings rejects an artifact it cannot read" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
+fi
+
 expect "check_repo rejects a dangling skill reference" 1 python3 scripts/check_repo.py --root "$FIX/refs-bad"
 
 # find-pi-session resolves paths and stays read-only.
@@ -2991,7 +3122,7 @@ pr_variant_has link-hostile-path "a path with brackets and parentheses cannot cl
 
 # The html: findings are plain, the sections collapse, ids link to their headings.
 pr_report "pablo-code-review render: the html does not wrap findings in details and its details are the sections" \
-  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement(\"details\")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
+  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
 pr_report "pablo-code-review render: the expand and collapse buttons act on the top-level sections only" \
   "$(grep -q 'document.querySelectorAll("#out > details")' "$pr_html" && ! grep -q 'querySelectorAll("#out details")' "$pr_html" && echo 1 || echo 0)" "buttons reach nested blocks"
 pr_report "pablo-code-review render: the html gives finding headings their id and turns listed ids into anchors" \

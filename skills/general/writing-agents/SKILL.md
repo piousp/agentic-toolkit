@@ -73,10 +73,11 @@ the harness the agent is written for.
 - `tools`: a closed whitelist. Absent, the agent inherits everything the caller has, which is rarely what was meant. Name the tools the job needs and leave the rest out; a prompt never grants a tool the frontmatter excludes, and no lens or caller template may add one.
 - `disallowedTools`: for a harness where subtraction is the only form available.
 - `systemPromptMode`: `replace` when the agent must not carry the caller's instructions, `append` when it extends them. [ALWAYS] state the choice when it is not obvious, because it decides what the rest of the prompt may assume.
-- `inheritProjectContext`, `inheritSkills`: `false` by default. With `false` the prompt resolves no term outside itself, so no rule may live in repository documentation.
-- `thinking`, `maxTurns`, `timeoutMs`: budget, not hope. Set them from the worst legitimate job, and raise them rather than teach the agent to work around a cut. A run truncated by a timeout returns a partial report that reads complete.
+- `inheritProjectContext`, `inheritSkills`: inherited from the caller unless declared, which is the `true` of the reference harness. `inheritProjectContext: false` under `systemPromptMode: replace` is what leaves the prompt resolving no term outside itself, so no rule may live in repository documentation. Declaring `inheritSkills: false` is a narrowing and not the default, and in the reference harness it also drops a per-call `skills` filter: declare it only when the agent takes no lens and reads no skill.
+- `thinking`, `timeoutMs`: budget, not hope. Set them from the worst legitimate job, and raise them rather than teach the agent to work around a cut. A run truncated by a timeout returns a partial report that reads complete.
+- `maxTurns`: left out unless the job itself can loop, and never read as a budget. In the reference harness an exhausted turn limit settles the run as an error and discards its output, so a number taken from the worst legitimate job is a number that job is then not allowed to reach; `timeoutMs` is the wall a long job needs.
 - `skills`: only skills published alongside the agent, each one visible in the `description`.
-- [NEVER] commit a `model:` value. A model id belongs to an account and a budget, not to an artifact; document the reasoning level the agent expects in the body instead.
+- [NEVER] commit a `model:` value that ties the agent to one account or provider. A model id belongs to an account and a budget, not to an artifact; document the reasoning level the agent expects in the body instead.
 - [MUST] quote or fold any value that carries `": "`. `summary: How to write an AGENT.md: tools` parses as a nested mapping and the file never loads, silently: the agent is absent from the session and the only trace is a load warning. `skill:writing-agent-skills` holds the rest of the YAML rules.
 
 The `description` does two jobs: it routes the dispatch and it is the only
@@ -144,7 +145,7 @@ artifacts make to it. [NEVER] leave a stub directory with a note in it.
 ## 8. Checklist before delivering
 
 - `name` equals the directory name, and the description routes and states the dependency if there is one.
-- `tools` is a closed list, `model` is absent, and the budget fields are set from the job.
+- `tools` is a closed list, no `model:` value ties the agent to one account, and the budget fields are set from the job.
 - What the agent must not do is written down, and the lane boundary with the neighbouring agent is named.
 - The contract names its statuses, and its headings are literal where a parser reads them.
 - Every term the prompt uses is defined inside the agent, since the context it inherits is not there.

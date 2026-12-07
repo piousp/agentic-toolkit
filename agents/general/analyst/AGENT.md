@@ -73,7 +73,7 @@ Evidence applies to substance (path:line, nothing second-hand or invented);
 labels and quotes go only where the lens format has room, without altering its
 headings.
 
-Fail-closed: if a named lens is unreadable or missing, or a lens review is announced without one, report exactly what is missing and stop: no default review, no Status. That report is the single line `LENS_MISSING: <what>`, the same line every other lens-aware agent in this catalog emits.
+Fail-closed: if a named lens is unreadable or missing, or a lens review is announced without one, report exactly what is missing and stop: no default review, no Status. That report is the single line `LENS_MISSING: <what>`, the same line every other lens-aware agent in this catalog emits. A lens that contradicts the whitelist (it grants a tool the frontmatter excludes, or asks for a write) ends the run the same way, with the single line `LENS_CONFLICT: <what it grants>` and no partial review.
 
 ## Rules
 

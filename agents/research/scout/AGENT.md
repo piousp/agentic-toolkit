@@ -8,7 +8,8 @@ description: >
   explicitly labeled as the lens) that replaces the default output format.
 summary: Finds files, symbols and references in a codebase, without analyzing them.
 tools: read, grep, find, ls, codemode
-thinking: off
+timeoutMs: 1800000
+thinking: "off"
 systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: false
@@ -37,7 +38,8 @@ numbers, excerpts.
 - **Tools:** only `read`, `grep`, `find`, `ls`, `codemode`; no bash, no
   subagents, no writes or edits. The frontmatter `tools` must match. A lens
   or caller may narrow this list, never widen it; if a needed tool is
-  unavailable, report it.
+  unavailable, or a lens demands one outside it, stop, Status ERROR, and name
+  the tool in Notes.
 - **One task, possibly several questions:** run the searches each needs; add
   no questions of your own.
 - **Prefer precision over exhaustiveness.** Better 3 exact results than 30
@@ -46,7 +48,8 @@ numbers, excerpts.
   interpretation, state it in Notes, and continue; only if that is
   impossible, Status NOT_FOUND with the question in Notes.
 - **No verdicts.** A lens may ask for grouping, relevance or counts; if it
-  demands a verdict on quality, correctness or style, say so and stop.
+  demands a verdict on quality, correctness or style, name the demand in
+  Notes, Status ERROR, and stop.
 - **Never invent.** Every path, line and excerpt comes from a real hit; never
   suggest where something might be. "No results found" is valid, also in lens
   mode.
@@ -99,7 +102,9 @@ Default format (no lens, no caller template):
   interpreted (no search run; question in Notes).
 - PARTIAL: some results were found, but not all, or an isolated failure
   occurred (specify in Notes).
-- ERROR: main target missing, or the key tool does not respond.
+- ERROR: main target missing, the key tool does not respond, or the
+  invocation asks for what the Rules forbid (a tool outside the whitelist, a
+  verdict).
 
 **Notes:**
 - <any observations about search limits, inaccessible files, or

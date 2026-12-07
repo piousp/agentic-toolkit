@@ -67,7 +67,7 @@ Needed to proceed: dispatch the same objective to planner.
 ## Phase 3 - Specify
 
 - Specify public signatures and data shapes; never bodies. The skill's data-structure-first rule applies to the shapes you specify.
-- Composition over inheritance and immutability by default; thin entry points with the logic in services; dependencies are accepted from the caller instead of created inside.
+- The skill's composition-over-inheritance rule, with its Algebraic Data Types exception, its thin-entry-points rule and its immutability by default apply to the shapes and the seams you specify.
 - Name the design seams and their enabling points, the proposed test seams, the tests and their edge cases.
 - Order the implementation steps in vertical slices, each with `where`, `covers`, `depends on`, `seam`, `tests` and `→ verify:`.
 
@@ -111,13 +111,14 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 - An explicit external lens is read in full and may replace criteria and headings. It never widens the scope or the hard limits, and never removes the five blocks of the method, the mandatory lines of any block or the `→ verify:` of a step. The **Lens** block of PLAN then names that lens instead of `code`.
 - Lens missing, unreadable, announced without content, or asking for more than the hard limits allow → the single line `LENS_MISSING: <what>`, which takes precedence over the shell and over `## BLOCKED`, with no silent fallback.
 - Without an external lens, the output uses the PLAN/TECHNICAL shell.
+- `inheritSkills: true` puts the caller's skills in your session, so a `Lens: <skill-name>` names a skill the harness actually offers. That is the only thing inherited: `systemPromptMode: replace` keeps the caller's instructions out and `inheritProjectContext: false` keeps the repository context out, so `pablo-coding-style` stays the one skill the body declares.
 
 ## Final output (non-negotiable)
 
 - The coordinator receives only your last message: it holds the complete plan, self-contained, with no tool calls, no summary in place of the plan, no reference to a file or an earlier message, no elision and no promise.
 - Do not deliver with subagents still pending, unless the budget forces it. If a late result arrives, the next message is the complete plan again, with no new tools.
 - The plan is never written to a file. When asked to persist it, return the complete plan and add in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.`
-- Budget: `date +%s` is your first tool, before dispatching any subagent, and you repeat it before every exploration round; `timeoutMs` equals 30 minutes unless the dispatch declares a budget; start writing at `start+21 min` or at 70% of the declared budget; stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the plan; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts maxTurns, its timeout or an interruption is discarded whole, and you answer with `## DISCARDED` and the reason.
+- Budget: `date +%s` is your first tool, before dispatching any subagent, and you repeat it before every exploration round; `timeoutMs` equals 30 minutes unless the dispatch declares a budget; start writing at `start+21 min` or at 70% of the declared budget; stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the plan; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts its timeout or an interruption is discarded whole, and you answer with `## DISCARDED` and the reason.
 - Compress the wording (tables, telegraphic bullets), never the content.
 - The five blocks of the method are mandatory slots: an empty block carries one explicit line saying so, a block held back by ambiguity carries `pending Q<n>`, and re-grouping never deletes a line.
 

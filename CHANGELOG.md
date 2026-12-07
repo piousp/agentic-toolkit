@@ -2,6 +2,52 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-07
+
+### Changed
+
+- `skills/general/writing-agents/SKILL.md`: `inheritSkills` is described as an inheritance whose `false` is a narrowing that also drops a per-call `skills` filter, and `maxTurns` stops being read as a budget.
+- `agents/general/builder/AGENT.md`, `agents/general/worker/AGENT.md`: the `mcp__*` wildcard returns to the tool list and both bodies state how the MCP servers are reached.
+- `agents/general/planner/AGENT.md`: skills are inherited again, a skill name is admitted as a lens, and the body says what the inheritance covers.
+- `agents/coding/code-planner/AGENT.md`, `agents/general/planner/AGENT.md`: the discarded-run line names the timeout instead of a turn limit the frontmatter no longer sets.
+
+### Fixed
+
+- `tests/run_tests.sh`: the details pattern drops the stray backslash that made `grep` warn twice on every run.
+
+### Removed
+
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/code-reviewer/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/builder/AGENT.md`, `agents/general/planner/AGENT.md`, `agents/general/worker/AGENT.md`, `agents/research/scout/AGENT.md`, `agents/research/web-scout/AGENT.md`: `maxTurns` leaves every frontmatter, because an exhausted turn limit fails the run instead of truncating it and `timeoutMs` is the wall a long job needs.
+
+## 2026-12-05
+
+### Added
+
+- `scripts/audit_findings.py`: every finding of an audit report is judged against the artifact it audits and its verdict is the highest probability among valid, invalid and uncertain.
+- `tests/fixtures/findings/`, `tests/run_tests.sh`: the accepted verdict, the exact tie, the missing answer, the state that carries the audited artifact and the report with no findings each have their case.
+
+### Fixed
+
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the README stops promising a `- None` line the contract forbids.
+- `agents/coding/code-planner/AGENT.md`: the composition rule cites `pablo-coding-style` with its Algebraic Data Types exception instead of restating it, and `inheritSkills` says what it inherits.
+- `agents/coding/code-qa/AGENT.md`: skills are no longer inherited, and the bash whitelist admits the single redirect that writes the validated draft.
+- `agents/coding/code-reviewer/AGENT.md`: `codemode` leaves the tool list, the `-C <path>` form is admitted, and the code-2 path prints the `DIFF_UNAVAILABLE` token instead of leaving the caller to infer a status.
+- `agents/coding/refactor-planner/AGENT.md`, `agents/coding/refactor-planner/README.md`, `agents/coding/refactor-planner/references/detection.md`: the fallback for the reference directory names no machine path, the README lists the JavaScript and Python cues files, and the contents index matches its headings.
+- `agents/general/analyst/AGENT.md`: a lens that contradicts the whitelist ends the run with the `LENS_CONFLICT` line.
+- `agents/general/builder/AGENT.md`: the read-only rule covers the MCP servers, and the report prints a verified line, a timed-out result and its headings verbatim.
+- `agents/general/planner/AGENT.md`: the delivered plan prints a `COMPLETED` or `PARTIAL` status, and the timeout is named as the hard cut.
+- `agents/general/worker/AGENT.md`: the body states how a deferred MCP server stays reachable, `inheritSkills` is documented, and the fail-closed adds the `LENS_CONFLICT` line.
+- `agents/research/scout/AGENT.md`: `thinking` is quoted so YAML does not read it as a boolean, a forbidden demand ends with the `ERROR` status, and the timeout is set.
+- `agents/research/web-scout/AGENT.md`: the output prints a status for a complete pass and for a partial one, the description names what the agent refuses, the fail-closed names a lens that asks for a tool outside the whitelist, and the timeout is set.
+- `skills/coding/pablo-code-review/SKILL.md`: the report and step 9 bullets are split by subject and the rule for a dispatch with no validated draft is stated once.
+- `skills/coding/pablo-coding-style/SKILL.md`, `skills/coding/pablo-coding-style/references/gof/mechanics.md`, `skills/coding/pablo-coding-style/references/gof/scala.md`: "principal" replaces "principle", the duplicated comment rule becomes a pointer, and the padding adverbs are gone.
+- `skills/coding/pablo-refactor/SKILL.md`: the parenthetical replaces the em dashes and the rule that keeps the plan out of a file is stated once.
+- `skills/general/pablo-goal-discovery/SKILL.md`: the provenance note and the meta remarks leave the body and the closing rule keeps its marker without the aside.
+- `skills/general/writing-agent-skills/SKILL.md`: the quoted-value rule names the block-scalar exception, the relative-path rule is stated once, and the source section with its external link is gone.
+- `skills/general/writing-agents/SKILL.md`: the rule forbids a `model` value tied to one account instead of forbidding the field outright.
+- `skills/pi-tooling/find-pi-session/SKILL.md`: the artifacts directory is described as the script builds it, with the extension replaced by `.files`.
+- `skills/writing/pablo-humanize-text/SKILL.md`, `skills/writing/pablo-humanize-text/SKILL.es.md`: the negative case uses the `[DO NOT]` form and the meta sentence leaves the English copy and its mirror.
+
 ## 2026-12-04
 
 ### Added

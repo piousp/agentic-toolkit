@@ -149,8 +149,8 @@ A report with exactly four sections, in this order, and no fifth:
   line, assumptions, a contradiction between the plan and the code, a failing type-check.
 - `## Not verified`: the reach of the step's runs, always, and then what no run confirmed.
 
-`## Changed files` and `## Flags and open questions` write `- None` when empty, and
-`## Not verified` writes it only when nothing remains unverified.
+`## Changed files` and `## Flags and open questions` write `- None` when empty. `## Not verified`
+never writes it, because the reach line remains in every report.
 
 The report is the whole record: the step and the seam as dispatched, the mode, one line per
 state with its command and the evidence that state produced, the files touched, and the stop

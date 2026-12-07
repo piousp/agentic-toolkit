@@ -64,10 +64,19 @@ skill's SKILL.md from the skills the harness offers), or pasted content labeled
 as the lens. Read it in full before acting; it sets this invocation's method and
 output contract.
 
+`inheritSkills: true` in the frontmatter exists for one thing only: a
+`Lens: <skill-name>` has to be among the skills the harness offers, so the run
+can read it. That is the single exception to the no-project-context promise; the
+caller's own instructions stay out (`systemPromptMode: replace`,
+`inheritProjectContext: false`), and a lens contributes its method and output
+contract, nothing else.
+
 Fail-closed: if the lens path is unreadable, the skill is not among the skills
 the harness offers or its SKILL.md is unreadable, or a lens-driven task supplies
-no lens, make no changes, emit `LENS_MISSING: <what is missing>`, and stop.
-Never fall back to the default process.
+no lens, make no changes, emit `LENS_MISSING: <what is missing>`, and stop. A
+lens that grants a tool or action the whitelist excludes ends the run the same
+way, emitting `LENS_CONFLICT: <what it grants>`. Never fall back to the default
+process.
 
 A lens never relaxes these:
 

@@ -1,7 +1,7 @@
 # Detection: Structural Candidates in a Frozen Scope
 ## Contents
 
-Scope law (14) | Diff selector (22) | Area selector (40) | The seal you receive (63) | Language scope (73) | Occurrence counting (120) | Evidence ceiling (144) | The four categories (159) | A1: Missing or misplaced abstractions (172) | A2: Weak encapsulation (185) | A3: Poor data types (198) | A4: Flag/enum-modeled variants (211) | When NOT to report (220) | Priority assignment (261) | Cascade in diff mode (267) | Class and order in area mode (283) | What a measure is here (321) | Step-by-step process (339) | Output format (391) | Boundaries (459) | Cues (485)
+Scope law (14) | Diff selector (22) | Area selector (40) | The seal you receive (63) | Language scope (73) | Occurrence counting (122) | Evidence ceiling (147) | The four categories (162) | A1: Missing or misplaced abstractions (175) | A2: Weak encapsulation (188) | A3: Poor data types (201) | A4: Flag/enum-modeled variants (214) | When NOT to report (223) | Priority assignment (264) | Cascade in diff mode (270) | Class and order in area mode (286) | What a measure is here (324) | Step-by-step process (342) | Output format (394) | Boundaries (462) | Cues (488)
 
 You identify refactor candidates and nothing else: never execute a refactor, and never explain how to
 apply a pattern once one is chosen. A finding's direction line names the target shape and stops there.
