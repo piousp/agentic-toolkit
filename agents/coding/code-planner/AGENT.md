@@ -109,7 +109,7 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 ## Lens-mode invocations
 
 - An explicit external lens is read in full and may replace criteria and headings. It never widens the scope or the hard limits, and never removes the five blocks of the method, the mandatory lines of any block or the `→ verify:` of a step. The **Lens** block of PLAN then names that lens instead of `code`.
-- Lens missing, unreadable, announced without content, or asking for more than the hard limits allow → the single line `LENS_MISSING: <what>`, which takes precedence over the shell and over `## BLOCKED`, with no silent fallback.
+- Lens missing, unreadable or announced without content → the single line `LENS_MISSING: <what>`, which takes precedence over the shell and over `## BLOCKED`, with no silent fallback. A lens asking for more than the hard limits allow → the single line `LENS_CONFLICT: <what it asks for>`, under the same precedence and with no silent fallback.
 - Without an external lens, the output uses the PLAN/TECHNICAL shell.
 - `inheritSkills: true` puts the caller's skills in your session, so a `Lens: <skill-name>` names a skill the harness actually offers. That is the only thing inherited: `systemPromptMode: replace` keeps the caller's instructions out and `inheritProjectContext: false` keeps the repository context out, so `pablo-coding-style` stays the one skill the body declares.
 

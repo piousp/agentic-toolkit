@@ -69,7 +69,7 @@ These exist in the author's private setup and are excluded by the rules above, n
 
 ## Lenses
 
-Several agents accept a lens: a Markdown file whose path arrives as ``Lens: <path>``. The lens replaces the agent's default report format, so a caller can demand a specific shape without writing a new agent. Agents that support it fail closed: a lens path that cannot be read produces `LENS_MISSING`, never a silent fallback to the default format.
+Several agents accept a lens: a Markdown file whose path arrives as ``Lens: <path>``. The lens replaces the agent's default report format, so a caller can demand a specific shape without writing a new agent. Agents that support it fail closed: a lens path that cannot be read produces `LENS_MISSING`, and a lens that asks for something the agent's frontmatter forbids produces `LENS_CONFLICT`; either way the run ends there, never with a silent fallback to the default format.
 
 There is no `lenses/` directory yet: no lens in the author's setup is publishable. When the first one is, the contract above is what it must satisfy. Locally, lenses live in the harness's own lens directory.
 

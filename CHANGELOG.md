@@ -10,6 +10,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/builder/AGENT.md`, `agents/general/worker/AGENT.md`: the `mcp__*` wildcard returns to the tool list and both bodies state how the MCP servers are reached.
 - `agents/general/planner/AGENT.md`: skills are inherited again, a skill name is admitted as a lens, and the body says what the inheritance covers.
 - `agents/coding/code-planner/AGENT.md`, `agents/general/planner/AGENT.md`: the discarded-run line names the timeout instead of a turn limit the frontmatter no longer sets.
+- `AGENTS.md`: the portability rule forbids the absolute path that depends on a machine or an account, and admits the fixed POSIX constant a published contract has to name.
+- `agents/general/planner/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/research/web-scout/AGENT.md`, `docs/conventions.md`: the fail-closed case a lens causes has one name, `LENS_CONFLICT`, apart from the `LENS_MISSING` of an absent lens.
 
 ### Fixed
 
