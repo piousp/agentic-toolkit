@@ -314,15 +314,15 @@ red: <n> test(s) failing; attributed: <path:line list> | unattributed: no stale 
 ### Gaps
 - [HIGH|MEDIUM] <path>:<line or start-end>: <concrete input> → <expected outcome> (<branch | boundary>)
 
-### Verdict: SOUND | UNSOUND | NEEDS CLARIFICATION
+### Verdict: SOUND | UNSOUND
 <residual risk, and the not-run or unattributed suite when either applies>
 ```
 
 House rules beside that grammar:
 
-- The header holds exactly one `diff:` line and exactly one `suite:` line. The `red:` line prints
-  only after a red suite run: it counts the failures and either attributes them to the stale
-  references the run read or reports `unattributed: no stale reference found`.
+- The header holds exactly one `diff:` line, exactly one `suite:` line and at most one `red:` line.
+  The `red:` line prints only after a red suite run: it counts the failures and either attributes
+  them to the stale references the run read or reports `unattributed: no stale reference found`.
 - `### Tests` holds one row per test the diff adds or modifies, numbered `1..n` with no gap. Its
   Verdict cell is exactly one of `MUTABLE`, `STERILE`, `SKIPPED`. When the diff adds or modifies
   no test, the section holds the single line `No tests in the diff.` and the review judges gaps
@@ -340,11 +340,11 @@ House rules beside that grammar:
 - Locations are repository-relative: `path:line` or `path:start-end`, with no space, backtick,
   colon or pipe in the path and a line number of 1 or more whose range runs forward. A literal
   pipe inside a table cell is written `\|`.
-- The verdict line holds exactly one of its three tokens, with precedence `UNSOUND > NEEDS
-  CLARIFICATION > SOUND`; the first that applies wins.
+- The verdict line of a report that reviewed holds `SOUND` or `UNSOUND`, and `UNSOUND` wins when
+  both could be argued. `NEEDS CLARIFICATION` is not a verdict such a report carries: it is the
+  declined form above, the single line `No tests to review.` or `DIFF_UNAVAILABLE: <path or ref>`,
+  and that line prints nothing else.
   - `UNSOUND`: at least one BLOCK or HIGH finding, or a HIGH gap.
-  - `NEEDS CLARIFICATION`: no reviewable diff could be obtained. The two declined replies above
-    are its one-line form and print nothing else.
   - `SOUND`: every other case, MEDIUM and LOW findings and MEDIUM gaps included; state the
     residual risk and the not-run or unattributed suite here.
 - Keep the headers, the section names, the severity tags, the verdict tokens, the labels Evidence,
