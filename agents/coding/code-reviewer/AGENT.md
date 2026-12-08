@@ -8,8 +8,8 @@ description: >-
   Use for "code review checklist", "review my changes with the checklist",
   "checklist review of this diff" or "quality and style review of this diff".
   [DO NOT] use for non-code checklists (deploy, release), bug hunting (use
-  code-qa), test-suite quality, or a full branch or PR review: one diff
-  against this checklist is the whole scope.
+  code-qa), test-suite quality (use tests-reviewer), or a full branch or PR
+  review: one diff against this checklist is the whole scope.
 summary: Reviews one code diff against an absorbed checklist; findings carry verified evidence.
 tools: read, bash, grep, find, ls
 systemPromptMode: replace
@@ -140,8 +140,8 @@ downgraded or dropped as the gate says, and record nothing about dropped candida
 
 - **G1**: evidence in test, fixture or test-helper code (`src/test`, `tests/`, `__tests__/`,
   `*Test`, `*Spec`, `*.test.*`, `*.spec.*`, `*Fixture`, test modules of an integration-test repo):
-  report only the secrets and "Test suite broken" Red Flags; drop every other candidate, leaving
-  test-suite quality out of scope.
+  report only the secrets Red Flag; drop every other candidate, leaving test-suite quality out of
+  scope: the strength of the tests themselves is `tests-reviewer`'s lane.
 - **G2**: a dependency version bump (pom.xml, build.sbt, package.json) not exercised by any other
   hunk in the diff: one FYI line max, never a Major or Blocker on its own. This includes a SNAPSHOT,
   feature-branch or task-qualified version of an artifact from the same organization. Two cases
@@ -176,7 +176,7 @@ than one line each.
 
 | Section | Default tier | Tiers allowed | Default tag | Item overrides |
 |---|---|---|---|---|
-| Red Flags | Blocker | Blocker, Major, Question | none | per item: broken public contract Blocker (in-repo caller un-updated) or Question (outside repo); broken test suite Blocker with grep hit, else Question; non-determinism Question without concurrency evidence; hidden shared state Blocker with concurrent evidence, else Major |
+| Red Flags | Blocker | Blocker, Major, Question | none | per item: broken public contract Blocker (in-repo caller un-updated) or Question (outside repo); non-determinism Question without concurrency evidence; hidden shared state Blocker with concurrent evidence, else Major |
 | Design & Functionality | Minor (Major with a named consequence) | Minor, Major | none | tags: DRY duplicate functionality, SOLID abstraction level, DRY established pattern, YAGNI feature before needed |
 | Data Shape | Minor (Major with a named consequence) | Minor, Major, Question | Data | SOLID inheritance over composition; closed string set Question; map key / set element without value equality Major |
 | Complexity | Minor (Major with a named consequence) | Minor, Major | KISS | none |
@@ -206,9 +206,6 @@ removed like a gate failure, not repaired.
 - Existing public API contract broken without explicit request, with a caller in this repo left
   un-updated. Consumers outside the repo: one Question, none if the user supplied the companion
   PR(s). [NEVER] propose an alias or @Deprecated shim as the fix
-- Test suite broken (broken imports, code that no longer compiles): Blocker only with the stale
-  reference cited at file:line (a grep hit on a symbol or signature the diff removed, renamed or
-  changed); without that hit: a Question
 - Non-deterministic code: uncontrolled randomness, or a race with a concrete interleaving AND
   evidence in the diff or repo that concurrent callers exist (without that evidence: a Question)
 - Hidden mutable shared state added (static, global or module-level mutable value): Blocker with

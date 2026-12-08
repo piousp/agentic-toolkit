@@ -16,6 +16,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-planner/AGENT.md`, `agents/general/planner/AGENT.md`: the discarded-run line names the timeout instead of a turn limit the frontmatter no longer sets.
 - `AGENTS.md`: the portability rule forbids the absolute path that depends on a machine or an account, and admits the fixed POSIX constant a published contract has to name.
 - `agents/general/planner/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/research/web-scout/AGENT.md`, `docs/conventions.md`: the fail-closed case a lens causes has one name, `LENS_CONFLICT`, apart from the `LENS_MISSING` of an absent lens.
+- `agents/coding/code-reviewer/AGENT.md`: the "Test suite broken" Red Flag leaves with its checklist row, and G1 keeps dropping every test-code candidate but secrets and names `tests-reviewer` for the strength of the tests themselves.
+- `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/lenses.md`, `agents/coding/code-qa/references/findings-examples.md`: the refusal to judge a test suite names `tests-reviewer` as the lane that judges the tests a diff adds or modifies.
 
 ### Fixed
 

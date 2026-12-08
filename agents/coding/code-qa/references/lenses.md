@@ -42,7 +42,7 @@ problem / metamorphic testing). Citations at the bottom of this file.*
 ### Lens 4: Regression risk (impact analysis / RTS)
 - Which existing behaviors does this change alter? For each, is there a test asserting the *old*
   behavior that will now fail?
-- Whether a test can fail at all (weakened assertions, mutation-style adequacy) is test-suite quality, outside this lane. The missing assertion stays on the Integration Coverage line.
+- Whether a test can fail at all (weakened assertions, mutation-style adequacy) is test-suite strength, judged by `tests-reviewer`, outside this lane. The missing assertion stays on the Integration Coverage line.
 - Cross-service ripple: changed DTO/contract/payload consumed by another service (trace it). A consumer in another repo stays an Open Question even when a read confirms it; cite that read.
 
 ### Lens 5: Concurrency & state
