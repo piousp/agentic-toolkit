@@ -4,6 +4,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-07
 
+### Added
+
+- `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/mutations.md`, `agents/coding/tests-reviewer/references/doctrine.md`, `agents/coding/tests-reviewer/references/suite.md`, `agents/coding/tests-reviewer/references/findings-examples.md`: a read-only review of the tests a diff adds or modifies, which names the mutation that turns each test red and runs the project's suite without writing anything.
+
 ### Changed
 
 - `skills/general/writing-agents/SKILL.md`: `inheritSkills` is described as an inheritance whose `false` is a narrowing that also drops a per-call `skills` filter, and `maxTurns` stops being read as a budget.

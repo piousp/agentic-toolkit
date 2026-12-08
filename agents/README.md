@@ -28,6 +28,7 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 | [`code-qa`](./coding/code-qa/AGENT.md) | `coding` | Hunts behavior bugs in one diff; every BLOCK or HIGH finding carries its preventive fix. |
 | [`code-reviewer`](./coding/code-reviewer/AGENT.md) | `coding` | Reviews one code diff against an absorbed checklist; findings carry verified evidence. |
 | [`refactor-planner`](./coding/refactor-planner/AGENT.md) | `coding` | Detects refactor candidates in a sealed scope, or plans from them. |
+| [`tests-reviewer`](./coding/tests-reviewer/AGENT.md) | `coding` | Judges the tests a diff adds or modifies; names the mutation that turns each red. |
 | [`analyst`](./general/analyst/AGENT.md) | `general` | Reviews an artifact against explicit criteria and labels every claim. |
 | [`builder`](./general/builder/AGENT.md) | `general` | Runs one build, test or tooling command and reports its exit code. |
 | [`planner`](./general/planner/AGENT.md) | `general` | Plans non-code work: tasks, projects, research, documents, writing. |
