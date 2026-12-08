@@ -23,8 +23,8 @@ is an edit.
 
 ## The flow
 
-The five agents here form one loop: an objective becomes a plan, the plan runs
-one step at a time, the change that comes out of it survives two read-only
+The six agents here form one loop: an objective becomes a plan, the plan runs
+one step at a time, the change that comes out of it survives three read-only
 passes, and a change that leaves structural debt behind ends in a refactor of
 what it just wrote.
 
@@ -48,14 +48,16 @@ flowchart TD
     P6 -->|"the diff again"| J0
     J0 --> P4[["13. code-reviewer: findings by severity,<br/>evidence verified"]]
     J0 --> P5[["14. code-qa: behavior bugs,<br/>remedy per BLOCK or HIGH"]]
+    J0 --> P7[["15. tests-reviewer: the tests of the diff,<br/>the mutation that turns each red"]]
     P4 --> J1((" "))
     P5 --> J1
-    J1 --> C3[/"15. both reports: severity index,<br/>remedy, seam, coverage manifest"/]
-    C3 --> H4{"16. BLOCK or HIGH left?"}
-    H4 -->|"yes: the finding is the seam"| P6[["17. code-implementer: one fix,<br/>caller-named seam"]]
-    H4 -->|"no"| H5{"18. structural debt in this change?<br/>default: yes"}
+    P7 --> J1
+    J1 --> C3[/"16. three reports: severity index,<br/>remedy, seam, coverage manifest"/]
+    C3 --> H4{"17. BLOCK or HIGH left?"}
+    H4 -->|"yes: the finding is the seam"| P6[["18. code-implementer: one fix,<br/>caller-named seam"]]
+    H4 -->|"no"| H5{"19. structural debt in this change?<br/>default: yes"}
     H5 -->|"yes"| D1
-    H5 -->|"no, confirmed"| E1(["19. end: commit, or the next objective"])
+    H5 -->|"no, confirmed"| E1(["20. end: commit, or the next objective"])
 ```
 
 The diagram follows ISO 5807, and the number in front of each label is the box
@@ -70,7 +72,7 @@ number. Every shape there stands for one of its symbols:
 | Junction | `((" "))` | where the review passes split from the flow and meet again |
 
 Two of its symbols have no shape in the diagram language: parallel mode, a pair
-of horizontal lines, is drawn as the junction the two reviewers share, and the
+of horizontal lines, is drawn as the junction the three reviewers share, and the
 document, a wavy bottom edge, is drawn as data.
 
 Two lanes feed the same plan. A change to code goes straight to the planner; a
@@ -82,14 +84,17 @@ confirms its own seams and the implementer never reopens the plan, so the two
 decisions in the loop are the caller's: which candidates to plan and which
 seams to confirm.
 
-When the last step is done, the diff goes to two read-only passes at once.
-`code-reviewer` reports quality and style violations against its checklist, and
+When the last step is done, the diff goes to three read-only passes at once.
+`code-reviewer` reports quality and style violations against its checklist,
 `code-qa` hunts behavior bugs, closing every BLOCK or HIGH finding with the
 remedy that prevents it: the API change that makes the error inexpressible, the
-deterministic check that catches it, or a regression test with its seam.
-Neither reads the other's report and neither modifies the diff, so a fix is a
-new dispatch to `code-implementer` with the finding as the seam it has to
-observe, and the diff returns to both passes. A Minor or a Nit never opens one.
+deterministic check that catches it, or a regression test with its seam, and
+`tests-reviewer` judges the tests the diff adds or modifies, naming for each one
+the mutation that turns it red and the oracle that keeps it independent of the
+code it exercises. None reads another's report and none modifies the diff, so a
+fix is a new dispatch to `code-implementer` with the finding as the seam it has
+to observe, and the diff returns to all three passes. A Minor or a Nit never
+opens one.
 
 The loop closes on the refactor. A change that leaves structural debt becomes
 the selector of a second detection run, its candidates are sealed as the first

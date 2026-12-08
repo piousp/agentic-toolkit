@@ -7,6 +7,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/mutations.md`, `agents/coding/tests-reviewer/references/doctrine.md`, `agents/coding/tests-reviewer/references/suite.md`, `agents/coding/tests-reviewer/references/findings-examples.md`: a read-only review of the tests a diff adds or modifies, which names the mutation that turns each test red and runs the project's suite without writing anything.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/report_parsers.py`, `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `tests/fixtures/pablo-code-review/`, `tests/run_tests.sh`: `tests-reviewer` joins the round as a reporting agent, with its dispatch, its parser, its validated draft and the rows it contributes to the findings and the published report.
 
 ### Changed
 
@@ -18,6 +19,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/general/planner/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/research/web-scout/AGENT.md`, `docs/conventions.md`: the fail-closed case a lens causes has one name, `LENS_CONFLICT`, apart from the `LENS_MISSING` of an absent lens.
 - `agents/coding/code-reviewer/AGENT.md`: the "Test suite broken" Red Flag leaves with its checklist row, and G1 keeps dropping every test-code candidate but secrets and names `tests-reviewer` for the strength of the tests themselves.
 - `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/lenses.md`, `agents/coding/code-qa/references/findings-examples.md`: the refusal to judge a test suite names `tests-reviewer` as the lane that judges the tests a diff adds or modifies.
+- `agents/coding/README.md`, `agents/README.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the round dispatches four agents, the loop draws three read-only passes and the flowchart numbers every box in the flow order.
 
 ### Fixed
 

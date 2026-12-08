@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from report_parsers import NO_LOCATION, Location, Record, Severity
 
-SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3}
+SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3, "tests-reviewer": 4}
 EXCLUDED_EXTENSIONS: tuple[str, ...] = (
     ".md", ".markdown", ".rst", ".adoc", ".txt",
     ".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf", ".properties", ".env", ".csv", ".tsv", ".sql",
@@ -353,10 +353,11 @@ def number(items: tuple[Item, ...]) -> tuple[Item, ...]:
 def verdict(items: tuple[Item, ...], agents: dict[str, dict[str, object]] | None = None) -> tuple[str, dict[str, int]]:
     """The report verdict and the item count of every severity; FYI never moves the verdict.
 
-    A code-qa report that closed with NEEDS CLARIFICATION gates the merge the way a HIGH item does:
-    the change carries a risk the review could not settle, so it is published as NEEDS WORK, never PASS."""
+    A report that closed with NEEDS CLARIFICATION or UNSOUND gates the merge the way a HIGH item does:
+    the change carries a risk the review could not settle, or a test suite the review does not trust, so
+    it is published as NEEDS WORK, never PASS."""
     counts = {severity.name: sum(1 for item in items if item.severity == severity.name) for severity in Severity}
-    gated = bool(agents) and any(one.get("verdict") == "NEEDS CLARIFICATION" for one in agents.values())
+    gated = bool(agents) and any(one.get("verdict") in ("NEEDS CLARIFICATION", "UNSOUND") for one in agents.values())
     if counts["BLOCK"]:
         return "BLOCK", counts
     return ("NEEDS WORK" if counts["HIGH"] or gated else "PASS"), counts

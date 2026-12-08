@@ -13,7 +13,7 @@ will produce, before running it.
 ## How a plan reaches an implementer
 
 The loop that carries an objective through the coding agents — a plan, its
-steps, the two read-only review passes and the refactor that follows the change
+steps, the three read-only review passes and the refactor that follows the change
 — is drawn in [`coding/README.md`](./coding/README.md#the-flow).
 
 To install an agent into a harness, see [`../docs/installation.md`](../docs/installation.md).

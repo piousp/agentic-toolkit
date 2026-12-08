@@ -1,0 +1,20 @@
+{
+  "context": {
+    "body": "Clamp discounts and retry payments.",
+    "title": "Order totals and payment retries"
+  },
+  "diff": "diff.patch",
+  "files": [
+    {"path": "src/order.ts", "status": "modified"}
+  ],
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "prior": [],
+  "references": "references",
+  "round": 1,
+  "schema": "pablo-code-review/manifest/v1",
+  "sealed": "0000000000000000000000000000000000000000000000000000000000000000",
+  "slug": "acme-widget-pr12",
+  "target": {"host": "git.example.test", "kind": "pr", "number": 12, "org": "acme", "repo": "widget", "text": "https://git.example.test/acme/widget/pull/12"},
+  "detect_files": 1,
+  "worktree_head": "0123456789abcdef0123456789abcdef01234567"
+}

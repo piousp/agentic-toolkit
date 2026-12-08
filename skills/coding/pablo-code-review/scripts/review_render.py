@@ -644,14 +644,15 @@ def html_link_line(manifest: dict) -> str:
 
 
 def summary_lines(manifest: dict, items_doc: dict, title: str) -> list[str]:
-    """The lines a round carries on its own: its number, what was reviewed (`title`: target) and the three agents."""
+    """The lines a round carries on its own: its number, what was reviewed (`title`: target) and the agents it dispatched."""
     head = manifest["head_sha"]
     agents = items_doc["agents"]
+    tested = f"tests-reviewer {agents['tests-reviewer']['verdict']}, " if "tests-reviewer" in agents else ""
     lines = [
         f"- Round: r{manifest['round']} (head {head[:7]})",
         f"- {title}: {manifest['target']['text']}",
         f"- Agents: code-reviewer {agents['code-reviewer']['verdict']}, code-qa {agents['code-qa']['verdict']}, "
-        f"refactor-planner {agents['refactor-planner']['summary']}",
+        f"{tested}refactor-planner {agents['refactor-planner']['summary']}",
     ]
     if manifest["worktree_head"] is not None and manifest["worktree_head"] != head:
         lines.append(f"- Working tree: {manifest['worktree_head'][:7]}, not the reviewed head {head[:7]}")

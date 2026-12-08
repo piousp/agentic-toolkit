@@ -30,7 +30,8 @@ import review_model
 import review_render
 
 PREFIX = "code-review: "
-AGENTS = ("code-reviewer", "code-qa", "refactor-planner")
+AGENTS = ("code-reviewer", "code-qa", "tests-reviewer", "refactor-planner")
+HISTORICAL_AGENTS = ("code-reviewer", "code-qa", "refactor-planner")
 MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior")
 ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items")
 COMMENTS_KEYS = ("status", "comments")
@@ -54,7 +55,12 @@ repo: {repo}
 """
 
 
-DIFF_LINE = {"code-reviewer": "diff: ", "code-qa": "diff: ", "refactor-planner": "- Diff: "}
+DIFF_LINE = {
+    "code-reviewer": "diff: ",
+    "code-qa": "diff: ",
+    "tests-reviewer": "diff: ",
+    "refactor-planner": "- Diff: ",
+}
 
 
 class Guard(Exception):
@@ -236,7 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--repo")
 
     parse = commands.add_parser("parse", help="parse one agent report")
-    parse.add_argument("--agent", choices=AGENTS, required=True)
+    parse.add_argument("--agent", choices=tuple(report_parsers.PARSERS), required=True)
     parse.add_argument("report")
 
     for name in ("collect", "finalize", "comments", "findings"):
@@ -397,8 +403,9 @@ def prepare(args: argparse.Namespace) -> int:
     scratch.mkdir(parents=True, exist_ok=True)
     write_atomic(work / "diff.patch", diff)
     heads = heads_line(head_sha, checkout)
-    for agent in ("code-reviewer", "code-qa"):
-        write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
+    for agent in AGENTS:
+        if agent != "refactor-planner":
+            write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
     write_atomic(
         work / "dispatch" / "refactor-planner.txt",
         DETECT_DISPATCH.format(
@@ -420,6 +427,7 @@ def prepare(args: argparse.Namespace) -> int:
             "target": source.target,
             "slug": slug,
             "round": round_number,
+            "agents": list(AGENTS),
             "head_sha": head_sha,
             "web_base": web_base_of(source, repo),
             "worktree_head": checkout,
@@ -543,10 +551,18 @@ def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> l
     return warnings
 
 
+def demanded_agents(manifest: dict[str, object]) -> tuple[str, ...]:
+    """The agents a round dispatched, in the order it names them; a manifest naming none dispatched the three historical ones."""
+    named = manifest.get("agents")
+    return tuple(named) if isinstance(named, list) and named else HISTORICAL_AGENTS
+
+
 def collect(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
-    diff = manifest_diff(work, read_manifest(work))
+    manifest = read_manifest(work)
+    diff = manifest_diff(work, manifest)
     scratch = scratch_path(work)
+    demanded = demanded_agents(manifest)
 
     def report_of(agent: str) -> str:
         """The agent's validated draft from the round's scratch, or the saved copy when it is not there."""
@@ -555,11 +571,12 @@ def collect(args: argparse.Namespace) -> int:
             return read_text(draft)
         return read_text(work / f"{agent}.md")
 
-    reports = {agent: report_of(agent) for agent in AGENTS}
+    reports = {agent: report_of(agent) for agent in demanded}
     expected = {
         "code-reviewer": (DIFF_LINE["code-reviewer"], f"handed-in: {diff}"),
         "code-qa": (DIFF_LINE["code-qa"], f"handed-in: {diff}"),
         "refactor-planner": (DIFF_LINE["refactor-planner"], "caller-supplied"),
+        "tests-reviewer": ("diff: ", f"handed-in: {diff}"),
     }
     parsed, problems = {}, []
     for agent, text in reports.items():
@@ -569,7 +586,7 @@ def collect(args: argparse.Namespace) -> int:
             problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
     if problems:
         raise refuse(problems, 1)
-    declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in AGENTS if parsed[agent].status != "reviewed"]
+    declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in demanded if parsed[agent].status != "reviewed"]
     if declined:
         raise refuse(declined, 4)
     problems = []
@@ -592,12 +609,12 @@ def collect(args: argparse.Namespace) -> int:
             raise Guard(f"{work / 'refactor-planner.md'}:{row}: the diff holds no code file and the report still has rows", 1)
         agents["refactor-planner"].update(status="not_applicable", summary="not applicable (no code file in the diff)")
     normalized = review_model.ordered(
-        review_model.normalize(tuple(r for agent in AGENTS for r in parsed[agent].records), files)
+        review_model.normalize(tuple(r for agent in demanded for r in parsed[agent].records), files)
     )
     records = [asdict(record) for record in normalized]
     groups = review_model.candidate_groups(normalized)
-    coverage = {agent: [asdict(entry) for entry in parsed[agent].coverage] for agent in AGENTS}
-    residual = {agent: parsed[agent].residual_risk for agent in AGENTS if parsed[agent].residual_risk}
+    coverage = {agent: [asdict(entry) for entry in parsed[agent].coverage] for agent in demanded}
+    residual = {agent: parsed[agent].residual_risk for agent in demanded if parsed[agent].residual_risk}
     write_json(
         work / "records.json",
         {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records, "coverage": coverage, "residual_risk": residual},

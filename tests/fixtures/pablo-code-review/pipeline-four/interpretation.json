@@ -1,0 +1,120 @@
+{
+  "items": {
+    "B1": {
+      "draft": "If the gateway times out after a charge succeeds, the retry sends a new idempotency key and the customer pays twice. Could we create the key once per order and reuse it on every retry attempt, timeouts included, so the gateway deduplicates?",
+      "example": "The first charge succeeds at the gateway but the response times out, the retry sends a new key, and the card is charged a second time.",
+      "existing_comment": null,
+      "explanation": "The retry path builds a new idempotency key on every attempt. A timeout after a successful charge therefore looks like a failure and the charge is repeated.",
+      "fix": "```ts\nconst requestId = idempotencyKey(order.id);\nfor (let attempt = 0; attempt < retries; attempt++) {\n  const receipt = await gateway.charge(order.total, requestId);\n  if (receipt.ok) return receipt;\n}\n```"
+    },
+    "G1": {
+      "draft": "Could we add a test where the discount is larger than the subtotal, since that is the case the clamp was added for?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "No test covers a discount larger than the subtotal, which is the case the clamp was added for.",
+      "fix": "```ts\ntest(\"a discount above the subtotal leaves a total of zero\", () => {\n  expect(applyDiscount(order({ subtotal: 2000 }), code(2500))).toBe(0);\n});\n```"
+    },
+    "G2": {
+      "draft": "Could the rounding helper get a test for a value with more than two decimals?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The new rounding helper has no test at all.",
+      "fix": "```ts\ntest(\"roundCents keeps two decimals\", () => {\n  expect(roundCents(25.005)).toBe(25.01);\n});\n```"
+    },
+    "H1": {
+      "draft": "`Math.round(value * 100) / 100` never gets an assertion: flipping it to `Math.floor` leaves the suite green. Could we assert that 25.005 rounds up to 25.01?",
+      "example": "roundCents returns 25.00 for a 25.005 input and no test of the suite notices, so an invoice total lands one cent below the ticket rule.",
+      "existing_comment": null,
+      "explanation": "The new rounding helper carries the only arithmetic rule the diff adds and no test pins its boundary.",
+      "fix": "```ts\ntest(\"roundCents rounds a half cent up\", () => {\n  expect(roundCents(25.005)).toBe(25.01);\n});\n```"
+    },
+    "H2": {
+      "draft": "The catch block turns a failed price lookup into a total of zero, so the customer is not charged and the order page looks free. Could we rethrow after logging so the failure reaches the caller?",
+      "example": "A malformed line item throws inside the try block and the order page shows a total of zero.",
+      "existing_comment": null,
+      "explanation": "The catch block swallows the error and returns an empty total, so a failing order looks like a free one.",
+      "fix": "```ts\ntry {\n  return subtotal - discountFor(code);\n} catch (e) {\n  throw new PricingError(order.id, e);\n}\n```"
+    },
+    "L1": {
+      "draft": "Maybe this branch can become one lookup in a small table keyed by tier?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "Two branches pick a value that one table lookup would give.",
+      "fix": "```ts\nconst rate = rates[kind] ?? 0;\n```"
+    },
+    "L2": {
+      "draft": "Maybe pass the retry count in as a parameter instead of reading the module variable?\n```ts\nfunction retry(count: number): number {\n  return count;\n}\n```",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The retry count is a mutable module variable, so two callers can change each other's behavior.",
+      "fix": null
+    },
+    "N1": {
+      "draft": "Small one, maybe name `tmp` roundedCents?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The name tmp says nothing about the value it holds.",
+      "fix": null
+    },
+    "Q1": {
+      "draft": "Not sure, but does `roundCents` return 25.01 for a 25.005 input?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "Floating point rounding can differ by one cent from the ticket's rule.",
+      "fix": null
+    },
+    "Q2": {
+      "draft": "Does any other module mutate the array this returns?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The refactor planner could not see whether callers mutate the returned array.",
+      "fix": null
+    },
+    "Q3": {
+      "draft": "Does the caller of this signature still pass the parameter it drops?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The file is outside the diff, so the finding is reported as a question.",
+      "fix": null
+    },
+    "Q4": {
+      "draft": "The assertion at `tests/checkout.spec.ts:14` still passes the currency the diff dropped; maybe it pins the old signature?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The expected literal is the total of a one-currency cart, so the assertion holds whatever total returns.",
+      "fix": null
+    },
+    "Q5": {
+      "draft": "Is a negative total an accepted refund flow here?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The answer decides whether the empty-total finding changes tier.",
+      "fix": null
+    }
+  },
+  "mermaid": {
+    "edges": [
+      {
+        "from": "n2",
+        "label": "uses",
+        "to": "n1"
+      },
+      {
+        "from": "n3",
+        "label": null,
+        "to": "n2"
+      }
+    ],
+    "nodes": {
+      "n1": "new rounding helper",
+      "n2": "order total calculation",
+      "n3": "payment retry"
+    }
+  },
+  "objectives": [
+    "Clamp discounts so an order total never goes below zero.",
+    "Retry failed payments without charging the card twice."
+  ],
+  "prior": [],
+  "schema": "pablo-code-review/interpretation/v1"
+}

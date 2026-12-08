@@ -2,24 +2,25 @@
 name: pablo-code-review
 description: >-
   Review a pull request URL or a git commit range in one pass: the
-  code-reviewer, code-qa and refactor-planner agents review the same diff and
-  the scripts write one file per round, in one of two modes. Mode code-review
-  ends at the mechanical findings report (ids, severities, locations, sources,
-  details, prior items) and feeds code-planner. Mode pr-review adds judgment
-  and writes the published report: verdict, flowchart, explained findings, a
-  suggested fix and draft comments. With no mode named, the published report is
-  the result. Use for "review this PR", "review <PR URL>", "review a..b",
-  "code review this diff" or a re-review. Needs the three agents installed,
-  python3, and an authenticated gh for a PR URL. [DO NOT] use for one lens
-  alone (dispatch that agent), to summarize a PR, to check its status, or to
-  fix what the review finds. Posting drafts needs the user's express
-  authorization for that round: the skill asks first and never posts by itself.
-summary: Reviews a PR or commit range with three agents; a findings report or the full report.
+  code-reviewer, code-qa, refactor-planner and tests-reviewer agents review
+  the same diff and the scripts write one file per round, in one of two
+  modes. Mode code-review ends at the mechanical findings report (ids,
+  severities, locations, sources, details, prior items) and feeds
+  code-planner. Mode pr-review adds judgment and writes the published
+  report: verdict, flowchart, explained findings, a suggested fix and draft
+  comments. With no mode named, the published report is the result. Use for
+  "review this PR", "review <PR URL>", "review a..b", "code review this
+  diff" or a re-review. Needs the four agents installed, python3, and an
+  authenticated gh for a PR URL. [DO NOT] use for one lens alone (dispatch
+  that agent), to summarize a PR, to check its status, or to fix what the
+  review finds. Posting drafts needs the user's express authorization for
+  that round: the skill asks first and never posts by itself.
+summary: Reviews a PR or commit range with four agents; a findings report or the full report.
 ---
 
 # pablo-code-review
 
-Review one pull request or one git commit range. Three agents review the same diff; scripts parse their reports, merge and order the findings, and write one file per round. Steps 1-6 are the same in both modes:
+Review one pull request or one git commit range. Four agents review the same diff; scripts parse their reports, merge and order the findings, and write one file per round. Steps 1-6 are the same in both modes:
 
 - code-review: the round ends at step 7 with `findings`, which writes the mechanical report `<out-dir>/<slug>-r<k>-findings.md`: the ids, the severities, the locations, the sources, the detail each agent reported and the prior items. No judgment file, no flowchart, no draft comment. It is a natural input for `code-planner`.
 - pr-review: steps 7-9 add the judgment and write the published report `<out-dir>/<slug>-r<k>.md`: the verdict as the first line, the flowchart of the changed files, the fragment of the diff each item cites, one explanation per item with its suggested fix and one draft comment. Two JSON files carry the judgment the scripts cannot make, and the scripts validate them.
@@ -61,12 +62,12 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
 
 1. `python3 <skill-dir>/scripts/code_review.py prepare <target> [--out-dir DIR] [--references DIR] [--repo DIR]`
    - Exit 0, `code-review: prepared r<k>; work: <work>`: a new round; steps 2-6 are still to run.
-   - Exit 0, `code-review: continue r<k>; work: <work>`: the round of the current head already reached `finalize`, and `prepare` wrote nothing. Steps 2-6 are done: [NEVER] dispatch the three agents again, rewrite `merge.json` or rerun `collect` and `finalize`. Mode code-review resumes at its step 7, `findings`; mode pr-review resumes at its step 7, `comments`, for a PR target, and at its step 8 for a range.
+   - Exit 0, `code-review: continue r<k>; work: <work>`: the round of the current head already reached `finalize`, and `prepare` wrote nothing. Steps 2-6 are done: [NEVER] dispatch the four agents again, rewrite `merge.json` or rerun `collect` and `finalize`. Mode code-review resumes at its step 7, `findings`; mode pr-review resumes at its step 7, `comments`, for a PR target, and at its step 8 for a range.
    - Both lines end in `work: <work>`. Use that path literally from here on; shell variables do not survive across tool calls. A warning on stderr that the working tree is not at the reviewed head is not an error: it is not repeated by hand, because the report carries it as its `Working tree:` line.
    - Exit 3: print stdout verbatim and stop; nothing was written.
    - Exit 2: report stderr and stop. When it names `detection.md`, ask the user for the refactor-planner references directory, for `--references` on the next run.
-2. In one turn, three dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `refactor-planner` from `<work>/dispatch/refactor-planner.txt`.
-3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md` and `<work>/refactor-planner.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft; Dispatch says what is saved then.
+2. In one turn, four dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `refactor-planner` from `<work>/dispatch/refactor-planner.txt`, `tests-reviewer` from `<work>/dispatch/tests-reviewer.txt`.
+3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md`, `<work>/refactor-planner.md` and `<work>/tests-reviewer.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft; Dispatch says what is saved then.
 4. `python3 <skill-dir>/scripts/code_review.py collect <work>`. Exit 1: follow Re-dispatch. Exit 4: an agent did not review; report stderr and stop. `collect` reads each validated draft from the scratch directory while it is there and from `<work>/<agent>.md` otherwise, holds the `diff:` line to the diff this round handed in, and writes `records.json` with every Integration Coverage line and each agent's residual risk beside the records, so neither survives only in the draft.
 5. When `<work>/groups.json` lists a group, write `<work>/merge.json`: read [references/merge.md](references/merge.md) first. Both modes need it: `finalize` is what groups records, and both reports are built from its items.
 6. `python3 <skill-dir>/scripts/code_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun.
@@ -95,7 +96,7 @@ A round read in both modes runs the steps of both: the shared six, then `finding
 Each agent's own description refuses a whole-PR review, and this skill never asks for one. Every dispatch is the script-written file, and the script writes all of it: the diff the agent reviews, `repo:` with the path of the tree the agent reads for context, `reviewed head <sha7>, tree <sha7>` when that tree does not stand at the reviewed head, and `validate:` with the command that parses the agent's draft out of the scratch directory of the round. The coordinator adds nothing to that file: what it carries is the script's, and the task is handed over byte for byte.
 
 - [NEVER] add a URL, a title, an objective or an instruction to a dispatch.
-- Issue all three in one turn; [NEVER] wait for one agent before dispatching the next.
+- Issue all four in one turn; [NEVER] wait for one agent before dispatching the next.
 - No per-call override: no `timeoutMs`, `thinking`, `model`, `tools`, `skills` or `maxTurns`. Each agent runs on its own frontmatter, and that frontmatter is half of what the round measures: an override scores a different agent, so a run that needs one is not this skill's run.
 - Save a validated draft byte for byte. An agent delivers the draft its `validate:` command accepted as the final message: no heading, fence or note added, no line trimmed, and that text is what is saved. The draft is the file the `validate:` line names; a final message that wraps it in a sentence is not that file, and the wrapper is never saved. A dispatch with no `validate:` line has no draft: its final message is saved byte for byte.
 
@@ -118,7 +119,7 @@ An agent runs at most twice per round.
 | 1 | A report or JSON file broke its contract; one stderr line per violation. |
 | 2 | Invocation or environment. |
 | 3 | Nothing to review (empty diff, or an unchanged head with no round to continue). |
-| 4 | An agent did not review (`No changes to review.`, `No diff to review.`, `DIFF_UNAVAILABLE: <path or ref>`, `## BLOCKED`). |
+| 4 | An agent did not review (`No changes to review.`, `No diff to review.`, `No tests to review.`, `DIFF_UNAVAILABLE: <path or ref>`, `## BLOCKED`). |
 
 Every script line starts with `code-review: `; relay it literally. An exit 2 from a mistyped command or path of this run: correct it and rerun; any other cause: report stderr and stop.
 
