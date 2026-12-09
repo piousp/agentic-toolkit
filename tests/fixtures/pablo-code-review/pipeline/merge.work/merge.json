@@ -1,0 +1,6 @@
+{
+  "schema": "pablo-code-review/merge/v1",
+  "decisions": [
+    {"group": "g1", "items": [["qa.F1", "tr.F1"], ["tr.F2"]], "reason": "The tests-reviewer finding at 12-14 is the missing test of the total the code-qa finding reports; the clamp boundary at 13 is a separate defect."}
+  ]
+}

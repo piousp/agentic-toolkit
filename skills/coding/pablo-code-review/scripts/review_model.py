@@ -8,16 +8,7 @@ from dataclasses import dataclass, replace
 
 from report_parsers import NO_LOCATION, Location, Record, Severity
 
-SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "refactor-planner": 3}
-EXCLUDED_EXTENSIONS: tuple[str, ...] = (
-    ".md", ".markdown", ".rst", ".adoc", ".txt",
-    ".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf", ".properties", ".env", ".csv", ".tsv", ".sql",
-    ".gitignore", ".gitattributes", ".editorconfig",
-    ".lock", ".lockfile", ".sum",
-    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".svg", ".pdf", ".zip", ".gz", ".tar", ".jar",
-    ".class", ".so", ".dll", ".dylib", ".exe", ".woff", ".woff2", ".ttf",
-    ".min.js", ".min.css", ".map",
-)
+SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "tests-reviewer": 3}
 MERGE_SCHEMA = "pablo-code-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}
@@ -86,16 +77,6 @@ def diff_files(text: str) -> tuple[DiffFile, ...]:
     """Return the changed files of a unified diff, sorted by path."""
     blocks = re.split(r"^(?=diff --git )", text, flags=re.MULTILINE)[1:]
     return tuple(sorted((changed_file(block) for block in blocks), key=lambda changed: changed.path))
-
-
-def detect_files(files: tuple[DiffFile, ...]) -> int:
-    """How many files of the diff the refactor-planner can read: code files that still exist, a file being code unless its name ends with an excluded extension, compared without regard to case."""
-    return sum(1 for changed in files if changed.status != "deleted" and not changed.path.lower().endswith(EXCLUDED_EXTENSIONS))
-
-
-def refactor_summary(records: tuple[Record, ...]) -> str:
-    unresolved = sum(1 for record in records if record.key.startswith("rf.RF-U"))
-    return f"{len(records) - unresolved} candidates, {unresolved} unresolved"
 
 
 def resolve_path(cited: str, paths: tuple[str, ...]) -> str | None:
@@ -353,10 +334,11 @@ def number(items: tuple[Item, ...]) -> tuple[Item, ...]:
 def verdict(items: tuple[Item, ...], agents: dict[str, dict[str, object]] | None = None) -> tuple[str, dict[str, int]]:
     """The report verdict and the item count of every severity; FYI never moves the verdict.
 
-    A code-qa report that closed with NEEDS CLARIFICATION gates the merge the way a HIGH item does:
-    the change carries a risk the review could not settle, so it is published as NEEDS WORK, never PASS."""
+    A report that closed with NEEDS CLARIFICATION or UNSOUND gates the merge the way a HIGH item does:
+    the change carries a risk the review could not settle, or a test suite the review does not trust, so
+    it is published as NEEDS WORK, never PASS."""
     counts = {severity.name: sum(1 for item in items if item.severity == severity.name) for severity in Severity}
-    gated = bool(agents) and any(one.get("verdict") == "NEEDS CLARIFICATION" for one in agents.values())
+    gated = bool(agents) and any(one.get("verdict") in ("NEEDS CLARIFICATION", "UNSOUND") for one in agents.values())
     if counts["BLOCK"]:
         return "BLOCK", counts
     return ("NEEDS WORK" if counts["HIGH"] or gated else "PASS"), counts

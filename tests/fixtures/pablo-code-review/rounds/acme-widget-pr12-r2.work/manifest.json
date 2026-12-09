@@ -32,6 +32,12 @@
     },
     {
       "id": "r1:H1",
+      "location": "src/new-util.ts:2",
+      "severity": "HIGH",
+      "title": "the rounding boundary has no test and the scale is hard-coded"
+    },
+    {
+      "id": "r1:H2",
       "location": "src/order.ts:12",
       "severity": "HIGH",
       "title": "The catch block returns an empty total"
@@ -62,7 +68,7 @@
     },
     {
       "id": "r1:G2",
-      "location": "—",
+      "location": "\u2014",
       "severity": "GAP",
       "title": "src/new-util.ts has no test"
     },
@@ -74,24 +80,23 @@
     },
     {
       "id": "r1:Q2",
-      "location": "src/new-util.ts:5",
-      "severity": "QUESTION",
-      "title": "Mutable internals escaping: missing fact: whether another module mutates the returned array"
-    },
-    {
-      "id": "r1:Q3",
       "location": "src/other.ts:7",
       "severity": "QUESTION",
       "title": "The exported signature drops a parameter its caller still passes"
     },
     {
+      "id": "r1:Q3",
+      "location": "tests/checkout.spec.ts:14",
+      "severity": "QUESTION",
+      "title": "the assertion still reads the currency the diff dropped from the signature"
+    },
+    {
       "id": "r1:Q4",
-      "location": "—",
+      "location": "\u2014",
       "severity": "QUESTION",
       "title": "Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner"
     }
   ],
-  "references": "references",
   "round": 2,
   "schema": "pablo-code-review/manifest/v1",
   "sealed": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -104,6 +109,5 @@
     "repo": "widget",
     "text": "https://git.example.test/acme/widget/pull/12"
   },
-  "detect_files": 3,
   "worktree_head": "89abcdef0123456789abcdef0123456789abcdef"
 }

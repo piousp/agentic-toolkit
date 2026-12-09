@@ -178,8 +178,8 @@ changed line. It goes on the Integration Coverage line, naming the one missing a
 ```
 - services/notifications/Backoff.kt:74: NOT COVERED (retry multiplier 3 → 2; no test reads retryDelay; missing: assert the 2nd retry waits 2× the first)
 ```
-Whether a unit test can fail is test-suite quality, not this lane; the missing assertion stays
-on the Integration Coverage line.
+Whether a unit test can fail is test-suite strength, judged by `tests-reviewer`, not this lane;
+the missing assertion stays on the Integration Coverage line.
 
 ### 8. Cross-service ripple: DTO field renamed, consumer binds by name
 

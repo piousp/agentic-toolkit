@@ -916,7 +916,6 @@ rm -rf "$artifacts"
 
 # pablo-code-review prepare: a git range target.
 code_review="$ROOT/skills/coding/pablo-code-review/scripts/code_review.py"
-pr_refs="$ROOT/agents/coding/refactor-planner/references"
 pr_field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$@" 2>/dev/null; }
 # pr_path <file>: the absolute path of a file, as the script resolves its own path in the dispatch it writes.
 pr_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
@@ -954,7 +953,7 @@ pr_commit "$pr_repo" change
 pr_out="$pr_root/out"
 mkdir "$pr_out"
 pr_work="$pr_out/widget-main..feature-r1.work"
-out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_out" 2>&1)"
 status=$?
 sealed="$(pr_field "$pr_work/manifest.json" sealed)"
 want="$(sha256sum "$pr_work/diff.patch" 2>/dev/null | cut -d' ' -f1)"
@@ -965,15 +964,9 @@ pr_report "pablo-code-review prepare: seals the range diff it writes" \
 pr_tree="$(git -C "$pr_repo" rev-parse --show-toplevel)"
 pr_script="$(pr_path "$code_review")"
 pr_round_scratch="$(pr_scratch widget-main..feature-r1.work)"
-want="$(printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\nrepo: %s\nvalidate: python3 %s parse --agent refactor-planner %s/refactor-planner.md\n' "$pr_work" "$want" "$pr_refs" "$pr_tree" "$pr_script" "$pr_round_scratch")"
-got="$(cat "$pr_work/dispatch/refactor-planner.txt" 2>/dev/null)"
-pr_report "pablo-code-review prepare: the refactor-planner dispatch carries the seal, the references dir, the tree and its validate command" \
-  "$([ -n "$got" ] && [ "$got" = "$want" ] && echo 1 || echo 0)" \
-  "got '$got', want '$want'"
-
 
 # Without --out-dir the round lands in the default one, and the line says where.
-out="$(cd "$pr_repo" && env -u PI_SESSION_FILE -u PI_SESSION_ID python3 "$code_review" prepare main..feature --references "$pr_refs" 2> "$pr_root/default.err")"
+out="$(cd "$pr_repo" && env -u PI_SESSION_FILE -u PI_SESSION_ID python3 "$code_review" prepare main..feature 2> "$pr_root/default.err")"
 status=$?
 pr_report "pablo-code-review prepare: a defaulted out-dir is named before the round is built" \
   "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_repo/.code-review/widget-main..feature-r1.work" ] && grep -qxF "code-review: default out-dir $pr_repo/.code-review" "$pr_root/default.err" && echo 1 || echo 0)" \
@@ -987,13 +980,40 @@ done
 pr_report "pablo-code-review prepare: code-reviewer and code-qa get the diff, the tree and their validate command" "$ok" \
   "dispatch files '$(cat "$pr_work/dispatch/code-reviewer.txt" "$pr_work/dispatch/code-qa.txt" 2>&1 | tr '\n' '|')', want '$(cat "$pr_root/want-code-reviewer.txt" "$pr_root/want-code-qa.txt" 2>&1 | tr '\n' '|' )'"
 
+# The third reporting agent gets the same lines as the other two and no suite: line, because it discovers the
+# suite command from the project's own manifest.
+printf 'diff: %s/diff.patch\nrepo: %s\nvalidate: python3 %s parse --agent tests-reviewer %s/tests-reviewer.md\n' \
+  "$pr_work" "$pr_tree" "$pr_script" "$pr_round_scratch" > "$pr_root/want-tests-reviewer.txt"
+ok=1
+cmp -s "$pr_root/want-tests-reviewer.txt" "$pr_work/dispatch/tests-reviewer.txt" || ok=0
+pr_report "pablo-code-review prepare: the tests-reviewer dispatch carries the diff, the tree and its validate command" "$ok" \
+  "got '$(cat "$pr_work/dispatch/tests-reviewer.txt" 2>&1 | tr '\n' '|')', want '$(cat "$pr_root/want-tests-reviewer.txt" 2>&1 | tr '\n' '|')'"
+
+# The round's manifest names the agents it dispatched, in AGENTS order, so collect demands their three reports.
+got="$(python3 -c 'import json, sys; print(",".join(json.load(open(sys.argv[1]))["agents"]))' "$pr_work/manifest.json" 2>/dev/null)"
+pr_report "pablo-code-review prepare: the manifest names the three agents the round dispatched" \
+  "$([ "$got" = 'code-reviewer,code-qa,tests-reviewer' ] && echo 1 || echo 0)" \
+  "agents '$got', want 'code-reviewer,code-qa,tests-reviewer'"
+
+# The round dispatches the three reporting agents and no fourth: refactor-planner has no dispatch file any more.
+got="$(ls "$pr_work/dispatch" 2>/dev/null | paste -sd, -)"
+pr_report "pablo-code-review prepare: the round writes one dispatch file per reporting agent and none for refactor-planner" \
+  "$([ "$got" = 'code-qa.txt,code-reviewer.txt,tests-reviewer.txt' ] && [ ! -e "$pr_work/dispatch/refactor-planner.txt" ] && echo 1 || echo 0)" \
+  "dispatch holds '$got', want 'code-qa.txt,code-reviewer.txt,tests-reviewer.txt'"
+
+# The manifest keeps its schema and loses the two keys the detection dispatch and its count fed.
+got="$(python3 -c 'import json, sys; print(",".join(sorted(k for k in json.load(open(sys.argv[1])) if k in ("references", "detect_files"))))' "$pr_work/manifest.json" 2>/dev/null)"
+pr_report "pablo-code-review prepare: the manifest carries no references key and no detect_files count" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "manifest carries '$got'"
+
 # A range whose local HEAD is not the reviewed head: the three dispatch files name both heads, once.
 git -C "$pr_repo" checkout -q main
 pr_stale_out="$pr_root/stale-out"
 mkdir "$pr_stale_out"
 pr_reviewed="$(git -C "$pr_repo" rev-parse feature)"
 pr_local="$(git -C "$pr_repo" rev-parse main)"
-out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_stale_out" --references "$pr_refs" 2> "$pr_root/stale.err")"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_stale_out" 2> "$pr_root/stale.err")"
 status=$?
 pr_stale_work="$pr_stale_out/widget-main..feature-r1.work"
 heads="reviewed head ${pr_reviewed:0:7}, tree ${pr_local:0:7}"
@@ -1002,9 +1022,10 @@ ok=1
 [ "$status" -eq 0 ] || ok=0
 [ "$(cat "$pr_root/stale.err")" = "$warning" ] || ok=0
 [ "$(wc -l < "$pr_root/stale.err")" -eq 1 ] || ok=0
-for agent in code-reviewer code-qa refactor-planner; do
+for agent in code-reviewer code-qa tests-reviewer; do
   [ "$(grep -cF -- "$heads" "$pr_stale_work/dispatch/$agent.txt" 2>/dev/null)" = 1 ] || ok=0
 done
+[ "$(ls "$pr_stale_work/dispatch" 2>/dev/null | paste -sd, -)" = 'code-qa.txt,code-reviewer.txt,tests-reviewer.txt' ] || ok=0
 [ "$(pr_field "$pr_stale_work/manifest.json" worktree_head)" = "$pr_local" ] || ok=0
 [ "$(pr_field "$pr_stale_work/manifest.json" head_sha)" = "$pr_reviewed" ] || ok=0
 pr_report "pablo-code-review prepare: a range whose local head is not the reviewed head names both heads in the three dispatch files" "$ok" \
@@ -1013,7 +1034,7 @@ git -C "$pr_repo" checkout -q feature
 
 pr_empty="$pr_root/empty"
 mkdir "$pr_empty"
-out="$(cd "$pr_repo" && python3 "$code_review" prepare feature..feature --out-dir "$pr_empty" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare feature..feature --out-dir "$pr_empty" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: an empty range writes nothing" \
   "$([ "$status" -eq 3 ] && [ "$out" = "No changes to review." ] && [ -z "$(ls -A "$pr_empty")" ] && echo 1 || echo 0)" \
@@ -1021,99 +1042,19 @@ pr_report "pablo-code-review prepare: an empty range writes nothing" \
 
 pr_refused="$pr_root/refused"
 mkdir "$pr_refused"
-out="$(cd "$pr_repo" && python3 "$code_review" prepare nosuchref..feature --out-dir "$pr_refused" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare nosuchref..feature --out-dir "$pr_refused" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: an unresolvable target is refused" \
   "$([ "$status" -eq 2 ] && [[ "$out" == "code-review: not a pull request URL or a resolvable git range"* ]] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
-pr_bare="$pr_root/bare-references"
-mkdir "$pr_bare" "$pr_root/bare-out"
-out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/bare-out" --references "$pr_bare" 2>&1)"
+pr_noflag="$pr_root/noflag-out"
+mkdir "$pr_noflag"
+out="$(cd "$pr_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_noflag" --references "$pr_root/noflag-refs" 2>&1)"
 status=$?
-pr_report "pablo-code-review prepare: references without detection.md are refused" \
-  "$([ "$status" -eq 2 ] && [[ "$out" == *detection.md* ]] && [ -z "$(ls -A "$pr_root/bare-out")" ] && echo 1 || echo 0)" \
-  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/bare-out")'"
-
-pr_ts="$pr_root/mixed"
-mkdir -p "$pr_ts"
-git -C "$pr_ts" init -q
-git -C "$pr_ts" symbolic-ref HEAD refs/heads/main
-printf 'a\n' > "$pr_ts/a.ts"
-printf 'b\n' > "$pr_ts/b.kt"
-printf 'c\n' > "$pr_ts/c.tsx"
-printf 'd\n' > "$pr_ts/d.java"
-printf 'e\n' > "$pr_ts/e.scala"
-printf 'f\n' > "$pr_ts/f.sc"
-printf 'g\n' > "$pr_ts/build.sbt"
-printf 'h\n' > "$pr_ts/h.md"
-printf 'i\n' > "$pr_ts/i.json"
-printf 'j\n' > "$pr_ts/J.PNG"
-git -C "$pr_ts" add -A
-pr_commit "$pr_ts" base
-git -C "$pr_ts" checkout -q -b feature
-printf 'a2\n' > "$pr_ts/a.ts"
-printf 'b2\n' > "$pr_ts/b.kt"
-printf 'd2\n' > "$pr_ts/d.java"
-printf 'e2\n' > "$pr_ts/e.scala"
-printf 'f2\n' > "$pr_ts/f.sc"
-printf 'g2\n' > "$pr_ts/build.sbt"
-printf 'h2\n' > "$pr_ts/h.md"
-printf 'i2\n' > "$pr_ts/i.json"
-printf 'j2\n' > "$pr_ts/J.PNG"
-git -C "$pr_ts" rm -q c.tsx
-git -C "$pr_ts" add -A
-pr_commit "$pr_ts" change
-mkdir "$pr_root/mixed-out"
-out="$(cd "$pr_ts" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/mixed-out" --references "$pr_refs" 2>&1)"
-status=$?
-count="$(pr_field "$pr_root/mixed-out/mixed-main..feature-r1.work/manifest.json" detect_files)"
-pr_report "pablo-code-review prepare: only non-deleted code files count" \
-  "$([ "$status" -eq 0 ] && [ "$count" = 6 ] && echo 1 || echo 0)" \
-  "exit $status, detect_files '$count', output $out"
-
-# pr_detect <name> <base-files> <change-script>: builds $pr_root/<name> (base commit of the space-separated files, then the change script run inside it) and prints "<exit> <detect_files>" for main..feature.
-pr_detect() {
-  local name="$1" repo="$pr_root/$1" file st
-  mkdir -p "$repo" "$pr_root/$name-out"
-  git -C "$repo" init -q
-  git -C "$repo" symbolic-ref HEAD refs/heads/main
-  for file in $2; do printf 'base content for %s\n' "$file" > "$repo/$file"; done
-  git -C "$repo" add -A
-  pr_commit "$repo" base
-  git -C "$repo" checkout -q -b feature
-  (cd "$repo" && eval "$3")
-  git -C "$repo" add -A
-  pr_commit "$repo" change
-  (cd "$repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/$name-out" --references "$pr_refs" >/dev/null 2>&1)
-  st=$?
-  echo "$st $(pr_field "$pr_root/$name-out/$name-main..feature-r1.work/manifest.json" detect_files)"
-}
-
-got="$(pr_detect case 'J.PNG a.ts' 'echo j2 > J.PNG; echo a2 > a.ts')"
-pr_report "pablo-code-review prepare: an excluded extension is excluded whatever its case" \
-  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', want '0 1'"
-
-got="$(pr_detect minified 'app.js app.min.js' 'echo 2 > app.js; echo 2 > app.min.js')"
-pr_report "pablo-code-review prepare: a modified app.min.js is not counted next to app.js" \
-  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', want '0 1'"
-
-got="$(pr_detect bare 'Makefile' 'echo 2 > Makefile')"
-pr_report "pablo-code-review prepare: a modified extensionless file is counted" \
-  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', want '0 1'"
-
-got="$(pr_detect renamein 'old.md' 'git mv old.md new.kt')"
-pr_report "pablo-code-review prepare: a rename from old.md to new.kt counts one" \
-  "$([ "$got" = '0 1' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', want '0 1'"
-
-got="$(pr_detect renameout 'old.ts' 'git mv old.ts new.md')"
-pr_report "pablo-code-review prepare: a rename from old.ts to new.md counts zero" \
-  "$([ "$got" = '0 0' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', want '0 0'"
+pr_report "pablo-code-review prepare: --references is not a flag of prepare" \
+  "$([ "$status" -eq 2 ] && [[ "$out" == *"unrecognized arguments: --references"* ]] && [ -z "$(ls -A "$pr_noflag")" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out', out-dir holds '$(ls -A "$pr_noflag")'"
 
 pr_nonascii="$pr_root/cafe"
 mkdir -p "$pr_nonascii/src" "$pr_root/cafe-out"
@@ -1126,7 +1067,7 @@ git -C "$pr_nonascii" checkout -q -b feature
 printf 'export const a = 2;\n' > "$pr_nonascii/src/café.ts"
 git -C "$pr_nonascii" add -A
 pr_commit "$pr_nonascii" change
-out="$(cd "$pr_nonascii" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/cafe-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_nonascii" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/cafe-out" 2>&1)"
 status=$?
 got="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["path"])' \
   "$pr_root/cafe-out/cafe-main..feature-r1.work/manifest.json" 2>/dev/null)"
@@ -1134,17 +1075,29 @@ pr_report "pablo-code-review prepare: a non-ASCII path reaches the manifest" \
   "$([ "$status" -eq 0 ] && [ "$got" = 'src/café.ts' ] && echo 1 || echo 0)" \
   "exit $status, files[0].path '$got', output $out"
 
+pr_head_repo="$pr_root/nonascii-head"
 pr_head_out="$pr_root/nonascii-head-out"
-got="$(pr_detect nonascii-head 'café.ts' 'echo 2 > café.ts')"
+mkdir -p "$pr_head_repo" "$pr_head_out"
+git -C "$pr_head_repo" init -q
+git -C "$pr_head_repo" symbolic-ref HEAD refs/heads/main
+printf 'base\n' > "$pr_head_repo/café.ts"
+git -C "$pr_head_repo" add -A
+pr_commit "$pr_head_repo" base
+git -C "$pr_head_repo" checkout -q -b feature
+printf 'change\n' > "$pr_head_repo/café.ts"
+git -C "$pr_head_repo" add -A
+pr_commit "$pr_head_repo" change
+out="$(cd "$pr_head_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_head_out" 2>&1)"
+status=$?
 head_line="$(grep -m1 '^diff --git ' "$pr_head_out/nonascii-head-main..feature-r1.work/diff.patch" 2>/dev/null)"
 pr_report "pablo-code-review prepare: the range diff names a non-ASCII path without octal escapes" \
-  "$([ "$got" = '0 1' ] && [ "$head_line" = 'diff --git a/café.ts b/café.ts' ] && echo 1 || echo 0)" \
-  "exit and detect_files '$got', header '$head_line'"
+  "$([ "$status" -eq 0 ] && [ "$head_line" = 'diff --git a/café.ts b/café.ts' ] && echo 1 || echo 0)" \
+  "exit $status, header '$head_line', output '$out'"
 
 # pr_outside is a directory that is not a repository: a range needs --repo from there.
 pr_outside="$pr_root/outside"
 mkdir -p "$pr_outside" "$pr_root/outside-out"
-out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/outside-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/outside-out" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: a range from outside a repository and without --repo is refused" \
   "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: no repository for a range target: pass --repo DIR or run prepare inside the repository' ] && [ -z "$(ls -A "$pr_root/outside-out")" ] && echo 1 || echo 0)" \
@@ -1153,7 +1106,7 @@ pr_report "pablo-code-review prepare: a range from outside a repository and with
 git -C "$pr_repo" diff main..feature > "$pr_root/range-want.patch"
 pr_repo_head="$(git -C "$pr_repo" rev-parse HEAD)"
 mkdir "$pr_root/repo-out"
-out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/repo-out" --references "$pr_refs" --repo "$pr_repo" 2>&1)"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/repo-out" --repo "$pr_repo" 2>&1)"
 status=$?
 pr_repo_work="$pr_root/repo-out/widget-main..feature-r1.work"
 ok=1
@@ -1164,14 +1117,14 @@ pr_report "pablo-code-review prepare: --repo runs the range in the repository it
   "exit $status, work dir holds '$(ls -A "$pr_repo_work" 2>&1)' and '$(ls -A "$pr_root/repo-out" 2>&1)', worktree_head '$(pr_field "$pr_repo_work/manifest.json" worktree_head)', want '$pr_repo_head', output '$out'"
 
 mkdir "$pr_root/bad-repo-out"
-out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/bad-repo-out" --references "$pr_refs" --repo "$pr_outside" 2>&1)"
+out="$(cd "$pr_outside" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/bad-repo-out" --repo "$pr_outside" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: --repo on a directory that is not a repository is refused" \
   "$([ "$status" -eq 2 ] && [ "$out" = "code-review: the --repo directory is not a git repository: $pr_outside" ] && [ -z "$(ls -A "$pr_root/bad-repo-out")" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', out-dir holds '$(ls -A "$pr_root/bad-repo-out")'"
 
 mkdir "$pr_root/repo-pr-out"
-out="$(cd "$pr_repo" && env PATH="$FIX/pablo-code-review/gh/bin:$PATH" python3 "$code_review" prepare 'https://git.example.test/acme/widget/pull/12' --out-dir "$pr_root/repo-pr-out" --references "$pr_refs" --repo "$pr_repo" 2>&1)"
+out="$(cd "$pr_repo" && env PATH="$FIX/pablo-code-review/gh/bin:$PATH" python3 "$code_review" prepare 'https://git.example.test/acme/widget/pull/12' --out-dir "$pr_root/repo-pr-out" --repo "$pr_repo" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: --repo is refused for a pull request" \
   "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: --repo is for a range target; a pull request is reviewed from its own temporary clone' ] && [ -z "$(ls -A "$pr_root/repo-pr-out")" ] && echo 1 || echo 0)" \
@@ -1183,7 +1136,7 @@ pr_wb_prepare() {
   cp -R "$pr_repo" "$dir"
   rm -rf "$dir/.code-review"
   [ -n "$remote" ] && git -C "$dir" remote add origin "$remote"
-  (cd "$dir" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/wb-$1-out" --references "$pr_refs" > /dev/null 2>&1)
+  (cd "$dir" && python3 "$code_review" prepare main..feature --out-dir "$pr_root/wb-$1-out" > /dev/null 2>&1)
   python3 -c 'import glob, json, sys; m = json.load(open(glob.glob(sys.argv[1] + "/*.work/manifest.json")[0])); print(m["web_base"])' "$pr_root/wb-$1-out" 2>/dev/null
 }
 pr_report "pablo-code-review prepare: an ssh origin is stored as the https web URL" \
@@ -1642,122 +1595,218 @@ pr_cr_rejects "a bullet with no text and no continuation line is rejected" "the 
 
 rm -rf "$pr_cr_root"
 
-# pablo-code-review parse: the refactor-planner report.
-pr_rf="$FIX/pablo-code-review/reports/refactor-planner"
-pr_rf_root="$(cd "$(mktemp -d)" && pwd -P)"
-
-out="$(python3 "$code_review" parse --agent refactor-planner "$pr_rf/valid.md" 2>"$pr_rf_root/stderr")"
+# The refactor-planner parser left with its agent, so the agent is not a choice of --agent any more.
+out="$(python3 "$code_review" parse --agent refactor-planner "$FIX/pablo-code-review/reports/tests-reviewer/valid.md" 2>&1)"
 status=$?
-printf '%s\n' "$out" > "$pr_rf_root/valid.json"
-got="$(python3 -c 'import json, sys; print(",".join(r["severity"] for r in json.load(sys.stdin)["records"]))' < "$pr_rf_root/valid.json" 2>/dev/null)"
-pr_report "pablo-code-review parse refactor-planner: candidates become LOW, unresolved become QUESTION" \
-  "$([ "$status" -eq 0 ] && [ "$got" = "LOW,LOW,QUESTION" ] && echo 1 || echo 0)" \
-  "exit $status, severities '$got', stderr $(cat "$pr_rf_root/stderr")"
-
-got="$(pr_record "$pr_rf_root/valid.json" rf.RF-2 locations)"
-pr_report "pablo-code-review parse refactor-planner: every anchored location is kept" \
-  "$([ "$got" = '[{"end": 4, "path": "src/a.ts", "start": 4}, {"end": 12, "path": "src/b.ts", "start": 9}]' ] && echo 1 || echo 0)" \
-  "got '$got'"
-
-out="$(python3 "$code_review" parse --agent refactor-planner "$pr_rf/blocked-agent.md" 2>"$pr_rf_root/stderr")"
-status=$?
-got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
-pr_report "pablo-code-review parse refactor-planner: the agent-shape BLOCKED is declined" \
-  "$([ "$status" -eq 4 ] && [ "$got" = blocked ] && [ "$(cat "$pr_rf_root/stderr")" = "code-review: refactor-planner did not review: Missing: the selector's sealed value for \`diff\`" ] && echo 1 || echo 0)" \
-  "exit $status, status '$got', stderr $(cat "$pr_rf_root/stderr")"
-
-out="$(python3 "$code_review" parse --agent refactor-planner "$pr_rf/blocked-detect.md" 2>"$pr_rf_root/stderr")"
-status=$?
-got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
-pr_report "pablo-code-review parse refactor-planner: the detection-shape BLOCKED is declined" \
-  "$([ "$status" -eq 4 ] && [ "$got" = blocked ] && [ "$(cat "$pr_rf_root/stderr")" = "code-review: refactor-planner did not review: - git diff main...HEAD failed: fatal: bad revision 'main...HEAD'" ] && echo 1 || echo 0)" \
-  "exit $status, status '$got', stderr $(cat "$pr_rf_root/stderr")"
-
-miscounted="$pr_rf/invalid-summary.md"
-out="$(python3 "$code_review" parse --agent refactor-planner "$miscounted" 2>&1)"
-status=$?
-pr_report "pablo-code-review parse refactor-planner: a Summary miscount is rejected" \
-  "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $miscounted:33: "*"Summary counts differ"* ]] && echo 1 || echo 0)" \
+pr_report "pablo-code-review parse refactor-planner: the agent is not a choice of --agent" \
+  "$([ "$status" -eq 2 ] && [[ "$out" == *"argument --agent: invalid choice: 'refactor-planner'"* ]] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
-out="$(python3 "$code_review" parse --agent refactor-planner "$pr_rf/valid-none.md" 2>"$pr_rf_root/stderr")"
-status=$?
-got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; doc = json.load(sys.stdin); print(doc["status"], len(doc["records"]))' 2>/dev/null)"
-pr_report "pablo-code-review parse refactor-planner: a report with no candidates parses to reviewed with zero records" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed 0' ] && echo 1 || echo 0)" \
-  "exit $status, got '$got', stderr $(cat "$pr_rf_root/stderr")"
+# pablo-code-review parse: the tests-reviewer report.
+pr_tr="$FIX/pablo-code-review/reports/tests-reviewer"
+pr_tr_root="$(cd "$(mktemp -d)" && pwd -P)"
 
-# pr_rf_variant <name> <label> <python statements over the line list L of valid.md> <line> <message>: the variant is rejected at that line with that message.
-pr_rf_variant() {
-  want "pablo-code-review parse refactor-planner: $2" || return 0
-  local file="$pr_rf_root/variant-$1.md" variant_out variant_status
-  python3 - "$pr_rf/valid.md" "$file" "$3" <<'PY'
-import sys
-src, dst, code = sys.argv[1:]
-L = open(src).read().split("\n")
-exec(code)
-open(dst, "w").write("\n".join(L))
-PY
-  variant_out="$(python3 "$code_review" parse --agent refactor-planner "$file" 2>&1)"
-  variant_status=$?
-  pr_report "pablo-code-review parse refactor-planner: $2" \
-    "$([ "$variant_status" -eq 1 ] && [ "$variant_out" = "code-review: $file:$4: $5" ] && echo 1 || echo 0)" \
-    "exit $variant_status, output '$variant_out'"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/valid.md" 2>"$pr_tr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_tr_root/valid.json"
+keys="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' < "$pr_tr_root/valid.json" 2>/dev/null)"
+verdict="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["verdict"])' < "$pr_tr_root/valid.json" 2>/dev/null)"
+f1_tier="$(pr_record "$pr_tr_root/valid.json" tr.F1 agent_severity)"
+f1_fields="$(pr_record "$pr_tr_root/valid.json" tr.F1 fields)"
+g1_severity="$(pr_record "$pr_tr_root/valid.json" tr.G1 severity)"
+g1_tier="$(pr_record "$pr_tr_root/valid.json" tr.G1 fields)"
+t1_title="$(pr_record "$pr_tr_root/valid.json" tr.T1 title)"
+f1_want='[["Evidence", "`assertNotNull(total)` at tests/pricing/QuoteTotalTest.kt:52, read in this run"], ["Mutation", "none exists: swapping the multiplicands at src/pricing/QuoteTotal.kt:40 leaves a non-null total"], ["Remedy", "assert the total of the worked example in the specification."]]'
+ok=1
+[ "$status" -eq 0 ] || ok=0
+[ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1" ] || ok=0
+[ "$verdict" = UNSOUND ] || ok=0
+[ "$f1_tier" = '"BLOCK"' ] || ok=0
+[ "$f1_fields" = "$f1_want" ] || ok=0
+[ "$g1_severity" = '"GAP"' ] || ok=0
+[ "$g1_tier" = '[["Tier", "HIGH"]]' ] || ok=0
+[ "$t1_title" = '"retriesOnceAfterTimeout (MUTABLE)"' ] || ok=0
+pr_report "pablo-code-review parse tests-reviewer: one record per finding, gap and test row" \
+  "$ok" \
+  "exit $status, keys '$keys', verdict '$verdict', tr.F1 '$f1_tier' '$f1_fields', tr.G1 '$g1_severity' '$g1_tier', tr.T1 '$t1_title', stderr $(cat "$pr_tr_root/stderr")"
+
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/valid-gaps-only.md" 2>"$pr_tr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_tr_root/gaps.json"
+got="$(python3 -c 'import json, sys
+doc = json.load(sys.stdin)
+print(doc["status"], doc["verdict"], ",".join(r["key"] for r in doc["records"]))' < "$pr_tr_root/gaps.json" 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: a gaps-only report holds no finding and no test row" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed UNSOUND tr.G1' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$pr_tr_root/medium.md" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44").replace("### Verdict: UNSOUND", "### Verdict: SOUND")'
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr_root/medium.md" 2>"$pr_tr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_tr_root/medium.json"
+got="$(pr_field "$pr_tr_root/medium.json" verdict)"
+keys="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' < "$pr_tr_root/medium.json" 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: MEDIUM findings and a MEDIUM gap are SOUND" \
+  "$([ "$status" -eq 0 ] && [ "$got" = SOUND ] && [ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1" ] && echo 1 || echo 0)" \
+  "exit $status, verdict '$got', keys '$keys', stderr $(cat "$pr_tr_root/stderr")"
+
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/no-tests.md" 2>"$pr_tr_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: No tests to review is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = no_changes ] && [ "$(cat "$pr_tr_root/stderr")" = 'code-review: tests-reviewer did not review: No tests to review.' ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/diff-unavailable.md" 2>"$pr_tr_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: DIFF_UNAVAILABLE is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = diff_unavailable ] && [ "$(cat "$pr_tr_root/stderr")" = 'code-review: tests-reviewer did not review: DIFF_UNAVAILABLE: /work/missing.patch' ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$pr_tr_root/piped.md" \
+  't = t.replace("assertEquals(2, client.calls) fails", "assertEquals(2, client.calls \\| 1) fails")'
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr_root/piped.md" 2>"$pr_tr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_tr_root/piped.json"
+got="$(python3 -c 'import json, sys
+record = [r for r in json.load(open(sys.argv[1]))["records"] if r["key"] == "tr.T1"][0]
+print(dict(record["fields"])["Assertion"])' "$pr_tr_root/piped.json" 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: an escaped pipe stays in its cell" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'assertEquals(2, client.calls | 1) fails' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$pr_tr_root/joined.md" \
+  't = t.replace("   Evidence: `assertNotNull(total)` at tests/pricing/QuoteTotalTest.kt:52, read in this run", "   Evidence:\n     `assertNotNull(total)`\n     at tests/pricing/QuoteTotalTest.kt:52, read in this run")'
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr_root/joined.md" 2>"$pr_tr_root/stderr")"
+status=$?
+printf '%s\n' "$out" > "$pr_tr_root/joined.json"
+got="$(python3 -c 'import json, sys
+record = [r for r in json.load(open(sys.argv[1]))["records"] if r["key"] == "tr.F1"][0]
+print(dict(record["fields"])["Evidence"])' "$pr_tr_root/joined.json" 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: a label whose value starts on the next line joins it" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '`assertNotNull(total)` at tests/pricing/QuoteTotalTest.kt:52, read in this run' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+# pr_tr_variant <name> <python edit of the text t>: a copy of valid.md with that edit; prints its path.
+pr_tr_variant() {
+  local file="$pr_tr_root/variant-$1.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$file" "$2"
+  printf '%s\n' "$file"
 }
-pr_rf_variant title "a title line that is not the Refactor Candidates heading is rejected" \
-  'L[0] = "# Refactor Candidates: feature/pay-totals"' 1 \
-  'the first line is `## Refactor Candidates: <context>`'
-pr_rf_variant scope-order "Scope bullets out of template order are rejected" \
-  'L[4], L[5] = L[5], L[4]' 5 \
-  'Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract'
-pr_rf_variant area "an Area line in a diff-mode Scope is rejected" \
-  'L[3] = "- Area: src/ | Base: main"' 4 \
-  'the Area line belongs to area mode; a diff-mode Scope opens with `- Diff:`'
-pr_rf_variant bullet-order "candidate bullets out of order are rejected" \
-  'L[11], L[12] = L[12], L[11]' 12 \
-  'a block holds the bullets Evidence, Anchored in scope, Gate, Refactor direction, in that order'
-pr_rf_variant anchor-token "a backticked token in Anchored in scope that is not a location is rejected" \
-  'L[12] = "- Anchored in scope: `src/pay.ts:30-32` and `InvoiceLine` (added hunk)"' 13 \
-  'every backticked token of Anchored in scope is `path:lines`, `InvoiceLine` is not'
-pr_rf_variant priority-basis "a Priority basis line is rejected in diff mode" \
-  'L.insert(16, "- Priority basis: two copies")' 17 \
-  'a diff-mode report has no Priority basis line'
-pr_rf_variant rf-numbering "candidates that skip an RF number are rejected" \
-  'L[17] = L[17].replace("[RF-2]", "[RF-3]")' 18 \
-  'candidates are numbered RF-1..RF-n, this one should be RF-2'
-pr_rf_variant rf-u-numbering "unresolved entries that skip an RF-U number are rejected" \
-  'L[24] = L[24].replace("[RF-U1]", "[RF-U2]")' 25 \
-  'unresolved entries are numbered RF-U1..RF-Un, this one should be RF-U1'
-pr_rf_variant rf-u-backwards-range "a backwards range in an unresolved entry is rejected" \
-  'L[24] = L[24].replace("src/new-util.ts:5", "src/a.ts:20-10")' 25 \
-  'the range ends before it starts: src/a.ts:20-10'
-pr_rf_variant none-alone "a (none) entry beside real entries is rejected" \
-  'L.insert(26, "- (none)")' 27 \
-  '`- (none)` stands alone'
-pr_rf_variant summary-trailing "a line after the Summary is rejected" \
-  'L.insert(len(L) - 1, "trailing prose")' 34 \
-  'nothing follows the Summary line'
 
-detail="$pr_rf_root/detail.md"
-python3 - "$pr_rf/valid.md" "$detail" <<'PY'
-import sys
-src, dst = sys.argv[1:]
-L = open(src).read().split("\n")
-L[4] = "- Files in scope: 4 (3 code: src/pay.ts) | Context files read (1-hop): 2 (src/order.ts)"
-open(dst, "w").write("\n".join(L))
-PY
-out="$(python3 "$code_review" parse --agent refactor-planner "$detail" 2>"$pr_rf_root/detail-stderr")"
+suite_line="$(pr_tr_variant bad-suite 't = t.replace("suite: run: npm test", "suite: ran: npm test")')"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$suite_line" 2>&1)"
 status=$?
-printf '%s\n' "$out" > "$pr_rf_root/detail.json"
-pr_report "pablo-code-review parse refactor-planner: a parenthetical detail after either Files in scope counter keeps the report" \
-  "$([ "$status" -eq 0 ] && cmp -s "$pr_rf_root/valid.json" "$pr_rf_root/detail.json" && echo 1 || echo 0)" \
-  "exit $status, records differ from the valid fixture, stderr $(cat "$pr_rf_root/detail-stderr")"
+suite_rule='the header holds one `suite:` line: `run: <command> (exit <code>, <duration>)`, `not run: <reason>`, or `none found (searched: <manifests and patterns>)`'
+pr_report "pablo-code-review parse tests-reviewer: a malformed suite line is reported at the suite line" \
+  "$([ "$status" -eq 1 ] && [ "$out" = "code-review: $suite_line:3: $suite_rule" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
 
-pr_rf_variant scope-detail-nested "a nested parenthesis in a Files in scope detail is rejected" \
-  'L[4] = "- Files in scope: 4 (3 code: a (b)) | Context files read (1-hop): 2 (src/order.ts)"' 5 \
-  'Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract'
+diff_rule='the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line'
+twice_diff="$(pr_tr_variant second-diff 't = t.replace("red: 2 tests failing", "diff: handed-in: /work/second.patch\nred: 2 tests failing")')"
+diff_out="$(python3 "$code_review" parse --agent tests-reviewer "$twice_diff" 2>&1)"
+diff_status=$?
+twice_suite="$(pr_tr_variant second-suite 't = t.replace("red: 2 tests failing", "suite: run: make test (exit 1, 3s)\nred: 2 tests failing")')"
+suite_out="$(python3 "$code_review" parse --agent tests-reviewer "$twice_suite" 2>&1)"
+suite_status=$?
+pr_report "pablo-code-review parse tests-reviewer: a second header line is reported at that line" \
+  "$([ "$diff_status" -eq 1 ] && [ "$diff_out" = "code-review: $twice_diff:4: $diff_rule" ] && [ "$suite_status" -eq 1 ] && [ "$suite_out" = "code-review: $twice_suite:4: $suite_rule" ] && echo 1 || echo 0)" \
+  "diff exit $diff_status, output '$diff_out'; suite exit $suite_status, output '$suite_out'"
 
-rm -rf "$pr_rf_root"
+mutation_line="$(pr_tr_variant bad-mutation 't = t.replace("Mutation: none exists: swapping", "Mutation: maybe swapping")')"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$mutation_line" 2>&1)"
+status=$?
+mutation_rule='a Mutation value is `none exists: <why every candidate fails>`, or starts with the `path:lines: ` it edits'
+pr_report "pablo-code-review parse tests-reviewer: a malformed Mutation value is reported at the Mutation line" \
+  "$([ "$status" -eq 1 ] && [ "$out" = "code-review: $mutation_line:14: $mutation_rule" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+two_rules="$(pr_tr_variant row-two-rules 't = t.replace("| 1 | tests/pay/RetryTest.kt:48", "| 2 | tests/pay/RetryTest.kt:48").replace("| MUTABLE |", "| MAGNIFICENT |")')"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$two_rules" 2>&1)"
+status=$?
+want_two="$(printf 'code-review: %s:9: test rows are numbered 1..n, this one should be 1\n9: the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED' "$two_rules")"
+pr_report "pablo-code-review parse tests-reviewer: a Tests row breaking two rules reports both at its line" \
+  "$([ "$status" -eq 1 ] && [ "$out" = "$want_two" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+# pr_tr_rejects <label> <line> <fragment> <python edit of the text t>: the edited valid.md exits 1 at that line with the rule named.
+pr_tr_rejects() {
+  local label="$1" line="$2" fragment="$3" edit="$4" file out status
+  want "pablo-code-review parse tests-reviewer: $label" || return 0
+  file="$pr_tr_root/reject.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$file" "$edit"
+  out="$(python3 "$code_review" parse --agent tests-reviewer "$file" 2>&1)"
+  status=$?
+  pr_report "pablo-code-review parse tests-reviewer: $label" \
+    "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $file:$line: "* ]] && [[ "$out" == *"$fragment"* ]] && echo 1 || echo 0)" \
+    "exit $status, output '$out'"
+}
+
+# Line 13 is Evidence, 14 Mutation and 15 Remedy of finding 1; the permutation below puts Remedy first.
+pr_tr_rejects "labels out of order, Evidence after Remedy, are rejected at the Evidence line" 14 "in the order Evidence, Mutation, Remedy" \
+  'L = t.split("\n"); L[12], L[13], L[14] = L[14], L[12], L[13]; t = "\n".join(L)'
+pr_tr_rejects "findings numbered 1. and 3. are rejected naming the numbering rule" 16 "findings are numbered 1..n, this one should be 2" \
+  't = t.replace("2. [MEDIUM]", "3. [MEDIUM]")'
+pr_tr_rejects "findings out of severity order, MEDIUM before BLOCK, are rejected" 16 "findings run from the most severe to the least" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("2. [MEDIUM]", "2. [BLOCK]")'
+pr_tr_rejects "a Mutation value that is neither none exists nor a location is reported at that Mutation line" 18 'a Mutation value is `none exists: <why every candidate fails>`' \
+  't = t.replace("Mutation: src/pay/Retry.kt:31:", "Mutation:")'
+pr_tr_rejects "SOUND beside a BLOCK finding is rejected naming the verdict rule" 24 "UNSOUND exactly when the report holds a BLOCK or HIGH finding" \
+  't = t.replace("### Verdict: UNSOUND", "### Verdict: SOUND")'
+pr_tr_rejects "UNSOUND with no BLOCK or HIGH finding and no HIGH gap is rejected" 24 "UNSOUND exactly when the report holds a BLOCK or HIGH finding" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44")'
+pr_tr_rejects "a NEEDS CLARIFICATION verdict token is rejected" 24 'the verdict line is `### Verdict: SOUND` or `### Verdict: UNSOUND`' \
+  't = t.replace("### Verdict: UNSOUND", "### Verdict: NEEDS CLARIFICATION")'
+pr_tr_rejects "a PASS verdict token is rejected" 24 'the verdict line is `### Verdict: SOUND` or `### Verdict: UNSOUND`' \
+  't = t.replace("### Verdict: UNSOUND", "### Verdict: PASS")'
+
+suite_none="$(pr_tr_variant suite-none 't = t.replace("suite: run: npm test (exit 1, 12s)\nred: 2 tests failing; unattributed: no stale reference found", "suite: none found (searched: package.json, pom.xml)")')"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$suite_none" 2>"$pr_tr_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; doc = json.load(sys.stdin); print(doc["status"], doc["verdict"], ",".join(r["key"] for r in doc["records"]))' 2>/dev/null)"
+pr_report "pablo-code-review parse tests-reviewer: the suite form none found (searched: ...) parses" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed UNSOUND tr.F1,tr.F2,tr.G1,tr.T1' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
+
+red_rule='a `red:` line prints only after a suite run whose exit code is not 0'
+pr_tr_rejects "a red line beside a suite that exited 0 is rejected" 4 "$red_rule" \
+  't = t.replace("suite: run: npm test (exit 1, 12s)", "suite: run: npm test (exit 0, 12s)")'
+pr_tr_rejects "a red line with no run suite is rejected" 4 "$red_rule" \
+  't = t.replace("suite: run: npm test (exit 1, 12s)", "suite: none found (searched: package.json)")'
+pr_tr_rejects "a second red line is reported at that line" 5 'the header holds at most one `red:` line' \
+  't = t.replace("red: 2 tests failing", "red: 1 test failing; unattributed: no stale reference found\nred: 2 tests failing")'
+pr_tr_rejects "a Tests row whose Verdict cell is IGNORED is rejected naming the three tokens" 9 "the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED" \
+  't = t.replace("| MUTABLE |", "| IGNORED |")'
+
+three_rules="$(pr_tr_variant rules-three-sections 'L = t.split("\n"); L[12], L[13], L[14] = L[14], L[12], L[13]; L[8] = L[8].replace("| MUTABLE |", "| IGNORED |"); L[21] = L[21].replace(" (branch)", ""); t = "\n".join(L)')"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$three_rules" 2>&1)"
+status=$?
+want_three="$(printf 'code-review: %s:14: %s\n22: %s\n9: %s' "$three_rules" \
+  'the labels come once each, in the order Evidence, Mutation, Remedy' \
+  'a gap is `- [HIGH|MEDIUM] <path>:<lines>: <input> → <outcome> (<branch|boundary>)`, or `- (no gaps)` alone' \
+  'the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED')"
+pr_report "pablo-code-review parse tests-reviewer: rules broken in three sections yield one stderr line per violation" \
+  "$([ "$status" -eq 1 ] && [ "$out" = "$want_three" ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+pr_tr_rejects "a title that is not the Tests Review heading is rejected" 1 'the first line is `## Tests Review: <context>`' \
+  't = t.replace("## Tests Review: feature/pay-totals", "# Tests Review: feature/pay-totals")'
+pr_tr_rejects "a section heading other than the Gaps heading is rejected" 21 'expected the heading `### Gaps`' \
+  't = t.replace("### Gaps", "### Missing Tests")'
+pr_tr_rejects "No tests in the diff. that does not stand alone is rejected" 8 '`No tests in the diff.` stands alone under `### Tests`' \
+  'L = t.split("\n"); L[6:9] = ["No tests in the diff.", "one more line"]; t = "\n".join(L)'
+pr_tr_rejects "No confirmed defects. that does not stand alone is rejected" 13 '`No confirmed defects.` stands alone under `### Findings (most severe first)`' \
+  'L = t.split("\n"); L[11:19] = ["No confirmed defects.", "one more line"]; t = "\n".join(L)'
+pr_tr_rejects "- (no gaps) that does not stand alone is rejected" 23 '`- (no gaps)` stands alone under `### Gaps`' \
+  'L = t.split("\n"); L[21:22] = ["- (no gaps)", "one more gap"]; t = "\n".join(L)'
+pr_tr_rejects "an empty Mutation cell is rejected naming the cell rule" 9 "the Mutation and Assertion cells are not empty" \
+  't = t.replace("src/pay/Retry.kt:31: `attempts < 3` → `attempts < 1`", "")'
+pr_tr_rejects "an empty Assertion cell is rejected naming the cell rule" 9 "the Mutation and Assertion cells are not empty" \
+  't = t.replace("assertEquals(2, client.calls) fails", "")'
+pr_tr_rejects "a Test cell whose location carries no test name is rejected naming the cell rule" 9 'the Test cell is `<path>:<line> <test name>`' \
+  't = t.replace(" retriesOnceAfterTimeout", "")'
 
 # pablo-code-review collect.
 pr_pipe="$FIX/pablo-code-review/pipeline/acme-widget-pr12-r1.work"
@@ -1767,7 +1816,7 @@ pr_work() {
   local dir="$pr_c_root/$1" file
   mkdir -p "$dir"
   cp "$pr_pipe"/manifest.json "$pr_pipe"/diff.patch "$dir"/
-  for file in code-reviewer code-qa refactor-planner; do
+  for file in code-reviewer code-qa tests-reviewer; do
     sed "s#@WORK@#$dir#g" "$pr_pipe/$file.md" > "$dir/$file.md"
   done
   echo "$dir"
@@ -1785,7 +1834,7 @@ PY
 python3 "$code_review" collect "$dir" > "$pr_c_root/non-utf8-diff.out" 2>&1
 status=$?
 pr_report "pablo-code-review collect: a diff with a byte outside UTF-8 keeps the round" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/non-utf8-diff.out")" = 'code-review: collect ok; records: 15; groups: 3' ] && [ -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/non-utf8-diff.out")" = 'code-review: collect ok; records: 15; groups: 1' ] && [ -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/non-utf8-diff.out")"
 
 dir="$(pr_work determinism)"
@@ -1824,7 +1873,6 @@ pr_report "pablo-code-review collect: cross-agent overlap forms a group" \
   "exit $status, group of qa.F2 '$got', output $(cat "$pr_c_root/overlap.out")"
 
 dir="$(pr_work same-agent)"
-cp "$FIX/pablo-code-review/reports/refactor-planner/valid-none.md" "$dir/refactor-planner.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/same-agent.out" 2>&1
 status=$?
 first="$(pr_group_of "$dir/groups.json" qa.F1)"
@@ -1856,9 +1904,9 @@ sed 's#| Config vs Code | — |#| Config vs Code | src/pay.ts:31 |#' "$pr_pipe/c
 python3 "$code_review" collect "$dir" > "$pr_c_root/fyi.out" 2>&1
 status=$?
 fyi="$(pr_group_of "$dir/groups.json" cr.F5)"
-mate="$(pr_group_of "$dir/groups.json" qa.F1)"
+mate="$(pr_group_of "$dir/groups.json" cr.F2)"
 pr_report "pablo-code-review collect: an FYI is never grouped" \
-  "$([ "$status" -eq 0 ] && [ "$fyi" = none ] && [ "$mate" = qa.F1,rf.RF-1,qa.F3 ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$fyi" = none ] && [ "$mate" = qa.F2,cr.F2 ] && echo 1 || echo 0)" \
   "exit $status, group of cr.F5 '$fyi', of qa.F1 '$mate', output $(cat "$pr_c_root/fyi.out")"
 
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
@@ -1879,6 +1927,22 @@ PY
 )"
 pr_report "pablo-code-review collect: a whole-file location overlaps only another whole-file location" \
   "$([ "$got" = "$(printf '[]\n[[%s]]' "'qa.F1', 'cr.F1'")" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import candidate_groups
+
+def record(key, source):
+    return Record(key, source, key, "x", "LOW", key, (Location("src/a.ts", 3, 9),), (), None)
+
+print([[member.key for member in group.members] for group in candidate_groups((record("qa.F2", "code-qa"), record("tr.F1", "tests-reviewer")))])
+PY
+)"
+pr_report "pablo-code-review collect: a tests-reviewer record groups with a code-qa record on the same location, ranked after it" \
+  "$([ "$got" = "$(printf '[[%s]]' "'qa.F2', 'tr.F1'")" ] && echo 1 || echo 0)" \
   "got '$got'"
 
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
@@ -1923,40 +1987,6 @@ pr_report "pablo-code-review collect: a basename matching zero or two diff paths
   "$([ "$status" -eq 0 ] && [ "$got" = '[{"end": 12, "path": "order.ts", "start": 12}] [{"end": 7, "path": "src/other.ts", "start": 7}]' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', output $(cat "$pr_c_root/ambiguous.out")"
 
-# pr_agent_field <records.json> <agent> <field>: one field of an agent's entry.
-pr_agent_field() {
-  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["agents"][sys.argv[2]][sys.argv[3]])' "$@" 2>/dev/null
-}
-
-dir="$(pr_work no-code)"
-cp "$FIX/pablo-code-review/diffs/no-code.patch" "$dir/diff.patch"
-cp "$FIX/pablo-code-review/reports/refactor-planner/valid-none.md" "$dir/refactor-planner.md"
-python3 "$code_review" collect "$dir" > "$pr_c_root/no-code.out" 2>&1
-status=$?
-got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
-pr_report "pablo-code-review collect: a diff with no code file means the refactor-planner is not applicable" \
-  "$([ "$status" -eq 0 ] && [ "$got" = not_applicable ] && echo 1 || echo 0)" \
-  "exit $status, status '$got', output $(cat "$pr_c_root/no-code.out")"
-
-dir="$(pr_work no-code-rows)"
-cp "$FIX/pablo-code-review/diffs/no-code.patch" "$dir/diff.patch"
-python3 "$code_review" collect "$dir" > "$pr_c_root/no-code-rows.out" 2>&1
-status=$?
-pr_report "pablo-code-review collect: a refactor-planner row on a diff with no code file is rejected" \
-  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/no-code-rows.out")" = "code-review: $dir/refactor-planner.md:11: the diff holds no code file and the report still has rows" ] && echo 1 || echo 0)" \
-  "exit $status, output $(cat "$pr_c_root/no-code-rows.out")"
-
-for lang in java scala kotlin; do
-  dir="$(pr_work "$lang")"
-  cp "$FIX/pablo-code-review/diffs/$lang.patch" "$dir/diff.patch"
-  python3 "$code_review" collect "$dir" > "$pr_c_root/$lang.out" 2>&1
-  status=$?
-  got="$(pr_agent_field "$dir/records.json" refactor-planner status)"
-  pr_report "pablo-code-review collect: a $lang file keeps the refactor-planner applicable" \
-    "$([ "$status" -eq 0 ] && [ "$got" = reviewed ] && echo 1 || echo 0)" \
-    "exit $status, status '$got', output $(cat "$pr_c_root/$lang.out")"
-done
-
 dir="$(pr_work derived)"
 sed "s#^diff: handed-in: @WORK@/diff.patch#diff: derived: git diff main...HEAD#" "$pr_pipe/code-qa.md" > "$dir/code-qa.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/derived.out" 2>&1
@@ -1968,26 +1998,26 @@ pr_report "pablo-code-review collect: a derived-diff report is rejected" \
 dir="$(pr_work malformed)"
 cp "$pr_cr/invalid-counts.md" "$dir/code-reviewer.md"
 cp "$pr_qa/invalid-verdict.md" "$dir/code-qa.md"
-cp "$pr_rf/invalid-summary.md" "$dir/refactor-planner.md"
+sed 's/### Verdict: UNSOUND/### Verdict: SOUND/' "$pr_pipe/tests-reviewer.md" | sed "s#@WORK@#$dir#g" > "$dir/tests-reviewer.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/malformed.out" 2>&1
 status=$?
 pr_report "pablo-code-review collect: one line per malformed report, in agent order" \
-  "$([ "$status" -eq 1 ] && [ "$(wc -l < "$pr_c_root/malformed.out")" -eq 3 ] && [ "$(cut -d: -f1-2 "$pr_c_root/malformed.out" | sed "s#$dir/##" | paste -sd, -)" = "code-review: code-reviewer.md,code-review: code-qa.md,code-review: refactor-planner.md" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 1 ] && [ "$(wc -l < "$pr_c_root/malformed.out")" -eq 3 ] && [ "$(cut -d: -f1-2 "$pr_c_root/malformed.out" | sed "s#$dir/##" | paste -sd, -)" = "code-review: code-reviewer.md,code-review: code-qa.md,code-review: tests-reviewer.md" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/malformed.out")"
 
 dir="$(pr_work declined)"
 cp "$pr_cr/no-changes.md" "$dir/code-reviewer.md"
-cp "$pr_rf/blocked-agent.md" "$dir/refactor-planner.md"
+cp "$pr_tr/no-tests.md" "$dir/tests-reviewer.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/declined.out" 2>&1
 status=$?
-want="$(printf 'code-review: code-reviewer did not review: No changes to review.\ncode-review: refactor-planner did not review: Missing: the selector'"'"'s sealed value for `diff`')"
+want="$(printf 'code-review: code-reviewer did not review: No changes to review.\ncode-review: tests-reviewer did not review: No tests to review.')"
 pr_report "pablo-code-review collect: a declined review is exit 4" \
   "$([ "$status" -eq 4 ] && [ "$(cat "$pr_c_root/declined.out")" = "$want" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/declined.out")"
 
 dir="$(pr_work renamed)"
 mv "$dir/diff.patch" "$dir/changes.patch"
-sed -i.bak 's#diff.patch#changes.patch#' "$dir/manifest.json" "$dir/code-reviewer.md" "$dir/code-qa.md" && rm "$dir"/*.bak
+sed -i.bak 's#diff.patch#changes.patch#' "$dir/manifest.json" "$dir/code-reviewer.md" "$dir/code-qa.md" "$dir/tests-reviewer.md" && rm "$dir"/*.bak
 python3 "$code_review" collect "$dir" > "$pr_c_root/renamed.out" 2>&1
 status=$?
 pr_report "pablo-code-review collect: the diff is the file the manifest names" \
@@ -2002,18 +2032,16 @@ pr_report "pablo-code-review collect: a missing report is an environment error" 
   "$([ "$status" -eq 2 ] && [[ "$(cat "$pr_c_root/unreadable.out")" == "code-review: cannot read $dir/code-qa.md: "* ]] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/unreadable.out")"
 
-dir="$(pr_work summary)"
-python3 "$code_review" collect "$dir" > "$pr_c_root/summary.out" 2>&1
+# A round whose manifest names no agent dispatched the three default ones, and their entries carry no summary.
+dir="$(pr_work agents)"
+python3 "$code_review" collect "$dir" > "$pr_c_root/agents.out" 2>&1
 status=$?
-got="$(pr_agent_field "$dir/records.json" refactor-planner summary) | $(pr_agent_field "$dir/records.json" code-qa verdict) | $(pr_agent_field "$dir/records.json" code-reviewer verdict)"
-pr_report "pablo-code-review collect: the refactor-planner summary counts candidates and unresolved" \
-  "$([ "$status" -eq 0 ] && [ "$got" = '1 candidates, 1 unresolved | BLOCK | NEEDS WORK' ] && echo 1 || echo 0)" \
-  "exit $status, got '$got', output $(cat "$pr_c_root/summary.out")"
-
-got="$(pr_agent_field "$pr_c_root/no-code/records.json" refactor-planner summary)"
-pr_report "pablo-code-review collect: the not applicable refactor-planner says why" \
-  "$([ "$got" = 'not applicable (no code file in the diff)' ] && echo 1 || echo 0)" \
-  "got '$got'"
+got="$(python3 -c 'import json, sys
+agents = json.load(open(sys.argv[1]))["agents"]
+print(",".join(sorted(agents)) + "|" + agents["tests-reviewer"]["verdict"] + "|" + ",".join(sorted(agents["code-qa"])))' "$dir/records.json" 2>/dev/null)"
+pr_report "pablo-code-review collect: a manifest naming no agent falls back to the three reviewers and records no summary" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'code-qa,code-reviewer,tests-reviewer|UNSOUND|status,verdict' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/agents.out")"
 
 dir="$(pr_work full)"
 python3 "$code_review" collect "$dir" > "$pr_c_root/full.out" 2>&1
@@ -2021,8 +2049,32 @@ status=$?
 order="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(open(sys.argv[1]))["records"]))' "$dir/records.json")"
 numbered="$(python3 -c 'import json, sys; print(";".join(g["group"] + "=" + ",".join(m["key"] for m in g["members"]) for g in json.load(open(sys.argv[1]))["groups"]))' "$dir/groups.json")"
 pr_report "pablo-code-review collect: the pipeline fixture matches EXPECTED.txt" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/full.out")" = 'code-review: collect ok; records: 15; groups: 3' ] && [ "$order" = 'cr.F4,qa.Q1,rf.RF-U1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,rf.RF-1,qa.F3,qa.C3,qa.Q2,cr.F5,cr.D1' ] && [ "$numbered" = 'g1=qa.Q1,rf.RF-U1;g2=qa.F2,cr.F2;g3=qa.F1,rf.RF-1,qa.F3' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/full.out")" = 'code-review: collect ok; records: 15; groups: 1' ] && [ "$order" = 'tr.F2,cr.F4,qa.Q1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,qa.F3,tr.F1,qa.C3,qa.Q2,cr.F5,cr.D1' ] && [ "$numbered" = 'g1=qa.F2,cr.F2' ] && echo 1 || echo 0)" \
   "exit $status, records '$order', groups '$numbered', output $(cat "$pr_c_root/full.out")"
+
+dir="$(pr_work missing-report)"
+rm "$dir/tests-reviewer.md"
+python3 "$code_review" collect "$dir" > "$pr_c_root/missing-report.out" 2>&1
+status=$?
+pr_report "pablo-code-review collect: a demanded agent with no report of it is an environment error" \
+  "$([ "$status" -eq 2 ] && [[ "$(cat "$pr_c_root/missing-report.out")" == "code-review: cannot read $dir/tests-reviewer.md: "* ]] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "exit $status, output $(cat "$pr_c_root/missing-report.out")"
+
+dir="$(pr_work demote-tests)"
+python3 "$code_review" collect "$dir" > "$pr_c_root/demote-tests.out" 2>&1
+status=$?
+got="$(pr_record "$dir/records.json" tr.F1 severity) $(pr_record "$dir/records.json" tr.F1 demoted_from) $(pr_record "$dir/records.json" tr.F2 severity) $(pr_record "$dir/records.json" tr.F2 demoted_from)"
+pr_report "pablo-code-review collect: a tests-reviewer finding outside the diff becomes a question" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '"QUESTION" "BLOCK" "HIGH" null' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/demote-tests.out")"
+
+dir="$(pr_work residual)"
+python3 "$code_review" collect "$dir" > "$pr_c_root/residual.out" 2>&1
+status=$?
+got="$(python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(str(doc["residual_risk"].get("tests-reviewer")))' "$dir/records.json" 2>/dev/null)"
+pr_report "pablo-code-review collect: the round carries the residual risk the tests-reviewer reported" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'Residual risk: src/new-util.ts changed with no test that a mutation of it reddens.' ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', output $(cat "$pr_c_root/residual.out")"
 
 # pablo-code-review finalize.
 pr_merge="$FIX/pablo-code-review/pipeline/merge.json"
@@ -2046,12 +2098,12 @@ python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-ids.out" 2>&1
 status=$?
 got="$(pr_json "$dir/items.json" '",".join(item["id"] for item in doc["items"])')"
 pr_report "pablo-code-review finalize: ids follow severity then location" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2' ] && echo 1 || echo 0)" \
   "exit $status, ids '$got', output $(cat "$pr_c_root/fin-ids.out")"
 
 got="$(pr_json "$dir/items.json" 'doc["verdict"] + " " + ",".join(f"{k}={v}" for k, v in doc["counts"].items())')"
 pr_report "pablo-code-review finalize: the verdict comes from final severities" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-ids.out")" = 'code-review: finalize ok; items: 13; verdict: BLOCK' ] && [ "$got" = 'BLOCK BLOCK=1,FYI=2,GAP=2,HIGH=1,LOW=2,MEDIUM=0,NIT=1,QUESTION=4' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-ids.out")" = 'code-review: finalize ok; items: 14; verdict: BLOCK' ] && [ "$got" = 'BLOCK BLOCK=1,FYI=2,GAP=2,HIGH=2,LOW=2,MEDIUM=0,NIT=1,QUESTION=4' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', output $(cat "$pr_c_root/fin-ids.out")"
 
 pr_inv="$FIX/pablo-code-review/pipeline/invalid"
@@ -2059,7 +2111,8 @@ pr_inv="$FIX/pablo-code-review/pipeline/invalid"
 pr_rejected() {
   local label="$1" file="$2" want="$3" dir
   want "pablo-code-review finalize: $4" || return 0
-  dir="$(pr_collected "fin-$label" "$pr_inv/$file")"
+  dir="${5:-$(pr_collected "fin-$label")}"
+  cp "$pr_inv/$file" "$dir/merge.json"
   python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-$label.out" 2>&1
   status=$?
   pr_report "pablo-code-review finalize: $4" \
@@ -2067,16 +2120,16 @@ pr_rejected() {
     "exit $status, output $(cat "$pr_c_root/fin-$label.out")"
 }
 
-# pr_no_groups <name>: a copy of the no-groups work dir; prints its path.
-pr_no_groups() {
+# pr_handwork <name> <fixture dir>: a copy of a hand-built work dir of the pipeline fixture; prints its path.
+pr_handwork() {
   mkdir -p "$pr_c_root/$1"
-  cp "$FIX"/pablo-code-review/pipeline/no-groups.work/*.json "$pr_c_root/$1/"
+  cp "$FIX"/pablo-code-review/pipeline/"$2"/*.json "$pr_c_root/$1/"
   echo "$pr_c_root/$1"
 }
 
 got="$(pr_json "$pr_c_root/fin-ids/items.json" '";".join(n["node"] + ":" + n["path"] + ":" + ",".join(n["ids"]) for n in doc["nodes"])')"
 pr_report "pablo-code-review finalize: one node per non-deleted file lists the ids on it" \
-  "$([ "$got" = 'n1:src/new-util.ts:N1,Q1,Q2;n2:src/order.ts:H1,L1,G1;n3:src/pay.ts:B1,L2' ] && echo 1 || echo 0)" \
+  "$([ "$got" = 'n1:src/new-util.ts:H1,N1,Q1;n2:src/order.ts:H2,L1,G1;n3:src/pay.ts:B1,L2' ] && echo 1 || echo 0)" \
   "got '$got'"
 
 got="$(pr_json "$pr_c_root/fin-ids/items.json" 'doc["agents"] == json.load(open(sys.argv[1].replace("/items.json", "/records.json")))["agents"]')"
@@ -2088,7 +2141,7 @@ got="$(pr_json "$pr_c_root/fin-ids/interpretation.template.json" 'doc == {
     "schema": "pablo-code-review/interpretation/v1",
     "objectives": [],
     "mermaid": {"nodes": {"n1": "", "n2": "", "n3": ""}, "edges": []},
-    "items": {i: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None} for i in "B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4".split(",")},
+    "items": {i: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None} for i in "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4".split(",")},
     "prior": [],
 }')"
 pr_report "pablo-code-review finalize: the template lists every non-FYI id and node" \
@@ -2129,17 +2182,17 @@ done
 
 got="$(pr_json "$pr_c_root/fin-ids/items.json" '"|".join(
     i["severity"] + ";" + ",".join(i["sources"]) + ";" + i["location"] + ";" + ",".join(m["key"] for m in i["members"]) + ";" + i["title"]
-    for i in doc["items"] if i["id"] == "H1")')"
+    for i in doc["items"] if i["id"] == "H2")')"
 want="$(pr_record "$pr_c_root/fin-ids/records.json" cr.F2 title | tr -d '"')"
 pr_report "pablo-code-review finalize: a merged subset takes the highest severity and the lead title" \
   "$([ "$got" = "HIGH;code-qa,code-reviewer;src/order.ts:12;qa.F2,cr.F2;$want" ] && echo 1 || echo 0)" \
   "got '$got', want title '$want'"
 
 got="$(pr_json "$pr_c_root/fin-ids/items.json" '(
-    [i["locations"] for i in doc["items"] if i["id"] == "B1"]
-    == [[{"path": "src/pay.ts", "start": 30, "end": 30}, {"path": "src/pay.ts", "start": 30, "end": 32}, {"path": "src/pay.ts", "start": 44, "end": 44}]]
-    and [i["merge_reason"] for i in doc["items"] if i["id"] in ("B1", "L1")]
-    == ["The retry smell is the cause of the double charge; the logging gap is separate.", None]
+    [i["locations"] for i in doc["items"] if i["id"] == "H2"]
+    == [[{"path": "src/order.ts", "start": 10, "end": 14}, {"path": "src/order.ts", "start": 12, "end": 12}]]
+    and [i["merge_reason"] for i in doc["items"] if i["id"] in ("B1", "H2", "L1")]
+    == [None, "Both agents describe the same discount clamp defect.", None]
 )')"
 pr_report "pablo-code-review finalize: a merged item holds the sorted union of its locations and keeps the merge reason" \
   "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
@@ -2158,9 +2211,9 @@ def merged(first, second):
     doc = {"schema": "pablo-code-review/merge/v1", "decisions": [{"group": "g1", "items": [[first.key, second.key]], "reason": "same"}]}
     return number(apply_merge((first, second), (Group("g1", (first, second)),), doc))[0]
 
-item = merged(record("cr.F1", "code-reviewer", "QUESTION", "HIGH"), record("rf.RF-U1", "refactor-planner", "QUESTION"))
+item = merged(record("cr.F1", "code-reviewer", "QUESTION", "HIGH"), record("tr.F1", "tests-reviewer", "QUESTION"))
 print(item.severity, item.demoted_from, item.title)
-item = merged(record("qa.F1", "code-qa", "LOW"), record("rf.RF-1", "refactor-planner", "LOW"))
+item = merged(record("qa.F1", "code-qa", "LOW"), record("tr.F1", "tests-reviewer", "LOW"))
 print(item.title, item.sources)
 only = lambda *names: verdict(tuple(number(tuple(
     apply_merge(tuple(record(f"qa.F{n}", "code-qa", name) for n, name in enumerate(names)), (), {"schema": "pablo-code-review/merge/v1", "decisions": []})
@@ -2169,7 +2222,7 @@ print(only("HIGH", "FYI"), only("MEDIUM", "FYI", "FYI"), only("FYI"), only("BLOC
 PY
 )"
 pr_report "pablo-code-review finalize: a merged item keeps the lead's demoted_from; the verdict ignores MEDIUM and FYI" \
-  "$([ "$got" = "$(printf 'QUESTION HIGH cr.F1\nqa.F1 (%s)\nNEEDS WORK PASS PASS BLOCK' "'code-qa', 'refactor-planner'")" ] && echo 1 || echo 0)" \
+  "$([ "$got" = "$(printf 'QUESTION HIGH cr.F1\nqa.F1 (%s)\nNEEDS WORK PASS PASS BLOCK' "'code-qa', 'tests-reviewer'")" ] && echo 1 || echo 0)" \
   "got '$got'"
 
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
@@ -2190,10 +2243,53 @@ pr_report "pablo-code-review finalize: a code-qa NEEDS CLARIFICATION gates the m
   "$([ "$got" = "PASS NEEDS WORK" ] && echo 1 || echo 0)" \
   "got '$got'"
 
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import apply_merge, number, verdict
+
+def low(key):
+    return Record(key, "code-qa", key, "x", "LOW", key, (Location("src/a.ts", 3, 3),), (), None)
+
+items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
+agents = {
+    "code-reviewer": {"status": "reviewed", "verdict": "READY"},
+    "code-qa": {"status": "reviewed", "verdict": "PASS"},
+    "tests-reviewer": {"status": "reviewed", "verdict": "UNSOUND"},
+}
+print(verdict(items, agents)[0])
+PY
+)"
+pr_report "pablo-code-review finalize: a tests-reviewer UNSOUND gates the merged verdict the way a HIGH item does" \
+  "$([ "$got" = "NEEDS WORK" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import apply_merge, number, verdict
+
+def low(key):
+    return Record(key, "code-qa", key, "x", "LOW", key, (Location("src/a.ts", 3, 3),), (), None)
+
+items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
+agents = {
+    "code-reviewer": {"status": "reviewed", "verdict": "READY"},
+    "code-qa": {"status": "reviewed", "verdict": "PASS"},
+}
+print(verdict(items, agents)[0])
+PY
+)"
+pr_report "pablo-code-review finalize: a round with no tests-reviewer report keeps its PASS" \
+  "$([ "$got" = "PASS" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
 pr_rejected several merge-several.json \
-  'code-review: merge.json: g1: qa.F9 is not a member of g1
-code-review: merge.json: g2: cr.F2 is in no subset
-code-review: merge.json: g3: subset 1 holds more than one record of code-qa: qa.F1, qa.F3' \
+  'code-review: merge.json: g1: cr.F2 is in no subset
+code-review: merge.json: g1: qa.F9 is not a member of g1
+code-review: merge.json: g9: unknown group' \
   "every violation is reported in one run, sorted"
 
 dir="$(pr_collected fin-fyi "$pr_merge")"
@@ -2206,7 +2302,7 @@ pr_report "pablo-code-review finalize: FYI ids are in items.json and not in the 
   "$([ "$got" = 'F1,F2 []' ] && echo 1 || echo 0)" \
   "got '$got'"
 
-dir="$(pr_no_groups fin-nogroups-empty)"
+dir="$(pr_handwork fin-nogroups-empty no-groups.work)"
 printf '{"schema": "pablo-code-review/merge/v1", "decisions": []}\n' > "$dir/merge.json"
 python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-nogroups-empty.out" 2>&1
 status=$?
@@ -2224,7 +2320,7 @@ pr_report "pablo-code-review finalize: items.json and the template are byte-iden
   "$([ "$status1" -eq 0 ] && [ "$status2" -eq 0 ] && cmp -s "$dir_one/items.json" "$dir_two/items.json" && cmp -s "$dir_one/interpretation.template.json" "$dir_two/interpretation.template.json" && echo 1 || echo 0)" \
   "exit $status1/$status2"
 
-dir="$(pr_no_groups fin-nogroups)"
+dir="$(pr_handwork fin-nogroups no-groups.work)"
 python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-nogroups.out" 2>&1
 status=$?
 pr_report "pablo-code-review finalize: no groups and no merge.json is accepted" \
@@ -2235,39 +2331,40 @@ dir="$(pr_collected fin-nomerge)"
 python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-nomerge.out" 2>&1
 status=$?
 pr_report "pablo-code-review finalize: groups without merge.json are rejected" \
-  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/fin-nomerge.out")" = 'code-review: groups.json holds 3 candidate groups: merge.json is required' ] && [ ! -e "$dir/items.json" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 1 ] && [ "$(cat "$pr_c_root/fin-nomerge.out")" = 'code-review: groups.json holds 1 candidate groups: merge.json is required' ] && [ ! -e "$dir/items.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/fin-nomerge.out")"
 
 pr_rejected missing-member merge-missing-member.json \
-  'code-review: merge.json: g2: cr.F2 is in no subset' \
+  'code-review: merge.json: g1: cr.F2 is in no subset' \
   "a member left out is rejected"
 
 pr_rejected invented-key merge-invented-key.json \
-  'code-review: merge.json: g2: qa.F9 is not a member of g2' \
+  'code-review: merge.json: g1: qa.F9 is not a member of g1' \
   "a key outside the group is rejected"
 
 pr_rejected same-source merge-same-source.json \
-  'code-review: merge.json: g3: subset 1 holds more than one record of code-qa: qa.F1, qa.F3' \
-  "two records of one agent in a subset are rejected"
+  'code-review: merge.json: g1: subset 2 holds more than one record of tests-reviewer: tr.F1, tr.F2' \
+  "two records of one agent in a subset are rejected" "$(pr_handwork fin-same-source merge.work)"
+pr_rejected multiline-reason merge-multiline-reason.json \
+  'code-review: merge.json: g1: reason must be one non-empty line' \
+  "a reason of more than one line is rejected" "$(pr_handwork fin-multiline merge.work)"
 
 pr_rejected two-subsets merge-two-subsets.json \
-  'code-review: merge.json: g1: qa.Q1 is in two subsets' \
+  'code-review: merge.json: g1: qa.F2 is in two subsets' \
   "a member in two subsets is rejected"
 
 pr_rejected empty-subset merge-empty-subset.json \
-  'code-review: merge.json: g1: subset 3 is empty' \
+  'code-review: merge.json: g1: subset 2 is empty' \
   "an empty subset is rejected"
 
 pr_rejected groups merge-groups.json \
   'code-review: merge.json: g1: decided twice
-code-review: merge.json: g3: has no decision
 code-review: merge.json: g9: unknown group' \
-  "a group with no decision, decided twice or unknown is rejected, all reported sorted"
+  "a group decided twice or unknown is rejected, all reported sorted"
 
 pr_rejected bad-reason merge-bad-reason.json \
-  'code-review: merge.json: g1: reason must be one non-empty line
-code-review: merge.json: g2: reason must be one non-empty line' \
-  "an empty or multi-line reason is rejected"
+  'code-review: merge.json: g1: reason must be one non-empty line' \
+  "an empty reason is rejected"
 
 pr_rejected top-level merge-top-level.json \
   'code-review: merge.json: schema must be "pablo-code-review/merge/v1"
@@ -2280,9 +2377,8 @@ pr_rejected no-decisions merge-no-decisions.json \
 
 pr_rejected shape merge-shape.json \
   'code-review: merge.json: decisions[1]: must be {"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}
-code-review: merge.json: decisions[2]: must be {"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}
 code-review: merge.json: g1: has no decision
-code-review: merge.json: g2: has no decision' \
+code-review: merge.json: g2: unknown group' \
   "a decision of the wrong shape is rejected"
 
 pr_rejected duplicate-keys merge-duplicate-keys.json \
@@ -2300,6 +2396,33 @@ pr_rejected array merge-array.json \
 pr_rejected decisions-not-list merge-decisions-not-list.json \
   'code-review: merge.json: decisions must be a list' \
   "decisions that are not a list are rejected"
+
+dir="$(pr_handwork fin-mixed-merge merge.work)"
+python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-mixed-merge.out" 2>&1
+status=$?
+got="$(pr_json "$dir/items.json" '"|".join(i["id"] + ":" + i["severity"] + ":" + ",".join(i["sources"]) + ":" + i["location"] + ":" + ",".join(m["key"] for m in i["members"]) for i in doc["items"])')"
+pr_report "pablo-code-review finalize: a subset mixing a tests-reviewer record with another agent's names both sources; a lone tests-reviewer subset keeps its tier" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-mixed-merge.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$got" = 'H1:HIGH:tests-reviewer:src/order.ts:13:tr.F2|M1:MEDIUM:code-qa,tests-reviewer:src/order.ts:10-14:qa.F1,tr.F1' ] && echo 1 || echo 0)" \
+  "exit $status, items '$got', output $(cat "$pr_c_root/fin-mixed-merge.out")"
+
+# The same records without the tests-reviewer entry: the round dispatched no tests-reviewer, so nothing gates the verdict.
+dir="$(pr_handwork fin-gate gate.work)"
+python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-gate.out" 2>&1
+status=$?
+counts="$(pr_json "$dir/items.json" '"BLOCK=" + str(doc["counts"]["BLOCK"]) + ",HIGH=" + str(doc["counts"]["HIGH"]) + ",MEDIUM=" + str(doc["counts"]["MEDIUM"]) + ",LOW=" + str(doc["counts"]["LOW"]) + ",NIT=" + str(doc["counts"]["NIT"]) + ",GAP=" + str(doc["counts"]["GAP"]) + ",QUESTION=" + str(doc["counts"]["QUESTION"]) + ",FYI=" + str(doc["counts"]["FYI"])')"
+three="$(pr_handwork fin-gate-notests gate.work)"
+python3 - "$three/records.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path))
+del doc["agents"]["tests-reviewer"]
+json.dump(doc, open(path, "w"), indent=2, sort_keys=True)
+PY
+python3 "$code_review" finalize "$three" > "$pr_c_root/fin-gate-notests.out" 2>&1
+status2=$?
+pr_report "pablo-code-review finalize: an UNSOUND tests-reviewer round with no BLOCK or HIGH item is NEEDS WORK" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$counts" = 'BLOCK=0,HIGH=0,MEDIUM=1,LOW=1,NIT=0,GAP=0,QUESTION=0,FYI=0' ] && [ "$status2" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate-notests.out")" = 'code-review: finalize ok; items: 2; verdict: PASS' ] && echo 1 || echo 0)" \
+  "exit $status/$status2, counts '$counts', outputs $(cat "$pr_c_root/fin-gate.out") / $(cat "$pr_c_root/fin-gate-notests.out")"
 
 # pablo-code-review render: the validation of interpretation.json.
 pr_r_base="$(pr_collected render-base "$pr_merge")"
@@ -2477,8 +2600,8 @@ pr_render_rejected two-blocks "a draft with two fenced blocks is rejected" \
   'code-review: interpretation.json: items.L2.draft: must be one line of prose, optionally followed by one fenced code block and nothing else'
 
 pr_render_rejected block-several-locations "a fenced block on an item with several locations is rejected" \
-  'doc["items"]["B1"]["draft"] += "\n```ts\nx\n```"' \
-  'code-review: interpretation.json: items.B1.draft: a fenced code block needs an item with exactly one location that carries a line'
+  'doc["items"]["H2"]["draft"] += "\n```ts\nx\n```"' \
+  'code-review: interpretation.json: items.H2.draft: a fenced code block needs an item with exactly one location that carries a line'
 
 pr_render_rejected block-no-location "a fenced block on an item with no location is rejected" \
   'doc["items"]["Q4"]["draft"] += "\n```ts\nx\n```"' \
@@ -2489,20 +2612,20 @@ pr_validate_is block-whole-file "a fenced block on an item with a whole-file loc
   'interpretation.json: items.L2.draft: a fenced code block needs an item with exactly one location that carries a line'
 
 pr_render_rejected unfetched-comment "an existing_comment id that comments.json does not hold is rejected" \
-  'doc["items"]["H1"]["existing_comment"] = 9999' \
-  'code-review: interpretation.json: items.H1.existing_comment: comment id 9999 is not in comments.json'
+  'doc["items"]["H2"]["existing_comment"] = 9999' \
+  'code-review: interpretation.json: items.H2.existing_comment: comment id 9999 is not in comments.json'
 
 pr_render_rejected comments-absent "an existing_comment is rejected when comments.json is absent" \
   'import os; os.remove(os.path.join(os.path.dirname(path), "comments.json"))' \
-  'code-review: interpretation.json: items.H1.existing_comment: must be null when comments.json is absent or not checked'
+  'code-review: interpretation.json: items.H2.existing_comment: must be null when comments.json is absent or not checked'
 
 pr_validate_is comments-not-checked "an existing_comment is rejected when comments.json was not checked" \
   'comments["status"] = "not_checked"; comments["comments"] = []' \
-  'interpretation.json: items.H1.existing_comment: must be null when comments.json is absent or not checked'
+  'interpretation.json: items.H2.existing_comment: must be null when comments.json is absent or not checked'
 
 pr_render_rejected no-plus-one "an already-raised draft must open with +1" \
-  'doc["items"]["H1"]["draft"] = "Could we rethrow after logging?"' \
-  'code-review: interpretation.json: items.H1.draft: must start with "+1" when existing_comment is set'
+  'doc["items"]["H2"]["draft"] = "Could we rethrow after logging?"' \
+  'code-review: interpretation.json: items.H2.draft: must start with "+1" when existing_comment is set'
 
 pr_render_rejected label-quote "a quote in a node label is rejected" \
   'doc["mermaid"]["nodes"]["n1"] = "new \"rounding\" helper"' \
@@ -2701,7 +2824,7 @@ pr_pipeline() {
   local work="$1/w" file
   mkdir -p "$work"
   cp "$pr_pipe"/manifest.json "$pr_pipe"/diff.patch "$work"/
-  for file in code-reviewer code-qa refactor-planner; do
+  for file in code-reviewer code-qa tests-reviewer; do
     sed "s#@WORK@#$work#g" "$pr_pipe/$file.md" > "$work/$file.md"
   done
   cp "$pr_merge" "$work/merge.json"
@@ -2839,6 +2962,59 @@ pr_report "pablo-code-review render: two full runs are byte-identical" \
   "exit $status1/$status2, $(diff "$pr_d1/acme-widget-pr12-r1.md" "$pr_d2/acme-widget-pr12-r1.md" 2>&1 | head -10)"
 rm -rf "$pr_d1" "$pr_d2"
 
+# Both reports name the three reviewers with their verdicts, in one fixed order.
+pr_agents_line="- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer UNSOUND"
+pr_report "pablo-code-review render: the report names the three reviewers with their verdicts, in one fixed order" \
+  "$(grep -qxF -- "$pr_agents_line" "$pr_rep" && grep -qxF -- "$pr_agents_line" "$FIX/pablo-code-review/pipeline/expected-findings.md" && echo 1 || echo 0)" \
+  "report: $(grep -n '^- Agents' "$pr_rep" 2>&1 | head -3)"
+
+# pr_test_rows <name>: the finalized round at $pr_c_root/<name>/w with one tests-reviewer test row and one tests-reviewer gap added to its items.json, in the shape the parser gives them; prints the work dir.
+pr_test_rows() {
+  mkdir -p "$pr_c_root/$1"
+  cp -R "$pr_g/w" "$pr_c_root/$1/w"
+  python3 - "$pr_c_root/$1/w/items.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path))
+
+
+def member(key, ref, agent_severity, severity, title, location, fields):
+    return {"agent_severity": agent_severity, "demoted_from": None, "fields": fields, "key": key,
+            "locations": [location], "ref": ref, "severity": severity, "source": "tests-reviewer", "title": title}
+
+
+gap_at = {"end": 12, "path": "src/order.ts", "start": 12}
+row_at = {"end": 14, "path": "tests/checkout.spec.ts", "start": 14}
+gap_title = "a discount above the subtotal → a total of zero (boundary)"
+row_title = "the total of a two-currency cart (MUTABLE)"
+doc["items"] += [
+    {"demoted_from": None, "id": "G3", "location": "src/order.ts:12", "locations": [gap_at], "merge_reason": None,
+     "members": [member("tr.G1", "gap 1", "HIGH", "GAP", gap_title, gap_at, [["Tier", "HIGH"]])],
+     "severity": "GAP", "sources": ["tests-reviewer"], "title": gap_title},
+    {"demoted_from": None, "id": "F3", "location": "—", "locations": [], "merge_reason": None,
+     "members": [member("tr.T1", "test row 1", "MUTABLE", "FYI", row_title, row_at,
+                        [["Mutation", "src/order.ts:12: `total -= discount` → `total -= 0` → no assertion of the suite fails"],
+                         ["Assertion", "expect(total(items, \"USD\")).toBe(20) fails"]])],
+     "severity": "FYI", "sources": ["tests-reviewer"], "title": row_title},
+]
+doc["counts"]["GAP"] += 1
+doc["counts"]["FYI"] += 1
+json.dump(doc, open(path, "w"), indent=2, sort_keys=True)
+PY
+  echo "$pr_c_root/$1/w"
+}
+
+dir="$(pr_test_rows test-rows)"
+out="$(python3 "$code_review" findings "$dir" 2>&1)"
+status=$?
+found="$pr_c_root/test-rows/acme-widget-pr12-r1-findings.md"
+pr_report "pablo-code-review findings: a tests-reviewer test row is an FYI item titled with its name and its verdict" \
+  "$([ "$status" -eq 0 ] && grep -qxF -- '| F3 | — | tests-reviewer | the total of a two-currency cart (MUTABLE) |' "$found" && echo 1 || echo 0)" \
+  "exit $status, output '$out', matches: $(grep -n 'F3' "$found" 2>&1 | head -3)"
+pr_report "pablo-code-review findings: a tests-reviewer gap is a GAP item that prints its severity and its tier" \
+  "$([ "$status" -eq 0 ] && grep -qxF -- '### G3 GAP order.ts:12: a discount above the subtotal → a total of zero (boundary)' "$found" && grep -qxF -- '- Tier: HIGH' "$found" && echo 1 || echo 0)" \
+  "exit $status, output '$out', matches: $(grep -n 'G3\|- Tier' "$found" 2>&1 | head -5)"
+
 # pr_render_expr <label> <python expression over review_render> <expected>: one pure function of the renderer, printed.
 pr_render_expr() {
   want "pablo-code-review render: $1" || return 0
@@ -2864,13 +3040,13 @@ pr_report "pablo-code-review render: a draft with a code block renders as a quot
 pr_report "pablo-code-review render: the fragment of the diff sits under the item title" \
   "$(pr_has '```ts' && pr_has '+    if (receipt.ok) return receipt;' && pr_has '   return failed(order);' && echo 1 || echo 0)" "fragment missing"
 pr_report "pablo-code-review render: the suggested fix sits under the example" \
-  "$([ "$(grep -cxF -- 'Suggested fix:' "$pr_rep" 2>/dev/null)" = 4 ] && pr_has 'const requestId = idempotencyKey(order.id);' && echo 1 || echo 0)" "fix block missing"
+  "$([ "$(grep -cxF -- 'Suggested fix:' "$pr_rep" 2>/dev/null)" = 5 ] && pr_has 'const requestId = idempotencyKey(order.id);' && echo 1 || echo 0)" "fix block missing"
 pr_report "pablo-code-review render: an item whose location is outside the diff carries no fragment" \
   "$([ "$(awk '/^### Q3 QUESTION/,/^### Q4 QUESTION/' "$pr_rep_all" | grep -cx '```')" = 0 ] && echo 1 || echo 0)" "fragment present"
 pr_report "pablo-code-review render: the default tiers leave the lower ones out and name them at the end" \
   "$([ "$(grep -cx '^### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice' "$pr_rep")" = 1 ] && ! grep -qx '### L1 LOW order.ts:15: Branch a | b can be one lookup' "$pr_rep" && pr_has '## Not shown' && pr_has '- LOW: 2 items (L1, L2); ask "show the LOW items"' && pr_has '- NIT: 1 item (N1); ask "show the NIT items"' && pr_has '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"' && echo 1 || echo 0)" "tier filter did not hold"
 pr_report "pablo-code-review render: the machine half of the round is written beside the report" \
-  "$([ -f "$pr_g/acme-widget-pr12-r1.items.json" ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$pr_g/acme-widget-pr12-r1.items.json")" = 11 ] && ! grep -q '^items: ' "$pr_rep" && echo 1 || echo 0)" "machinery file missing or the header still carries the items"
+  "$([ -f "$pr_g/acme-widget-pr12-r1.items.json" ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$pr_g/acme-widget-pr12-r1.items.json")" = 12 ] && ! grep -q '^items: ' "$pr_rep" && echo 1 || echo 0)" "machinery file missing or the header still carries the items"
 pr_report "pablo-code-review render: the published report carries the synthesis, not the fields of each agent" \
   "$([ -f "$pr_rep" ] && ! grep -qx '\*\*code-qa #1\*\*' "$pr_rep" && ! grep -q '^- Failure scenario: ' "$pr_rep" && echo 1 || echo 0)" "member fields present"
 pr_report "pablo-code-review findings: the mechanical report still carries the fields of each agent" \
@@ -2917,7 +3093,7 @@ pr_report "pablo-code-review render: --show and --add together are refused" \
 pr_report "pablo-code-review render: a report that shows every tier carries no Not shown section" \
   "$([ -f "$pr_rep_all" ] && ! grep -qx '## Not shown' "$pr_rep_all" && echo 1 || echo 0)" "section present"
 pr_report "pablo-code-review render: the already-raised line carries author, link and status" \
-  "$(pr_has 'Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, open)' && echo 1 || echo 0)" "line missing"
+  "$(pr_has 'Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, resolved)' && echo 1 || echo 0)" "line missing"
 pr_report "pablo-code-review render: no working tree line when the worktree is at the reviewed head" \
   "$([ -f "$pr_rep" ] && ! grep -q '^- Working tree' "$pr_rep" && echo 1 || echo 0)" "line present or no report"
 
@@ -2974,7 +3150,7 @@ pr_variant_has working-tree "the working tree line appears when the worktree is 
 
 pr_variant_has comments-not-checked "the existing comments line appears when the comments were not checked" \
   'comments = {"schema": "pablo-code-review/comments/v1", "status": "not_checked", "reason": "gh api failed", "resolved_state": False, "comments": [], "candidates": {}}
-doc["items"]["H1"]["existing_comment"] = None' \
+doc["items"]["H2"]["existing_comment"] = None' \
   '- Existing comments: not checked (gh api failed)'
 
 pr_variant_has only-fyi "a report with only FYI items says no findings and still lists them" \
@@ -3021,7 +3197,7 @@ def check(path, title, html=None):
     lines = open(path).read().split("\n")
     body = [l for l in lines[lines.index("---", 1) + 1 :] if l != ""]
     first = body[0]
-    verdict = re.fullmatch(r"# Verdict: (BLOCK|HIGH|NEEDS WORK|PASS|[A-Z ]+) \(1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2\)", first)
+    verdict = re.fullmatch(r"# Verdict: (BLOCK|HIGH|NEEDS WORK|PASS|[A-Z ]+) \(1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2\)", first)
     bullets = [l for l in body[1:] if l.startswith("- ")]
     if html:
         if body[1] != "## [Open the interactive version (HTML)](./" + html + ")":
@@ -3091,8 +3267,8 @@ pr_render_expr "two paths that share a file name show their parent directory, an
 # The links of a real round: the manifest target gives the base, and a range target uses what prepare stored.
 pr_variant_has link-pr "a pull request round links each location to the head in every table and Locations line" \
   '' \
-  "| B1 | BLOCK | [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |" \
-  "Locations: [pay.ts:30]($pr_blob/src/pay.ts#L30), [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32), [pay.ts:44]($pr_blob/src/pay.ts#L44)" \
+  "| B1 | BLOCK | [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |" \
+  "Locations: [order.ts:10-14]($pr_blob/src/order.ts#L10-L14), [order.ts:12]($pr_blob/src/order.ts#L12)" \
   "| G2 | GAP | — | code-qa | src/new-util.ts has no test |" \
   "| F1 | — | code-reviewer | A dependency version moved in the lockfile |" \
   "### G2 GAP —: src/new-util.ts has no test"
@@ -3104,18 +3280,18 @@ pr_variant_has link-range-stored "a range round links with the web_base prepare 
   "| G1 | GAP | [order.ts:10]($pr_blob/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
 pr_variant_has link-range-none "a range round with no web_base shows short names as plain text, without an error" \
   'manifest["target"] = {"kind": "range", "text": "main..feature", "repo": "widget"}; manifest.pop("web_base", None)' \
-  "| B1 | BLOCK | pay.ts:30-32 (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |" \
-  "Locations: pay.ts:30, pay.ts:30-32, pay.ts:44"
+  "| B1 | BLOCK | pay.ts:30-32 | code-qa | a retry after a gateway timeout charges the card twice |" \
+  "Locations: order.ts:10-14, order.ts:12"
 pr_report "pablo-code-review render: a round with no web URL has no link in the report" \
   "$([ "$status" -eq 0 ] && ! grep -q '](http' "$pr_vrep" && echo 1 || echo 0)" "a link was written"
 pr_variant_has short-collision "two paths of the report with the same file name show their directory in the tables, the heading, the Locations line and the diagram" \
-  'item = next(i for i in items_doc["items"] if i["id"] == "H1"); item["location"] = "lib/order.ts:12"; item["locations"] = [{"path": "lib/order.ts", "start": 10, "end": 14}, {"path": "lib/order.ts", "start": 12, "end": 12}]' \
-  "| H1 | HIGH | [lib/order.ts:12]($pr_blob/lib/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |" \
+  'item = next(i for i in items_doc["items"] if i["id"] == "H2"); item["location"] = "lib/order.ts:12"; item["locations"] = [{"path": "lib/order.ts", "start": 10, "end": 14}, {"path": "lib/order.ts", "start": 12, "end": 12}]' \
+  "| H2 | HIGH | [lib/order.ts:12]($pr_blob/lib/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |" \
   "| G1 | GAP | [src/order.ts:10]($pr_blob/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |" \
-  "### H1 HIGH lib/order.ts:12: The catch block returns an empty total" \
+  "### H2 HIGH lib/order.ts:12: The catch block returns an empty total" \
   "### G1 GAP src/order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not" \
   "Locations: [lib/order.ts:10-14]($pr_blob/lib/order.ts#L10-L14), [lib/order.ts:12]($pr_blob/lib/order.ts#L12)" \
-  '  n2["src/order.ts: order total calculation (H1, L1, G1)"]'
+  '  n2["src/order.ts: order total calculation (H2, L1, G1)"]'
 pr_variant_has link-hostile-path "a path with brackets and parentheses cannot close the link text or the url" \
   'item = next(i for i in items_doc["items"] if i["id"] == "G1"); item["location"] = "src/x](evil)y.ts:10"; item["locations"] = [{"path": "src/x](evil)y.ts", "start": 10, "end": 10}]' \
   "| G1 | GAP | [x\\](evil)y.ts:10]($pr_blob/src/x%5D%28evil%29y.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
@@ -3130,7 +3306,7 @@ pr_report "pablo-code-review render: the html gives finding headings their id an
 pr_report "pablo-code-review render: the html opens the sections that hold the target on load and on hash navigation" \
   "$(grep -q 'addEventListener("hashchange", reveal)' "$pr_html" && grep -q 'closest("details")' "$pr_html" && grep -q 'box.open = true' "$pr_html" && grep -q 'scrollIntoView()' "$pr_html" && echo 1 || echo 0)" "hash handling missing"
 pr_report "pablo-code-review render: the html puts Sources and Locations on separate lines through the renderer, with the .md untouched" \
-  "$(grep -q 'breaks: true' "$pr_html" && grep -qx '^Sources: code-qa #1 (BLOCK); refactor-planner RF-1 (P1)$' "$pr_rep" && grep -q '^Locations: \[pay.ts:30\]' "$pr_rep" && echo 1 || echo 0)" "line break handling missing"
+  "$(grep -q 'breaks: true' "$pr_html" && grep -qx '^Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)$' "$pr_rep" && grep -q '^Locations: \[order.ts:10-14\]' "$pr_rep" && echo 1 || echo 0)" "line break handling missing"
 pr_report "pablo-code-review render: the html links open outside the page and only http and https urls survive the renderer" \
   "$(grep -q 'link.rel = "noopener noreferrer"' "$pr_html" && grep -q 'SAFE_URL = /^https?:' "$pr_html" && echo 1 || echo 0)" "link hardening missing"
 pr_report "pablo-code-review render: the markdown links of the report reach the html payload" \
@@ -3233,10 +3409,6 @@ doc["prior"] = [{"id": "r1:H1", "status": "resolved", "reason": "rethrown in the
   '| r1:B1 | Retry \| duplicates | open (now B1) |' \
   'prior: [{"current_id": null, "id": "r1:H1", "reason": "rethrown in the catch block", "status": "resolved", "title": "The catch block returns an empty total"}, {"current_id": "B1", "id": "r1:B1", "reason": null, "status": "open", "title": "Retry | duplicates"}]'
 
-pr_variant_has agents-not-applicable "the agents line says refactor-planner is not applicable" \
-  'items_doc["agents"]["refactor-planner"]["summary"] = "not applicable (no code file in the diff)"' \
-  '- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner not applicable (no code file in the diff)'
-
 pr_variant_golden edges-reversed "edges are written sorted by node index whatever their order in the interpretation" \
   'doc["mermaid"]["edges"].reverse()'
 
@@ -3245,12 +3417,12 @@ pr_variant_golden items-reversed "items are written sorted by severity and id wh
 
 pr_variant_has quote-path "a double quote in a path is written as #quot; in the flowchart" \
   'items_doc["nodes"][0]["path"] = "src/a\"b.ts"' \
-  '  n1["a#quot;b.ts: new rounding helper (N1, Q1, Q2)"]'
+  '  n1["a#quot;b.ts: new rounding helper (H1, N1, Q1)"]'
 
 pr_variant_has medium-tier "a round with no BLOCK, HIGH or GAP falls to the MEDIUM tier" \
   'for i in [j for j in items_doc["items"] if j["severity"] != "FYI"]:
     i["severity"] = {"BLOCK": "MEDIUM", "HIGH": "MEDIUM", "GAP": "LOW"}.get(i["severity"], i["severity"])' \
-  '| B1 | MEDIUM | [pay.ts:30-32]('"$pr_blob"'/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |' \
+  '| B1 | MEDIUM | [pay.ts:30-32]('"$pr_blob"'/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |' \
   '- QUESTION: 4 items (Q1, Q2, Q3, Q4); ask "show the QUESTION items"'
 
 pr_variant_has low-tier "a round with nothing above LOW shows LOW and NIT together" \
@@ -3268,7 +3440,7 @@ for entry in doc["items"].values():
     entry["example"] = None
     entry["existing_comment"] = None'
 pr_report "pablo-code-review render: a round of questions alone shows no finding and names every question" \
-  "$([ "$status" -eq 0 ] && grep -qxF -- 'No findings.' "$pr_vrep" && grep -q '^- QUESTION: 11 items ' "$pr_vrep" && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && grep -qxF -- 'No findings.' "$pr_vrep" && grep -q '^- QUESTION: 12 items ' "$pr_vrep" && echo 1 || echo 0)" \
   "exit $status, output $pr_render_out"
 
 # pr_excerpt <label> <location> <diff with \n for each newline> <expected lines joined by ~>: review_render.excerpt over a synthetic diff.
@@ -3395,8 +3567,8 @@ pr_render_rejected shape-items-type "items that is not an object is rejected" 'd
   "${T}items: must be an object"
 pr_render_rejected shape-top-level "an interpretation that is not an object is rejected" 'doc = [doc]' \
   "${T}\$: must be an object"
-pr_render_rejected shape-existing-comment-type "an existing_comment that is not an id is rejected" 'doc["items"]["H1"]["existing_comment"] = [9001]' \
-  "${T}items.H1.existing_comment: comment id [9001] is not in comments.json"
+pr_render_rejected shape-existing-comment-type "an existing_comment that is not an id is rejected" 'doc["items"]["H2"]["existing_comment"] = [9001]' \
+  "${T}items.H2.existing_comment: comment id [9001] is not in comments.json"
 pr_render_rejected shape-prior-id-type "a prior row whose id is not a string is rejected" 'doc["prior"] = [{"id": ["P1"], "status": "open", "reason": None, "current_id": None}]' \
   "${T}prior[0].id: must be a string"
 pr_render_rejected shape-prior-current-id-type "a prior row whose current_id is not a string is rejected" 'doc["prior"] = [{"id": "P1", "status": "open", "reason": None, "current_id": ["H1"]}]' \
@@ -3487,7 +3659,7 @@ pr_rr_base="$(git -C "$pr_rr_repo" rev-parse main)"
 pr_rr_head="$(git -C "$pr_rr_repo" rev-parse feature)"
 pr_rr_template="$FIX/pablo-code-review/rounds/r1-template.md"
 pr_report "pablo-code-review rounds: the round template reads in the new header form and the next round still finds its prior round" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import code_review; from pathlib import Path; r = code_review.previous_round(Path(sys.argv[3]), "acme-widget-pr12"); print(1 if r and r[0] == 1 and r[1]["head_sha"].startswith("0123456") and len(r[2]["items"]) == 11 and open(sys.argv[3] + "/acme-widget-pr12-r1.md").read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") and open(sys.argv[4]).read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") else 0)' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_g" "$pr_rr_template")" "prior round unreadable"
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import code_review; from pathlib import Path; r = code_review.previous_round(Path(sys.argv[3]), "acme-widget-pr12"); print(1 if r and r[0] == 1 and r[1]["head_sha"].startswith("0123456") and len(r[2]["items"]) == 12 and open(sys.argv[3] + "/acme-widget-pr12-r1.md").read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") and open(sys.argv[4]).read().split("\n---\n", 1)[1].lstrip().startswith("# Verdict: ") else 0)' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_g" "$pr_rr_template")" "prior round unreadable"
 # pr_split_round <report>: move the item list of a hand-written report into the machinery file beside it, as render writes it.
 pr_split_round() {
   python3 - "$1" <<'PY'
@@ -3519,7 +3691,7 @@ pr_rr_report() {
 }
 # pr_rr_prepare <out-dir> [target]: runs prepare in the temp repo; sets $pr_rr_status, $pr_rr_stdout and $pr_rr_stderr.
 pr_rr_prepare() {
-  pr_rr_stdout="$(cd "$pr_rr_repo" && python3 "$code_review" prepare "${2:-main..feature}" --out-dir "$1" --references "$pr_refs" 2> "$pr_rr_root/stderr")"
+  pr_rr_stdout="$(cd "$pr_rr_repo" && python3 "$code_review" prepare "${2:-main..feature}" --out-dir "$1" 2> "$pr_rr_root/stderr")"
   pr_rr_status=$?
   pr_rr_stderr="$(cat "$pr_rr_root/stderr")"
 }
@@ -3534,10 +3706,10 @@ pr_report "pablo-code-review rounds: an unchanged head prints the no-change line
 
 pr_rr_has() { printf '%s\n' "$pr_rr_stdout" | grep -qxF -- "$1"; }
 pr_report "pablo-code-review rounds: the no-change table lists the round's items as open" \
-  "$(printf '%s\n' "$pr_rr_stdout" | sed -n 3,4p | paste -sd'~' - | grep -qxF -- '| Prior item | Title | Status |~|---|---|---|' && pr_rr_has '| r1:H1 | The catch block returns an empty total | open |' && pr_rr_has '| r1:L1 | Branch a \| b can be one lookup | open |' && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '| open |$')" = 11 ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$pr_rr_stdout" | sed -n 3,4p | paste -sd'~' - | grep -qxF -- '| Prior item | Title | Status |~|---|---|---|' && pr_rr_has '| r1:H2 | The catch block returns an empty total | open |' && pr_rr_has '| r1:L1 | Branch a \| b can be one lookup | open |' && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '| open |$')" = 12 ] && echo 1 || echo 0)" \
   "stdout '$pr_rr_stdout'"
 
-pr_rr_r1_ids='r1:B1,r1:H1,r1:L1,r1:L2,r1:N1,r1:G1,r1:G2,r1:Q1,r1:Q2,r1:Q3,r1:Q4'
+pr_rr_r1_ids='r1:B1,r1:H1,r1:H2,r1:L1,r1:L2,r1:N1,r1:G1,r1:G2,r1:Q1,r1:Q2,r1:Q3,r1:Q4'
 pr_rr_ids='",".join(row["id"] for row in doc["prior"])'
 # pr_rr_opens <name> <head of the previous report> [target]: a round-1 report with that head, then prepare; sets the same variables as pr_rr_prepare and $pr_rr_manifest.
 pr_rr_opens() {
@@ -3624,7 +3796,7 @@ pr_rr_render statuses 'pass'
 pr_rr_round2_head="$(pr_json "$pr_rr_r2/manifest.json" 'doc["head_sha"]')"
 pr_rr_has_line() { grep -qxF -- "$1" "$pr_rr_report_file"; }
 pr_report "pablo-code-review rounds: the round-2 report carries the status table and the front matter head_sha" \
-  "$([ "$pr_rr_status" -eq 0 ] && pr_rr_has_line '| r1:H1 | The catch block returns an empty total | resolved: the catch block rethrows now |' && pr_rr_has_line '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' && pr_rr_has_line '| r1:L2 | the retry count is read from a mutable module variable | outdated: the retry code moved to another file |' && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["head_sha"]')" = "$pr_rr_round2_head" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["prior"][1]')" = "{'current_id': None, 'id': 'r1:H1', 'reason': 'the catch block rethrows now', 'status': 'resolved', 'title': 'The catch block returns an empty total'}" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'len(doc["prior"])')" = 11 ] && echo 1 || echo 0)" \
+  "$([ "$pr_rr_status" -eq 0 ] && pr_rr_has_line '| r1:H2 | The catch block returns an empty total | resolved: the catch block rethrows now |' && pr_rr_has_line '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' && pr_rr_has_line '| r1:L2 | the retry count is read from a mutable module variable | outdated: the retry code moved to another file |' && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["head_sha"]')" = "$pr_rr_round2_head" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'doc["prior"][2]')" = "{'current_id': None, 'id': 'r1:H2', 'reason': 'the catch block rethrows now', 'status': 'resolved', 'title': 'The catch block returns an empty total'}" ] && [ "$(pr_rr_front "$pr_rr_report_file" 'len(doc["prior"])')" = 12 ] && echo 1 || echo 0)" \
   "exit $pr_rr_status, stderr '$pr_rr_stderr'"
 
 # Round 1 to round 3 through the real commands: prepare opens round 2, render writes its report, the head stays or moves, prepare answers.
@@ -3664,7 +3836,7 @@ cp -R "$pr_rr_root/chain" "$pr_rr_nocont"
 rm -rf "$pr_rr_nocont/widget-main..feature-r2.work"
 pr_rr_prepare "$pr_rr_nocont"
 pr_report "pablo-code-review rounds: the no-change table lists its items then its prior rows with their status" \
-  "$([ "$pr_rr_status" -eq 3 ] && [ "$(pr_rr_row 1)" = "No changes since round r2 (head ${pr_rr_head:0:7})." ] && [ "$(pr_rr_row 5)" = '| r2:B1 | a retry after a gateway timeout charges the card twice | open |' ] && [ "$(pr_rr_row 15)" = '| r2:Q4 | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner | open |' ] && [ "$(pr_rr_row 16)" = '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' ] && [ "$(pr_rr_row 17)" = '| r1:H1 | The catch block returns an empty total | resolved: the catch block rethrows now |' ] && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '^| r[12]:')" = 22 ] && echo 1 || echo 0)" \
+  "$([ "$pr_rr_status" -eq 3 ] && [ "$(pr_rr_row 1)" = "No changes since round r2 (head ${pr_rr_head:0:7})." ] && [ "$(pr_rr_row 5)" = '| r2:B1 | a retry after a gateway timeout charges the card twice | open |' ] && [ "$(pr_rr_row 16)" = '| r2:Q4 | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner | open |' ] && [ "$(pr_rr_row 17)" = '| r1:B1 | a retry after a gateway timeout charges the card twice | open (now B1) |' ] && [ "$(pr_rr_row 18)" = '| r1:H1 | the rounding boundary has no test and the scale is hard-coded | resolved: a test now pins the rounding boundary |' ] && [ "$(pr_rr_row 19)" = '| r1:H2 | The catch block returns an empty total | resolved: the catch block rethrows now |' ] && [ "$(printf '%s\n' "$pr_rr_stdout" | grep -c '^| r[12]:')" = 24 ] && echo 1 || echo 0)" \
   "exit $pr_rr_status, stdout '$pr_rr_stdout', stderr '$pr_rr_stderr'"
 
 printf 'export const a = 3;\n' > "$pr_rr_repo/src/a.ts"
@@ -3678,14 +3850,14 @@ pr_report "pablo-code-review rounds: round 3 holds the items of round 2 and the 
 
 # A round of the current head that reached finalize continues in its own work dir, and the continuation writes nothing.
 # pr_rr_round_sums <work>: the digests of the files a continuation must leave as they are.
-pr_rr_round_sums() { (cd "$1" && sha256sum items.json code-reviewer.md code-qa.md refactor-planner.md); }
+pr_rr_round_sums() { (cd "$1" && sha256sum items.json code-reviewer.md code-qa.md tests-reviewer.md); }
 
 pr_rr_later="$(git -C "$pr_rr_repo" rev-parse feature)"
 pr_rr_cont="$pr_rr_root/continue-report"
 pr_rr_prepare "$pr_rr_cont"
 pr_rr_cont_work="$pr_rr_cont/widget-main..feature-r1.work"
 cp "$pr_r_base"/items.json "$pr_rr_cont_work"/
-cp "$pr_pipe"/code-reviewer.md "$pr_pipe"/code-qa.md "$pr_pipe"/refactor-planner.md "$pr_rr_cont_work"/
+cp "$pr_pipe"/code-reviewer.md "$pr_pipe"/code-qa.md "$pr_pipe"/tests-reviewer.md "$pr_rr_cont_work"/
 pr_rr_report "$pr_rr_cont" "$pr_rr_later"
 pr_rr_stamps_before="$(pr_rr_stamps "$pr_rr_cont")"
 pr_rr_sums="$(pr_rr_round_sums "$pr_rr_cont_work")"
@@ -3764,7 +3936,7 @@ export FAKE_GH_HEAD_OID="$pr_g_head"
 
 pr_g_out="$pr_g_root/out"
 mkdir "$pr_g_out"
-out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp fetched)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_out" --references "$pr_refs" 2> "$pr_g_root/stderr")"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp fetched)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_out" 2> "$pr_g_root/stderr")"
 status=$?
 pr_g_stderr="$(cat "$pr_g_root/stderr")"
 pr_g_work="$pr_g_out/acme-widget-pr12-r1.work"
@@ -3779,7 +3951,7 @@ pr_g_plain="$pr_g_root/plain"
 mkdir "$pr_g_plain"
 pr_g_tmp1="$(pr_g_tmp one)"
 pr_g_clone1="$pr_g_tmp1/pablo-code-review/repos/git.example.test/acme/widget"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp1" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/one-out" --references "$pr_refs" 2> "$pr_g_root/one.err")"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp1" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/one-out" 2> "$pr_g_root/one.err")"
 status=$?
 pr_g_work1="$pr_g_root/one-out/acme-widget-pr12-r1.work"
 got="$(git -C "$pr_g_clone1" rev-parse HEAD 2>&1) $(git -C "$pr_g_clone1" symbolic-ref -q HEAD > /dev/null 2>&1 && echo attached || echo detached)"
@@ -3791,21 +3963,19 @@ pr_report "pablo-code-review prepare: a PR is reviewed from a temporary clone wh
 # scratch of the round starts empty.
 pr_g_disp_tmp="$(pr_g_tmp dispatch)"
 mkdir "$pr_g_root/dispatch-out"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" --references "$pr_refs" 2> "$pr_g_root/dispatch.err")"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" 2> "$pr_g_root/dispatch.err")"
 status=$?
 pr_g_disp_work="$pr_g_root/dispatch-out/acme-widget-pr12-r1.work"
 pr_g_disp_clone="$pr_g_disp_tmp/pablo-code-review/repos/git.example.test/acme/widget"
 pr_g_disp_scratch="$pr_g_disp_tmp/pablo-code-review/scratch/acme-widget-pr12-r1.work"
 ok=1
 [ "$status" -eq 0 ] || ok=0
-for agent in code-reviewer code-qa; do
+for agent in code-reviewer code-qa tests-reviewer; do
   printf 'diff: %s/diff.patch\nrepo: %s\nvalidate: python3 %s parse --agent %s %s/%s.md\n' \
     "$pr_g_disp_work" "$pr_g_disp_clone" "$pr_script" "$agent" "$pr_g_disp_scratch" "$agent" > "$pr_g_root/want-$agent.txt"
   cmp -s "$pr_g_root/want-$agent.txt" "$pr_g_disp_work/dispatch/$agent.txt" || ok=0
 done
-printf 'mode: detect\nselector:\n  diff: { mode: diff, diff: %s/diff.patch, sealed: %s }\nreferences: %s\nrepo: %s\nvalidate: python3 %s parse --agent refactor-planner %s/refactor-planner.md\n' \
-  "$pr_g_disp_work" "$(pr_field "$pr_g_disp_work/manifest.json" sealed)" "$pr_refs" "$pr_g_disp_clone" "$pr_script" "$pr_g_disp_scratch" > "$pr_g_root/want-refactor-planner.txt"
-cmp -s "$pr_g_root/want-refactor-planner.txt" "$pr_g_disp_work/dispatch/refactor-planner.txt" || ok=0
+[ "$(ls "$pr_g_disp_work/dispatch" 2>/dev/null | paste -sd, -)" = 'code-qa.txt,code-reviewer.txt,tests-reviewer.txt' ] || ok=0
 [ -z "$(cat "$pr_g_root/dispatch.err" 2>/dev/null)" ] || ok=0
 [ -z "$(grep -l '^reviewed head ' "$pr_g_disp_work"/dispatch/*.txt 2>/dev/null)" ] || ok=0
 [ -d "$pr_g_disp_scratch" ] && [ -z "$(ls -A "$pr_g_disp_scratch")" ] || ok=0
@@ -3814,10 +3984,10 @@ pr_report "pablo-code-review prepare: a PR dispatch names the clone and the vali
 
 # A draft the agent validated survives a prepare of another round of the target and not a re-prepare of the same round.
 printf 'draft\n' > "$pr_g_disp_scratch/code-reviewer.md"
-(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-other" --references "$pr_refs" > /dev/null 2>&1)
+(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-other" > /dev/null 2>&1)
 kept="gone"
 [ -f "$pr_g_disp_scratch/code-reviewer.md" ] && kept="there"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_disp_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/dispatch-out" 2>&1)"
 status=$?
 ok=1
 [ "$kept" = there ] || ok=0
@@ -3843,13 +4013,13 @@ pr_g_validate() {
 }
 pr_g_val_tmp="$(pr_g_tmp validate)"
 mkdir "$pr_g_root/validate-out"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_val_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/validate-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_val_tmp" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/validate-out" 2>&1)"
 status=$?
 pr_g_val_work="$pr_g_root/validate-out/acme-widget-pr12-r1.work"
 pr_g_val_scratch="$pr_g_val_tmp/pablo-code-review/scratch/acme-widget-pr12-r1.work"
 ok=1
 detail=""
-for agent in code-reviewer code-qa refactor-planner; do
+for agent in code-reviewer code-qa tests-reviewer; do
   pr_g_validate "$agent" "$FIX/pablo-code-review/reports/$agent/valid.md"
   [ "$val_status" -eq 0 ] || { ok=0; detail="$detail | $agent: exit $val_status, $val_out"; }
 done
@@ -3858,10 +4028,10 @@ pr_report "pablo-code-review prepare: the validate line of each dispatch accepts
 
 sed 's/Lens: data/Lens: guess/' "$FIX/pablo-code-review/reports/code-qa/valid.md" > "$pr_g_root/broken-code-qa.md"
 sed 's/^|---|---|---|---|---|---|---|$/|---|---|---|---|---|/' "$FIX/pablo-code-review/reports/code-reviewer/valid.md" > "$pr_g_root/broken-code-reviewer.md"
-sed 's/### Summary: 2 candidates/### Summary: 3 candidates/' "$FIX/pablo-code-review/reports/refactor-planner/valid.md" > "$pr_g_root/broken-refactor-planner.md"
+sed 's/### Verdict: UNSOUND/### Verdict: SOUND/' "$FIX/pablo-code-review/reports/tests-reviewer/valid.md" > "$pr_g_root/broken-tests-reviewer.md"
 ok=1
 detail=""
-for agent in code-reviewer code-qa refactor-planner; do
+for agent in code-reviewer code-qa tests-reviewer; do
   pr_g_validate "$agent" "$pr_g_root/broken-$agent.md"
   [ "$val_status" -eq 1 ] || { ok=0; detail="$detail | $agent: exit $val_status, $val_out"; }
 done
@@ -3870,9 +4040,9 @@ pr_report "pablo-code-review prepare: the same validate line refuses a report th
 
 pr_g_tmp2="$(pr_g_tmp two)"
 pr_g_clone2="$pr_g_tmp2/pablo-code-review/repos/git.example.test/acme/widget"
-(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-first" --references "$pr_refs" > /dev/null 2>&1)
+(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-first" > /dev/null 2>&1)
 printf 'witness\n' > "$pr_g_clone2/witness" 2> /dev/null
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-second" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$pr_g_tmp2" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/two-second" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: a second prepare of the same PR reuses the clone" \
   "$([ "$status" -eq 0 ] && [ "$out" = "code-review: prepared r1; work: $pr_g_root/two-second/acme-widget-pr12-r1.work" ] && [ -f "$pr_g_clone2/witness" ] && echo 1 || echo 0)" \
@@ -3881,7 +4051,7 @@ pr_report "pablo-code-review prepare: a second prepare of the same PR reuses the
 pr_g_other="$pr_g_root/other"
 git clone -q "$pr_g_repo" "$pr_g_other"
 git -C "$pr_g_other" checkout -q main
-out="$(cd "$pr_g_other" && pr_gh env TMPDIR="$(pr_g_tmp three)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/three-out" --references "$pr_refs" 2> "$pr_g_root/three.err")"
+out="$(cd "$pr_g_other" && pr_gh env TMPDIR="$(pr_g_tmp three)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/three-out" 2> "$pr_g_root/three.err")"
 status=$?
 pr_g_work3="$pr_g_root/three-out/acme-widget-pr12-r1.work"
 got="$(pr_field "$pr_g_work3/manifest.json" worktree_head)"
@@ -3889,7 +4059,7 @@ pr_report "pablo-code-review prepare: a PR prepare from a repository at another 
   "$([ "$status" -eq 0 ] && [ -z "$(cat "$pr_g_root/three.err" 2>/dev/null)" ] && [ "$got" = "$pr_g_head" ] && echo 1 || echo 0)" \
   "exit $status, stderr '$(cat "$pr_g_root/three.err" 2>/dev/null)', worktree_head '$got', want '$pr_g_head'"
 
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp four)" FAKE_GH_HEAD_OID="$pr_g_base" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/four-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp four)" FAKE_GH_HEAD_OID="$pr_g_base" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/four-out" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: a clone that lands on another head than the advertised one is refused" \
   "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -q 'the PR moved while preparing' && echo 1 || echo 0)" \
@@ -3897,14 +4067,14 @@ pr_report "pablo-code-review prepare: a clone that lands on another head than th
 
 pr_g_noref="$pr_g_root/widget-noref.git"
 pr_g_remote "$pr_g_noref"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp five)" FAKE_GH_ORIGIN="file://$pr_g_noref" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/five-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp five)" FAKE_GH_ORIGIN="file://$pr_g_noref" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/five-out" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: a remote without the pull request ref is refused naming the ref" \
   "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -q 'refs/pull/12/head' && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
 pr_g_missing="file://$pr_g_root/no-such-remote.git"
-out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp six)" FAKE_GH_ORIGIN="$pr_g_missing" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/six-out" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_plain" && pr_gh env TMPDIR="$(pr_g_tmp six)" FAKE_GH_ORIGIN="$pr_g_missing" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/six-out" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: an unreachable remote is refused with a cured message that names it" \
   "$([ "$status" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$pr_g_missing" && ! printf '%s' "$out" | grep -q 'fatal:' && echo 1 || echo 0)" \
@@ -3912,20 +4082,20 @@ pr_report "pablo-code-review prepare: an unreachable remote is refused with a cu
 
 pr_g_sess="$pr_g_root/sess"
 mkdir "$pr_g_sess"
-out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID TMPDIR="$(pr_g_tmp sess)" PI_SESSION_FILE="$pr_g_sess/s.jsonl" python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID TMPDIR="$(pr_g_tmp sess)" PI_SESSION_FILE="$pr_g_sess/s.jsonl" python3 "$code_review" prepare "$pr_g_url" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: inside pi the session dir is the default" \
   "$([ "$status" -eq 0 ] && [ -f "$pr_g_sess/s.files/acme-widget-pr12-r1.work/manifest.json" ] && [ ! -e "$pr_g_repo/.code-review" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', session dir holds '$(ls -A "$pr_g_sess")'"
 
-out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID -u PI_SESSION_FILE TMPDIR="$(pr_g_tmp dotcode)" python3 "$code_review" prepare "$pr_g_url" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env -u PI_SESSION_ID -u PI_SESSION_FILE TMPDIR="$(pr_g_tmp dotcode)" python3 "$code_review" prepare "$pr_g_url" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: outside pi ./.code-review/ is used and ignores itself" \
   "$([ "$status" -eq 0 ] && [ -f "$pr_g_repo/.code-review/acme-widget-pr12-r1.work/manifest.json" ] && [ "$(cat "$pr_g_repo/.code-review/.gitignore" 2>/dev/null)" = '*' ] && [ -z "$(git -C "$pr_g_repo" status --porcelain)" ] && echo 1 || echo 0)" \
   "exit $status, output '$out', .code-review holds '$(ls -A "$pr_g_repo/.code-review" 2>&1)', git status '$(git -C "$pr_g_repo" status --porcelain)'"
 
 mkdir "$pr_g_root/failed"
-out="$(cd "$pr_g_repo" && pr_gh env FAKE_GH_FAIL=1 python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/failed" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env FAKE_GH_FAIL=1 python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/failed" 2>&1)"
 status=$?
 pr_report "pablo-code-review prepare: a gh failure is an environment error" \
   "$([ "$status" -eq 2 ] && [ "$out" = 'code-review: fake gh: simulated failure' ] && [ -z "$(ls -A "$pr_g_root/failed")" ] && echo 1 || echo 0)" \
@@ -3938,7 +4108,7 @@ pr_g_round() {
   pr_split_round "$1/acme-widget-pr12-r$3.md"
 }
 pr_g_round "$pr_g_root/same" "$pr_g_head" 1
-out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp same)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" --references "$pr_refs" 2>/dev/null)"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp same)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/same" 2>/dev/null)"
 status=$?
 pr_report "pablo-code-review prepare: a PR whose head is unchanged since the last round writes nothing" \
   "$([ "$status" -eq 3 ] && [ "$(printf '%s\n' "$out" | sed -n 1p)" = "No changes since round r1 (head ${pr_g_head:0:7})." ] && [ "$(ls -A "$pr_g_root/same")" = "acme-widget-pr12-r1.items.json
@@ -3946,11 +4116,11 @@ acme-widget-pr12-r1.md" ] && echo 1 || echo 0)" \
   "exit $status, stdout '$out', out-dir holds '$(ls -A "$pr_g_root/same")'"
 
 pr_g_round "$pr_g_root/moved" "ffffffffffffffffffffffffffffffffffffffff" 1
-out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp moved)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/moved" --references "$pr_refs" 2>&1)"
+out="$(cd "$pr_g_repo" && pr_gh env TMPDIR="$(pr_g_tmp moved)" python3 "$code_review" prepare "$pr_g_url" --out-dir "$pr_g_root/moved" 2>&1)"
 status=$?
 got="$(pr_json "$pr_g_root/moved/acme-widget-pr12-r2.work/manifest.json" 'str(doc["round"]) + " " + str(len(doc["prior"]))')"
 pr_report "pablo-code-review prepare: a PR whose head moved opens the next round with the prior items" \
-  "$([ "$status" -eq 0 ] && [ "$got" = '2 11' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$got" = '2 12' ] && echo 1 || echo 0)" \
   "exit $status, round and prior '$got', output '$out'"
 
 # pablo-code-review comments, through the fake gh.
@@ -3970,12 +4140,12 @@ pr_m_run="$(pr_m_copy comments-run)"
 pr_comments "$pr_m_run"
 pr_m_doc="$pr_m_run/comments.json"
 pr_report "pablo-code-review comments: a comment 3 lines away is a candidate" \
-  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments ok; comments: 9' ] && [ "$(pr_json "$pr_m_doc" '9002 in doc["candidates"]["H1"]')" = True ] && echo 1 || echo 0)" \
-  "exit $status, output '$pr_m_out', H1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H1"]')'"
+  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments ok; comments: 9' ] && [ "$(pr_json "$pr_m_doc" '9002 in doc["candidates"]["H2"]')" = True ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', H2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H2"]')'"
 
 pr_report "pablo-code-review comments: a comment 4 lines away is not a candidate" \
-  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["H1"]')" = False ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["L1"]')" = True ] && echo 1 || echo 0)" \
-  "exit $status, output '$pr_m_out', H1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H1"]')', L1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["L1"]')'"
+  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["H2"]')" = False ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["L1"]')" = True ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', H2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H2"]')', L1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["L1"]')'"
 
 pr_m_fail="$(pr_m_copy comments-fail)"
 pr_comments "$pr_m_fail" FAKE_GH_FAIL=1
@@ -3985,7 +4155,7 @@ pr_report "pablo-code-review comments: a failed fetch records not checked" \
   "exit $status, output '$pr_m_out', comments.json '$got'"
 
 mkdir "$pr_g_root/range-out"
-(cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare main..feature --out-dir "$pr_g_root/range-out" --references "$pr_refs" > /dev/null 2>&1)
+(cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare main..feature --out-dir "$pr_g_root/range-out" > /dev/null 2>&1)
 pr_g_range="$pr_g_root/range-out/widget-main..feature-r1.work"
 pr_comments "$pr_g_range"
 pr_report "pablo-code-review comments: a range target has no comments file" \
@@ -4013,7 +4183,7 @@ pr_report "pablo-code-review comments: a comment on another path never matches" 
   "candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]')'"
 
 pr_report "pablo-code-review comments: only the items other than FYI have candidates" \
-  "$([ "$(pr_json "$pr_m_doc" '",".join(sorted(doc["candidates"]))')" = 'B1,G1,G2,H1,L1,L2,N1,Q1,Q2,Q3,Q4' ] && echo 1 || echo 0)" \
+  "$([ "$(pr_json "$pr_m_doc" '",".join(sorted(doc["candidates"]))')" = 'B1,G1,G2,H1,H2,L1,L2,N1,Q1,Q2,Q3,Q4' ] && echo 1 || echo 0)" \
   "keys '$(pr_json "$pr_m_doc" '",".join(sorted(doc["candidates"]))')'"
 
 want='inline:9001,inline:9002,inline:9003,inline:9004,inline:9005,inline:9006,inline:9007,review:8001,issue:7001'
@@ -4158,7 +4328,7 @@ if want "pablo-code-review prepare: a manifest that is not an object does not hi
   pr_cli_work="$pr_c_root/cli-out/cli-widget-main..feature-r1.work"
   mkdir -p "$pr_cli_work"
   printf '[]\n' > "$pr_cli_work/manifest.json"
-  out="$(cd "$pr_cli_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_c_root/cli-out" --references "$pr_refs" 2>&1)"
+  out="$(cd "$pr_cli_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_c_root/cli-out" 2>&1)"
   status=$?
   pr_report "pablo-code-review prepare: a manifest that is not an object does not hide the work dir of another target" \
     "$([ "$status" -eq 2 ] && [ "$out" = "code-review: $pr_cli_work holds the work of another target" ] && echo 1 || echo 0)" \
@@ -4466,10 +4636,10 @@ pr_report "pablo-code-review repo_cache: a failed clone reads the same stderr cl
 rm -rf "$rc_root"
 
 # refactor-planner references: the files of agents/coding/refactor-planner/references agree with the Language scope table.
-# rp_refs_problems <agent-dir> [<scripts-dir>]: prints ok, or one sorted line per violation of the references contract.
+# rp_refs_problems <agent-dir>: prints ok, or one sorted line per violation of the references contract.
 rp_refs_problems() {
   python3 - "$@" <<'PY'
-import ast, os, re, sys
+import os, re, sys
 
 agent = sys.argv[1]
 refs = os.path.join(agent, "references")
@@ -4566,29 +4736,13 @@ for cues in sorted(named | {GENERIC}):
             if (category, name) not in fed:
                 problems.append(f"references/{cues}: no cue feeds {category} {name}")
 
-if len(sys.argv) > 2:
-    source = open(os.path.join(sys.argv[2], "review_model.py"), encoding="utf-8").read()
-    found = re.search(r"^EXCLUDED_EXTENSIONS\b[^=]*=\s*(\(.*?\))", source, re.M | re.S)
-    excluded = set()
-    capture = False
-    for line in detection:
-        if line == "| Category | Excluded extensions |":
-            capture = True
-        elif capture and not line.startswith("|"):
-            break
-        elif capture:
-            excluded.update(re.findall(r"`([^`]+)`", line.strip().strip("|").split("|")[1]))
-    if not found or set(ast.literal_eval(found.group(1))) != excluded:
-        problems.append("review_model.EXCLUDED_EXTENSIONS differs from the excluded extensions of detection.md")
-
 print("\n".join(sorted(problems)) if problems else "ok")
 PY
 }
 
 rp_agent="$ROOT/agents/coding/refactor-planner"
-rp_scripts="$ROOT/skills/coding/pablo-code-review/scripts"
 
-got="$(rp_refs_problems "$rp_agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_agent" 2>&1)"
 pr_report "refactor-planner references: the real tree has no problem" \
   "$([ "$got" = ok ] && echo 1 || echo 0)" \
   "output '$got'"
@@ -4598,102 +4752,93 @@ rp_fresh() { rm -rf "$rp_copy/agent"; cp -R "$rp_agent" "$rp_copy/agent"; }
 
 rp_fresh
 sed 's/^### Language scope$/### Language scoped/' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a missing Language scope table is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: no Language scope table' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's/^## A2: Weak encapsulation$/## A2: Weak encapsulations/' "$rp_agent/references/detection-cues-java.md" > "$rp_copy/agent/references/detection-cues-java.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a cues file whose headings differ from A1 to A4 is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-java.md: headings differ from the A1 to A4 categories of detection.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed '/| Data clump |$/d' "$rp_agent/references/detection-cues-generic.md" > "$rp_copy/agent/references/detection-cues-generic.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a smell row no cue feeds is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-generic.md: no cue feeds A3 Data clump' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 rm "$rp_copy/agent/references/detection-cues-java.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a table row naming a missing cues file is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: Java names detection-cues-java.md, which references/ does not hold' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 : > "$rp_copy/agent/references/detection-cues-kotlin.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a cues file no table row names is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-kotlin.md: no row of the Language scope table names it' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's/`\.scala`/`.sc`/' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: an extension dropped from its language row is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: .scala is not mapped to Scala 2' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 printf '\n`<references>/detection-cues-kotlin.md`\n' >> "$rp_copy/agent/AGENT.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: an AGENT.md reference to a missing file is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: names <references>/detection-cues-kotlin.md, which references/ does not hold' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's#`<references>/detection-examples-scala.md`#the examples#g; s#<references>/detection-examples-scala.md#the examples#g' "$rp_agent/AGENT.md" > "$rp_copy/agent/AGENT.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a table file AGENT.md no longer names is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: does not name <references>/detection-examples-scala.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's/| Primitive obsession |$/| Primitive obsessions |/' "$rp_agent/references/detection-cues-java.md" > "$rp_copy/agent/references/detection-cues-java.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a Feeds row detection.md does not hold is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-java.md: feeds Primitive obsessions, which A3 of detection.md does not hold' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 rm "$rp_copy/agent/references/detection-cues-generic.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a missing generic cues file is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: the fallback names detection-cues-generic.md, which references/ does not hold' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's/detection-cues-generic\.md/detection-cues-fallback.md/g' "$rp_agent/references/detection.md" > "$rp_copy/agent/references/detection.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a Language scope section that drops the generic cues file is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection.md: the Language scope section does not name detection-cues-generic.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's#`<references>/detection-cues-generic.md`#the generic cues#g; s#<references>/detection-cues-generic.md#the generic cues#g' "$rp_agent/AGENT.md" > "$rp_copy/agent/AGENT.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: an AGENT.md that no longer names the generic cues file is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'AGENT.md: does not name <references>/detection-cues-generic.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rp_fresh
 sed 's/| Data clump |$/| Data clumps |/' "$rp_agent/references/detection-cues-generic.md" > "$rp_copy/agent/references/detection-cues-generic.md"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_scripts" 2>&1)"
+got="$(rp_refs_problems "$rp_copy/agent" 2>&1)"
 pr_report "refactor-planner references: a generic Feeds row detection.md does not hold is reported" \
   "$(printf '%s\n' "$got" | grep -qxF 'references/detection-cues-generic.md: feeds Data clumps, which A3 of detection.md does not hold' && echo 1 || echo 0)" \
-  "output '$got'"
-
-rp_fresh
-rm -rf "$rp_copy/scripts"
-mkdir "$rp_copy/scripts"
-sed 's/"\.yml",//' "$rp_scripts/review_model.py" > "$rp_copy/scripts/review_model.py"
-got="$(rp_refs_problems "$rp_copy/agent" "$rp_copy/scripts" 2>&1)"
-pr_report "refactor-planner references: an extension review_model drops while detection.md keeps it is reported" \
-  "$(printf '%s\n' "$got" | grep -qxF 'review_model.EXCLUDED_EXTENSIONS differs from the excluded extensions of detection.md' && echo 1 || echo 0)" \
   "output '$got'"
 
 rm -rf "$rp_copy"
@@ -4786,7 +4931,7 @@ rm -rf "$cp_copy"
 
 # pablo-code-review contract: the three reporting agents read the tree the dispatch names and
 # validate their own report before they deliver it.
-pc_prompts=("$ROOT/agents/coding/code-reviewer/AGENT.md" "$ROOT/agents/coding/code-qa/AGENT.md" "$ROOT/agents/coding/refactor-planner/AGENT.md")
+pc_prompts=("$ROOT/agents/coding/code-reviewer/AGENT.md" "$ROOT/agents/coding/code-qa/AGENT.md" "$ROOT/agents/coding/tests-reviewer/AGENT.md")
 # pc_problems <check>: one line per prompt that breaks that check, nothing when all three hold it.
 pc_problems() {
   python3 - "$1" "$ROOT" <<'PY'
@@ -4794,9 +4939,9 @@ import re, sys
 
 check, root = sys.argv[1], sys.argv[2]
 prompts = [(agent, f"{root}/agents/coding/{agent}/AGENT.md")
-           for agent in ("code-reviewer", "code-qa", "refactor-planner")]
+           for agent in ("code-reviewer", "code-qa", "tests-reviewer")]
 output_heading = {"code-reviewer": "## Output format", "code-qa": "## Output format",
-                  "refactor-planner": "## Final output (non-negotiable)"}
+                  "tests-reviewer": "## Output format"}
 
 
 def headings(text):
@@ -4837,18 +4982,12 @@ for agent, path in prompts:
     elif check == "unnamed-repository":
         if not re.search(r"`repo:`", text):
             print(f"{agent}: the prompt does not name the `repo:` line")
-        if not re.search(r"\[NEVER\][^\n]*\bcd\b[^\n]*a repository the dispatch does not name", text):
+        # The rule is one sentence a prompt wraps where its margin falls: the line breaks are
+        # flattened and its words are kept.
+        if not re.search(r"\[NEVER\][^\n]*\bcd\b[^\n]*a repository the dispatch does not name", " ".join(text.split())):
             print(f"{agent}: no [NEVER] rule against changing directory into a repository the dispatch does not name")
         if not re.search(r"`reviewed head <sha7>, tree <sha7>`", text):
             print(f"{agent}: the prompt does not name the `reviewed head <sha7>, tree <sha7>` line")
-    elif check == "detect-dispatch" and agent == "refactor-planner":
-        blocks = [block for block in re.findall(r"^```.*?\n(.*?)^```", text, re.M | re.S) if block.startswith("mode: detect")]
-        if not blocks:
-            print(f"{agent}: no fenced dispatch block opening with `mode: detect`")
-            continue
-        for field in ("repo:", "validate:"):
-            if not re.search(rf"^{field}", blocks[0], re.M):
-                print(f"{agent}: the dispatch block does not name the top-level `{field}` field")
 PY
 }
 # pc_unportable <files>: one line per machine path or file host the prompts carry; check_portability.sh
@@ -4867,11 +5006,6 @@ pr_report "pablo-code-review contract: the validation section sits directly befo
 
 got="$(pc_problems unnamed-repository)"
 pr_report "pablo-code-review contract: the three prompts read only the tree the repo: line names" \
-  "$([ -z "$got" ] && echo 1 || echo 0)" \
-  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
-
-got="$(pc_problems detect-dispatch)"
-pr_report "pablo-code-review contract: the refactor-planner dispatch names repo: and validate:" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 
@@ -4930,6 +5064,38 @@ elif check == "saved-report":
     for needle in ("scratch directory of the round", "`validate:`"):
         if needle not in terms:
             print(f"SKILL.md: Terms does not name {needle}")
+elif check == "three-agents":
+    for agent in ("code-reviewer", "code-qa", "tests-reviewer"):
+        if agent not in skill:
+            print(f"SKILL.md: does not name {agent}")
+        if f"`{agent}` from `<work>/dispatch/{agent}.txt`" not in skill:
+            print(f"SKILL.md: step 2 does not name the dispatch file of {agent}")
+        if f"`<work>/{agent}.md`" not in skill:
+            print(f"SKILL.md: step 3 does not save the draft of {agent}")
+    if "In one turn, three dispatches" not in skill:
+        print("SKILL.md: step 2 does not dispatch the three agents in one turn")
+    if "Issue all three in one turn" not in skill:
+        print("SKILL.md: the Dispatch section does not issue all three in one turn")
+    if "refactor-planner" in skill:
+        print("SKILL.md: still names refactor-planner, which the round no longer dispatches")
+    if "--references" in skill:
+        print("SKILL.md: still names --references, which the round no longer carries")
+    for count in ("four agents", "four dispatches"):
+        if count in skill:
+            print(f"SKILL.md: still says {count}")
+elif check == "root-readme":
+    readme = open(f"{root}/README.md", encoding="utf-8").read()
+    marker = "- The review of a change:"
+    if marker not in readme:
+        print("README.md: no 'The review of a change' passage")
+    else:
+        passage = readme.split(marker, 1)[1].split("\n## ", 1)[0]
+        for agent in ("code-reviewer", "code-qa", "tests-reviewer"):
+            if agent not in passage:
+                print(f"README.md: the review passage does not name {agent}")
+        for needle in ("refactor-planner", "mode: detect"):
+            if needle in passage:
+                print(f"README.md: the review passage places '{needle}' in the round")
 PY
 }
 # pc_docs_unportable <files>: one line per machine path or file host the documents carry.
@@ -4955,8 +5121,99 @@ pr_report "pablo-code-review contract: SKILL.md saves the validated draft and th
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 
+got="$(pc_doc_problems three-agents)"
+pr_report "pablo-code-review contract: SKILL.md names the three agents and the three dispatches" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(pc_doc_problems root-readme)"
+pr_report "pablo-code-review contract: the root README names the three reviewers and keeps refactor-planner out of the round" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
 got="$(pc_docs_unportable "${pc_docs[@]}")"
 pr_report "pablo-code-review contract: no document carries an absolute path or a file host" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+# pablo-code-review contract: the coding README draws two independent pipelines, a change and a
+# refactor, each flowchart numbered in the order the flow visits it, and the three review passes sit
+# between the two junctions of the change pipeline.
+pc_loops=("$ROOT/agents/coding/README.md" "$ROOT/skills/coding/pablo-code-review/README.md" "$ROOT/agents/README.md")
+# pc_loop_problems: one line per claim a flow README breaks, nothing when they all hold it.
+pc_loop_problems() {
+  python3 - "$ROOT" <<'PY'
+import re, sys
+
+root = sys.argv[1]
+coding = open(f"{root}/agents/coding/README.md", encoding="utf-8").read()
+review = open(f"{root}/skills/coding/pablo-code-review/README.md", encoding="utf-8").read()
+agents = open(f"{root}/agents/README.md", encoding="utf-8").read()
+
+for needle in ("three read-only passes", "the junction the three reviewers share", "all three passes"):
+    if needle not in coding:
+        print(f"agents/coding/README.md: does not name '{needle}'")
+if "The six agents here form two independent pipelines" not in coding:
+    print("agents/coding/README.md: does not draw two independent pipelines from the six agents")
+if "one loop" in coding:
+    print("agents/coding/README.md: still draws one loop")
+if "two read-only passes" in coding:
+    print("agents/coding/README.md: still names two read-only passes")
+flows = re.findall(r"^```mermaid\n(.*?)^```", coding, re.M | re.S)
+if len(flows) != 2:
+    print(f"agents/coding/README.md: holds {len(flows)} mermaid flowcharts, not the two pipelines")
+else:
+    change, refactor = flows
+    for name, block in (("change", change), ("refactor", refactor)):
+        numbers = [int(number) for number in re.findall(r'"(\d+)\. ', block)]
+        if not numbers:
+            print(f"agents/coding/README.md: no numbered box in the {name} flowchart")
+        elif numbers != list(range(1, len(numbers) + 1)):
+            print(f"agents/coding/README.md: the {name} flowchart is not numbered in flow order without a gap: {numbers}")
+    labels = dict(re.findall(r'(P\d+)\[\["\d+\. ([a-z-]+)', change))
+    leaving = set(re.findall(r'^    J0 --> (P\d+)', change, re.M))
+    joining = set(re.findall(r'^    (P\d+) --> J1(?:\(\(" "\)\))?$', change, re.M))
+    for reviewer in ("code-reviewer", "code-qa", "tests-reviewer"):
+        box = next((node for node, label in labels.items() if label == reviewer), None)
+        if box is None:
+            print(f"agents/coding/README.md: no {reviewer} box in the change pipeline")
+        elif box not in leaving:
+            print(f"agents/coding/README.md: the {reviewer} box is not fed from the junction the reviewers leave")
+        elif box not in joining:
+            print(f"agents/coding/README.md: the {reviewer} box does not join the junction the reviewers meet at")
+    for word in ("detect", "refactor-planner", "candidate"):
+        if word in change:
+            print(f"agents/coding/README.md: the change pipeline carries '{word}', which is not one of its boxes")
+    for needle in ("end: commit, or the next objective", "mode: tdd"):
+        if needle not in change:
+            print(f"agents/coding/README.md: the change pipeline does not name '{needle}'")
+    for needle in ("start from a scope to restructure", "refactor-planner, mode: detect", "mode: plan",
+                   "candidate block", "nothing to plan", "end: commit"):
+        if needle not in refactor:
+            print(f"agents/coding/README.md: the refactor pipeline does not name '{needle}'")
+if "three read-only review passes" not in agents:
+    print("agents/README.md: does not name the three read-only review passes")
+if "the refactor that follows the change" in agents:
+    print("agents/README.md: still names the refactor that follows the change")
+if "two read-only review passes" in agents:
+    print("agents/README.md: still names two read-only review passes")
+if "tests-reviewer" not in review:
+    print("skills/coding/pablo-code-review/README.md: does not name tests-reviewer")
+if "three agents" not in review:
+    print("skills/coding/pablo-code-review/README.md: does not name the three agents")
+if "three dispatches" not in review:
+    print("skills/coding/pablo-code-review/README.md: does not name the three dispatches")
+for count in ("four agents", "four dispatches"):
+    if count in review:
+        print(f"skills/coding/pablo-code-review/README.md: still says {count}")
+PY
+}
+
+for doc in "${pc_loops[@]}"; do
+  [ -f "$doc" ] || fail "pablo-code-review contract: the READMEs draw two independent pipelines" "missing document: ${doc#$ROOT/}"
+done
+got="$(pc_loop_problems)"
+pr_report "pablo-code-review contract: the READMEs draw two pipelines, each flowchart numbered without a gap" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 

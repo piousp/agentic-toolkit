@@ -8,13 +8,13 @@ Read at step 5, when `groups.json` lists at least one group. The coordinator wri
 
 - A group links records of different agents on the same file whose lines intersect. GAP and FYI records never appear in one.
 - A group can chain: two records of one agent may sit in a group because a third record of another agent overlaps both.
-- Each record has `key` (`qa.F1`, `cr.F2`, `rf.RF-1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion.
+- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion.
 
 ## Shape
 
 ```json
 {"schema": "pablo-code-review/merge/v1",
- "decisions": [{"group": "g1", "items": [["qa.F1", "cr.F2"], ["rf.RF-1"]], "reason": "<one line>"}]}
+ "decisions": [{"group": "g1", "items": [["qa.F1", "cr.F2"], ["tr.F1"]], "reason": "<one line>"}]}
 ```
 
 One decision per group. `items` partitions the group's keys into subsets; each subset becomes one item of the report.
@@ -33,12 +33,13 @@ One decision per group. `items` partitions the group's keys into subsets; each s
 - The item severity is the highest severity of its members. code-reviewer has no `MEDIUM`: a defect it
   calls Major and one code-qa calls MEDIUM both publish as `HIGH`, so a report that only code-reviewer
   touched is read as more severe than the same defect found by both.
-- The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then refactor-planner.
+- The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then tests-reviewer.
 - The `Tag` field of a code-reviewer record travels with the record and no rule here reads it: it never
   changes a severity, a title or an order.
-- The verdict is `BLOCK` with a `BLOCK` item, `NEEDS WORK` with a `HIGH` item or when the code-qa report
-  closed with `NEEDS CLARIFICATION` (the change carries a risk the review could not settle), and `PASS`
-  otherwise. `MEDIUM`, `LOW`, `NIT`, `QUESTION`, `GAP` and `FYI` never move it.
+- The verdict is `BLOCK` with a `BLOCK` item, `NEEDS WORK` with a `HIGH` item or when a report
+  closed with `NEEDS CLARIFICATION` (the change carries a risk the review could not settle) or with
+  `UNSOUND` (a test suite the round does not trust), and `PASS` otherwise. `MEDIUM`, `LOW`, `NIT`,
+  `QUESTION`, `GAP` and `FYI` never move it.
 - Ids (`B1`, `H2`), order and verdict follow from those.
 
 ## Checked by finalize

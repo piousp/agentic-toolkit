@@ -1,0 +1,20 @@
+{
+  "schema": "pablo-code-review/merge/v1",
+  "decisions": [
+    {
+      "group": "g1",
+      "items": [
+        [
+          "qa.F1"
+        ],
+        [
+          "tr.F1"
+        ],
+        [
+          "tr.F2"
+        ]
+      ],
+      "reason": "The first line of the reason\nand a second one."
+    }
+  ]
+}

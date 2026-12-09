@@ -2,18 +2,19 @@
 name: pablo-code-review
 description: >-
   Review a pull request URL or a git commit range in one pass: the
-  code-reviewer, code-qa and refactor-planner agents review the same diff and
+  code-reviewer, code-qa and tests-reviewer agents review the same diff and
   the scripts write one file per round, in one of two modes. Mode code-review
   ends at the mechanical findings report (ids, severities, locations, sources,
   details, prior items) and feeds code-planner. Mode pr-review adds judgment
   and writes the published report: verdict, flowchart, explained findings, a
-  suggested fix and draft comments. With no mode named, the published report is
-  the result. Use for "review this PR", "review <PR URL>", "review a..b",
+  suggested fix and draft comments. With no mode named, the published report
+  is the result. Use for "review this PR", "review <PR URL>", "review a..b",
   "code review this diff" or a re-review. Needs the three agents installed,
   python3, and an authenticated gh for a PR URL. [DO NOT] use for one lens
   alone (dispatch that agent), to summarize a PR, to check its status, or to
   fix what the review finds. Posting drafts needs the user's express
-  authorization for that round: the skill asks first and never posts by itself.
+  authorization for that round: the skill asks first and never posts by
+  itself.
 summary: Reviews a PR or commit range with three agents; a findings report or the full report.
 ---
 
@@ -30,10 +31,10 @@ With no mode named in the request, the result is the published report. The two f
 
 ## Terms
 
-- record: one finding, gap or question from one agent's report, keyed `qa.F1`, `cr.F2`, `rf.RF-1`;
+- record: one finding, gap or question from one agent's report, keyed `qa.F1`, `cr.F2`, `tr.F1`;
 - group: records of different agents whose locations overlap;
 - item: one numbered entry of the report (`B1`, `H2`), made of one or more records;
-- severity: BLOCK, HIGH, MEDIUM, LOW, NIT, GAP, QUESTION, FYI. The verdict is BLOCK with any BLOCK item, NEEDS WORK with any HIGH item, PASS otherwise; FYI is listed apart and never counted;
+- severity: BLOCK, HIGH, MEDIUM, LOW, NIT, GAP, QUESTION, FYI. The verdict is BLOCK with any BLOCK item, NEEDS WORK with any HIGH item or when a report closed with `NEEDS CLARIFICATION` or `UNSOUND`, PASS otherwise; FYI is listed apart and never counted;
 - round: one report of a target (`r1`, `r2`); a prior item is an item of an earlier round, cited `r<j>:<id>`;
 - draft: the comment proposed for posting on an item's line;
 - fix: the code block proposed under an item's example, the shape a repair takes; it is advice for the report and never goes to the PR. Declare the language on its opening fence (best effort): the report and the html highlight by it. A bare opening fence is not an error, `render` writes it as `text`; every code fence of the published report declares a language, the fragments by the file suffix (`text` when it has none);
@@ -53,20 +54,19 @@ With no mode named in the request, the result is the published report. The two f
   - `web_base` is the web URL of the repository: for a pull request it comes from the target URL, for a range `prepare` reads `origin` (https or ssh form, credentials dropped) and stores it in the manifest as `web_base`; without it, or without a path, the location is plain text.
   - Work files: `<out-dir>/<slug>-r<k>.work/`.
 - Rounds: an unchanged head continues the round of the current head when that round already reached `finalize`, printing the `continue` line and writing nothing; with no such round it prints the no-change status, also writing nothing. A moved head opens round k+1, whose report has a Prior rounds table. Every round reviews the full diff at the current head, after a rebase or force-push too. Only the published report counts as a round of its target; the mechanical report never does.
-- `--references DIR` names the directory of refactor-planner's reference files, which must hold `detection.md`. Without it, `prepare` uses `$PI_CODING_AGENT_DIR/agents/refactor-planner/references`, with `~/.pi/agent` as the default agent directory. [NEVER] guess it.
 
 ## Sequence
 
 The order is fixed: each step reads what the previous one wrote. `<work>` is the directory `prepare` prints. Steps 1-6 are shared; the mode names what closes the round.
 
-1. `python3 <skill-dir>/scripts/code_review.py prepare <target> [--out-dir DIR] [--references DIR] [--repo DIR]`
+1. `python3 <skill-dir>/scripts/code_review.py prepare <target> [--out-dir DIR] [--repo DIR]`
    - Exit 0, `code-review: prepared r<k>; work: <work>`: a new round; steps 2-6 are still to run.
    - Exit 0, `code-review: continue r<k>; work: <work>`: the round of the current head already reached `finalize`, and `prepare` wrote nothing. Steps 2-6 are done: [NEVER] dispatch the three agents again, rewrite `merge.json` or rerun `collect` and `finalize`. Mode code-review resumes at its step 7, `findings`; mode pr-review resumes at its step 7, `comments`, for a PR target, and at its step 8 for a range.
    - Both lines end in `work: <work>`. Use that path literally from here on; shell variables do not survive across tool calls. A warning on stderr that the working tree is not at the reviewed head is not an error: it is not repeated by hand, because the report carries it as its `Working tree:` line.
    - Exit 3: print stdout verbatim and stop; nothing was written.
-   - Exit 2: report stderr and stop. When it names `detection.md`, ask the user for the refactor-planner references directory, for `--references` on the next run.
-2. In one turn, three dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `refactor-planner` from `<work>/dispatch/refactor-planner.txt`.
-3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md` and `<work>/refactor-planner.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft; Dispatch says what is saved then.
+   - Exit 2: report stderr and stop.
+2. In one turn, three dispatches (the `subagent` tool in pi), each task the verbatim content of its file: `code-reviewer` from `<work>/dispatch/code-reviewer.txt`, `code-qa` from `<work>/dispatch/code-qa.txt`, `tests-reviewer` from `<work>/dispatch/tests-reviewer.txt`.
+3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md` and `<work>/tests-reviewer.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft; Dispatch says what is saved then.
 4. `python3 <skill-dir>/scripts/code_review.py collect <work>`. Exit 1: follow Re-dispatch. Exit 4: an agent did not review; report stderr and stop. `collect` reads each validated draft from the scratch directory while it is there and from `<work>/<agent>.md` otherwise, holds the `diff:` line to the diff this round handed in, and writes `records.json` with every Integration Coverage line and each agent's residual risk beside the records, so neither survives only in the draft.
 5. When `<work>/groups.json` lists a group, write `<work>/merge.json`: read [references/merge.md](references/merge.md) first. Both modes need it: `finalize` is what groups records, and both reports are built from its items.
 6. `python3 <skill-dir>/scripts/code_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun.
@@ -118,7 +118,7 @@ An agent runs at most twice per round.
 | 1 | A report or JSON file broke its contract; one stderr line per violation. |
 | 2 | Invocation or environment. |
 | 3 | Nothing to review (empty diff, or an unchanged head with no round to continue). |
-| 4 | An agent did not review (`No changes to review.`, `No diff to review.`, `DIFF_UNAVAILABLE: <path or ref>`, `## BLOCKED`). |
+| 4 | An agent did not review (`No changes to review.`, `No diff to review.`, `No tests to review.`, `DIFF_UNAVAILABLE: <path or ref>`). |
 
 Every script line starts with `code-review: `; relay it literally. An exit 2 from a mistyped command or path of this run: correct it and rerun; any other cause: report stderr and stop.
 

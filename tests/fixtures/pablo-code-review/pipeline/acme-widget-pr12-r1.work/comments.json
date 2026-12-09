@@ -1,6 +1,33 @@
 {
   "candidates": {
-    "H1": [9001]
+    "B1": [
+      9004
+    ],
+    "G1": [
+      9001,
+      9006
+    ],
+    "G2": [],
+    "H1": [],
+    "H2": [
+      9001,
+      9002,
+      9006
+    ],
+    "L1": [
+      9001,
+      9002,
+      9003,
+      9006
+    ],
+    "L2": [
+      9004
+    ],
+    "N1": [],
+    "Q1": [],
+    "Q2": [],
+    "Q3": [],
+    "Q4": []
   },
   "comments": [
     {
@@ -13,7 +40,103 @@
       "link": "https://git.example.test/acme/widget/pull/12#discussion_r9001",
       "original_line": 12,
       "path": "src/order.ts",
+      "status": "resolved"
+    },
+    {
+      "author": "jdoe",
+      "body": "Three lines past the range.",
+      "id": 9002,
+      "in_reply_to": null,
+      "kind": "inline",
+      "line": 17,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9002",
+      "original_line": 17,
+      "path": "src/order.ts",
       "status": "open"
+    },
+    {
+      "author": "jdoe",
+      "body": "Four lines past the range.",
+      "id": 9003,
+      "in_reply_to": null,
+      "kind": "inline",
+      "line": 18,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9003",
+      "original_line": 18,
+      "path": "src/order.ts",
+      "status": "open"
+    },
+    {
+      "author": "asmith",
+      "body": "Is the retry bounded?",
+      "id": 9004,
+      "in_reply_to": null,
+      "kind": "inline",
+      "line": null,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9004",
+      "original_line": 31,
+      "path": "src/pay.ts",
+      "status": "outdated"
+    },
+    {
+      "author": "jdoe",
+      "body": "Wrong file for every finding.",
+      "id": 9005,
+      "in_reply_to": null,
+      "kind": "inline",
+      "line": 12,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9005",
+      "original_line": 12,
+      "path": "docs/guide.md",
+      "status": "open"
+    },
+    {
+      "author": "asmith",
+      "body": "Agreed.",
+      "id": 9006,
+      "in_reply_to": 9001,
+      "kind": "inline",
+      "line": 12,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9006",
+      "original_line": 12,
+      "path": "src/order.ts",
+      "status": "resolved"
+    },
+    {
+      "author": "asmith",
+      "body": "Far from every finding.",
+      "id": 9007,
+      "in_reply_to": null,
+      "kind": "inline",
+      "line": 90,
+      "link": "https://git.example.test/acme/widget/pull/12#discussion_r9007",
+      "original_line": 90,
+      "path": "src/pay.ts",
+      "status": "open"
+    },
+    {
+      "author": "jdoe",
+      "body": "The retry loop needs a bound.",
+      "id": 8001,
+      "in_reply_to": null,
+      "kind": "review",
+      "line": null,
+      "link": "https://git.example.test/acme/widget/pull/12#pullrequestreview-8001",
+      "original_line": null,
+      "path": null,
+      "status": null
+    },
+    {
+      "author": "asmith",
+      "body": "Please add a changelog entry.",
+      "id": 7001,
+      "in_reply_to": null,
+      "kind": "issue",
+      "line": null,
+      "link": "https://git.example.test/acme/widget/pull/12#issuecomment-7001",
+      "original_line": null,
+      "path": null,
+      "status": null
     }
   ],
   "reason": null,

@@ -72,6 +72,7 @@ tests/run_tests.sh
 - `agents/coding/code-qa/AGENT.md`
 - `agents/coding/code-reviewer/AGENT.md`
 - `agents/coding/refactor-planner/AGENT.md`
+- `agents/coding/tests-reviewer/AGENT.md`
 - `agents/general/analyst/AGENT.md`
 - `agents/general/builder/AGENT.md`
 - `agents/general/planner/AGENT.md`

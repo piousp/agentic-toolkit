@@ -1,0 +1,100 @@
+{
+  "groups": [
+    {
+      "group": "g1",
+      "members": [
+        {
+          "agent_severity": "MEDIUM",
+          "demoted_from": null,
+          "fields": [
+            [
+              "Failure scenario",
+              "an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order."
+            ],
+            [
+              "Premises",
+              "src/order.ts:10-14 (diff)"
+            ],
+            [
+              "Lens",
+              "data"
+            ]
+          ],
+          "key": "qa.F1",
+          "locations": [
+            {
+              "end": 14,
+              "path": "src/order.ts",
+              "start": 10
+            }
+          ],
+          "ref": "#1",
+          "severity": "MEDIUM",
+          "source": "code-qa",
+          "title": "a discount larger than the subtotal produces a negative total"
+        },
+        {
+          "agent_severity": "MEDIUM",
+          "demoted_from": null,
+          "fields": [
+            [
+              "Evidence",
+              "`total -= discount` at src/order.ts:12, read in this run"
+            ],
+            [
+              "Mutation",
+              "src/order.ts:12: `total -= discount` \u2192 `total -= 0` \u2192 no assertion of the suite fails"
+            ],
+            [
+              "Remedy",
+              "assert that a discount larger than the subtotal leaves the total at zero."
+            ]
+          ],
+          "key": "tr.F1",
+          "locations": [
+            {
+              "end": 14,
+              "path": "src/order.ts",
+              "start": 12
+            }
+          ],
+          "ref": "#1",
+          "severity": "MEDIUM",
+          "source": "tests-reviewer",
+          "title": "the negative total has no test that a mutation reddens"
+        },
+        {
+          "agent_severity": "HIGH",
+          "demoted_from": null,
+          "fields": [
+            [
+              "Evidence",
+              "`Math.max(0, total)` at src/order.ts:13, read in this run"
+            ],
+            [
+              "Mutation",
+              "src/order.ts:13: `Math.max` \u2192 `Math.min` \u2192 no assertion of the suite fails"
+            ],
+            [
+              "Remedy",
+              "assert the total of a cart whose discount exceeds its subtotal."
+            ]
+          ],
+          "key": "tr.F2",
+          "locations": [
+            {
+              "end": 13,
+              "path": "src/order.ts",
+              "start": 13
+            }
+          ],
+          "ref": "#2",
+          "severity": "HIGH",
+          "source": "tests-reviewer",
+          "title": "the clamp has no test on its boundary"
+        }
+      ]
+    }
+  ],
+  "schema": "pablo-code-review/groups/v1"
+}
