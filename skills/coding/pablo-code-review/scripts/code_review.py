@@ -354,7 +354,7 @@ def validate_line(agent: str, scratch: Path) -> str:
 
 def report_dispatch(agent: str, work: Path, tree: Path, heads: str, scratch: Path) -> str:
     """The task of one reporting agent: the diff it reviews, the tree it reads and its validate line."""
-    return f"diff: {work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent, scratch)}\n"
+    return f"{DIFF_LINE[agent]}{work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent, scratch)}\n"
 
 
 def scratch_path(work: Path) -> Path:
@@ -576,7 +576,7 @@ def collect(args: argparse.Namespace) -> int:
         "code-reviewer": (DIFF_LINE["code-reviewer"], f"handed-in: {diff}"),
         "code-qa": (DIFF_LINE["code-qa"], f"handed-in: {diff}"),
         "refactor-planner": (DIFF_LINE["refactor-planner"], "caller-supplied"),
-        "tests-reviewer": ("diff: ", f"handed-in: {diff}"),
+        "tests-reviewer": (DIFF_LINE["tests-reviewer"], f"handed-in: {diff}"),
     }
     parsed, problems = {}, []
     for agent, text in reports.items():
