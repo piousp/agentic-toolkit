@@ -57,14 +57,16 @@ Three readings of this catalog, by the kind of work:
   index every artifact with its one-line summary.
 - The review of a change:
   [pablo-code-review](skills/coding/pablo-code-review/SKILL.md) takes a pull request
-  URL or a commit range, hands the same diff to
-  [code-reviewer](agents/coding/code-reviewer/AGENT.md),
+  URL or a commit range and runs the three read-only passes the change pipeline
+  ends with: [code-reviewer](agents/coding/code-reviewer/AGENT.md),
   [code-qa](agents/coding/code-qa/AGENT.md) and
-  [refactor-planner](agents/coding/refactor-planner/README.md) in `mode: detect`,
-  and turns the three reports into one report file per round: a verdict, a
-  flowchart of the changed files, the merged findings with an explanation and a
-  draft comment each. Scripts do every mechanical step, so two runs over the
-  same reports write the same file.
+  [tests-reviewer](agents/coding/tests-reviewer/AGENT.md) read the same diff,
+  none of them after another's report. The skill turns the three reports into
+  one file per round: a verdict, a flowchart of the changed files, the merged
+  findings with an explanation and a draft comment each, or, in
+  `mode: code-review`, the mechanical findings report that `code-planner` reads.
+  Scripts do every mechanical step, so two runs over the same reports write the
+  same file.
 
 ## Install
 

@@ -7,13 +7,13 @@ verdict: "BLOCK"
 prior: []
 ---
 
-# Verdict: BLOCK (1 block, 1 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+# Verdict: BLOCK (1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
 
 ## [Open the interactive version (HTML)](./acme-widget-pr12-r1.html)
 
 - Round: r1 (head 0123456)
 - PR review: https://git.example.test/acme/widget/pull/12
-- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, refactor-planner 1 candidates, 1 unresolved
+- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer UNSOUND
 - Objectives:
   1. Clamp discounts so an order total never goes below zero.
   2. Retry failed payments without charging the card twice.
@@ -21,8 +21,8 @@ prior: []
 ## Flow
 ```mermaid
 flowchart TD
-  n1["new-util.ts: new rounding helper (N1, Q1, Q2)"]
-  n2["order.ts: order total calculation (H1, L1, G1)"]
+  n1["new-util.ts: new rounding helper (H1, N1, Q1)"]
+  n2["order.ts: order total calculation (H2, L1, G1)"]
   n3["pay.ts: payment retry (B1, L2)"]
   n2 -->|uses| n1
   n3 --> n2
@@ -31,8 +31,9 @@ flowchart TD
 ## Findings
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
-| B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) (+2) | code-qa, refactor-planner | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+| B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |
+| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
+| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
 | G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
 
@@ -44,8 +45,7 @@ flowchart TD
 
 ## Explanation
 ### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice
-Sources: code-qa #1 (BLOCK); refactor-planner RF-1 (P1)
-Locations: [pay.ts:30](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30), [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32), [pay.ts:44](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L44)
+Sources: code-qa #1 (BLOCK)
 
 ```ts
 +    if (receipt.ok) return receipt;
@@ -70,7 +70,29 @@ for (let attempt = 0; attempt < retries; attempt++) {
 
 ---
 
-### H1 HIGH order.ts:12: The catch block returns an empty total
+### H1 HIGH new-util.ts:2: the rounding boundary has no test and the scale is hard-coded
+Sources: tests-reviewer #2 (HIGH)
+
+```ts
++  return Math.round(value * 100) / 100;
+```
+
+The new rounding helper carries the only arithmetic rule the diff adds and no test pins its boundary.
+
+Example: roundCents returns 25.00 for a 25.005 input and no test of the suite notices, so an invoice total lands one cent below the ticket rule.
+
+Suggested fix:
+```ts
+test("roundCents rounds a half cent up", () => {
+  expect(roundCents(25.005)).toBe(25.01);
+});
+```
+
+> Draft comment: `Math.round(value * 100) / 100` never gets an assertion: flipping it to `Math.floor` leaves the suite green. Could we assert that 25.005 rounds up to 25.01?
+
+---
+
+### H2 HIGH order.ts:12: The catch block returns an empty total
 Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)
 Locations: [order.ts:10-14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10-L14), [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12)
 
@@ -91,7 +113,7 @@ try {
 }
 ```
 
-Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, open)
+Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_r9001, resolved)
 
 > Draft comment: +1, same concern as jdoe above. Could we rethrow after logging so the order page shows the failure?
 

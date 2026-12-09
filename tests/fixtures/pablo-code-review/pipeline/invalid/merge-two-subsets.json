@@ -1,8 +1,18 @@
 {
   "schema": "pablo-code-review/merge/v1",
   "decisions": [
-    {"group": "g1", "items": [["qa.Q1"], ["qa.Q1", "rf.RF-U1"]], "reason": "qa.Q1 sits in two subsets."},
-    {"group": "g2", "items": [["qa.F2", "cr.F2"]], "reason": "Both agents describe the same discount clamp defect."},
-    {"group": "g3", "items": [["qa.F1", "rf.RF-1"], ["qa.F3"]], "reason": "The retry smell is the cause of the double charge; the logging gap is separate."}
+    {
+      "group": "g1",
+      "items": [
+        [
+          "qa.F2"
+        ],
+        [
+          "qa.F2",
+          "cr.F2"
+        ]
+      ],
+      "reason": "qa.F2 sits in two subsets."
+    }
   ]
 }

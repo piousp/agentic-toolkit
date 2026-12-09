@@ -71,7 +71,8 @@ is written or corrected, no production line is edited, not even to prove a mutat
      - `git diff <base>...HEAD` for the branch's commits. `<base>` is the branch the caller
        named; else the first of `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`
        that `git rev-parse --verify --quiet <ref>` resolves. When none of them resolves and no
-       diff was handed in, ask the user for the base: no other diff is invented.
+       diff was handed in, ask the user for the base; with no answer the run is a declined review:
+       the single line `DIFF_UNAVAILABLE: <base ref>`, and nothing else.
    - An empty diff, handed in or derived: reply with exactly `No tests to review.` and stop.
      Nothing else prints: no header, no table, no findings, no verdict.
    - A handed-in path or range that cannot be read: print exactly one line,

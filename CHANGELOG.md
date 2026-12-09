@@ -2,6 +2,18 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-08
+
+### Changed
+
+- `README.md`, `agents/README.md`, `agents/coding/README.md`, `skills/README.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the round dispatches three agents, `code-reviewer`, `code-qa` and `tests-reviewer`, the flow draws three read-only passes and the flowchart numbers every box in the flow order.
+- `agents/coding/code-reviewer/AGENT.md`: six structural criteria join the checklist at Minor, duplication inside the change, feature envy, invariants enforced by callers, exposed mutable state, a query and a mutator mixed, and null as domain absence.
+- `skills/coding/pablo-code-review/references/merge.md`, `skills/coding/pablo-code-review/SKILL.md`: the verdict rule names the `UNSOUND` gate beside `NEEDS CLARIFICATION`, and the record examples name `tr.F1`, a key the round still produces.
+
+### Removed
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/report_parsers.py`, `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline-four/`, `tests/fixtures/pablo-code-review/diffs/`, `tests/fixtures/pablo-code-review/reports/refactor-planner/`, `README.md`, `agents/README.md`, `agents/coding/README.md`, `skills/README.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: `refactor-planner` leaves the review round, with its detect dispatch, its `--references` argument, its parser for `RF-n` candidates, its severity slot and its line of the report, while the fixtures of the round fold into the three-agent set.
+
 ## 2026-12-07
 
 ### Added

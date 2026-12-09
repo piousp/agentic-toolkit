@@ -64,28 +64,6 @@ CR_VERDICT = re.compile(
     r"### Verdict: (?P<verdict>READY|NEEDS WORK) "
     r"\((?P<blockers>\d+) blockers, (?P<major>\d+) major, (?P<minor>\d+) minor, (?P<nits>\d+) nits, (?P<questions>\d+) questions\)"
 )
-RF_BLOCKED = "## BLOCKED"
-RF_TITLE = re.compile(r"## Refactor Candidates: .+")
-RF_SCOPE = (
-    re.compile(r"- Diff: (?P<diff>caller-supplied|git diff|git diff --cached|git diff main\.\.\.HEAD) \| Base: \S+"),
-    re.compile(r"- Files in scope: \d+(?: \([^)]*\))? \| Context files read \(1-hop\): \d+(?: \([^)]*\))?"),
-    re.compile(r"- Coverage: (complete|partial \(.+\))"),
-    re.compile(r"- Out of language scope: .+"),
-    re.compile(r"- Out of contract: .+"),
-)
-RF_REQUIRED_SCOPE = 4
-RF_HEADINGS = ("### Scope", "### Findings", "### Unresolved (needs out-of-scope evidence)", "### Filtered out", "### Summary")
-RF_CANDIDATE = re.compile(r"#### \[RF-(?P<number>\d+)\] A(?P<category>[1-4]) (?P<smell>.+): P(?P<priority>[123])")
-RF_BULLET = re.compile(r"- (?P<label>Evidence|Anchored in scope|Gate|Priority basis|Refactor direction): (?P<text>\S.*)")
-RF_BULLETS = ("Evidence", "Anchored in scope", "Gate", "Refactor direction")
-RF_UNRESOLVED = re.compile(
-    rf"- \[RF-U(?P<number>\d+)\] A[1-4] (?P<smell>.+?) at `(?P<where>{LOC})`, missing fact: (?P<fact>.+), resolves via: (?P<via>.+)"
-)
-RF_SUMMARY = re.compile(
-    r"### Summary: (?P<candidates>\d+) candidates \((?P<p1>\d+) P1, (?P<p2>\d+) P2, (?P<p3>\d+) P3\), "
-    r"(?P<unresolved>\d+) unresolved, (?P<filtered>\d+) filtered out"
-)
-RF_NONE = "- (none)"
 TR_TITLE = re.compile(r"## Tests Review: .+")
 TR_DIFF = (
     re.compile(r"diff: handed-in: \S.*"),
@@ -113,8 +91,6 @@ TR_LABEL = re.compile(r"\s+(?P<label>Evidence|Mutation|Remedy):(?: (?P<text>.*))
 TR_MUTATION_LOCATION = re.compile(rf"{LOC}: ")
 TR_GAP = re.compile(rf"- \[(?P<severity>HIGH|MEDIUM)\] (?P<where>{LOC}): (?P<text>\S.* \((?:branch|boundary)\))")
 TR_VERDICT = re.compile(r"### Verdict: (?P<verdict>SOUND|UNSOUND)")
-BACKTICKED = re.compile(r"`([^`]+)`")
-LOC_ONLY = re.compile(LOC)
 NO_FINDINGS = "No findings."
 NO_CHANGES = "No changes to review."
 BULLETS = ("Rule", "Evidence", "Trigger", "Impact", "Fix", "Gate")
@@ -812,154 +788,6 @@ def _parse_code_reviewer(text: str, problems: Problems) -> Parsed:
     return Parsed("code-reviewer", "reviewed", verdict["verdict"], sources[0], None, tuple(records))
 
 
-def span_locations(number: int, text: str, anchored: bool) -> tuple[Location, ...]:
-    """The `path:lines` spans of a bullet. An anchor holds nothing else; Evidence skips the spans that are not locations."""
-    found: list[Location] = []
-    for token in BACKTICKED.findall(text):
-        if not LOC_ONLY.fullmatch(token):
-            if anchored:
-                raise ReportError(number, f"every backticked token of Anchored in scope is `path:lines`, `{token}` is not")
-            continue
-        try:
-            found.append(parse_location(token))
-        except ValueError as error:
-            raise ReportError(number, str(error)) from error
-    if anchored and not found:
-        raise ReportError(number, "Anchored in scope names at least one `path:lines`")
-    return tuple(found)
-
-
-def refactor_record(header: Line, found: re.Match[str], bullets: list[list]) -> Record:
-    if len(bullets) != len(RF_BULLETS):
-        raise ReportError(header[0], f"RF-{found['number']} holds the bullets {', '.join(RF_BULLETS)}, in that order")
-    by_label = {label: (number, text) for label, text, number in bullets}
-    anchored = span_locations(*by_label["Anchored in scope"], anchored=True)
-    cited = span_locations(*by_label["Evidence"], anchored=False)
-    fields = (("Category", f"A{found['category']} {found['smell']}"), ("Priority", f"P{found['priority']}"))
-    fields += tuple((label, by_label[label][1]) for label in RF_BULLETS if label != "Anchored in scope")
-    return Record(
-        f"rf.RF-{found['number']}", "refactor-planner", f"RF-{found['number']}", f"P{found['priority']}", "LOW",
-        found["smell"], tuple(dict.fromkeys(anchored + cited)), fields, None,
-    )
-
-
-def refactor_candidates(body: list[Line]) -> list[Record]:
-    if [line for _, line in body] == [RF_NONE]:
-        return []
-    records: list[Record] = []
-    header: Line | None = None
-    found: re.Match[str] | None = None
-    bullets: list[list] = []
-    for number, line in body:
-        opened = RF_CANDIDATE.fullmatch(line)
-        if opened:
-            if header and found:
-                records.append(refactor_record(header, found, bullets))
-            if int(opened["number"]) != len(records) + 1:
-                raise ReportError(number, f"candidates are numbered RF-1..RF-n, this one should be RF-{len(records) + 1}")
-            header, found, bullets = (number, line), opened, []
-            continue
-        if not found:
-            raise ReportError(number, "Findings holds `- (none)` or blocks that open with `#### [RF-n] A<k> <smell>: P<1|2|3>`")
-        bullet = RF_BULLET.fullmatch(line)
-        if bullet and bullet["label"] == "Priority basis":
-            raise ReportError(number, "a diff-mode report has no Priority basis line")
-        if bullet:
-            if len(bullets) >= len(RF_BULLETS) or bullet["label"] != RF_BULLETS[len(bullets)]:
-                raise ReportError(number, f"a block holds the bullets {', '.join(RF_BULLETS)}, in that order")
-            bullets.append([bullet["label"], bullet["text"], number])
-        elif line.startswith("  ") and bullets:
-            bullets[-1][1] += " " + line.strip()
-        else:
-            raise ReportError(number, f"a block holds only the bullets {', '.join(RF_BULLETS)}")
-    if header and found:
-        records.append(refactor_record(header, found, bullets))
-    return records
-
-
-def list_entries(heading: Line, body: list[Line]) -> list[Line]:
-    """The entries of a list section: each opens with `- ` and wraps on indented lines; `- (none)` stands alone."""
-    if [line for _, line in body] == [RF_NONE]:
-        return []
-    entries: list[Line] = []
-    for number, line in body:
-        if line.startswith("- "):
-            entries.append((number, line))
-        elif line.startswith("  ") and entries:
-            entries[-1] = (entries[-1][0], f"{entries[-1][1]} {line.strip()}")
-        else:
-            raise ReportError(number, f"`{heading[1]}` holds `{RF_NONE}` alone or entries that open with `- ` and wrap on indented lines")
-        if entries[-1][1] == RF_NONE:
-            raise ReportError(number, f"`{RF_NONE}` stands alone")
-    if not entries:
-        raise ReportError(heading[0], f"`{heading[1]}` holds `{RF_NONE}` or one entry per finding")
-    return entries
-
-
-def unresolved_records(entries: list[Line]) -> list[Record]:
-    records: list[Record] = []
-    for number, text in entries:
-        found = RF_UNRESOLVED.fullmatch(text)
-        if not found:
-            raise ReportError(number, "an unresolved entry is `- [RF-U<n>] A<k> <smell> at `path:lines`, missing fact: <fact>, resolves via: <lookup>`")
-        if int(found["number"]) != len(records) + 1:
-            raise ReportError(number, f"unresolved entries are numbered RF-U1..RF-Un, this one should be RF-U{len(records) + 1}")
-        key = f"RF-U{found['number']}"
-        try:
-            locations = (parse_location(found["where"]),)
-        except ValueError as error:
-            raise ReportError(number, str(error)) from error
-        records.append(Record(
-            f"rf.{key}", "refactor-planner", key, "RF-U", "QUESTION", f"{found['smell']}: missing fact: {found['fact']}",
-            locations, (("Resolves via", found["via"]),), None,
-        ))
-    return records
-
-
-def scope_diff(heading: Line, body: list[Line]) -> str:
-    for number, line in body:
-        if line.startswith("- Area:"):
-            raise ReportError(number, "the Area line belongs to area mode; a diff-mode Scope opens with `- Diff:`")
-    for index, (number, line) in enumerate(body):
-        if index >= len(RF_SCOPE) or not RF_SCOPE[index].fullmatch(line):
-            raise ReportError(number, "Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract")
-    if len(body) < RF_REQUIRED_SCOPE:
-        raise ReportError(heading[0], "Scope holds, in order: Diff, Files in scope, Coverage, Out of language scope, and optionally Out of contract")
-    return RF_SCOPE[0].fullmatch(body[0][1])["diff"]
-
-
-def parse_refactor_planner(text: str) -> Parsed:
-    lines = numbered_lines(text)
-    for index, (number, line) in enumerate(lines):
-        if line == RF_BLOCKED:
-            detail = next((later for _, later in lines[index + 1:] if later), None)
-            if detail is None:
-                raise ReportError(number, f"`{RF_BLOCKED}` is followed by its detail line")
-            return Parsed("refactor-planner", "blocked", None, None, detail, ())
-    if not lines or not RF_TITLE.fullmatch(lines[0][1]):
-        raise ReportError(lines[0][0] if lines else 1, "the first line is `## Refactor Candidates: <context>`")
-    last = lines[-1][0]
-    _, sections = split_sections(lines[1:])
-    bodies = [expect_heading(sections, index, heading, last) for index, heading in enumerate(RF_HEADINGS)]
-    diff = scope_diff(*bodies[0])
-    records = refactor_candidates(bodies[1][1])
-    unresolved = unresolved_records(list_entries(*bodies[2]))
-    filtered = list_entries(*bodies[3])
-    (number, line), trailing = bodies[4]
-    if trailing or len(sections) > len(RF_HEADINGS):
-        raise ReportError(trailing[0][0] if trailing else sections[len(RF_HEADINGS)][0][0], "nothing follows the Summary line")
-    summary = RF_SUMMARY.fullmatch(line)
-    if not summary:
-        raise ReportError(number, "the last line is `### Summary: <N> candidates (<x> P1, <y> P2, <z> P3), <u> unresolved, <k> filtered out`")
-    priorities = [record.agent_severity for record in records]
-    counted = {"candidates": len(records), "p1": priorities.count("P1"), "p2": priorities.count("P2"), "p3": priorities.count("P3"),
-               "unresolved": len(unresolved), "filtered": len(filtered)}
-    wrong = [f"{name} {summary[name]} against {value}" for name, value in counted.items() if int(summary[name]) != value]
-    if wrong:
-        raise ReportError(number, f"the Summary counts differ from the report: {', '.join(wrong)}")
-    return Parsed("refactor-planner", "reviewed", None, diff, None, tuple(records + unresolved))
-
-
 def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
     """One FYI record per row of the Tests table: the test, its mutation, its assertion and its verdict."""
     if body and body[0][1] == NO_TESTS_IN_DIFF:
@@ -1185,7 +1013,7 @@ def _parse_tests_reviewer(text: str, problems: Problems) -> Parsed:
     return Parsed("tests-reviewer", "reviewed", verdict["verdict"], sources[0][1], None, tuple(findings + gaps + rows), (), residual)
 
 
-PARSERS = {"code-qa": parse_code_qa, "code-reviewer": parse_code_reviewer, "refactor-planner": parse_refactor_planner, "tests-reviewer": parse_tests_reviewer}
+PARSERS = {"code-qa": parse_code_qa, "code-reviewer": parse_code_reviewer, "tests-reviewer": parse_tests_reviewer}
 
 
 def parse_report(agent: str, text: str, expected: tuple[str, str] | None = None) -> Parsed:

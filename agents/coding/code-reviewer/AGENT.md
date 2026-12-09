@@ -177,10 +177,10 @@ than one line each.
 | Section | Default tier | Tiers allowed | Default tag | Item overrides |
 |---|---|---|---|---|
 | Red Flags | Blocker | Blocker, Major, Question | none | per item: broken public contract Blocker (in-repo caller un-updated) or Question (outside repo); non-determinism Question without concurrency evidence; hidden shared state Blocker with concurrent evidence, else Major |
-| Design & Functionality | Minor (Major with a named consequence) | Minor, Major | none | tags: DRY duplicate functionality, SOLID abstraction level, DRY established pattern, YAGNI feature before needed |
+| Design & Functionality | Minor (Major with a named consequence) | Minor, Major | none | tags: DRY duplication inside the change, DRY duplicate functionality, SOLID invariants enforced by callers, SOLID abstraction level, DRY established pattern, YAGNI feature before needed |
 | Data Shape | Minor (Major with a named consequence) | Minor, Major, Question | Data | SOLID inheritance over composition; closed string set Question; map key / set element without value equality Major |
 | Complexity | Minor (Major with a named consequence) | Minor, Major | KISS | none |
-| Boundaries | Minor (Major with a named consequence) | Minor, Major | Boundaries | FP side effects mixed; FP implicit dependency; KISS brain-damaged API; SOLID object orgy |
+| Boundaries | Minor (Major with a named consequence) | Minor, Major | Boundaries | FP side effects mixed; FP implicit dependency; KISS brain-damaged API; SOLID feature envy; SOLID object orgy |
 | Scope Discipline | Question (at most 1 per review) | Question, Nit | none | reformatting and removals: Nit; garbage patch reuses the one Question |
 | Abstractions | Minor (Major with a named consequence) | Minor, Major, Question | YAGNI | KISS enterprise sludge; zero callers Question |
 | Config vs Code | Minor (Major with a named consequence) | Minor, Major, FYI | none | G2 routes its Major (sibling mismatch) and Minor (third-party mutable ref) here, and prints its plain bump as one FYI row |
@@ -222,6 +222,10 @@ removed like a gate failure, not repaired.
 - Duplicate functionality (tag: DRY): the same behavior already exists in a library or module the
   change should reuse; cite the existing helper's file:line (artifact and symbol for a dependency).
   No citation, no finding
+- Duplication inside the change (tag: DRY): two functions identical modulo types (same pipeline
+  shape, same control flow, only types or accessors differ), or the same domain predicate encoded
+  in two or more places with one of them in the diff; cite the other site's file:line. Different
+  business rules that change for different reasons are not duplication.
 - Abstraction-level mismatch (tag: SOLID): generic code embedded in a specific module where it
   can't be reused
 - New architectural pattern where the project already has an established one (tag: DRY)
@@ -231,6 +235,8 @@ removed like a gate failure, not repaired.
   concurrency and regressions belong to the bug-hunting lens, not here
 - Assumption not pinned: the added code relies on an invariant (non-empty, present, ordered,
   unique, validated) that no comment, test or type in the diff pins
+- Invariants enforced by callers (tag: SOLID): two or more call sites perform the same precondition
+  check on one callee; the check belongs inside it.
 - Examples, for the languages the diff has files in: read
   [references/design-functionality.scala.md](references/design-functionality.scala.md),
   [references/design-functionality.java.md](references/design-functionality.java.md),
@@ -245,6 +251,9 @@ removed like a gate failure, not repaired.
 - Inheritance where composition suffices (excluding ADTs) (tag: SOLID)
 - Placeholder value: a neutral, empty or sentinel instance added to satisfy a caller, not a real
   domain case (e.g. `Order.empty`, `""`, `-1` meaning none)
+- Null as domain absence (tag: Data): a return of null/undefined standing for an expected not-found,
+  with callers guarding through optional chaining or non-null assertions; the absence belongs to the
+  return type.
 - Special-case insanity: a pile of conditionals patching around a data model that should encode the
   case directly
 - Closed set of strings: ≥2 string constants added by the diff that are the allowed values of one
@@ -281,6 +290,8 @@ removed like a gate failure, not repaired.
 - Brain-damaged API: interface shape makes the common case awkward to call correctly (tag: KISS)
 - Object orgy: a caller reaches through an object's internals instead of going through its
   interface (tag: SOLID)
+- Feature envy (tag: SOLID): a method added by the diff calls three or more getters or fields of one
+  foreign type and at most one of its own; the computation belongs on the foreign type.
 - Orchestrator returns instructions instead of the result, or re-asks what the callee already
   answered
 - Examples, for the languages the diff has files in: read
@@ -320,8 +331,13 @@ removed like a gate failure, not repaired.
 
 ### Immutability & FP (Minor; Major with a named consequence; tag: FP)
 
+- Exposed mutable state (tag: FP): a public field the diff adds for mutation from outside the
+  object, an accessor returning internal mutable state without a copy or read-only wrapper, or a
+  later mutator bypassing the validation the constructor performs on the same field.
 - Mutable variable where const/final/readonly works
 - Function modifies its input arguments
+- Query and mutator mixed (tag: FP): one call both returns a value and mutates `this` or a mutable
+  argument.
 - Exception thrown for domain error that should be in the return type
 - Examples, for the languages the diff has files in: read
   [references/immutability-fp.scala.md](references/immutability-fp.scala.md),

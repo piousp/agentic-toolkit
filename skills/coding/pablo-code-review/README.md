@@ -1,14 +1,12 @@
 # pablo-code-review
 
-One pass over one diff, with four agents reading it at the same time and one file written per round.
+One pass over one diff, with three agents reading it at the same time and one file written per round.
 The skill holds the pass together: it prepares the diff, dispatches the agents, parses their reports,
 groups the findings whose locations overlap, and writes the round. It does not review the diff
 itself. [`code-reviewer`](../../../agents/coding/code-reviewer/AGENT.md) judges quality and style
 against its checklist, [`code-qa`](../../../agents/coding/code-qa/AGENT.md) hunts behavior bugs and
-missing coverage, [`refactor-planner`](../../../agents/coding/refactor-planner/README.md) reports
-the structure worth changing inside the same hunks, and
-[`tests-reviewer`](../../../agents/coding/tests-reviewer/AGENT.md) judges the tests the diff adds or
-modifies.
+missing coverage, and [`tests-reviewer`](../../../agents/coding/tests-reviewer/AGENT.md) judges the
+tests the diff adds or modifies.
 
 The [`SKILL.md`](./SKILL.md) is the contract an agent loads: the fixed step order, the exit codes,
 the two JSON files a person writes, the rules a dispatch obeys. This file is the guide for a person
@@ -86,14 +84,20 @@ explains each item once, with the example that shows the failure and the comment
 The target is never inferred. With no URL and no range in the request, the skill asks for one,
 because a review of a branch nobody named is a review of a guess.
 
+A round begun before this skill dispatched three agents does not resume: its work directory holds
+three reports and no `tests-reviewer.md`, so `collect` stops with an exit 2 naming the file it
+cannot read, and a round of that shape that already reached `finalize` has no `tests-reviewer`
+verdict in its `items.json`, which `render` refuses the same way. Start such a round again with
+`prepare` instead of resuming it.
+
 ## When not to
 
 One lens alone belongs to the agent, not to this skill: `code-reviewer` for quality and style,
-`code-qa` for behavior bugs, `refactor-planner` for structure, `tests-reviewer` for the tests a diff
-adds. Each of the four refuses a whole-PR review, and the skill never asks for one: the script writes
-every dispatch, and it carries the diff, the `repo:` tree the agent reads, the reviewed-head line when
-that tree stands elsewhere and the `validate:` command of the round. So a question with one lens in
-it costs one agent, and this pass with its four dispatches would be waste.
+`code-qa` for behavior bugs, `tests-reviewer` for the tests a diff adds. Each of the three refuses a
+whole-PR review, and the skill never asks for one: the script writes every dispatch, and it carries
+the diff, the `repo:` tree the agent reads, the reviewed-head line when that tree stands elsewhere
+and the `validate:` command of the round. So a question with one lens in it costs one agent, and
+this pass with its three dispatches would be waste.
 
 It drafts the comment; posting it needs your express word for that round. The round asks first,
 naming the target, how many comments and which ids, and posts only what you approved: it never posts,
@@ -105,10 +109,10 @@ change, one approved step per dispatch.
 ```mermaid
 flowchart TD
     prep["prepare<br/>one round per head"]
-    prep -->|"new round r&lt;k&gt;"| dispatch["four dispatches in one turn<br/>code-reviewer, code-qa, refactor-planner,<br/>tests-reviewer"]
+    prep -->|"new round r&lt;k&gt;"| dispatch["three dispatches in one turn<br/>code-reviewer, code-qa,<br/>tests-reviewer"]
     prep -->|"continue: this head already reached finalize"| mode
     prep -->|"empty diff, or unchanged head with no round"| stop(["exit 3, nothing written"])
-    dispatch --> collect["collect<br/>parse the four reports"]
+    dispatch --> collect["collect<br/>parse the three reports"]
     collect -->|"report malformed: dispatch that agent again"| dispatch
     collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
     collect --> finalize
@@ -125,9 +129,9 @@ flowchart TD
 ```
 
 `prepare` answers in three ways, and the answer decides the next move. A new round prints
-`code-review: prepared r<k>; work: <work>` and the four agents still have to run. A head that
+`code-review: prepared r<k>; work: <work>` and the three agents still have to run. A head that
 already reached `finalize` prints `code-review: continue r<k>; work: <work>` and writes nothing, so
-the pass resumes at the file the mode writes instead of paying for four dispatches again. Exit 3,
+the pass resumes at the file the mode writes instead of paying for three dispatches again. Exit 3,
 with no round to continue, means there is nothing to review.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
@@ -135,8 +139,8 @@ else in the work directory is script-written, and editing it breaks the next ste
 
 ## What it needs
 
-- The four agents installed: `code-reviewer`, `code-qa`, `refactor-planner` and `tests-reviewer`,
-  which live under `agents/coding/` in this repository. Without one of them the round stops at exit
+- The three agents installed: `code-reviewer`, `code-qa` and `tests-reviewer`, which live under
+  `agents/coding/` in this repository. Without one of them the round stops at exit
   4, after `collect`.
 - `python3`, for the script that runs every step.
 - `gh`, authenticated, when the target is a PR URL, and nothing else: the diff, the PR text, the
@@ -153,7 +157,7 @@ else in the work directory is script-written, and editing it breaks the next ste
   earlier rounds only with the same `--out-dir`.
 - One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
   file beside each when that round was read in `code-review` too.
-- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the four
+- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the three
   saved reports, the manifest, the parsed records, the groups, the items and, for `pr-review`,
   the existing comments and the interpretation template. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.

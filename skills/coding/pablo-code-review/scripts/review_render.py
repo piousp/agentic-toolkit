@@ -647,12 +647,11 @@ def summary_lines(manifest: dict, items_doc: dict, title: str) -> list[str]:
     """The lines a round carries on its own: its number, what was reviewed (`title`: target) and the agents it dispatched."""
     head = manifest["head_sha"]
     agents = items_doc["agents"]
-    tested = f"tests-reviewer {agents['tests-reviewer']['verdict']}, " if "tests-reviewer" in agents else ""
     lines = [
         f"- Round: r{manifest['round']} (head {head[:7]})",
         f"- {title}: {manifest['target']['text']}",
         f"- Agents: code-reviewer {agents['code-reviewer']['verdict']}, code-qa {agents['code-qa']['verdict']}, "
-        f"{tested}refactor-planner {agents['refactor-planner']['summary']}",
+        f"tests-reviewer {agents['tests-reviewer']['verdict']}",
     ]
     if manifest["worktree_head"] is not None and manifest["worktree_head"] != head:
         lines.append(f"- Working tree: {manifest['worktree_head'][:7]}, not the reviewed head {head[:7]}")

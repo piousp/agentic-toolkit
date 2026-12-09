@@ -22,6 +22,13 @@
       "fix": "```ts\ntest(\"roundCents keeps two decimals\", () => {\n  expect(roundCents(25.005)).toBe(25.01);\n});\n```"
     },
     "H1": {
+      "draft": "`Math.round(value * 100) / 100` never gets an assertion: flipping it to `Math.floor` leaves the suite green. Could we assert that 25.005 rounds up to 25.01?",
+      "example": "roundCents returns 25.00 for a 25.005 input and no test of the suite notices, so an invoice total lands one cent below the ticket rule.",
+      "existing_comment": null,
+      "explanation": "The new rounding helper carries the only arithmetic rule the diff adds and no test pins its boundary.",
+      "fix": "```ts\ntest(\"roundCents rounds a half cent up\", () => {\n  expect(roundCents(25.005)).toBe(25.01);\n});\n```"
+    },
+    "H2": {
       "draft": "+1, same concern as jdoe above. Could we rethrow after logging so the order page shows the failure?",
       "example": "A malformed line item throws inside the try block and the order page shows a total of zero.",
       "existing_comment": 9001,
@@ -57,17 +64,17 @@
       "fix": null
     },
     "Q2": {
-      "draft": "Does any other module mutate the array this returns?",
-      "example": null,
-      "existing_comment": null,
-      "explanation": "The refactor planner could not see whether callers mutate the returned array.",
-      "fix": null
-    },
-    "Q3": {
       "draft": "Does the caller of this signature still pass the parameter it drops?",
       "example": null,
       "existing_comment": null,
       "explanation": "The file is outside the diff, so the finding is reported as a question.",
+      "fix": null
+    },
+    "Q3": {
+      "draft": "The assertion at `tests/checkout.spec.ts:14` still passes the currency the diff dropped; maybe it pins the old signature?",
+      "example": null,
+      "existing_comment": null,
+      "explanation": "The expected literal is the total of a one-currency cart, so the assertion holds whatever total returns.",
       "fix": null
     },
     "Q4": {
