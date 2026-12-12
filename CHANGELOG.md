@@ -2,6 +2,26 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-12
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the explanation of a finding opens in a modal dialog whose draft is editable, and the selection declares `edited` for every comment on the schema `pablo-code-review/postit/v2`.
+
+## 2026-12-11
+
+### Added
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the `postit` command holds a `--selection` file to the round, the head and the target, prints the posting plan and posts nothing.
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline/expected-report.md`, `tests/fixtures/pablo-code-review/pipeline/expected-report-all.md`: the published report lists its items in the Convergent, Code-review, Code-QA and Test-review sections while the mechanical report keeps its single table.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the html loads normalize.css, typebase.css and purecss@3.1.0/build/pure-min.css from jsdelivr under a style layer of its own, gives every row of the findings tables its `Post it` box, disabled when the item is not postable, and adds a floating `Copy checked comments` button that copies the ticked items to the clipboard and shows the same JSON in a read-only field when the copy fails.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/README.md`: the html paints the severity as a chip in its own color, gives each group of findings its count beside the heading, wraps each explanation in a block whose left border carries the color of its severity, colors the diff fragment by its marker, shows the verdict and its counts as chips, and adds print styles that drop the bar and keep a finding whole.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/references/draft-comments.md`: `render` counts the widened hedge vocabulary the reference lists, `could`, `would` and `should` stay out of it, and a repeated opening is a defect of the draft.
+- `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: `LOW`, `NIT`, `GAP` and `QUESTION` admit a draft, and every finding with a draft and no comment already raised is postable, on its first location or as a general comment on the pull request.
+
 ## 2026-12-08
 
 ### Changed
