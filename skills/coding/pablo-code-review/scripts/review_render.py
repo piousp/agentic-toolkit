@@ -21,6 +21,10 @@ EDGE_FIELDS = ("from", "to", "label")
 MERMAID_KEYS = ("nodes", "edges")
 PRIOR_STATUSES = ("open", "resolved", "outdated")
 TOP_KEYS = {"schema", "objectives", "mermaid", "items", "prior"}
+POSTIT_SCHEMA = "pablo-code-review/postit/v1"
+SELECTION_FILE = "selection.json"
+SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "comments"}
+SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "draft"}
 FLOWCHART = "flowchart TD"
 LADDER = (("BLOCK", "HIGH", "GAP"), ("MEDIUM",), ("LOW", "NIT"))
 TIERS = tuple(severity.name for severity in Severity if severity.name != "FYI")
@@ -66,10 +70,23 @@ HLJS_THEMES = (
     ("dark", "github-dark", "sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH"),
 )
 HLJS_MEDIA = {"light": "not all and (prefers-color-scheme: dark)", "dark": "(prefers-color-scheme: dark)"}
+BASE_STYLES = (
+    ("https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.css", "sha384-M86HUGbBFILBBZ9ykMAbT3nVb0+2C7yZlF8X2CiKNpDOQjKroMJqIeGZ/Le8N2Qp"),
+    ("https://cdn.jsdelivr.net/npm/typebase.css@0.5.1/typebase.css", "sha384-cgqQOkyyP4Uv1tdSyIPy2Q3MXyZ3QnM67YwjXuZAoDgVo7cXpaC+4+6OYp0welTx"),
+    ("https://cdn.jsdelivr.net/npm/purecss@3.1.0/build/pure-min.css", "sha384-kj0X2NG2KHBie8Tq8fH1kxnyWM9XsXQpq7XdwbKmFKjwwaXGKBlB2Klu3VOltSFx"),
+)
+BASE_STYLE_LINKS = "\n".join(
+    f'<link rel="stylesheet" href="{url}" integrity="{sri}" crossorigin="anonymous">' for url, sri in BASE_STYLES
+)
 FENCE_LINE = re.compile(r"^(`{3,})(.*)$")
 FALLBACK_INFO = "text"
 DIVIDER = "---"
 FYI_HEADING = "### FYI (not counted)"
+REPORT_SECTIONS = {"code-reviewer": "Code-review", "code-qa": "Code-QA", "tests-reviewer": "Test-review"}
+CONVERGENT_SECTION = "Convergent"
+SECTION_ORDER = (CONVERGENT_SECTION, *REPORT_SECTIONS.values())
+TABLE_HEAD = "| ID | Severity | Location | Sources | Title |"
+TABLE_RULE = "|---|---|---|---|---|"
 REPORT_TITLE = "PR review"
 HTML_LINK_TEXT = "Open the interactive version (HTML)"
 HTML_LINK_LINE = re.compile(r"## \[" + re.escape(HTML_LINK_TEXT) + r"\]\(\./[^()\s]+\.html\)")
@@ -92,25 +109,70 @@ FENCE_INFO = re.compile(r"[A-Za-z0-9+#._-]{1,12}")
 NODE_BUDGET = 80
 
 STATUS_WORD = {"review": "review", "issue": "comment"}
+HEDGE_TERMS = (
+    "maybe",
+    "perhaps",
+    "possibly",
+    "might",
+    "probably",
+    "potentially",
+    "likely",
+    "unlikely",
+    "apparently",
+    "seem",
+    "seems",
+    "it seems",
+    "appear",
+    "appears",
+    "it appears",
+    "looks like",
+    "it looks like",
+    "unclear",
+    "not sure",
+    "not certain",
+    "i think",
+    "i suspect",
+    "i believe",
+    "i wonder",
+    "as far as i can tell",
+    "if i understand correctly",
+    "unless i am missing something",
+)
 HEDGE = re.compile(
-    r"\b(?:maybe|perhaps|possibly|might|probably|not\s+sure|i\s+think|i\s+wonder|seems|it\s+looks\s+like)\b", re.IGNORECASE
+    r"\b(?:"
+    + "|".join(
+        r"\s+".join(re.escape(word) for word in term.split())
+        for term in sorted(HEDGE_TERMS, key=len, reverse=True)
+    )
+    + r")\b",
+    re.IGNORECASE,
 )
 
 
-def parse_interpretation(text: str) -> tuple[object, list[str]]:
-    """Read interpretation.json; a repeated key or a syntax error makes the file ambiguous and is a violation."""
+def parse_document(label: str, text: str) -> tuple[object, list[str]]:
+    """Read one JSON document of a round; a repeated key or a syntax error makes the file ambiguous and is a violation."""
     repeated: list[str] = []
 
     def pairs(found: list[tuple[str, object]]) -> dict:
         names = [name for name, _ in found]
-        repeated.extend(f'{FILE}: $: duplicate key "{name}"' for name in sorted(set(names)) if names.count(name) > 1)
+        repeated.extend(f'{label}: $: duplicate key "{name}"' for name in sorted(set(names)) if names.count(name) > 1)
         return dict(found)
 
     try:
         doc = json.loads(text, object_pairs_hook=pairs)
     except json.JSONDecodeError as error:
-        return None, [f"{FILE}: $: not valid JSON at line {error.lineno} column {error.colno}"]
+        return None, [f"{label}: $: not valid JSON at line {error.lineno} column {error.colno}"]
     return doc, sorted(repeated)
+
+
+def parse_interpretation(text: str) -> tuple[object, list[str]]:
+    """Read interpretation.json; a repeated key or a syntax error makes the file ambiguous and is a violation."""
+    return parse_document(FILE, text)
+
+
+def parse_selection(text: str) -> tuple[object, list[str]]:
+    """Read selection.json; a repeated key or a syntax error makes the file ambiguous and is a violation."""
+    return parse_document(SELECTION_FILE, text)
 
 
 def validate_interpretation(
@@ -297,6 +359,111 @@ def item_problems(name: str, entry: dict, item: dict, comments: dict | None) -> 
 def has_one_anchor(locations: list[dict]) -> bool:
     """True when the item has exactly one location and it carries a line or a range."""
     return len(locations) == 1 and locations[0]["start"] is not None
+
+
+def postit_eligible(manifest: dict, item: dict, entry: dict | None) -> bool:
+    """True when one item of a round can become a review comment on the pull request."""
+    return (
+        manifest["target"]["kind"] == "pr"
+        and Severity[item["severity"]].draft_required
+        and entry is not None
+        and entry["draft"] is not None
+        and entry["existing_comment"] is None
+        and has_one_anchor(item["locations"])
+    )
+
+
+def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dict:
+    """The document a selection file holds: every eligible item of the round, in report order, with its draft."""
+    comments = []
+    for item in report_order(items_doc):
+        entry = interpretation["items"].get(item["id"])
+        if not postit_eligible(manifest, item, entry):
+            continue
+        where = item["locations"][0]
+        comments.append(
+            {
+                "id": item["id"],
+                "severity": item["severity"],
+                "path": where["path"],
+                "start": where["start"],
+                "end": where["end"] if where["end"] != where["start"] else None,
+                "draft": entry["draft"],
+            }
+        )
+    return {
+        "schema": POSTIT_SCHEMA,
+        "target": manifest["target"]["text"],
+        "round": manifest["round"],
+        "head_sha": manifest["head_sha"],
+        "report": f"{manifest['slug']}-r{manifest['round']}.md",
+        "comments": comments,
+    }
+
+
+def postit_text(payload: dict) -> str:
+    """The payload as one line of compact JSON, a non-ASCII draft kept as it is written."""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def validate_selection(doc: object, manifest: dict, items_doc: dict, interpretation: dict) -> list[str]:
+    """Every violation of the selection contract, sorted, one `selection.json: <path>: <problem>` each."""
+    if not isinstance(doc, dict):
+        return [f"{SELECTION_FILE}: $: must be an object"]
+    problems = [f'{SELECTION_FILE}: $: missing key "{key}"' for key in sorted(SELECTION_KEYS - set(doc))]
+    problems += [f'{SELECTION_FILE}: $: unknown key "{key}"' for key in sorted(set(doc) - SELECTION_KEYS)]
+    if problems:
+        return problems
+    if doc["schema"] != POSTIT_SCHEMA:
+        problems.append(f'{SELECTION_FILE}: schema: must be "{POSTIT_SCHEMA}"')
+    wanted = {
+        "target": ("the target of the manifest", manifest["target"]["text"]),
+        "round": ("the round of the manifest", manifest["round"]),
+        "head_sha": ("the head of the manifest", manifest["head_sha"]),
+        "report": ("the report of the round", f"{manifest['slug']}-r{manifest['round']}.md"),
+    }
+    for key, (hint, value) in wanted.items():
+        if doc[key] != value or (key == "round" and isinstance(doc[key], bool)):
+            problems.append(f"{SELECTION_FILE}: {key}: must be {hint}: {value}")
+    if not isinstance(doc["comments"], list):
+        return sorted(problems + [f"{SELECTION_FILE}: comments: must be a list"])
+    eligible = {comment["id"]: comment for comment in postit_payload(manifest, items_doc, interpretation)["comments"]}
+    known = {item["id"] for item in items_doc["items"]}
+    seen: set[str] = set()
+    for index, entry in enumerate(doc["comments"]):
+        problems += selection_comment_problems(f"{SELECTION_FILE}: comments[{index}]", entry, known, eligible, seen)
+    return sorted(problems)
+
+
+def selection_comment_problems(
+    prefix: str, entry: object, known: set[str], eligible: dict[str, dict], seen: set[str]
+) -> list[str]:
+    """The violations of one comment of a selection; a new id is registered in `seen`."""
+    if not isinstance(entry, dict):
+        return [f"{prefix}: must be an object"]
+    problems = [f'{prefix}: missing key "{key}"' for key in sorted(SELECTION_COMMENT_KEYS - set(entry))]
+    problems += [f'{prefix}: unknown key "{key}"' for key in sorted(set(entry) - SELECTION_COMMENT_KEYS)]
+    if problems:
+        return problems
+    name = entry["id"]
+    if not isinstance(name, str):
+        return [f"{prefix}.id: must be a string"]
+    if name in seen:
+        return [f"{prefix}.id: repeated id {name}"]
+    seen.add(name)
+    if name not in known:
+        return [f"{prefix}.id: unknown id {name}"]
+    if name not in eligible:
+        return [f"{prefix}.id: {name} is not eligible for postit"]
+    wanted = eligible[name]
+    problems = [
+        f"{prefix}.{key}: must be {one_line(wanted[key])}"
+        for key in ("severity", "path", "start", "end")
+        if entry[key] != wanted[key]
+    ]
+    if entry["draft"] != wanted["draft"]:
+        problems.append(f"{prefix}.draft: must be the draft interpretation.json holds")
+    return problems
 
 
 def is_one_fenced_block(text: str) -> bool:
@@ -673,6 +840,14 @@ def report_order(items_doc: dict) -> list[dict]:
     return sorted(items_doc["items"], key=lambda item: (Severity[item["severity"]].rank, int(item["id"][1:])))
 
 
+def report_section(item: dict) -> str:
+    """The section a finding is listed under: convergent when more than one agent marked it, else the title of its source."""
+    if len(item["sources"]) > 1:
+        return CONVERGENT_SECTION
+    source = item["sources"][0]
+    return REPORT_SECTIONS.get(source, source)
+
+
 def location_cell(item: dict, places: Places) -> str:
     """The location of an item as the tables show it: the primary one as a short link, and how many more it has."""
     extra = len(item["locations"]) - 1
@@ -728,15 +903,31 @@ def prior_block(rows: list[dict]) -> str:
     return f"## Prior rounds\n{prior_table(rows)}"
 
 
-def findings_block(listed: list[dict], places: Places) -> str:
+def finding_rows(listed: list[dict], places: Places) -> list[str]:
+    """The table rows of a set of findings, in the order it arrives."""
+    return [
+        f"| {item['id']} | {item['severity']} | {location_cell(item, places)} | {cell(', '.join(item['sources']))} | {cell(item['title'])} |"
+        for item in listed
+    ]
+
+
+def findings_body(listed: list[dict], places: Places, grouped: bool = True) -> str:
+    """The findings tables: one per report section, or the single table the mechanical report reads."""
     if not listed:
-        return "## Findings\nNo findings."
-    lines = ["## Findings", "| ID | Severity | Location | Sources | Title |", "|---|---|---|---|---|"]
+        return "No findings."
+    if not grouped:
+        return "\n".join([TABLE_HEAD, TABLE_RULE] + finding_rows(listed, places))
+    groups: dict[str, list[dict]] = {}
     for item in listed:
-        lines.append(
-            f"| {item['id']} | {item['severity']} | {location_cell(item, places)} | {cell(', '.join(item['sources']))} | {cell(item['title'])} |"
-        )
-    return "\n".join(lines)
+        groups.setdefault(report_section(item), []).append(item)
+    order = [section for section in SECTION_ORDER if section in groups] + sorted(set(groups) - set(SECTION_ORDER))
+    return "\n\n".join(
+        "\n".join([f"### {section}", TABLE_HEAD, TABLE_RULE] + finding_rows(groups[section], places)) for section in order
+    )
+
+
+def findings_block(listed: list[dict], places: Places, grouped: bool = True) -> str:
+    return f"## Findings\n{findings_body(listed, places, grouped)}"
 
 
 def already_raised(comment: dict) -> str:
@@ -797,7 +988,7 @@ def render_added(
     shown = shown_severities(items, added)
     hidden = [item for item in items if item["severity"] != "FYI" and item["severity"] not in shown]
     blocks = [f"## Added: {', '.join(sorted(added, key=lambda name: Severity[name].rank))}"]
-    blocks.append(findings_block(listed, places).replace("## Findings", "", 1).lstrip("\n") if listed else "No items in the tiers added.")
+    blocks.append(findings_body(listed, places) if listed else "No items in the tiers added.")
     explained = [explanation_blocks(item, interpretation["items"][item["id"]], comments, diff, places) for item in listed]
     blocks += [block for group in explained for block in group]
     tail = not_shown_block(hidden)
@@ -839,7 +1030,7 @@ def render_findings(manifest: dict, items_doc: dict) -> str:
     ]
     blocks = [front_matter(front), verdict_heading(items_doc)]
     blocks.append("\n".join(summary_lines(manifest, items_doc, FINDINGS_TITLE)))
-    blocks.append(findings_block(listed, places))
+    blocks.append(findings_block(listed, places, grouped=False))
     fyi = fyi_block(items, places)
     if fyi:
         blocks.append(fyi)
@@ -936,34 +1127,121 @@ def script_json(text: str) -> str:
 
 
 HTML_STYLE = """
-:root { color-scheme: light dark; --fg: #1f2328; --bg: #fff; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --accent: #0969da; }
-@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1; --line: #3d444d; --code: #161b22; --accent: #4493f8; } }
+:root {
+  color-scheme: light dark;
+  --fg: #1f2328; --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2;
+  --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --accent: #0969da;
+  --s-block: #cf222e; --s-high: #bc4c00; --s-medium: #9a6700; --s-low: #0969da;
+  --s-nit: #57606a; --s-gap: #8250df; --s-question: #1a7f37; --s-fyi: #6e7781;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6edf3; --bg: #0d1117; --surface: #161b22; --surface-2: #21262d;
+    --muted: #9198a1; --line: #3d444d; --code: #161b22; --accent: #4493f8;
+    --s-block: #ff7b72; --s-high: #ffa657; --s-medium: #d29922; --s-low: #79c0ff;
+    --s-nit: #9198a1; --s-gap: #d2a8ff; --s-question: #56d364; --s-fyi: #9198a1;
+  }
+}
+html { font-size: 100%; font-family: system-ui, sans-serif; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; }
 main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
-h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; margin: 0; }
-table { border-collapse: collapse; margin: .75rem 0; display: block; overflow-x: auto; }
-th, td { border: 1px solid var(--line); padding: .3rem .6rem; text-align: left; vertical-align: top; }
+h1 { font-size: 1.35rem; line-height: 1.2; margin: 0 0 .5rem; }
+h2 { font-size: 1.25rem; line-height: 1.2; margin: 1.5rem 0 .5rem; }
+h3 { font-size: 1.05rem; line-height: 1.2; margin: 1.25rem 0 .35rem; }
+p { margin: .6rem 0; }
+ul, ol { margin: .6rem 0; } ul li, ol li { line-height: 1.45; }
+table { border-collapse: collapse; border-spacing: 0; margin: .75rem 0; display: block; overflow-x: auto; width: 100%; }
+table th, table td { border: 1px solid var(--line); padding: .3rem .6rem; line-height: 1.45; text-align: left; vertical-align: top; }
 th { background: var(--code); }
+thead th { position: sticky; top: 0; z-index: 1; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); white-space: nowrap; }
+tbody tr:nth-child(even) { background: var(--surface); }
+tbody tr:hover { background: var(--surface-2); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .875em; }
-pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: .75rem; overflow-x: auto; }
-code { background: var(--code); border-radius: 4px; padding: .1em .3em; } pre code { background: none; padding: 0; }
+pre { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .75rem; overflow-x: auto; }
+code { background: var(--surface); border-radius: 4px; padding: .1em .3em; } pre code { background: none; padding: 0; }
 pre code.hljs { background: none; padding: 0; }
-pre.mermaid { background: none; border: none; text-align: center; }
-blockquote { margin: .75rem 0; padding: 0 1rem; border-left: 4px solid var(--line); color: var(--muted); }
+pre.diff { padding: .6rem .75rem; font-size: .8rem; }
+.diff-line { display: block; }
+.diff-plus { color: #1a7f37; background: rgba(26, 127, 55, .12); }
+.diff-minus { color: #cf222e; background: rgba(207, 34, 46, .12); }
+.diff-context { color: var(--muted); }
+@media (prefers-color-scheme: dark) { .diff-plus { color: #56d364; } .diff-minus { color: #ff7b72; } }
+pre.mermaid { background: none; border: none; padding: 0; text-align: center; font-size: .82rem; overflow-x: auto; }
+pre.mermaid svg { max-width: 100%; height: auto; }
+blockquote { margin: .9rem 0; padding: .1rem 1rem; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; background: var(--surface); color: var(--muted); }
 a { color: var(--accent); }
-.bar { position: sticky; top: 0; background: var(--bg); padding: .5rem 0; border-bottom: 1px solid var(--line); z-index: 1; }
-.bar button { font: inherit; margin-right: .5rem; padding: .2rem .7rem; }
-details { border: 1px solid var(--line); border-radius: 6px; margin: .75rem 0; padding: 0 .9rem; }
-details[open] { padding-bottom: .4rem; }
-details > summary { cursor: pointer; padding: .5rem 0; }
-details > summary > h2, details > summary > h3 { display: inline; }
+.bar { position: sticky; top: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; background: var(--bg); padding: .5rem 0; border-bottom: 1px solid var(--line); z-index: 2; }
+.bar button { font: inherit; font-size: .8rem; padding: .1rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.bar button:hover { color: var(--fg); border-color: var(--muted); }
+.bar .jump { font-size: .8rem; padding: .1rem .5rem; text-decoration: none; }
+.postit-bar { position: fixed; right: 1rem; bottom: 1rem; z-index: 3; display: flex; align-items: center; gap: .5rem; padding: .45rem .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.postit-bar button { font: inherit; font-size: .8rem; padding: .25rem .9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); cursor: pointer; }
+.postit-bar button:hover:not(:disabled) { border-color: var(--muted); }
+.postit-bar button:disabled { color: var(--muted); cursor: not-allowed; opacity: .6; }
+.postit-status { margin: 0; color: var(--muted); font-size: .75rem; }
+.postit-status:empty { display: none; }
+details { border: none; margin: 0; padding: 0; }
+details > summary { cursor: pointer; display: flex; align-items: baseline; gap: .5rem; padding: .6rem 0; border-top: 1px solid var(--line); list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "▸"; color: var(--muted); font-size: .8rem; transition: transform .15s ease; }
+details[open] > summary::before { transform: rotate(90deg); }
+details > summary:hover > h2, details > summary:hover > h3 { color: var(--fg); }
+details > summary > h2, details > summary > h3 { display: inline; margin: 0; }
+details > summary > h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
+details > summary > h3 { font-size: .82rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+.group-count { color: var(--muted); font-size: .75rem; font-weight: 400; }
+h1 .counts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
+h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: .78rem; }
+.chip { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45em; font-size: .72rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; color: var(--sev, var(--muted)); }
+.sev-block { --sev: var(--s-block); }
+.sev-high { --sev: var(--s-high); }
+.sev-medium { --sev: var(--s-medium); }
+.sev-low { --sev: var(--s-low); }
+.sev-nit { --sev: var(--s-nit); }
+.sev-gap { --sev: var(--s-gap); }
+.sev-question { --sev: var(--s-question); }
+.sev-fyi { --sev: var(--s-fyi); }
+.facts { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; font-size: .9rem; }
+.facts > li { display: contents; }
+.facts > li.wide { display: block; grid-column: 1 / -1; }
+.facts .k { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; }
+.facts .v { overflow-wrap: anywhere; }
+.facts ol { list-style: decimal; margin: .2rem 0 .2rem 1.4rem; }
+.id-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.sev { display: inline-block; border-radius: 999px; padding: .05em .6em; font-size: .68rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; color: var(--sev, var(--fg)); background: color-mix(in srgb, currentColor 14%, transparent); }
+.place-cell, .source-cell, .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
+.source-cell, .place-cell { white-space: nowrap; }
+.title-cell { width: 100%; min-width: 16rem; }
+.postit-head, .postit-cell { width: 1%; padding-right: .35rem; padding-left: .35rem; text-align: center; white-space: nowrap; }
+.postit-box { margin: 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
+.finding { border-left: 3px solid var(--sev, var(--line)); border-radius: 0 6px 6px 0; background: var(--surface); padding: .55rem .9rem .6rem 1rem; margin: 1.4rem 0; }
+.finding > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin: 0 0 .35rem; }
+.finding .f-id, .finding .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); }
+.finding .f-title { display: block; flex-basis: 100%; font-size: 1rem; font-weight: 600; }
+.finding pre { background: var(--surface-2); }
 h3[id] { scroll-margin-top: 4rem; }
 hr { border: none; border-top: 1px solid var(--line); margin: 1rem 0; }
+@media print {
+  .bar { display: none; }
+  .postit-bar { display: none; }
+  body { background: #ffffff; color: #000000; }
+  details::details-content { content-visibility: visible; }
+  details:not([open]) > *:not(summary) { display: block; }
+  .finding, pre, table, tr { break-inside: avoid; }
+}
 """
 
 HTML_SCRIPT = """
 const markdown = JSON.parse(document.getElementById("report").textContent);
 const out = document.getElementById("out");
+const postitNode = document.getElementById("postit");
+const postit = postitNode ? JSON.parse(JSON.parse(postitNode.textContent)) : null;
+const POSTIT = postit ? postit.comments : [];
+const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
+const POSTIT_HEAD = ["ID", "Severity", "Location", "Sources", "Title"];
+const postitBoxes = new Map();
+let postitButton = null;
+let postitStatus = null;
 const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const OPEN_SECTIONS = ["Flow", "Findings", "Explanation"];
 const FINDING_HEAD = /^([A-Z]+[0-9]+) (BLOCK|HIGH|MEDIUM|LOW|NIT|GAP|QUESTION) /;
@@ -971,21 +1249,61 @@ const SAFE_URL = /^https?:\\/\\//i;
 const FENCE_LANG = /^[a-z0-9+#._-]{1,20}$/;
 const FENCE_ALIASES = { sbt: "scala", sc: "scala", gradle: "groovy", gvy: "groovy", jenkinsfile: "groovy", htm: "xml", pom: "xml", conf: "ini" };
 const PLAIN_LANGS = ["text", "txt", "plaintext"];
+const COUNT_ROW = /(\\d+) (block|high|medium|low|nit|gap|question|fyi)\\b/g;
+const JUMP = [["Flow", "flow"], ["Findings", "findings"], ["Explanation", "explanation"]];
+const DIFF_MARK = /^[-+ ]/;
+const DIFF_SIGN = /^[+-]/;
 function showRaw() {
   const pre = document.createElement("pre");
   pre.textContent = markdown;
   out.replaceChildren(pre);
 }
+function span(className, text) {
+  const node = document.createElement("span");
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+function sectionId(node) {
+  if (!node || node.tagName !== "H2") return "";
+  return node.textContent.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+}
 function details(summary, nodes, open) {
   const box = document.createElement("details");
   box.open = open;
+  const id = sectionId(summary);
+  if (id) box.id = id;
   const head = document.createElement("summary");
   head.append(summary);
   box.append(head, ...nodes);
   return box;
 }
+function countFindings(nodes) {
+  return nodes.reduce((total, node) => total + (node.tagName === "TABLE" ? Math.max(node.rows.length - 1, 0) : 0), 0);
+}
+function grouped(heading, nodes) {
+  const parts = [heading];
+  let group = null;
+  let body = [];
+  const flush = () => { if (group) parts.push(details(group, body, true)); };
+  for (const node of nodes) {
+    if (node.tagName === "H3") { flush(); group = node; body = []; }
+    else if (group) body.push(node);
+    else parts.push(node);
+  }
+  flush();
+  return parts.map(groupCount);
+}
+function groupCount(box) {
+  const head = box.querySelector("summary h3");
+  if (!head) return box;
+  const tables = Array.from(box.children).filter((node) => node.tagName === "TABLE");
+  head.append(span("group-count", "· " + String(countFindings(tables))));
+  return box;
+}
 function section(heading, nodes) {
   const title = heading.textContent.trim();
+  if (title === "Findings") return grouped(heading, nodes);
   if (title === "Explanation") return [details(heading, nodes, true)];
   const cut = nodes.findIndex((node) => node.tagName === "H3");
   const rest = cut < 0 ? [] : nodes.slice(cut);
@@ -1015,13 +1333,118 @@ function structure() {
     button.addEventListener("click", () => document.querySelectorAll("#out > details").forEach((box) => { box.open = open; }));
     bar.append(button);
   }
+  for (const [label, target] of JUMP) {
+    const jump = document.createElement("a");
+    jump.className = "jump";
+    jump.href = "#" + target;
+    jump.textContent = label;
+    bar.append(jump);
+  }
   out.replaceChildren(...parts.slice(0, first), bar, ...parts.slice(first));
+}
+function severityChips() {
+  const heading = out.querySelector("h1");
+  if (!heading) return;
+  const text = heading.textContent;
+  const open = text.indexOf("(");
+  const close = text.lastIndexOf(")");
+  if (open < 0 || close < open) return;
+  const [tally, ...rest] = text.slice(open + 1, close).split(";");
+  const found = tally.match(COUNT_ROW) || [];
+  if (!found.length) return;
+  const counts = span("counts", "");
+  for (const entry of found) counts.append(span("chip sev-" + entry.split(" ")[1], entry));
+  const note = span("note", rest.join(";").trim());
+  heading.replaceChildren(document.createTextNode(text.slice(0, open).trimEnd()), counts, note, document.createTextNode(text.slice(close + 1)));
+}
+function headerGrid() {
+  const heading = out.querySelector("h1");
+  const list = heading ? heading.nextElementSibling : null;
+  if (!list || list.tagName !== "UL") return;
+  list.classList.add("facts");
+  for (const row of Array.from(list.children)) {
+    const first = row.firstChild;
+    const cut = first && first.nodeType === 3 ? first.textContent.indexOf(": ") : -1;
+    if (cut < 0) { row.classList.add("wide"); continue; }
+    const rest = Array.from(row.childNodes).slice(1);
+    row.replaceChildren(span("k", first.textContent.slice(0, cut)), span("v", first.textContent.slice(cut + 2)), ...rest);
+  }
+}
+function diffMark(line) {
+  if (line.startsWith("+")) return "plus";
+  if (line.startsWith("-")) return "minus";
+  return "context";
+}
+function paintDiff(block) {
+  const lines = block.textContent.replace(/\\n$/, "").split("\\n");
+  block.replaceChildren(...lines.map((line, index) => span("diff-line diff-" + diffMark(line), index === lines.length - 1 ? line : line + "\\n")));
+}
+function isFragment(block) {
+  const lines = block.textContent.split("\\n").filter((line) => line.trim() !== "");
+  return lines.length > 0 && lines.every((line) => DIFF_MARK.test(line)) && lines.some((line) => DIFF_SIGN.test(line));
+}
+function diffBlocks() {
+  out.querySelectorAll("pre > code").forEach((block) => {
+    if (block.parentElement.classList.contains("mermaid") || !isFragment(block)) return;
+    block.parentElement.classList.add("diff");
+    paintDiff(block);
+  });
+}
+function severityChip(cell) {
+  const name = cell.textContent.trim();
+  cell.replaceChildren(span("sev sev-" + name.toLowerCase(), name));
+}
+function decorateTables() {
+  out.querySelectorAll("table").forEach((table) => {
+    if (!table.tHead || !table.tHead.rows.length) return;
+    const names = Array.from(table.tHead.rows[0].cells).map((cell) => cell.textContent.trim().toLowerCase());
+    table.querySelectorAll("tbody tr").forEach((row) => {
+      names.forEach((name, index) => {
+        const cell = row.cells[index];
+        if (!cell) return;
+        if (name === "id") cell.classList.add("id-cell");
+        else if (name === "severity") severityChip(cell);
+        else if (name === "location") cell.classList.add("place-cell");
+        else if (name === "sources") cell.classList.add("source-cell");
+        else if (name === "title") cell.classList.add("title-cell");
+      });
+    });
+  });
+}
+function findingBlocks() {
+  out.querySelectorAll("h3[id]").forEach((heading) => {
+    const found = FINDING_HEAD.exec(heading.textContent);
+    if (!found) return;
+    const rest = heading.textContent.slice(found[0].length);
+    const cut = rest.indexOf(": ");
+    const severity = found[2].toLowerCase();
+    heading.replaceChildren(
+      span("f-id", found[1]),
+      span("f-sep", "·"),
+      span("sev sev-" + severity, found[2]),
+      span("f-sep", "·"),
+      span("f-place", cut < 0 ? rest : rest.slice(0, cut)),
+      span("f-title", cut < 0 ? "" : rest.slice(cut + 2)),
+    );
+    if (POSTIT_IDS.has(found[1])) heading.prepend(postitBox(found[1]));
+    const box = document.createElement("section");
+    box.className = "finding sev-" + severity;
+    heading.before(box);
+    box.append(heading);
+    for (let node = box.nextSibling; node; ) {
+      const next = node.nextSibling;
+      if (node.nodeType === 1 && (node.tagName === "H3" || node.tagName === "H2")) break;
+      if (node.nodeType === 1 && node.tagName === "HR") node.remove();
+      else box.append(node);
+      node = next;
+    }
+  });
 }
 function highlightCode() {
   if (typeof hljs === "undefined") return;
   out.querySelectorAll("pre > code").forEach((block) => {
     try {
-      if (block.parentElement.classList.contains("mermaid")) return;
+      if (block.parentElement.classList.contains("mermaid") || isFragment(block)) return;
       const found = /(?:^|\\s)language-(\\S+)/.exec(block.className);
       const raw = found ? found[1] : "";
       const lang = FENCE_ALIASES[raw] || raw;
@@ -1061,6 +1484,92 @@ function codeClass(info) {
   const lang = (info || "").trim().split(/\\s+/)[0].toLowerCase();
   return FENCE_LANG.test(lang) ? ' class="language-' + lang + '"' : "";
 }
+function postitBox(id) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "postit-box";
+  box.value = id;
+  box.checked = false;
+  box.setAttribute("aria-label", "Post it " + id);
+  box.addEventListener("change", () => setPostitBoxes(id, box.checked));
+  if (!postitBoxes.has(id)) postitBoxes.set(id, []);
+  postitBoxes.get(id).push(box);
+  return box;
+}
+function setPostitBoxes(id, checked) {
+  for (const box of postitBoxes.get(id) || []) box.checked = checked;
+  refreshPostit();
+}
+function checkedIds() {
+  return POSTIT.filter((comment) => (postitBoxes.get(comment.id) || []).some((box) => box.checked)).map((comment) => comment.id);
+}
+function refreshPostit() {
+  if (postitButton) postitButton.disabled = checkedIds().length === 0;
+}
+function isFindingsTable(table) {
+  if (!table.tHead || !table.tHead.rows.length) return false;
+  const names = Array.from(table.tHead.rows[0].cells).map((cell) => cell.textContent.trim());
+  return names.length === POSTIT_HEAD.length && names.every((name, index) => name === POSTIT_HEAD[index]);
+}
+function postitCell(id) {
+  const cell = document.createElement("td");
+  cell.className = "postit-cell";
+  if (POSTIT_IDS.has(id)) cell.append(postitBox(id));
+  return cell;
+}
+function postitColumns() {
+  if (!postit) return;
+  out.querySelectorAll("table").forEach((table) => {
+    if (!isFindingsTable(table)) return;
+    const head = document.createElement("th");
+    head.className = "postit-head";
+    head.textContent = "Post it";
+    table.tHead.rows[0].prepend(head);
+    table.querySelectorAll("tbody tr").forEach((row) => {
+      row.prepend(postitCell(row.cells.length ? row.cells[0].textContent.trim() : ""));
+    });
+  });
+}
+function postitPanel() {
+  if (!postit || !POSTIT.length) return;
+  const bar = document.createElement("div");
+  bar.className = "postit-bar";
+  postitButton = document.createElement("button");
+  postitButton.type = "button";
+  postitButton.textContent = "Post checked comments";
+  postitButton.disabled = true;
+  postitButton.addEventListener("click", sendPostit);
+  postitStatus = document.createElement("p");
+  postitStatus.className = "postit-status";
+  postitStatus.setAttribute("role", "status");
+  bar.append(postitButton, postitStatus);
+  document.body.append(bar);
+}
+function postitSelection() {
+  const checked = checkedIds();
+  return { ...postit, comments: POSTIT.filter((comment) => checked.includes(comment.id)) };
+}
+function postitFileName() {
+  return postit.report.replace(/\\.[^./]+$/, "") + "-postit.json";
+}
+function postitDownload(text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = postitFileName();
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+async function sendPostit() {
+  const text = JSON.stringify(postitSelection(), null, 2);
+  postitDownload(text);
+  try {
+    await navigator.clipboard.writeText(text);
+    postitStatus.textContent = "Downloaded and copied.";
+  } catch (error) {
+    postitStatus.textContent = "Downloaded; clipboard copy failed.";
+  }
+}
 async function main() {
   if (typeof marked === "undefined") return showRaw();
   marked.use({
@@ -1076,6 +1585,7 @@ async function main() {
     },
   });
   out.innerHTML = marked.parse(markdown);
+  diffBlocks();
   highlightCode();
   if (typeof mermaid !== "undefined") {
     const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -1083,8 +1593,14 @@ async function main() {
     try { await mermaid.run({ querySelector: "pre.mermaid" }); } catch (error) { console.error(error); }
   }
   externalLinks();
+  decorateTables();
   anchors();
   structure();
+  severityChips();
+  headerGrid();
+  findingBlocks();
+  postitColumns();
+  postitPanel();
   window.addEventListener("hashchange", reveal);
   reveal();
 }
@@ -1105,15 +1621,20 @@ HLJS_SCRIPTS = "\n".join(
 )
 
 
-def render_html(report: str) -> str:
-    """The companion page of a report: its Markdown without the front matter, rendered in the browser."""
+def render_html(report: str, postit: dict | None = None) -> str:
+    """The companion page of a report: its Markdown without the front matter, rendered in the browser; `postit` is the
+    payload of the round's comments, which the page posts from its boxes."""
     markdown = without_html_link(without_front_matter(report))
+    payload = ""
+    if postit is not None:
+        payload = f'<script type="application/json" id="postit">{script_json(postit_text(postit))}</script>\n'
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(report_title(markdown))}</title>
+{BASE_STYLE_LINKS}
 {HLJS_STYLE_LINKS}
 <style>{HTML_STYLE}</style>
 </head>
@@ -1122,7 +1643,7 @@ def render_html(report: str) -> str:
 <div id="out"><noscript><pre>{html.escape(markdown)}</pre></noscript></div>
 </main>
 <script type="application/json" id="report">{script_json(markdown)}</script>
-<script src="{MARKED_URL}" integrity="{MARKED_SRI}" crossorigin="anonymous"></script>
+{payload}<script src="{MARKED_URL}" integrity="{MARKED_SRI}" crossorigin="anonymous"></script>
 <script src="{MERMAID_URL}" integrity="{MERMAID_SRI}" crossorigin="anonymous"></script>
 {HLJS_SCRIPTS}
 <script>{HTML_SCRIPT}</script>

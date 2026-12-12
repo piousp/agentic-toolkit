@@ -18,7 +18,7 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
+| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its four sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The two files are siblings in the
@@ -32,11 +32,20 @@ file. The round document beside it and the counts line carry the whole round, so
 loses it from the next round. Asking for a tier of a report already delivered writes
 `<slug>-r<k>-added.md` with only what that request brought, so nothing is printed twice.
 
-In `pr-review`, `render` also writes `<slug>-r<k>.html` beside the report and prints its path; nothing
-opens it. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
+Inside `## Findings`, the published report lists its items in four sections instead of one table:
+`Convergent` holds the items more than one agent marked, and `Code-review`, `Code-QA` and
+`Test-review` hold the items only one agent marked. Inside a section the order is the severity and
+then the id, a section with no item is left out, and a round with nothing to report keeps
+`## Findings` followed by `No findings.`; `FYI` keeps its table apart, and `--add` writes only the
+sections of the tiers it brings. The findings file keeps its single table, because an LLM reads it: a
+flat list of ids, severities and locations is what parses there, and grouping it would cost that
+reader more than it gives a person.
+
+In `pr-review`, `render` also writes `<slug>-r<k>.html` beside the report and prints its path, and a
+person opens it there; no script opens it. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
 collapses the report by section (Flow, Findings, FYI, Explanation, Prior rounds), with expand all and
 collapse all buttons that act on those sections only; the findings of the Explanation are plain, not
-collapsible. The ID of a finding in the Findings table links to its explanation (`#B1`), whose section
+collapsible. The ID of a finding in the Findings tables links to its explanation (`#B1`), whose section
 opens when the link is followed or the page is loaded with that anchor; FYI ids stay plain, they have no
 explanation. `Sources:` and `Locations:` are on separate lines. Only http and https links are kept. It embeds the report text and renders it in the browser with `marked`,
 `mermaid` and `highlight.js` loaded from jsdelivr at pinned versions with integrity hashes, so it needs
@@ -44,6 +53,33 @@ network access; without it, the page falls back to the raw Markdown. Code blocks
 language of their fence (Scala, Groovy and `.properties` come as separate language files;
 the light or dark theme follows the browser): when the highlighter is not loaded, or does not know the
 language, the block stays plain text. Raw HTML in the report is shown as text.
+
+The page loads `normalize.css@8.0.1`, `typebase.css@0.5.1` and `purecss@3.1.0/build/pure-min.css`
+from jsdelivr, pinned and with integrity hashes, before a style layer of its own, and that layer sets
+the type and the tables over them. These three sheets need the network the scripts already need;
+without it the fallback to the raw Markdown holds.
+
+The page draws the severity of a finding as a chip of its own colour, in the row of its table and in
+the verdict, whose counts come as chips of the same palette. Inside `Findings` each of the four
+sections carries its number beside the heading and folds on its own. An explanation is a block with
+a surface of its own and a left border in the colour of its severity: the id, the severity and the
+location sit on one line of metadata and the title under it, and what the item reports stays inside
+the block. A code block whose non-blank lines all open with `+`, `-` or a space, at least one of
+them a change, is read as a diff fragment: it is painted line by line by its marker, added and
+removed lines tinted and context muted, and the syntax highlighter never sees it. Printing hides
+the toolbar of expand, collapse and jump controls and the floating posting button, opens every
+section, and keeps a finding, a code block and a table from splitting across pages.
+
+The page is also where a comment gets picked. Every postable item carries a `Post it` box, unticked
+and operable, in its row of the Findings tables and beside the title of its explanation: an item of a
+pull request target is postable when it has a draft, no `existing_comment` and exactly one location
+with a line, and nothing else on the page carries a box. A floating `Post checked comments` button
+then downloads the ticked items as `<slug>-r<k>-postit.json` and copies the same JSON to the
+clipboard, saying so when the copy failed. The button hides itself when the round holds nothing
+postable and stays disabled until a box is ticked. The file carries `schema`
+(`pablo-code-review/postit/v1`), the target, the round, the head sha, the report name and one entry
+per ticked item with its id, severity, path, start, end and draft. Downloading it or copying it
+publishes nothing.
 
 Every code fence of the published report declares a language. A fragment uses the suffix of its file
 and `text` when the path has none; a `fix` should open with the language of its code, and a bare
@@ -124,6 +160,8 @@ flowchart TD
     interp --> render["render"]
     findings --> findingsFile(["&lt;slug&gt;-r&lt;k&gt;-findings.md"])
     render --> reportFile(["&lt;slug&gt;-r&lt;k&gt;.md"])
+    reportFile -.->|"optional, outside the pass: a person ticks boxes in the html"| postit["postit<br/>the plan, nothing posted"]
+    postit -.->|"your express word for this turn"| posted(["one inline comment per<br/>approved draft, through gh"])
     classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
     class merge,interp human
 ```
@@ -135,7 +173,9 @@ the pass resumes at the file the mode writes instead of paying for three dispatc
 with no round to continue, means there is nothing to review.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
-else in the work directory is script-written, and editing it breaks the next step.
+else in the work directory is script-written, and editing it breaks the next step. The two dotted
+arrows are the optional posting branch: it starts at the report, writes no file, and the pass is
+complete without it.
 
 ## What it needs
 
@@ -145,10 +185,15 @@ else in the work directory is script-written, and editing it breaks the next ste
 - `python3`, for the script that runs every step.
 - `gh`, authenticated, when the target is a PR URL, and nothing else: the diff, the PR text, the
   existing comments and the temporary clone all come through it. No local clone is needed, because
-  `prepare` clones the repository at the PR head by itself.
+  `prepare` clones the repository at the PR head by itself. Posting is the one moment a command
+  writes on the pull request, and no step of the pass does it: the comments a person picked go out by
+  hand, one inline comment per approved draft.
+- Network access for the html page, as before: it loads its stylesheets and scripts from jsdelivr,
+  and without them it falls back to the raw Markdown. Nothing else in the pass needs the network.
 - A clone of the repository under review when the target is a commit range, passed with `--repo DIR`
   or reached by running from it: `prepare` reads git in that repository and the agents read its tree
-  for context. A range with neither exits 2 and asks for `--repo`. A commit range needs no `gh`.
+  for context. A range with neither exits 2 and asks for `--repo`. A commit range needs no `gh`, and
+  admits no posting.
 
 ## What it leaves on disk
 
@@ -165,6 +210,9 @@ else in the work directory is script-written, and editing it breaks the next ste
   one clone per reviewed repository that the next round of the same PR reuses, and the scratch
   directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
   removes either of them automatically, so they are deleted by hand when the space matters.
+- The postit file, if a person ticks the boxes of the html, is downloaded or copied by the browser to
+  wherever that person keeps it: the skill writes it nowhere, and the round never holds it. Deleting
+  it costs nothing, because the report keeps every draft it names.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
@@ -180,6 +228,11 @@ judgment, and both are checked for shape only. `finalize` and `render` reject a 
 invented id, and every rule they can measure; passing them says the file is well formed, not that its
 reasoning is right. No script reads the diff to see whether two records share a cause, or whether a
 draft comment matches the comment already on the line.
+
+A third decision belongs to you and is smaller: which items go out as comments. Ticking a box in the
+html, downloading the JSON and handing it over is a selection, and `postit` prints the plan it
+implies. It does not authorize the posting: your express word for that turn is what allows `gh` to
+write on the pull request, and the ids in the answer are the record of what went out.
 
 ## Two things that will cost you
 

@@ -17,7 +17,11 @@ Read at step 8 before writing any `draft`. Every item except FYI gets one: the c
 | HIGH | none | Direct but soft, with one concrete case. |
 | MEDIUM, LOW, NIT, GAP, QUESTION | at most one | Hesitant: the one hedge carries the doubt. |
 
-Hedges are counted case-insensitively, as whole words, every occurrence: `maybe`, `perhaps`, `possibly`, `might`, `probably`, `not sure`, `i think`, `i wonder`, `seems`, `it looks like`.
+Hedges are counted case-insensitively, as whole words, every occurrence, from this vocabulary of 27 terms: `maybe`, `perhaps`, `possibly`, `might`, `probably`, `potentially`, `likely`, `unlikely`, `apparently`, `seem`, `seems`, `it seems`, `appear`, `appears`, `it appears`, `looks like`, `it looks like`, `unclear`, `not sure`, `not certain`, `i think`, `i suspect`, `i believe`, `i wonder`, `as far as i can tell`, `if i understand correctly`, `unless i am missing something`.
+
+A phrase counts once, not once per word: `it seems` is one hedge and does not also count `seem` or `seems`, and `it looks like` is one hedge and does not also count `looks like`. `could`, `would` and `should` are not hedges for this check.
+
+Open with the observation or the question, never with a hedge by default. `Maybe` opening draft after draft is a defect of the review's quality: across one round the repeated opener reads as a template instead of a reading of this change. Lead with the concrete case or the question, keep the hedge beside the clause it qualifies, and keep `Maybe` at the start only when the uncertainty itself is the point of the comment.
 
 ## Content
 
@@ -52,6 +56,7 @@ A fix that spans several functions or classes has no anchor, so it gets no code 
 | Tone by severity; BLOCK and HIGH name the failing case | judgment |
 | No unsupported defect; a doubt asks | judgment |
 | No praise or padding | judgment |
+| Openings vary across a round: `Maybe` is not the opener of every draft | judgment |
 | After `+1`, one short addition at most, never a repeat | judgment |
 | Code only for a concrete local fix | judgment |
 
@@ -64,11 +69,11 @@ The text after each label is the draft.
 ~~~text
 BLOCK: This throws IndexOutOfBoundsException on an empty list, since `get(0)` runs before the size check. Could we guard it?
 HIGH: If the first attempt throws, the retry budget never drops, so a failing call retries forever. Could we decrement it before the call?
-MEDIUM: Maybe worth checking: a retry after a timeout now reuses the old token, so the second call gets a 401. Intended?
-LOW: Maybe worth reusing `Backoff.next()` here instead of the second delay formula?
+MEDIUM: Worth checking, perhaps: a retry after a timeout now reuses the old token, so the second call gets a 401. Intended?
+LOW: Worth reusing `Backoff.next()` here instead of the second delay formula, perhaps?
 NIT: Small one, maybe name tmp delayMillis?
 QUESTION: Not sure, but does any consumer read maxAttempts as zero-based?
-GAP: Maybe a test could cover the empty cart, the case this change was made for?
+GAP: A test could cover the empty cart, perhaps, the case this change was made for?
 Already raised, LOW: +1, same concern as jdoe above. Maybe decrement the budget before the call?
 Already raised, HIGH: +1, same concern as jdoe above. Decrementing the budget before the call closes the loop.
 Code, one anchor, HIGH:

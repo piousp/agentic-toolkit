@@ -5,6 +5,7 @@ Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
+  code_review.py postit <work> --selection FILE
 
 Exit codes: 0 ok, 1 contract violated, 2 invocation or environment, 3 nothing to
 review, 4 an agent did not review.
@@ -231,6 +232,9 @@ def build_parser() -> argparse.ArgumentParser:
     publish.add_argument(
         "--add", help="comma-separated severities to add to the report already delivered; writes the added part apart"
     )
+    post = commands.add_parser("postit", help="print the comment plan a selection file asks for")
+    post.add_argument("work")
+    post.add_argument("--selection", required=True)
     return parser
 
 
@@ -681,6 +685,7 @@ def render(args: argparse.Namespace) -> int:
         raise Guard("--show and --add are one call each: --show rewrites the report, --add brings a tier into it", 2)
     shown = added if added is not None else asked
     diff = read_patch(manifest_diff(work, manifest))
+    postit = review_render.postit_payload(manifest, items_doc, interpretation)
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
         everything = review_render.render_report(
@@ -697,7 +702,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything))
+    write_atomic(page, review_render.render_html(everything, postit))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -706,6 +711,32 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(added_path, part)
     print(f"{PREFIX}report {path}; added {added_path}; verdict: {items_doc['verdict']}")
     print(f"{PREFIX}html {page}")
+    return 0
+
+
+def postit(args: argparse.Namespace) -> int:
+    """Print the plan a validated selection file asks for; nothing is written and no subprocess runs."""
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    if manifest["target"]["kind"] != "pr":
+        raise Guard("postit requires a pull request target", 2)
+    items_doc = read_object(work / "items.json", ITEMS_KEYS)
+    interpretation = read_object(work / "interpretation.json", ("items",))
+    doc, problems = review_render.parse_selection(read_text(Path(args.selection)))
+    if not problems:
+        problems = review_render.validate_selection(doc, manifest, items_doc, interpretation)
+    if problems:
+        raise refuse(problems, 1)
+    print(
+        f"{PREFIX}postit plan; target: {doc['target']}; round: {doc['round']}; "
+        f"head_sha: {doc['head_sha']}; comments: {len(doc['comments'])}"
+    )
+    for comment in doc["comments"]:
+        where = f"{comment['path']}:{comment['start']}"
+        if comment["end"] is not None:
+            where += f"-{comment['end']}"
+        body = json.dumps(comment["draft"], ensure_ascii=False)
+        print(f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {where}; body: {body}")
     return 0
 
 
@@ -726,6 +757,7 @@ COMMANDS = {
     "finalize": finalize,
     "comments": comments,
     "render": render,
+    "postit": postit,
     "findings": findings,
 }
 
