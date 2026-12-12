@@ -686,6 +686,7 @@ def render(args: argparse.Namespace) -> int:
     shown = added if added is not None else asked
     diff = read_patch(manifest_diff(work, manifest))
     postit = review_render.postit_payload(manifest, items_doc, interpretation)
+    blocked = review_render.postit_blocked(manifest, items_doc, interpretation)
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
         everything = review_render.render_report(
@@ -702,7 +703,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything, postit))
+    write_atomic(page, review_render.render_html(everything, postit, blocked))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -741,12 +742,19 @@ def postit(args: argparse.Namespace) -> int:
         f"head_sha: {doc['head_sha']}; comments: {len(doc['comments'])}"
     )
     for comment in doc["comments"]:
-        where = f"{comment['path']}:{comment['start']}"
-        if comment["end"] is not None:
-            where += f"-{comment['end']}"
         body = json.dumps(comment["draft"], ensure_ascii=False)
-        print(f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {where}; body: {body}")
+        print(f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {postit_location(comment)}; body: {body}")
     return 0
+
+
+def postit_location(comment: dict) -> str:
+    """The location of one comment in the plan: `<path>:<start>[-<end>]`, or `general` for the comment of an item that cites
+    no line, which goes out on the pull request itself."""
+    if comment["start"] is None:
+        return "general"
+    if comment["end"] is None:
+        return f"{comment['path']}:{comment['start']}"
+    return f"{comment['path']}:{comment['start']}-{comment['end']}"
 
 
 def findings(args: argparse.Namespace) -> int:

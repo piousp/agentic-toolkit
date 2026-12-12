@@ -18,7 +18,7 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its four sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment |
+| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its four sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment where the item has one |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The two files are siblings in the
@@ -73,14 +73,20 @@ section, and keeps a finding, a code block and a table from splitting across pag
 The page is also where a comment gets picked. Every row of the Findings tables carries a `Post it`
 box, and so does the title of every explanation: unticked and operable when the item is postable,
 disabled when it is not, which is the only thing that tells the two apart. An item of a pull request
-target is postable when it has a draft, no `existing_comment` and exactly one location with
-a line, and nothing else on the page carries a box. A floating `Post checked comments` button
-then downloads the ticked items as `<slug>-r<k>-postit.json` and copies the same JSON to the
-clipboard, saying so when the copy failed. The button hides itself when the round holds nothing
-postable and stays disabled until a box is ticked. The file carries `schema`
+target is postable when it carries a draft and no comment already raised, and nothing else on the page
+carries a box. Where the comment lands is the item's business, never a condition: on the first
+location the item cites, and as a general comment on the pull request when it cites none or its first
+location carries a path and no line, so several locations stop nothing and a finding with no line
+still goes out. A disabled box names its reason in its accessible label: `Post it <id> (no draft)`
+with no draft, `Post it <id> (already raised)` with the comment already on the pull request. A
+floating `Copy checked comments` button then copies the JSON of the ticked items to the clipboard,
+and a clipboard that refuses the copy leaves the same JSON in a read-only field under the button,
+already selected, for the person to copy by hand. The button hides itself when the round holds
+nothing postable and stays disabled until a box is ticked, and a commit range admits no posting: it
+has no button, and nothing on its page can be ticked. The JSON carries `schema`
 (`pablo-code-review/postit/v1`), the target, the round, the head sha, the report name and one entry
-per ticked item with its id, severity, path, start, end and draft. Downloading it or copying it
-publishes nothing.
+per ticked item with its id, severity, path, start, end and draft, and `path`, `start` and `end` are
+null when the comment is general. Copying it publishes nothing.
 
 Every code fence of the published report declares a language. A fragment uses the suffix of its file
 and `text` when the path has none; a `fix` should open with the language of its code, and a bare
@@ -162,7 +168,7 @@ flowchart TD
     findings --> findingsFile(["&lt;slug&gt;-r&lt;k&gt;-findings.md"])
     render --> reportFile(["&lt;slug&gt;-r&lt;k&gt;.md"])
     reportFile -.->|"optional, outside the pass: a person ticks boxes in the html"| postit["postit<br/>the plan, nothing posted"]
-    postit -.->|"your express word for this turn"| posted(["one inline comment per<br/>approved draft, through gh"])
+    postit -.->|"your express word for this turn"| posted(["one comment per<br/>approved draft, through gh"])
     classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
     class merge,interp human
 ```
@@ -188,7 +194,8 @@ complete without it.
   existing comments and the temporary clone all come through it. No local clone is needed, because
   `prepare` clones the repository at the PR head by itself. Posting is the one moment a command
   writes on the pull request, and no step of the pass does it: the comments a person picked go out by
-  hand, one inline comment per approved draft.
+  hand, one comment per approved draft, inline on the first location it names, or on the pull request
+  itself when it names none or the first one carries no line.
 - Network access for the html page, as before: it loads its stylesheets and scripts from jsdelivr,
   and without them it falls back to the raw Markdown. Nothing else in the pass needs the network.
 - A clone of the repository under review when the target is a commit range, passed with `--repo DIR`
@@ -211,9 +218,10 @@ complete without it.
   one clone per reviewed repository that the next round of the same PR reuses, and the scratch
   directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
   removes either of them automatically, so they are deleted by hand when the space matters.
-- The postit file, if a person ticks the boxes of the html, is downloaded or copied by the browser to
-  wherever that person keeps it: the skill writes it nowhere, and the round never holds it. Deleting
-  it costs nothing, because the report keeps every draft it names.
+- The JSON of a selection, when a person ticks the boxes of the html, reaches that person's clipboard
+  and nothing else: no file of the out-dir and none of the round holds it, and the temporary file the
+  pasted JSON is written to for `postit` lives outside both. Losing it costs nothing, because the
+  report keeps every draft it names.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
@@ -231,9 +239,11 @@ reasoning is right. No script reads the diff to see whether two records share a 
 draft comment matches the comment already on the line.
 
 A third decision belongs to you and is smaller: which items go out as comments. Ticking a box in the
-html, downloading the JSON and handing it over is a selection, and `postit` prints the plan it
-implies. It does not authorize the posting: your express word for that turn is what allows `gh` to
-write on the pull request, and the ids in the answer are the record of what went out.
+html and handing over the JSON the page copied is a selection, and `postit` prints the plan it
+implies: one line per comment with its id, its severity, its location and its body, and
+`location: general` for a draft with no line to land on. It does not authorize the posting:
+your express word for that turn is what allows `gh` to write on the pull request, and the ids in the
+answer are the record of what went out.
 
 ## Two things that will cost you
 

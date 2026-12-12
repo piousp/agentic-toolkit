@@ -335,10 +335,9 @@ def item_problems(name: str, entry: dict, item: dict, comments: dict | None) -> 
         problems.append(f"{FILE}: items.{name}.existing_comment: must be null when comments.json is absent or not checked")
     elif existing is not None and existing not in [c["id"] for c in comments["comments"]]:
         problems.append(f"{FILE}: items.{name}.existing_comment: comment id {existing} is not in comments.json")
-    if Severity[severity].draft_required and (not isinstance(draft, str) or not draft.strip()):
-        problems.append(f"{FILE}: items.{name}.draft: must be a non-empty string")
-    elif not Severity[severity].draft_required and draft is not None:
-        problems.append(f"{FILE}: items.{name}.draft: must be null for {severity}")
+    trouble = draft_problem(severity, draft)
+    if trouble:
+        problems.append(f"{FILE}: items.{name}.draft: {trouble}")
     if isinstance(draft, str):
         lines = draft.split("\n")
         if not (len(lines) == 1 and "```" not in draft) and not prose_then_block(draft):
@@ -363,20 +362,31 @@ def item_problems(name: str, entry: dict, item: dict, comments: dict | None) -> 
     return problems
 
 
+def draft_problem(severity: str, draft: object) -> str:
+    """Why the draft of one item at this severity is not one the report may carry, empty when it is."""
+    policy = Severity[severity]
+    if policy.draft_required:
+        return "" if isinstance(draft, str) and draft.strip() else "must be a non-empty string"
+    if draft is None:
+        return ""
+    if not policy.draft_allowed:
+        return f"must be null for {severity}"
+    return "" if isinstance(draft, str) and draft.strip() else "must be null or a non-empty string"
+
+
 def has_one_anchor(locations: list[dict]) -> bool:
     """True when the item has exactly one location and it carries a line or a range."""
     return len(locations) == 1 and locations[0]["start"] is not None
 
 
 def postit_eligible(manifest: dict, item: dict, entry: dict | None) -> bool:
-    """True when one item of a round can become a review comment on the pull request."""
+    """True when one item of a round can become a review comment on the pull request: a pull request target, a draft and no
+    comment already raised. The locations of the item decide where the comment lands, never whether it can be posted."""
     return (
         manifest["target"]["kind"] == "pr"
-        and Severity[item["severity"]].draft_required
         and entry is not None
         and entry["draft"] is not None
         and entry["existing_comment"] is None
-        and has_one_anchor(item["locations"])
     )
 
 
@@ -387,14 +397,11 @@ def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dic
         entry = interpretation["items"].get(item["id"])
         if not postit_eligible(manifest, item, entry):
             continue
-        where = item["locations"][0]
         comments.append(
             {
                 "id": item["id"],
                 "severity": item["severity"],
-                "path": where["path"],
-                "start": where["start"],
-                "end": where["end"] if where["end"] != where["start"] else None,
+                **comment_location(item["locations"]),
                 "draft": entry["draft"],
             }
         )
@@ -406,6 +413,35 @@ def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dic
         "report": f"{manifest['slug']}-r{manifest['round']}.md",
         "comments": comments,
     }
+
+
+def comment_location(locations: list[dict]) -> dict:
+    """Where the comment of one item lands: its first location, or three nulls when it cites none or the first has no line.
+    A comment inline needs a line, so an item without one goes out as a general comment on the pull request."""
+    first = locations[0] if locations else None
+    if first is None or first["start"] is None:
+        return {"path": None, "start": None, "end": None}
+    return {
+        "path": first["path"],
+        "start": first["start"],
+        "end": first["end"] if first["end"] != first["start"] else None,
+    }
+
+
+def postit_blocked(manifest: dict, items_doc: dict, interpretation: dict) -> dict[str, str]:
+    """Why the box of each item the payload of the round leaves out is disabled, by item id: `no draft` when the item carries
+    none, `already raised` when the round found its comment on the pull request. A round that admits no posting names none."""
+    if manifest["target"]["kind"] != "pr":
+        return {}
+    blocked = {}
+    for item in report_order(items_doc):
+        if item["severity"] == "FYI":
+            continue
+        entry = interpretation["items"][item["id"]]
+        if postit_eligible(manifest, item, entry):
+            continue
+        blocked[item["id"]] = "no draft" if entry["draft"] is None else "already raised"
+    return blocked
 
 
 def postit_text(payload: dict) -> str:
@@ -1180,12 +1216,13 @@ a { color: var(--accent); }
 .bar button { font: inherit; font-size: .8rem; padding: .1rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
 .bar button:hover { color: var(--fg); border-color: var(--muted); }
 .bar .jump { font-size: .8rem; padding: .1rem .5rem; text-decoration: none; }
-.postit-bar { position: fixed; right: 1rem; bottom: 1rem; z-index: 3; display: flex; align-items: center; gap: .5rem; padding: .45rem .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.postit-bar { position: fixed; right: 1rem; bottom: 1rem; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .45rem .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
 .postit-bar button { font: inherit; font-size: .8rem; padding: .25rem .9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); cursor: pointer; }
 .postit-bar button:hover:not(:disabled) { border-color: var(--muted); }
 .postit-bar button:disabled { color: var(--muted); cursor: not-allowed; opacity: .6; }
 .postit-status { margin: 0; color: var(--muted); font-size: .75rem; }
 .postit-status:empty { display: none; }
+.postit-fallback { flex-basis: 100%; width: 22rem; max-width: calc(100vw - 3rem); height: 7rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .45rem; resize: vertical; }
 details { border: none; margin: 0; padding: 0; }
 details > summary { cursor: pointer; display: flex; align-items: baseline; gap: .5rem; padding: .6rem 0; border-top: 1px solid var(--line); list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
@@ -1244,13 +1281,16 @@ const markdown = JSON.parse(document.getElementById("report").textContent);
 const out = document.getElementById("out");
 const postitNode = document.getElementById("postit");
 const postit = postitNode ? JSON.parse(JSON.parse(postitNode.textContent)) : null;
+const blockedNode = document.getElementById("postit-blocked");
+const BLOCKED = blockedNode ? JSON.parse(JSON.parse(blockedNode.textContent)) : {};
 const POSTIT = postit ? postit.comments : [];
 const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
 const POSTIT_HEAD = ["ID", "Severity", "Location", "Sources", "Title"];
-const DOWNLOAD_URL_LIFETIME_MS = 60000;
 const postitBoxes = new Map();
 let postitButton = null;
 let postitStatus = null;
+let postitBar = null;
+let postitField = null;
 const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const OPEN_SECTIONS = ["Flow", "Findings", "Explanation"];
 const FINDING_HEAD = /^([A-Z]+[0-9]+) (BLOCK|HIGH|MEDIUM|LOW|NIT|GAP|QUESTION) /;
@@ -1503,7 +1543,7 @@ function postitBox(id) {
   box.value = id;
   box.checked = false;
   box.disabled = !postable;
-  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (not postable)");
+  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (" + BLOCKED[id] + ")");
   if (!postable) return box;
   box.addEventListener("change", () => setPostitBoxes(id, box.checked));
   if (!postitBoxes.has(id)) postitBoxes.set(id, []);
@@ -1550,39 +1590,43 @@ function postitPanel() {
   bar.className = "postit-bar";
   postitButton = document.createElement("button");
   postitButton.type = "button";
-  postitButton.textContent = "Post checked comments";
+  postitButton.textContent = "Copy checked comments";
   postitButton.disabled = true;
   postitButton.addEventListener("click", sendPostit);
   postitStatus = document.createElement("p");
   postitStatus.className = "postit-status";
   postitStatus.setAttribute("role", "status");
   bar.append(postitButton, postitStatus);
+  postitBar = bar;
   document.body.append(bar);
 }
 function postitSelection() {
   const checked = checkedIds();
   return { ...postit, comments: POSTIT.filter((comment) => checked.includes(comment.id)) };
 }
-function postitFileName() {
-  return postit.report.replace(/\\.[^./]+$/, "") + "-postit.json";
-}
-function postitDownload(text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = postitFileName();
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
-}
 async function sendPostit() {
   const text = JSON.stringify(postitSelection(), null, 2);
-  postitDownload(text);
   try {
     await navigator.clipboard.writeText(text);
-    postitStatus.textContent = "Downloaded and copied.";
+    postitStatus.textContent = "Copied.";
+    if (postitField) postitField.hidden = true;
   } catch (error) {
-    postitStatus.textContent = "Downloaded; clipboard copy failed.";
+    postitStatus.textContent = "Copy failed. The JSON is in the field below; select it and copy it by hand.";
+    postitFallback(text);
   }
+}
+function postitFallback(text) {
+  if (!postitField) {
+    postitField = document.createElement("textarea");
+    postitField.className = "postit-fallback";
+    postitField.readOnly = true;
+    postitField.setAttribute("aria-label", "JSON of the checked comments");
+    postitBar.append(postitField);
+  }
+  postitField.value = text;
+  postitField.hidden = false;
+  postitField.focus();
+  postitField.select();
 }
 async function main() {
   if (typeof marked === "undefined") return showRaw();
@@ -1635,13 +1679,17 @@ HLJS_SCRIPTS = "\n".join(
 )
 
 
-def render_html(report: str, postit: dict | None = None) -> str:
+def render_html(report: str, postit: dict | None = None, blocked: dict[str, str] | None = None) -> str:
     """The companion page of a report: its Markdown without the front matter, rendered in the browser; `postit` is the
-    payload of the round's comments, which the page posts from its boxes."""
+    payload of the round's comments, which the page copies to the user's clipboard from its boxes, and `blocked` is why the
+    box of each item the payload left out is disabled."""
     markdown = without_html_link(without_front_matter(report))
     payload = ""
     if postit is not None:
-        payload = f'<script type="application/json" id="postit">{script_json(postit_text(postit))}</script>\n'
+        payload = (
+            f'<script type="application/json" id="postit">{script_json(postit_text(postit))}</script>\n'
+            f'<script type="application/json" id="postit-blocked">{script_json(postit_text(blocked or {}))}</script>\n'
+        )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>

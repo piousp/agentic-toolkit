@@ -1,21 +1,24 @@
 # Draft comments
 
-Read at step 8 before writing any `draft`. Every item except FYI gets one: the comment to post on that line of the pull request, addressed to the author of the change, in English. A GAP gets the question its missing test answers.
+Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry one; LOW, NIT, GAP and QUESTION admit one when the reviewer has something concrete to say; FYI, which is not a finding, carries none. The draft is the comment to post, addressed to the author of the change, in English. A GAP that carries a draft asks the question its missing test answers.
 
 ## Shape
 
 - One line of prose, about 30 words. `render` rejects more than 42.
 - Words are the whitespace-separated tokens of the prose (`+1` is one). Fenced code blocks and inline backtick spans do not count, and the hedge check skips them.
 - Code is optional; § Code says when. With code, the draft is the prose line, a line break, then one fenced block, and nothing after the block.
-- FYI: the item has no entry. GAP carries its own draft, a question, and its own suggested fix, the test it asks for.
+- FYI: the item has no entry. GAP keeps its own suggested fix, the test it asks for; the draft, when there is one, is the question that test answers.
+- The locations decide where the draft lands, never whether it exists: an item with several is commented on its first, and an item with none, or whose only location carries a path and no line, goes out as a general comment on the pull request, because an inline comment needs a line.
 
 ## Tone and hedges
 
-| Severity | Hedges | Tone |
-|---|---|---|
-| BLOCK | none | Direct. Name the concrete failing case. |
-| HIGH | none | Direct but soft, with one concrete case. |
-| MEDIUM, LOW, NIT, GAP, QUESTION | at most one | Hesitant: the one hedge carries the doubt. |
+| Severity | Draft | Hedges | Tone |
+|---|---|---|---|
+| BLOCK | required | none | Direct. Name the concrete failing case. |
+| HIGH | required | none | Direct but soft, with one concrete case. |
+| MEDIUM | required | at most one | Hesitant: the one hedge carries the doubt. |
+| LOW, NIT, GAP, QUESTION | optional | at most one | Hesitant: the one hedge carries the doubt. |
+| FYI | none | at most one | Not a finding: no entry, no draft and no box. |
 
 Hedges are counted case-insensitively, as whole words, every occurrence, from this vocabulary of 27 terms: `maybe`, `perhaps`, `possibly`, `might`, `probably`, `potentially`, `likely`, `unlikely`, `apparently`, `seem`, `seems`, `it seems`, `appear`, `appears`, `it appears`, `looks like`, `it looks like`, `unclear`, `not sure`, `not certain`, `i think`, `i suspect`, `i believe`, `i wonder`, `as far as i can tell`, `if i understand correctly`, `unless i am missing something`.
 
@@ -40,6 +43,8 @@ Code is allowed, never required, and only when both hold:
 
 A fix that spans several functions or classes has no anchor, so it gets no code at any severity, BLOCK and HIGH included. An inline span names a symbol or an expression; it never carries a fix that needs a block.
 
+The anchor belongs to the code block alone: a draft with no block needs no location.
+
 ## Checked by render
 
 | Rule | Checked by |
@@ -49,7 +54,7 @@ A fix that spans several functions or classes has no anchor, so it gets no code 
 | No em dash (U+2014) anywhere in the draft | render |
 | Hedge budget by severity (0 for BLOCK and HIGH, 1 for the rest), from the list above | render |
 | Opens with `+1` when `existing_comment` is set | render |
-| A non-empty string for every severity but FYI | render |
+| A non-empty string for BLOCK, HIGH and MEDIUM, null or a non-empty string for LOW, NIT, GAP and QUESTION, null for FYI | render |
 | Fenced block only on an item with one located anchor | render |
 | English, addressed to the author | judgment |
 | About 30 words, one idea | judgment |
