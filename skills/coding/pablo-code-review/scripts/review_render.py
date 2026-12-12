@@ -22,10 +22,10 @@ EDGE_FIELDS = ("from", "to", "label")
 MERMAID_KEYS = ("nodes", "edges")
 PRIOR_STATUSES = ("open", "resolved", "outdated")
 TOP_KEYS = {"schema", "objectives", "mermaid", "items", "prior"}
-POSTIT_SCHEMA = "pablo-code-review/postit/v1"
+POSTIT_SCHEMA = "pablo-code-review/postit/v2"
 SELECTION_FILE = "selection.json"
 SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "comments"}
-SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "draft"}
+SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "edited", "draft"}
 SELECTION_HINTS = {
     "target": "the target of the manifest",
     "round": "the round of the manifest",
@@ -402,6 +402,7 @@ def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dic
                 "id": item["id"],
                 "severity": item["severity"],
                 **comment_location(item["locations"]),
+                "edited": False,
                 "draft": entry["draft"],
             }
         )
@@ -504,8 +505,13 @@ def selection_comment_problems(prefix: str, entry: object, known: set[str], elig
         for key in ("severity", "path", "start", "end")
         if entry[key] != wanted[key]
     ]
-    if entry["draft"] != wanted["draft"]:
+    edited = entry["edited"]
+    if not isinstance(edited, bool):
+        problems.append(f"{prefix}.edited: must be a boolean")
+    elif not edited and entry["draft"] != wanted["draft"]:
         problems.append(f"{prefix}.draft: must be the draft interpretation.json holds")
+    elif edited and not (isinstance(entry["draft"], str) and entry["draft"].strip()):
+        problems.append(f"{prefix}.draft: must be a non-empty string when edited is true")
     return problems
 
 
@@ -1259,16 +1265,28 @@ h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: .7
 .postit-head, .postit-cell { width: 1%; padding-right: .35rem; padding-left: .35rem; text-align: center; white-space: nowrap; }
 .postit-box { margin: 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
 .postit-box:disabled { cursor: not-allowed; opacity: .45; accent-color: var(--accent); }
+.postit-editor { display: block; margin: .9rem 0; }
+.postit-editor-label { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .72rem; letter-spacing: .07em; }
+.postit-editor-area { box-sizing: border-box; width: 100%; min-height: 6rem; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; line-height: 1.45; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
 .finding { border-left: 3px solid var(--sev, var(--line)); border-radius: 0 6px 6px 0; background: var(--surface); padding: .55rem .9rem .6rem 1rem; margin: 1.4rem 0; }
 .finding > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin: 0 0 .35rem; }
 .finding .f-id, .finding .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); }
 .finding .f-title { display: block; flex-basis: 100%; font-size: 1rem; font-weight: 600; }
 .finding pre { background: var(--surface-2); }
 h3[id] { scroll-margin-top: 4rem; }
+[hidden] { display: none; }
+.finding-dialog { width: min(56rem, calc(100vw - 2rem)); max-height: calc(100vh - 4rem); margin: auto; padding: 0 0 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); overflow: auto; }
+.finding-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.finding-dialog > .finding { margin: .5rem 1rem 0; }
+.finding-close { position: sticky; top: 0; display: block; margin: .6rem 1rem 0 auto; font: inherit; font-size: .8rem; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.finding-close:hover { color: var(--fg); border-color: var(--muted); }
+.finding-row { cursor: pointer; }
+@media (prefers-color-scheme: dark) { .finding-dialog::backdrop { background: rgba(0, 0, 0, .7); } }
 hr { border: none; border-top: 1px solid var(--line); margin: 1rem 0; }
 @media print {
   .bar { display: none; }
   .postit-bar { display: none; }
+  .finding-dialog { display: none; }
   body { background: #ffffff; color: #000000; }
   details::details-content { content-visibility: visible; }
   details:not([open]) > *:not(summary) { display: block; }
@@ -1285,21 +1303,27 @@ const blockedNode = document.getElementById("postit-blocked");
 const BLOCKED = blockedNode ? JSON.parse(JSON.parse(blockedNode.textContent)) : {};
 const POSTIT = postit ? postit.comments : [];
 const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
+const drafts = new Map(POSTIT.map((comment) => [comment.id, comment.draft]));
+const DRAFT_LABEL = "Draft comment: ";
 const POSTIT_HEAD = ["ID", "Severity", "Location", "Sources", "Title"];
 const postitBoxes = new Map();
 let postitButton = null;
 let postitStatus = null;
 let postitBar = null;
 let postitField = null;
+let findingDialog = null;
+let findingSections = [];
+let modalInvoker = null;
 const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const OPEN_SECTIONS = ["Flow", "Findings", "Explanation"];
+const OPEN_SECTIONS = ["Flow", "Findings"];
 const FINDING_HEAD = /^([A-Z]+[0-9]+) (BLOCK|HIGH|MEDIUM|LOW|NIT|GAP|QUESTION) /;
 const SAFE_URL = /^https?:\\/\\//i;
 const FENCE_LANG = /^[a-z0-9+#._-]{1,20}$/;
 const FENCE_ALIASES = { sbt: "scala", sc: "scala", gradle: "groovy", gvy: "groovy", jenkinsfile: "groovy", htm: "xml", pom: "xml", conf: "ini" };
 const PLAIN_LANGS = ["text", "txt", "plaintext"];
 const COUNT_ROW = /(\\d+) (block|high|medium|low|nit|gap|question|fyi)\\b/g;
-const JUMP = [["Flow", "flow"], ["Findings", "findings"], ["Explanation", "explanation"]];
+const JUMP = [["Flow", "flow"], ["Findings", "findings"]];
+const MODAL_SKIP = "a, input, button, textarea, select, label";
 const DIFF_MARK = /^[-+ ]/;
 const DIFF_SIGN = /^[+-]/;
 function showRaw() {
@@ -1491,6 +1515,66 @@ function findingBlocks() {
     }
   });
 }
+function findingFor(id) {
+  const node = document.getElementById(id);
+  return node ? node.closest("section.finding") : null;
+}
+function openFinding(box, invoker) {
+  if (!findingDialog || !box) return;
+  for (const node of findingSections) node.hidden = node !== box;
+  if (findingDialog.open) return;
+  modalInvoker = invoker;
+  findingDialog.showModal();
+}
+function closeFinding() {
+  if (findingDialog && findingDialog.open) findingDialog.close();
+}
+function closedFinding() {
+  for (const node of findingSections) node.hidden = true;
+  const invoker = modalInvoker;
+  modalInvoker = null;
+  if (invoker && invoker.isConnected) invoker.focus();
+}
+function findingRows() {
+  out.querySelectorAll("table").forEach((table) => {
+    if (!isFindingsTable(table)) return;
+    table.querySelectorAll("tbody tr").forEach((row) => {
+      const cell = row.cells[0];
+      const id = cell ? cell.textContent.trim() : "";
+      if (!id) return;
+      row.setAttribute("data-finding", id);
+      row.classList.add("finding-row");
+      row.addEventListener("click", (event) => {
+        if (event.target.closest(MODAL_SKIP)) return;
+        openFinding(findingFor(id), row);
+      });
+      const link = cell.querySelector("a");
+      if (link) link.addEventListener("click", (event) => { event.preventDefault(); openFinding(findingFor(id), link); });
+    });
+  });
+}
+function findingModal() {
+  const sections = Array.from(out.querySelectorAll("section.finding"));
+  if (!sections.length) return;
+  findingSections = sections;
+  const dialog = document.createElement("dialog");
+  dialog.className = "finding-dialog";
+  dialog.setAttribute("aria-label", "Finding");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "finding-close";
+  close.textContent = "Close";
+  close.addEventListener("click", closeFinding);
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) closeFinding(); });
+  dialog.addEventListener("close", closedFinding);
+  dialog.append(close, ...sections);
+  for (const box of sections) box.hidden = true;
+  document.body.append(dialog);
+  findingDialog = dialog;
+  const explanation = out.querySelector("#explanation");
+  if (explanation) explanation.remove();
+  findingRows();
+}
 function highlightCode() {
   if (typeof hljs === "undefined") return;
   out.querySelectorAll("pre > code").forEach((block) => {
@@ -1527,6 +1611,9 @@ function anchors() {
 function reveal() {
   let target = null;
   try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (error) { return; }
+  const found = target ? target.closest("section.finding") : null;
+  if (found) return openFinding(found, null);
+  closeFinding();
   if (!target) return;
   for (let box = target.closest("details"); box; box = box.parentElement && box.parentElement.closest("details")) box.open = true;
   target.scrollIntoView();
@@ -1600,9 +1687,41 @@ function postitPanel() {
   postitBar = bar;
   document.body.append(bar);
 }
+function postitEditor(id) {
+  const comment = POSTIT.find((one) => one.id === id);
+  const label = document.createElement("label");
+  label.className = "postit-editor";
+  const name = document.createElement("span");
+  name.className = "postit-editor-label";
+  name.textContent = "Draft comment";
+  const area = document.createElement("textarea");
+  area.className = "postit-editor-area";
+  area.value = comment ? comment.draft : "";
+  area.addEventListener("input", () => drafts.set(id, area.value));
+  label.append(name, area);
+  return label;
+}
+function postitEditors() {
+  if (!postit || !POSTIT.length) return;
+  const sections = findingSections.length ? findingSections : Array.from(out.querySelectorAll("section.finding"));
+  for (const box of sections) {
+    const head = box.querySelector("h3[id]");
+    const id = head ? head.id : "";
+    if (!POSTIT_IDS.has(id)) continue;
+    const quoted = Array.from(box.querySelectorAll("blockquote")).find((node) => node.textContent.trim().startsWith(DRAFT_LABEL));
+    if (!quoted) continue;
+    const editor = postitEditor(id);
+    quoted.before(editor);
+    quoted.remove();
+  }
+}
 function postitSelection() {
   const checked = checkedIds();
-  return { ...postit, comments: POSTIT.filter((comment) => checked.includes(comment.id)) };
+  const comments = POSTIT.filter((comment) => checked.includes(comment.id)).map((comment) => {
+    const draft = drafts.has(comment.id) ? drafts.get(comment.id) : comment.draft;
+    return { ...comment, draft, edited: draft !== comment.draft };
+  });
+  return { ...postit, comments };
 }
 async function sendPostit() {
   const text = JSON.stringify(postitSelection(), null, 2);
@@ -1657,7 +1776,9 @@ async function main() {
   severityChips();
   headerGrid();
   findingBlocks();
+  findingModal();
   postitColumns();
+  postitEditors();
   postitPanel();
   window.addEventListener("hashchange", reveal);
   reveal();

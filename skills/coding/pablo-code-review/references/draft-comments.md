@@ -1,6 +1,6 @@
 # Draft comments
 
-Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry one; LOW, NIT, GAP and QUESTION admit one when the reviewer has something concrete to say; FYI, which is not a finding, carries none. The draft is the comment to post, addressed to the author of the change, in English. A GAP that carries a draft asks the question its missing test answers.
+Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry one; LOW, NIT, GAP and QUESTION admit one when the reviewer has something concrete to say; FYI, which is not a finding, carries none. The draft is the comment to post, addressed to the author of the change, in English. A GAP that carries a draft asks the question its missing test answers. Everything below rules the draft `interpretation.json` holds, the one `render` writes into the report and the page; the page also lets a reader edit it, and that text is posted as it stands, because nothing here measures it and `postit` asks only that it be non-empty.
 
 ## Shape
 

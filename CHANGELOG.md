@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-12
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the explanation of a finding opens in a modal dialog whose draft is editable, and the selection declares `edited` for every comment on the schema `pablo-code-review/postit/v2`.
+
 ## 2026-12-11
 
 ### Added

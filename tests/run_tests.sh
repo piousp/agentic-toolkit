@@ -3952,9 +3952,11 @@ pr_variant_has link-hostile-path "a path with brackets and parentheses cannot cl
   'item = next(i for i in items_doc["items"] if i["id"] == "G1"); item["location"] = "src/x](evil)y.ts:10"; item["locations"] = [{"path": "src/x](evil)y.ts", "start": 10, "end": 10}]' \
   "| G1 | GAP | [x\\](evil)y.ts:10]($pr_blob/src/x%5D%28evil%29y.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
 
-# The html: findings are plain, the sections collapse, ids link to their headings.
+# The html: findings are plain, the sections collapse, ids link to their headings. The state a section opens with names the
+# two sections the page keeps: the Explanation is taken out of #out and shown in a dialog of its own, so the list of sections
+# that open with the page carries no name for it.
 pr_report "pablo-code-review render: the html does not wrap findings in details and its details are the sections" \
-  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings", "Explanation"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
+  "$(! grep -q 'function findings(' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && grep -q 'if (title === "Explanation") return \[details(heading, nodes, true)\];' "$pr_html" && grep -q 'OPEN_SECTIONS = \["Flow", "Findings"\]' "$pr_html" && echo 1 || echo 0)" "findings are wrapped or sections are not"
 pr_report "pablo-code-review render: the expand and collapse buttons act on the top-level sections only" \
   "$(grep -q 'document.querySelectorAll("#out > details")' "$pr_html" && ! grep -q 'querySelectorAll("#out details")' "$pr_html" && echo 1 || echo 0)" "buttons reach nested blocks"
 pr_report "pablo-code-review render: the html gives finding headings their id and turns listed ids into anchors" \
@@ -4312,7 +4314,8 @@ import review_render
 open(sys.argv[3], "w").write(review_render.render_html(open(sys.argv[2]).read()))
 PY
 # The payload element decodes to the document it was built from: the keys in their order, the round, the head and the comments
-# of the round in report order. Which script element carries it is settled by pr_script_diff.
+# of the round in report order, each of them on the schema v2 and carrying its edited mark. Which script element carries it
+# is settled by pr_script_diff.
 pr_postit_payload_check='
 def element(page, name):
     found = re.findall(r"<script type=\"application/json\" id=\"" + name + r"\">(.*?)</script>", page, re.S)
@@ -4325,7 +4328,9 @@ def check(bare, page):
         return 0
     if list(got) != ["schema", "target", "round", "head_sha", "report", "comments"]:
         return 0
-    if got["schema"] != "pablo-code-review/postit/v1" or got["report"] != "acme-widget-pr12-r1.md" or got["round"] != 1:
+    if got["schema"] != "pablo-code-review/postit/v2" or got["report"] != "acme-widget-pr12-r1.md" or got["round"] != 1:
+        return 0
+    if any(sorted(comment) != ["draft", "edited", "end", "id", "path", "severity", "start"] or comment["edited"] is not False for comment in got["comments"]):
         return 0
     if ",".join(comment["id"] for comment in got["comments"]) != "B1,H1,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4":
         return 0
@@ -4394,24 +4399,169 @@ let postitButton = null;
 let postitStatus = null;
 let postitBar = null;
 let postitField = null;
+// The fake DOM of the node harness: a tree, so a case can read the page the way the browser holds it. A selector is a
+// comma list of compounds joined by a space or a child combinator, each compound a tag, a class, an id or an attribute,
+// which is the whole of what the page script asks its own document for.
+let focusedNode = null;
+function hasClass(node, name) {
+  return (node.className || "").split(/\s+/).includes(name);
+}
+function stepsOf(path) {
+  const parts = path.replace(/\s*>\s*/g, " > ").trim().split(/\s+/);
+  const list = [];
+  let combinator = " ";
+  for (const part of parts) {
+    if (part === ">") { combinator = ">"; continue; }
+    list.push({ combinator, compound: part });
+    combinator = " ";
+  }
+  return list;
+}
+function matchCompound(node, compound) {
+  if (!node || node.nodeType !== 1) return false;
+  const parts = compound.match(/[a-zA-Z][\w-]*|[.#][\w-]+|\[[^\]]*\]|\*/g) || [];
+  if (parts.join("") !== compound) return false;
+  for (const part of parts) {
+    if (part === "*") continue;
+    if (part[0] === ".") { if (!hasClass(node, part.slice(1))) return false; }
+    else if (part[0] === "#") { if (node.id !== part.slice(1)) return false; }
+    else if (part[0] === "[") {
+      const value = node[part.slice(1, -1).split("=")[0]];
+      if (value === undefined || value === null || value === false || value === "" || value === 0) return false;
+    } else if (node.tagName !== part.toUpperCase()) return false;
+  }
+  return true;
+}
+function matchesAt(node, list, index) {
+  if (!node || node.nodeType !== 1) return false;
+  if (!matchCompound(node, list[index].compound)) return false;
+  if (index === 0) return true;
+  if (list[index].combinator === ">") return matchesAt(node.parentNode, list, index - 1);
+  for (let up = node.parentNode; up; up = up.parentNode) if (matchesAt(up, list, index - 1)) return true;
+  return false;
+}
+function matches(node, selector) {
+  return selector.split(",").some((part) => {
+    const list = stepsOf(part);
+    return list.length > 0 && matchesAt(node, list, list.length - 1);
+  });
+}
+function descendants(node) {
+  const found = [];
+  for (const kid of node.children || []) {
+    if (kid.nodeType !== 1) continue;
+    found.push(kid);
+    found.push(...descendants(kid));
+  }
+  return found;
+}
+function detach(node) {
+  const parent = node.parentNode;
+  if (parent) parent.children = parent.children.filter((kid) => kid !== node);
+  node.parentNode = null;
+}
+function fire(node, type, extra) {
+  const event = { type, target: node, defaultPrevented: false, ...extra };
+  event.preventDefault = () => { event.defaultPrevented = true; };
+  let stopped = false;
+  event.stopPropagation = () => { stopped = true; };
+  for (let at = node; at && !stopped; at = at.parentNode) {
+    for (const handler of ((at.handlers || {})[type] || [])) handler(event);
+  }
+  return event;
+}
+function fakeElement(tag) {
+  const node = {
+    tagName: tag.toUpperCase(), nodeType: 1, children: [], parentNode: null,
+    className: "", value: "", checked: false, id: "", textContent: "", hidden: false, open: false, handlers: {},
+  };
+  node.setAttribute = (name, value) => { node[name] = value; };
+  node.append = (...kids) => { for (const kid of kids) { detach(kid); kid.parentNode = node; node.children.push(kid); } };
+  node.prepend = (...kids) => { for (const kid of kids) { detach(kid); kid.parentNode = node; node.children.unshift(kid); } };
+  node.before = (kid) => {
+    const parent = node.parentNode;
+    if (!parent) return;
+    kid.parentNode = parent;
+    parent.children.splice(parent.children.indexOf(node), 0, kid);
+  };
+  node.replaceChildren = (...kids) => { node.children = []; node.append(...kids); };
+  node.remove = () => {
+    const parent = node.parentNode;
+    if (parent) parent.children = parent.children.filter((kid) => kid !== node);
+    node.parentNode = null;
+  };
+  node.querySelectorAll = (selector) => descendants(node).filter((kid) => matches(kid, selector));
+  node.querySelector = (selector) => node.querySelectorAll(selector)[0] || null;
+  node.closest = (selector) => {
+    for (let at = node; at; at = at.parentNode) if (matches(at, selector)) return at;
+    return null;
+  };
+  node.addEventListener = (name, handler) => {
+    (node.handlers[name] = node.handlers[name] || []).push(handler);
+    if (typeof node[name] !== "function") node[name] = handler;
+  };
+  node.focus = () => { node.focused = true; focusedNode = node; };
+  node.select = () => { node.selectionStart = 0; node.selectionEnd = node.value.length; };
+  node.scrollIntoView = () => { node.scrolled = true; };
+  node.classList = {
+    add: (...names) => { const seen = new Set(node.className.split(/\s+/).filter(Boolean)); names.forEach((name) => seen.add(name)); node.className = [...seen].join(" "); },
+    remove: (...names) => { const seen = new Set(node.className.split(/\s+/).filter(Boolean)); names.forEach((name) => seen.delete(name)); node.className = [...seen].join(" "); },
+    contains: (name) => hasClass(node, name),
+    toggle: (name) => { if (hasClass(node, name)) node.classList.remove(name); else node.classList.add(name); },
+  };
+  Object.defineProperties(node, {
+    parentElement: { get: () => node.parentNode },
+    nextSibling: {
+      get: () => {
+        const parent = node.parentNode;
+        return parent ? parent.children[parent.children.indexOf(node) + 1] || null : null;
+      },
+    },
+    cells: { get: () => node.children.filter((kid) => kid.tagName === "TD" || kid.tagName === "TH") },
+    rows: {
+      get: () => {
+        const parts = node.children.filter((kid) => kid.tagName === "THEAD" || kid.tagName === "TBODY" || kid.tagName === "TFOOT");
+        const source = parts.length ? parts : [node];
+        return source.flatMap((part) => part.children.filter((kid) => kid.tagName === "TR"));
+      },
+    },
+    tHead: { get: () => node.children.find((kid) => kid.tagName === "THEAD") || null },
+    isConnected: {
+      get: () => {
+        let at = node;
+        while (at.parentNode) at = at.parentNode;
+        return at === document.body;
+      },
+    },
+  });
+  if (node.tagName === "DIALOG") {
+    node.showModal = () => { node.open = true; node.showModalCalls = (node.showModalCalls || 0) + 1; };
+    node.close = () => {
+      const was = node.open;
+      node.open = false;
+      if (was) fire(node, "close");
+    };
+  }
+  return node;
+}
 const document = {
-  body: { children: [], append(...kids) { this.children.push(...kids); } },
-  createElement(tag) {
-    const node = { tagName: tag.toUpperCase(), children: [], className: "", value: "", checked: false, id: "", textContent: "" };
-    node.setAttribute = (name, value) => { node[name] = value; };
-    node.append = (...kids) => { node.children.push(...kids); };
-    node.prepend = (...kids) => { node.children.unshift(...kids); };
-    node.replaceChildren = (...kids) => { node.children = kids; };
-    node.querySelector = () => null;
-    node.addEventListener = (name, handler) => { node[name] = handler; };
-    node.focus = () => { node.focused = true; };
-    node.select = () => { node.selectionStart = 0; node.selectionEnd = node.value.length; };
-    return node;
-  },
-  createTextNode(text) {
-    return { nodeType: 3, textContent: text };
-  },
+  body: null,
+  handlers: {},
+  createElement(tag) { return fakeElement(tag); },
+  createTextNode(text) { return { nodeType: 3, textContent: text, parentNode: null }; },
+  getElementById(id) { return descendants(document.body).find((kid) => kid.id === id) || null; },
+  querySelector(selector) { return document.body.querySelector(selector); },
+  querySelectorAll(selector) { return document.body.querySelectorAll(selector); },
+  contains(node) { for (let at = node; at; at = at.parentNode) if (at === document.body) return true; return false; },
+  addEventListener(name, handler) { (document.handlers[name] = document.handlers[name] || []).push(handler); },
 };
+document.body = fakeElement("body");
+Object.defineProperty(globalThis, "window", {
+  configurable: true,
+  writable: true,
+  value: { addEventListener: (name, handler) => document.addEventListener(name, handler), matchMedia: () => ({ matches: false }) },
+});
+Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { hash: "" } });
 function clipboard(write) {
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
@@ -4539,7 +4689,7 @@ if (kind === "panel-ready") {
     && Boolean(status) && status["role"] === "status");
 }
 if (kind === "copy") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  eval(constant(js, "drafts") + "\n" + ["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   const written = [];
   clipboard((text) => { written.push(text); });
@@ -4559,7 +4709,7 @@ if (kind === "copy") {
     && ["schema", "target", "round", "head_sha", "report"].every((key) => JSON.parse(written[0])[key] === real[key])), () => say(0));
 }
 if (kind === "copy-selection") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  eval(constant(js, "drafts") + "\n" + ["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   const written = [];
   clipboard((text) => { written.push(text); });
@@ -4576,7 +4726,7 @@ if (kind === "copy-selection") {
     && postitStatus.textContent === "Copied."), () => say(0));
 }
 if (kind === "copy-failed") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitFallback", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  eval(constant(js, "drafts") + "\n" + ["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitFallback", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   deniedClipboard();
   postitPanel();
@@ -4599,7 +4749,7 @@ if (kind === "copy-failed") {
   }, () => say(0));
 }
 if (kind === "copy-retry") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitFallback", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  eval(constant(js, "drafts") + "\n" + ["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "sendPostit", "postitFallback", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   deniedClipboard();
   postitPanel();
@@ -4707,7 +4857,7 @@ if (kind === "columns-dom") {
     && untouched(fyi, "ID", 4) && untouched(prior, "Prior item", 3) && untouched(short, "ID", 4));
 }
 if (kind === "selection") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection"].map((name) => block(js, name)).join("\n"));
+  eval(constant(js, "drafts") + "\n" + ["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection"].map((name) => block(js, name)).join("\n"));
   setup(real);
   const later = postitBox("L2");
   const earlier = postitBox("B1");
@@ -4723,6 +4873,716 @@ if (kind === "selection") {
     && kept.every((key) => picked[key] === real[key])
     && picked.comments.map((comment) => comment.id).join(",") === "B1,L2"
     && picked.comments.every((comment) => JSON.stringify(comment) === whole(comment)));
+}
+
+// The page the modal opens over: the tree marked builds out of the report, section by section, as the browser holds it.
+// Every node comes from the markdown of the round, and the label of each block of an explanation is read off the line that
+// writes it, so what the modal shows is compared against the report and not against the script that moves the nodes.
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function rowCells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+function plainCell(text) {
+  return text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
+}
+function tableFrom(lines) {
+  const table = el("table");
+  const head = el("thead");
+  const headRow = el("tr");
+  for (const name of rowCells(lines[0])) headRow.append(el("th", name));
+  head.append(headRow);
+  const body = el("tbody");
+  for (const line of lines.slice(2)) {
+    const row = el("tr");
+    for (const name of rowCells(line)) row.append(el("td", plainCell(name)));
+    body.append(row);
+  }
+  table.append(head, body);
+  return table;
+}
+function bodyOf(lines, heading) {
+  const start = lines.findIndex((line) => line.startsWith("## " + heading));
+  const body = [];
+  for (let at = start + 1; start >= 0 && at < lines.length && !lines[at].startsWith("## "); at++) body.push(lines[at]);
+  return body;
+}
+function fyiIds(lines) {
+  const body = bodyOf(lines, "Findings");
+  const start = body.findIndex((line) => line.startsWith("### FYI"));
+  const ids = [];
+  let at = start + 1;
+  while (start >= 0 && at < body.length && !body[at].trim().startsWith("|")) at += 1;
+  for (at += 2; start >= 0 && at < body.length && body[at].trim().startsWith("|"); at++) ids.push(rowCells(body[at])[0]);
+  return ids;
+}
+function flowNodes(lines) {
+  const block = el("pre");
+  block.className = "mermaid";
+  block.textContent = bodyOf(lines, "Flow").join("\n");
+  return block;
+}
+function findingsNodes(lines) {
+  const body = bodyOf(lines, "Findings");
+  const nodes = [];
+  for (let at = 0; at < body.length; at++) {
+    if (body[at].startsWith("### ")) {
+      nodes.push(el("h3", body[at].slice(4)));
+      continue;
+    }
+    if (!body[at].trim().startsWith("|")) continue;
+    const rows = [];
+    for (; at < body.length && body[at].trim().startsWith("|"); at++) rows.push(body[at]);
+    at -= 1;
+    nodes.push(tableFrom(rows));
+  }
+  return nodes;
+}
+function labelOf(line, quoted) {
+  if (quoted) return line.startsWith("Draft comment:") ? "draft" : "raised";
+  if (line.startsWith("Sources: ")) return "sources";
+  if (line.startsWith("Example: ")) return "example";
+  if (line.startsWith("Suggested fix:")) return "fix";
+  if (line.startsWith("Already raised by ")) return "raised";
+  if (line.startsWith("Locations: ") || line.startsWith("Outside the diff: ")) return "aside";
+  return "text";
+}
+function explanationGroups(lines) {
+  const body = bodyOf(lines, "Explanation");
+  const groups = [];
+  let group = null;
+  for (let at = 0; at < body.length; at++) {
+    const line = body[at];
+    if (line.startsWith("### ")) {
+      group = { id: line.slice(4).split(" ")[0], heading: el("h3", line.slice(4)), blocks: [] };
+      groups.push(group);
+      continue;
+    }
+    if (!group || !line.trim()) continue;
+    if (line === "---") {
+      group.blocks.push({ label: "rule", node: el("hr") });
+      continue;
+    }
+    if (line.startsWith("```")) {
+      const fence = [];
+      for (at += 1; at < body.length && !body[at].startsWith("```"); at++) fence.push(body[at]);
+      const pre = el("pre");
+      pre.append(el("code", fence.join("\n")));
+      group.blocks.push({ label: "code", node: pre });
+      continue;
+    }
+    if (line.startsWith("> ")) {
+      const quoted = [];
+      for (; at < body.length && body[at].startsWith("> "); at++) quoted.push(body[at].slice(2));
+      at -= 1;
+      group.blocks.push({ label: labelOf(quoted[0], true), node: el("blockquote", quoted.join("\n")) });
+      continue;
+    }
+    const label = labelOf(line, false);
+    group.blocks.push({ label, node: el("p", line) });
+    if (label === "fix" && body[at + 1] && body[at + 1].startsWith("```")) {
+      for (at += 1; at + 1 < body.length && !body[at + 1].startsWith("```"); at++) {} 
+      at += 1;
+    }
+  }
+  return groups;
+}
+function buildPage() {
+  const markdown = marked(page);
+  const lines = markdown.split("\n");
+  document.body = fakeElement("body");
+  const report = el("script");
+  report.id = "report";
+  report.textContent = JSON.stringify(markdown);
+  document.body.append(report);
+  const out = el("div");
+  out.id = "out";
+  document.body.append(out);
+  const groups = explanationGroups(lines);
+  out.append(el("h1", lines.find((line) => line.startsWith("# ")).slice(2)));
+  out.append(el("h2", "Flow"), flowNodes(lines));
+  out.append(el("h2", "Findings"), ...findingsNodes(lines));
+  out.append(el("h2", "Explanation"), ...groups.flatMap((group) => [group.heading, ...group.blocks.map((block) => block.node)]));
+  const expected = {};
+  for (const group of groups) expected[group.id] = group.blocks.map((block) => block.label).filter((label) => label !== "rule");
+  return { markdown, expected, fyi: fyiIds(lines) };
+}
+// The page a round with a payload opens over: the tree of the report plus the two script elements the page reads its
+// payload and the reasons of the boxes it left out from, so the script sees what the browser hands it.
+function payloadPage() {
+  const spec = buildPage();
+  const payload = el("script");
+  payload.id = "postit";
+  payload.textContent = JSON.stringify(JSON.stringify(real));
+  const reasons = el("script");
+  reasons.id = "postit-blocked";
+  reasons.textContent = JSON.stringify(JSON.stringify(realBlocked));
+  document.body.append(payload, reasons);
+  return spec;
+}
+// The labels the page shows for one finding, read off the tree the modal holds.
+function labelsOf(box) {
+  return box.children.filter((node) => node.tagName !== "H3").map((node) => {
+    if (!node.tagName) return "text";
+    if (node.tagName === "PRE") return "code";
+    if (node.tagName === "BLOCKQUOTE") return labelOf(node.textContent, true);
+    if (node.tagName === "P") return labelOf(node.textContent, false);
+    return node.tagName.toLowerCase();
+  });
+}
+function pageSource(source) {
+  const consts = source.split("\n").filter((line) => /^(const|let) [A-Za-z_$]/.test(line)).join("\n");
+  const names = [...source.matchAll(/^(?:async )?function ([A-Za-z0-9_$]+)\(/gm)].map((found) => found[1]);
+  return consts + "\n" + names.map((name) => block(source, name)).join("\n");
+}
+function rowOf(id) {
+  return document.querySelectorAll("tbody tr").find((row) => row.cells.length && row.cells[0].textContent.trim() === id) || null;
+}
+function sectionOf(id) {
+  const node = document.getElementById(id);
+  return node ? node.closest("section.finding") : null;
+}
+function dialogOf() {
+  return document.querySelectorAll("dialog")[0] || null;
+}
+if (kind === "modal-dialog") {
+  const spec = buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  const held = document.getElementById("out").querySelectorAll("section.finding").map((box) => ({ box, children: [...box.children] }));
+  findingModal();
+  const dialog = dialogOf();
+  const ids = document.querySelectorAll("[id]").map((node) => node.id);
+  const carried = Boolean(dialog) && dialog.tagName === "DIALOG" && dialog.className === "finding-dialog" && dialog.open === false
+    && dialog.closest("#out") === null && document.contains(dialog)
+    && dialog.children.length === held.length + 1
+    && dialog.children[0].tagName === "BUTTON" && dialog.children[0].className === "finding-close" && dialog.children[0].textContent !== ""
+    && held.length === Object.keys(spec.expected).length
+    && dialog.children.slice(1).every((node, at) => node === held[at].box);
+  const moved = held.every(({ box, children }) => box.children.length === children.length
+    && box.children.every((node, at) => node === children[at]));
+  const ordered = held.every(({ box }) => box.children[0].tagName === "H3" && box.children[0].id !== ""
+    && spec.expected[box.children[0].id] !== undefined
+    && labelsOf(box).join(",") === spec.expected[box.children[0].id].join(","));
+  const headed = held.every(({ box }) => ["f-id", "f-place", "f-title"].every((name) => box.children[0].children.some((node) => hasClass(node, name)))
+    && box.children[0].children.some((node) => hasClass(node, "sev")));
+  const filled = held.every(({ box }) => box.children.slice(1).every((node) => node.children.length > 0 || node.textContent.trim() !== ""));
+  say(document.querySelectorAll("dialog").length === 1 && carried && moved && ordered && headed && filled
+    && document.getElementById("explanation") === null
+    && document.getElementById("out").querySelectorAll("section.finding").length === 0
+    && document.getElementById("B1") !== null && ids.length === new Set(ids).size);
+}
+if (kind === "modal-row") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const row = rowOf("B1");
+  const fyi = rowOf("F1");
+  const closed = Boolean(dialog) && dialog.open === false;
+  fire(row.cells[1], "click");
+  say(closed && row["data-finding"] === "B1" && hasClass(row, "finding-row")
+    && (fyi === null || (fyi["data-finding"] === undefined && !hasClass(fyi, "finding-row")))
+    && dialog.open === true && dialog.showModalCalls === 1
+    && sectionOf("B1").hidden === false && sectionOf("H1").hidden === true);
+}
+if (kind === "modal-hidden") {
+  const spec = buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const built = document.querySelectorAll("section.finding");
+  const explained = Object.keys(spec.expected).length;
+  const ids = built.map((box) => box.children[0].id);
+  const atBuild = built.length === explained && built.every((box) => box.hidden === true);
+  const noFyi = spec.fyi.length === 2 && spec.fyi.every((id) => !ids.includes(id));
+  fire(rowOf("H1").cells[1], "click");
+  const active = built.filter((box) => box.hidden === false);
+  say(dialog.open === true && atBuild && noFyi && active.length === 1 && active[0] === sectionOf("H1"));
+}
+if (kind === "modal-id") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const link = rowOf("H2").cells[0].children[0];
+  const event = fire(link, "click");
+  say(link.tagName === "A" && link.href === "#H2" && event.defaultPrevented === true
+    && dialog.open === true && sectionOf("H2").hidden === false && sectionOf("B1").hidden === true
+    && location.hash === "");
+}
+if (kind === "modal-skip") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const row = rowOf("L1");
+  const box = el("input");
+  box.type = "checkbox";
+  const label = el("label", "Mark it");
+  const link = el("a", "the ticket");
+  link.href = "https://example.test/ticket";
+  row.cells[4].append(box, label, link);
+  fire(box, "click");
+  const afterBox = dialog.open;
+  fire(label, "click");
+  const afterLabel = dialog.open;
+  fire(link, "click");
+  const afterLink = dialog.open;
+  fire(row.cells[4], "click");
+  say(afterBox === false && afterLabel === false && afterLink === false
+    && dialog.open === true && sectionOf("L1").hidden === false);
+}
+if (kind === "modal-hash") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const findings = document.getElementById("findings");
+  location.hash = "#H1";
+  reveal();
+  const opened = dialog.open === true && sectionOf("H1").hidden === false && sectionOf("B1").hidden === true;
+  location.hash = "#findings";
+  reveal();
+  const walked = dialog.open === false && findings.scrolled === true && location.hash === "#findings";
+  location.hash = "#B1";
+  reveal();
+  say(opened && walked && dialog.open === true
+    && sectionOf("B1").hidden === false && sectionOf("H1").hidden === true && location.hash === "#B1");
+}
+if (kind === "modal-switch") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  fire(rowOf("B1").cells[1], "click");
+  fire(rowOf("H2").cells[1], "click");
+  say(dialog.showModalCalls === 1 && document.querySelectorAll("dialog").length === 1 && dialog.open === true
+    && sectionOf("H2").hidden === false && sectionOf("B1").hidden === true);
+}
+if (kind === "modal-close") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  const button = dialog.children[0];
+  const first = rowOf("B1");
+  const second = rowOf("H2");
+  fire(first.cells[1], "click");
+  focusedNode = null;
+  fire(button, "click");
+  const byButton = dialog.open === false && focusedNode === first;
+  fire(first.cells[1], "click");
+  focusedNode = null;
+  fire(dialog, "cancel");
+  dialog.close();
+  const byEscape = dialog.open === false && focusedNode === first;
+  const link = second.cells[0].children[0];
+  fire(link, "click");
+  focusedNode = null;
+  fire(dialog, "click");
+  const byBackdrop = dialog.open === false && focusedNode === link;
+  fire(first.cells[1], "click");
+  fire(second.cells[1], "click");
+  focusedNode = null;
+  fire(button, "click");
+  const original = dialog.open === false && focusedNode === first && sectionOf("H2").hidden === true;
+  location.hash = "#B1";
+  reveal();
+  const reopened = dialog.open === true && sectionOf("B1").hidden === false && location.hash === "#B1";
+  say(byButton && byEscape && byBackdrop && original && reopened);
+}
+if (kind === "modal-still") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  const dialog = dialogOf();
+  fire(rowOf("H2").cells[1], "click");
+  const opened = dialog.open === true && sectionOf("H2").hidden === false;
+  fire(sectionOf("H2").children[1], "click");
+  const afterInside = dialog.open === true && sectionOf("H2").hidden === false;
+  const bar = document.getElementById("out").querySelector(".bar");
+  const [expand, collapse] = bar.children;
+  fire(expand, "click");
+  const afterExpand = dialog.open === true && sectionOf("H2").hidden === false && sectionOf("B1").hidden === true;
+  fire(collapse, "click");
+  const afterCollapse = dialog.open === true && sectionOf("H2").hidden === false && sectionOf("B1").hidden === true;
+  say(opened && afterInside && afterExpand && afterCollapse && dialog.closest("#out") === null);
+}
+// The editor of a posteable draft: the blockquote of the report gives way to a labelled textarea whose value is the draft
+// of the payload, and the finding the payload left out keeps its blockquote and gains no editor.
+if (kind === "editor-only") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  if (typeof postitEditors === "function") postitEditors();
+  const draftsOf = new Map(real.comments.map((comment) => [comment.id, comment.draft]));
+  const editorOf = (box) => box.children.find((node) => hasClass(node, "postit-editor")) || null;
+  const quotedIn = (box) => box.children.filter((node) => node.tagName === "BLOCKQUOTE" && node.textContent.startsWith("Draft comment:"));
+  const built = document.querySelectorAll("section.finding");
+  const withEditor = built.filter((box) => editorOf(box) !== null);
+  const ids = withEditor.map((box) => box.children[0].id);
+  const edited = withEditor.every((box) => {
+    const label = editorOf(box);
+    const area = label.children.find((node) => node.tagName === "TEXTAREA" && hasClass(node, "postit-editor-area"));
+    return Boolean(area) && area.value === draftsOf.get(box.children[0].id)
+      && label.children.some((node) => node.textContent === "Draft comment")
+      && quotedIn(box).length === 0;
+  });
+  const raised = sectionOf("H2");
+  say(ids.length === draftsOf.size && ids.every((id) => draftsOf.has(id)) && new Set(ids).size === ids.length && edited
+    && built.filter((box) => !draftsOf.has(box.children[0].id)).every((box) => editorOf(box) === null)
+    && Boolean(raised) && quotedIn(raised).length === 1 && quotedIn(raised)[0].textContent.startsWith("Draft comment: +1"));
+}
+// The text a browser hands the blockquote of the draft starts on the line that follows the tag, since the paragraph of the
+// draft stands inside it: the editor takes the place of that blockquote too, so the tree of this case carries that newline.
+if (kind === "editor-newline") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  const draftsOf = new Map(real.comments.map((comment) => [comment.id, comment.draft]));
+  const posteable = document.querySelectorAll("section.finding").filter((box) => draftsOf.has(box.children[0].id));
+  const quotedIn = (box) => box.children.filter((node) => node.tagName === "BLOCKQUOTE" && node.textContent.trim().startsWith("Draft comment:"));
+  const drafted = posteable.filter((box) => quotedIn(box).length === 1);
+  for (const box of drafted) quotedIn(box)[0].textContent = "\n" + quotedIn(box)[0].textContent;
+  postitEditors();
+  const editorOf = (box) => box.children.find((node) => hasClass(node, "postit-editor")) || null;
+  const replaced = drafted.every((box) => {
+    const label = editorOf(box);
+    const area = label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+    return Boolean(area) && area.value === draftsOf.get(box.children[0].id) && quotedIn(box).length === 0;
+  });
+  say(posteable.length === draftsOf.size && drafted.length === draftsOf.size && replaced);
+}
+// What the editor writes is what the page copies: the selection carries the live text of the map as the draft of its
+// comment and the edited mark only where that text differs from the payload, which stays as it was written.
+if (kind === "editor-selection") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const written = [];
+  clipboard((text) => { written.push(text); });
+  postitPanel();
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const mark = (id) => {
+    const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === id);
+    const box = row ? row.cells[0].children[0] : null;
+    if (!box) throw new Error("no box for " + id);
+    box.checked = true;
+    box.change();
+  };
+  const original = (id) => real.comments.find((comment) => comment.id === id);
+  const area = areaOf("B1");
+  if (area) {
+    area.value = "Could we reuse one key per order?";
+    fire(area, "input");
+  }
+  mark("B1");
+  mark("H1");
+  const picked = postitSelection();
+  const byId = (id) => picked.comments.find((comment) => comment.id === id);
+  const edited = byId("B1") || {};
+  const untouched = byId("H1") || {};
+  sendPostit().then(() => {
+    const sent = JSON.parse(written[0] || "{}").comments || [];
+    const mine = sent.find((comment) => comment.id === "B1") || {};
+    const other = sent.find((comment) => comment.id === "H1") || {};
+    say(Boolean(area) && edited.draft === "Could we reuse one key per order?" && edited.edited === true
+      && edited.path === original("B1").path && edited.start === original("B1").start
+      && edited.end === original("B1").end && edited.severity === original("B1").severity
+      && untouched.draft === original("H1").draft && untouched.edited === false
+      && written.length === 1 && mine.draft === "Could we reuse one key per order?" && mine.edited === true
+      && other.edited === false && original("B1").draft !== "Could we reuse one key per order?"
+      && original("B1").edited === false);
+  }, () => say(0));
+}
+// The text of an editor outlives the dialog: closing and reopening the finding moves the same section back, the editor
+// still holds what was written, and a text put back as the report wrote it stops counting as edited.
+if (kind === "editor-reopen") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const dialog = dialogOf();
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const rowById = (id) => document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === id) || null;
+  const openOn = (id) => {
+    const row = rowById(id);
+    if (row) fire(row.cells[1], "click");
+  };
+  const original = (id) => real.comments.find((comment) => comment.id === id);
+  const area = areaOf("L2");
+  if (area) {
+    area.value = "Maybe pass the flag instead?";
+    fire(area, "input");
+  }
+  openOn("L2");
+  fire(dialog.children[0], "click");
+  const closed = dialog.open === false;
+  openOn("L2");
+  const again = areaOf("L2");
+  const row = rowById("L2");
+  const box = row ? row.cells[0].children[0] : null;
+  if (box) {
+    box.checked = true;
+    box.change();
+  }
+  const picked = postitSelection().comments[0] || {};
+  const keptAfterReopen = again === area && again.value === "Maybe pass the flag instead?";
+  const editedAfterReopen = picked.id === "L2" && picked.draft === "Maybe pass the flag instead?" && picked.edited === true;
+  if (area) {
+    area.value = original("L2").draft;
+    fire(area, "input");
+  }
+  const back = postitSelection().comments[0] || {};
+  say(closed && Boolean(area) && keptAfterReopen && editedAfterReopen
+    && back.draft === original("L2").draft && back.edited === false);
+}
+// A mixed selection comes out in the order of the payload, not the order of the clicks, each comment with the text its
+// editor holds and the edited mark only on the one a reader rewrote. One id is marked in the table and the other in its
+// finding, and the two boxes of an id stay in step, so no id reaches the selection twice.
+if (kind === "editor-mixed") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const mark = (id) => {
+    const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === id);
+    const box = row ? row.cells[0].children[0] : null;
+    if (box) {
+      box.checked = true;
+      box.change();
+    }
+  };
+  const area = areaOf("L2");
+  if (area) {
+    area.value = "Maybe this branch can become a table of its own?";
+    fire(area, "input");
+  }
+  mark("L2");
+  const modalBox = sectionOf("B1").children[0].children[0];
+  modalBox.checked = true;
+  modalBox.change();
+  const picked = postitSelection().comments.map((comment) => comment.id + ":" + comment.edited);
+  const drafts = postitSelection().comments.map((comment) => comment.draft);
+  const original = (id) => real.comments.find((comment) => comment.id === id).draft;
+  const tapped = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "B1").cells[0].children[0];
+  say(picked.join(",") === "B1:false,L2:true" && drafts[0] === original("B1")
+    && drafts[1] === "Maybe this branch can become a table of its own?"
+    && tapped.checked === true && modalBox.checked === true);
+}
+// The clipboard and the fallback field carry the same document, the edited draft included: a copy that fails leaves it in
+// the field, and a copy that works after it hides the field without another text.
+if (kind === "editor-copy") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const area = areaOf("H1");
+  if (area) {
+    area.value = "Could we assert that 25.005 rounds up?";
+    fire(area, "input");
+  }
+  const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "H1");
+  const box = row ? row.cells[0].children[0] : null;
+  if (box) {
+    box.checked = true;
+    box.change();
+  }
+  const wanted = JSON.stringify(postitSelection(), null, 2);
+  deniedClipboard();
+  postitPanel();
+  const bar = document.body.children.filter((child) => hasClass(child, "postit-bar"))[0];
+  sendPostit().then(() => {
+    const fields = bar ? bar.children.filter((child) => child.tagName === "TEXTAREA") : [];
+    const field = fields[0] || null;
+    const shown = Boolean(field) && field.hidden !== true && field.value === wanted
+      && JSON.parse(field.value).comments[0].draft === "Could we assert that 25.005 rounds up?"
+      && JSON.parse(field.value).comments[0].edited === true;
+    const written = [];
+    clipboard((text) => { written.push(text); });
+    return sendPostit().then(() => {
+      const after = bar ? bar.children.filter((child) => child.tagName === "TEXTAREA") : [];
+      const said = bar && bar.children[1] ? bar.children[1].textContent : "";
+      say(shown && written.length === 1 && written[0] === wanted
+        && after.length === 1 && after[0] === field && after[0].hidden === true && said === "Copied.");
+    }, () => say(0));
+  }, () => say(0));
+}
+// A round that admits no posting opens no editor and enables no box, and the finding the payload left out keeps the
+// blockquote the report wrote with nothing to type in.
+if (kind === "editor-unpostable") {
+  buildPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  if (typeof postitEditors === "function") postitEditors();
+  if (typeof postitPanel === "function") postitPanel();
+  const rangeEditors = document.querySelectorAll("label").length;
+  const rangeBoxes = document.querySelectorAll("input").filter((node) => hasClass(node, "postit-box"));
+  const rangeBars = document.body.children.filter((child) => hasClass(child, "postit-bar")).length;
+  const rangeOk = rangeEditors === 0 && rangeBoxes.length > 0 && rangeBoxes.every((node) => node.disabled === true) && rangeBars === 0;
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const kept = sectionOf("H2");
+  const quoted = kept ? kept.children.filter((node) => node.tagName === "BLOCKQUOTE") : [];
+  const editors = kept ? kept.children.filter((node) => hasClass(node, "postit-editor")) : [];
+  const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "H2");
+  const box = row ? row.cells[0].children[0] : null;
+  say(rangeOk && Boolean(kept) && quoted.length === 1 && quoted[0].textContent.startsWith("Draft comment: +1")
+    && editors.length === 0 && Boolean(box) && box.disabled === true);
+}
+// A draft carrying markup closes no element and builds none: what the editor writes goes out as the text of a JSON
+// string, and the page it lives in gains no node from it.
+if (kind === "editor-hostile") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const hostile = '</script><img src=x onerror="alert(1)"> <b>bold</b> & "quote"';
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const area = areaOf("N1");
+  if (area) {
+    area.value = hostile;
+    fire(area, "input");
+  }
+  const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "N1");
+  const box = row ? row.cells[0].children[0] : null;
+  if (box) {
+    box.checked = true;
+    box.change();
+  }
+  const written = [];
+  clipboard((text) => { written.push(text); });
+  postitPanel();
+  const before = document.querySelectorAll("*").length;
+  sendPostit().then(() => {
+    const after = document.querySelectorAll("*").length;
+    const sent = JSON.parse(written[0] || "{}").comments || [];
+    const mine = sent.find((comment) => comment.id === "N1") || {};
+    say(mine.draft === hostile && mine.edited === true && after === before
+      && document.querySelectorAll("img").length === 0 && document.querySelectorAll("b").length === 0
+      && area.value === hostile);
+  }, () => say(0));
+}
+// A draft of white space only is copied as it was typed: the page trims nothing, and the command rejects the body the
+// selection then carries, as the contract of the edited draft already holds.
+if (kind === "editor-blank") {
+  payloadPage();
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const areaOf = (id) => {
+    const label = sectionOf(id).children.find((node) => hasClass(node, "postit-editor"));
+    return label ? label.children.find((node) => node.tagName === "TEXTAREA") : null;
+  };
+  const area = areaOf("G1");
+  if (area) {
+    area.value = "   \n\t";
+    fire(area, "input");
+  }
+  const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "G1");
+  const box = row ? row.cells[0].children[0] : null;
+  if (box) {
+    box.checked = true;
+    box.change();
+  }
+  const written = [];
+  clipboard((text) => { written.push(text); });
+  postitPanel();
+  sendPostit().then(() => {
+    const sent = JSON.parse(written[0] || "{}").comments || [];
+    const mine = sent.find((comment) => comment.id === "G1") || {};
+    say(mine.draft === "   \n\t" && mine.edited === true && area.value === "   \n\t");
+  }, () => say(0));
 }
 JS
 # pr_node <script> <page> <case>: the node check prints 1 or 0; a machine without node reports the case as passing.
@@ -4810,6 +5670,93 @@ pr_report "pablo-code-review render: a refused copy shows the JSON in a read-onl
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" copy-failed)" = 1 ] && pr_py "import sys; sys.path.insert(0, sys.argv[2]); exec(sys.argv[3]); import review_render; print(check(review_render.HTML_STYLE))" "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_fallback_style_check" | grep -qx 1 && echo 1 || echo 0)" \
   "a refused copy leaves no field, a field that is writable, holds another text, is not selected, is hidden or sized by nothing, or the status leaves out the failure or where the text is"
 
+# A posteable finding carries an editor in place of its blockquote, its value the draft the payload holds rather than the
+# text the page found in the markup, and the finding the payload left out keeps its blockquote and gains no editor.
+pr_report "pablo-code-review render: every posteable finding carries a labelled editor holding its payload draft in place of the blockquote, and the finding the payload left out keeps its blockquote and gains no editor" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-only)" = 1 ] && echo 1 || echo 0)" \
+  "a posteable finding carries no editor or one holding another text, its blockquote survived, a finding the payload left out gained an editor or lost its blockquote, or two editors stand on one id"
+
+# The blockquote a browser hands the page starts its text with a newline, the paragraph of the draft sitting on the line
+# after the tag: the editor takes its place all the same, so the page of a real browser keeps the editors the tree shows.
+pr_report "pablo-code-review render: every posteable finding carries its editor in place of the blockquote though the text of that blockquote starts with a newline, as a browser hands it" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-newline)" = 1 ] && echo 1 || echo 0)" \
+  "a posteable finding kept its blockquote and gained no editor when the text of the blockquote started with a newline, or the editor that took its place held another draft"
+
+# What the editor writes is what the page copies: the selection carries the live text as the draft of its comment, and the
+# edited mark only where that text differs from the payload of the round, which stays as it was written.
+pr_report "pablo-code-review render: a draft rewritten in its editor reaches the selection and the clipboard as an edited comment, and a draft nobody touched stays the payload one, unedited" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-selection)" = 1 ] && echo 1 || echo 0)" \
+  "the text of the editor never reached the selection or the clipboard, a kept draft came out edited, the location, the severity or the title of the comment changed with the text, or the payload of the round was written over"
+
+# The dialog closes and opens again over the same section, so the editor keeps what was written in it; a text put back as
+# the report wrote it stops counting as edited, whatever the way it was typed.
+pr_report "pablo-code-review render: closing and reopening the finding keeps the text of its editor, and a text put back as the payload holds it returns an unedited comment" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-reopen)" = 1 ] && echo 1 || echo 0)" \
+  "the editor of a finding was rebuilt or emptied by a close and an open, or a draft put back as it was still came out edited"
+
+# Two ids marked in the reverse order, one of them rewritten: the selection keeps the order of the payload and the edited
+# mark of the one a reader rewrote alone.
+pr_report "pablo-code-review render: a mixed selection comes out in the order of the payload, the edited mark on the rewritten comment alone" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-mixed)" = 1 ] && echo 1 || echo 0)" \
+  "the selection follows the order of the clicks, the rewritten draft is missing, or the comment nobody touched came out edited"
+
+# The clipboard and the fallback field carry one same document: a refused copy leaves the edited JSON in the field, and a
+# copy that works after it hides that field.
+pr_report "pablo-code-review render: the clipboard and the fallback field carry the same edited document, and a copy that works after a refused one hides the field" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-copy)" = 1 ] && echo 1 || echo 0)" \
+  "the field or the clipboard carried another document, the edited draft was left out of one of them, or the field of the refused press stayed in sight"
+
+# A round that admits no posting opens no editor and enables no box; the finding the payload left out keeps the blockquote
+# of the report and its box stays disabled.
+pr_report "pablo-code-review render: a round with no payload opens no editor and enables no box, and the finding the payload left out keeps its blockquote with a disabled box" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-unpostable)" = 1 ] && echo 1 || echo 0)" \
+  "a round that admits no posting opened an editor, an enabled box or the bar, the finding the payload left out lost its blockquote, gained an editor or gained an enabled box"
+
+# A draft carrying markup closes no element and builds none: it reaches the clipboard as the text of a JSON string, and the
+# page it was typed in gains no node from it.
+pr_report "pablo-code-review render: an edited draft closing a script element and carrying tags is copied as text and builds no node in the page" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-hostile)" = 1 ] && echo 1 || echo 0)" \
+  "the copied draft lost a character of the markup it carries, came out unedited, or the page grew a node from it"
+
+# A draft of white space only is copied as it was typed, since the page trims nothing: the command refuses the body the
+# selection then carries, which the cases of the edited draft above already pin.
+pr_report "pablo-code-review render: a draft of white space only is copied as it was typed and the page repairs nothing" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-blank)" = 1 ] && echo 1 || echo 0)" \
+  "the page trimmed, dropped or rewrote a draft of white space only"
+
+# The editor of a draft is a field of the page and not a bare textarea: a full-width box over the tokens of the page, a
+# minimum height it grows from by hand, in the monospaced face the code of the report is written in, under a label of its
+# own that is painted and not hidden.
+pr_editor_style_check="$pr_css_analyzer"'
+def check(style):
+    rules = css_declarations(style)
+    area = rules.get(".postit-editor-area", {})
+    label = rules.get(".postit-editor-label", {})
+    editor = rules.get(".postit-editor", {})
+    if rules.get(".postit-editor") is None:
+        return 0
+    if "border-box" not in area.get("box-sizing", ""):
+        return 0
+    if "100%" not in area.get("width", "") or not area.get("min-height"):
+        return 0
+    if "vertical" not in area.get("resize", ""):
+        return 0
+    if "monospace" not in area.get("font-family", ""):
+        return 0
+    if "var(--fg)" not in area.get("color", "") or "var(--bg)" not in area.get("background", ""):
+        return 0
+    if "var(--line)" not in area.get("border", "") and "var(--line)" not in area.get("border-color", ""):
+        return 0
+    if "none" in area.get("display", "") or "hidden" in area.get("visibility", ""):
+        return 0
+    if label.get("display") not in ("block", "flex") or "var(--muted)" not in label.get("color", ""):
+        return 0
+    return 1 if editor.get("display") in ("block", "grid", "flex") else 0
+'
+pr_report "pablo-code-review render: the editor of a draft is a full-width field of the page over its tokens, a minimum height and a vertical resize, in the monospaced face, under a painted label" \
+  "$(pr_py "import sys; sys.path.insert(0, sys.argv[2]); exec(sys.argv[3]); import review_render; print(check(review_render.HTML_STYLE))" "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_editor_style_check" | grep -qx 1 && echo 1 || echo 0)" \
+  "the field of the editor lost its own class, its box-sizing, its full width, its minimum height, its vertical resize, its monospaced face, its tokens or its box, or its label is unpainted or hidden"
+
 # A copy that works on a later press takes the fallback field away: the field the refused press left is not shown again, and
 # the status names the copy that worked.
 pr_report "pablo-code-review render: a copy that works after a refused one hides the fallback field the refusal left" \
@@ -4873,6 +5820,124 @@ pr_report "pablo-code-review render: a draft closing a script element, opening a
   "$(pr_py "exec(sys.argv[2]); import sys; sys.path.insert(0, sys.argv[3]); import review_render; print(check(sys.argv[4]))" "$pr_postit_escape_check" "$ROOT/skills/coding/pablo-code-review/scripts" "$(cat "$pr_rep_all")")" \
   "the payload element carries markup, or it decodes to something other than the payload"
 
+# The explanation of a finding lives in one dialog outside the page: the very sections the page built, moved and never
+# cloned, each one still holding its own blocks in the order the report writes them, and no Explanation section left in
+# #out. The ids of the findings stay in the tree, so #B1 keeps resolving and no id is written twice.
+pr_report "pablo-code-review render: one dialog holds the findings outside #out and the Explanation section leaves the page, the same sections with their blocks in the order of the report" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-dialog)" = 1 ] && echo 1 || echo 0)" \
+  "the page holds no dialog or more than one, the dialog is not closed or sits inside #out, a finding was cloned or lost, a block of a finding changed its place, or the Explanation section still sits in #out"
+
+# A click on a row of a findings table opens the dialog on the finding of that id alone. The row is what carries the id,
+# as data-finding and a class of its own, and the FYI table, which is no finding, carries neither.
+pr_report "pablo-code-review render: the non-interactive cell of a findings row opens the dialog on its finding alone and marks the row, the FYI row stays unmarked" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-row)" = 1 ] && echo 1 || echo 0)" \
+  "the row of a finding opened no dialog, marked no row or marked an FYI row, called showModal more than once, or left another finding in sight"
+
+# One hidden section per explained finding of the round, none while the dialog is closed and none for an FYI item, which
+# the report never explains: the dialog holds the twelve sections of the round and nothing else.
+pr_report "pablo-code-review render: every explained finding has one hidden section and the FYI items none, so the dialog opens on the one it was asked for" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-hidden)" = 1 ] && echo 1 || echo 0)" \
+  "a section of an explained finding was left in sight or missing, an FYI item got a section, or opening one finding left another visible"
+
+# The identifier of a row is a link to its own finding: the click opens the dialog and takes the jump away, so the page
+# never scrolls to content the dialog holds, and the hash of the page is left alone.
+pr_report "pablo-code-review render: the identifier of a row opens the dialog without jumping to the hidden content and writes no hash" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-id)" = 1 ] && echo 1 || echo 0)" \
+  "the identifier of a row jumped instead of opening the dialog, opened nothing, or wrote the hash of the page"
+
+# A row is a surface a reader clicks, not a form: a click on a box, a label or a link keeps its own action and opens nothing.
+pr_report "pablo-code-review render: a click on a box, a label or a link of a row keeps its action and opens no dialog, and the cell around them does" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-skip)" = 1 ] && echo 1 || echo 0)" \
+  "a click on an interactive control of a row opened the dialog, or a click on the cell itself opened nothing"
+
+# The hash of the page and the dialog say the same thing: a hash of an explanation opens it, any other hash closes the
+# dialog and walks the details as the page always did.
+pr_report "pablo-code-review render: the hash of an explanation opens its dialog, any other hash closes the dialog and walks the details, and the hash of the page is never rewritten" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-hash)" = 1 ] && echo 1 || echo 0)" \
+  "the hash of an explanation opened no dialog, another hash left the dialog open or opened no details, or the page rewrote its own hash"
+
+# One finding after the other: the dialog that is already open takes the next one, without a second showModal and without
+# a second dialog in the page.
+pr_report "pablo-code-review render: asking for another finding reuses the open dialog, with one showModal and one dialog in the page" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-switch)" = 1 ] && echo 1 || echo 0)" \
+  "a second finding called showModal again, opened a second dialog, or left the first finding in sight"
+
+# The three ways out, each handing the focus back to what opened the dialog, and the hash that opened it still there when
+# the dialog closes: the same hash opens it again.
+pr_report "pablo-code-review render: the button, Esc and the backdrop close the dialog and give the focus back to what opened it, and the same hash opens it again" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-close)" = 1 ] && echo 1 || echo 0)" \
+  "a way out left the dialog open or the focus elsewhere, a switch replaced the invoker the dialog came from, or the hash it was opened with no longer opened it"
+
+# Nothing outside the finding changes the modal: a click inside its content, and the two buttons that expand and collapse
+# the sections of the page, leave the dialog and the finding it shows exactly as they were.
+pr_report "pablo-code-review render: a click inside the content and the expand and collapse buttons leave the dialog and its finding untouched" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" modal-still)" = 1 ] && echo 1 || echo 0)" \
+  "a click inside the content closed the dialog, or the expand and collapse buttons opened, closed or changed the finding it showed"
+
+# The bar of the page jumps to the two sections left: the explanation is no section of the page any more, so neither the
+# bar nor the sections opened on load name it, and the modal is reached through the page and is not a second render.
+pr_modal_source_check='
+def block(source, name):
+    start = source.index("function " + name + "(")
+    depth = 0
+    for at in range(source.index("{", start), len(source)):
+        depth += {"{": 1, "}": -1}.get(source[at], 0)
+        if depth == 0:
+            return source[start:at + 1]
+    return ""
+
+def check(path):
+    page = open(path).read()
+    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    js = scripts[-1] if scripts else ""
+    if not js:
+        return 0
+    if not re.search(r"const OPEN_SECTIONS = \[\"Flow\", \"Findings\"\];", js):
+        return 0
+    jumps = re.search(r"const JUMP = (\[[^\n;]*\]);", js)
+    if not jumps or json.loads(jumps.group(1)) != [["Flow", "flow"], ["Findings", "findings"]]:
+        return 0
+    body = block(js, "main")
+    order = [body.find(call) for call in ("findingBlocks();", "findingModal();", "postitColumns();")]
+    if any(at < 0 for at in order) or order != sorted(order) or len(set(order)) != 3:
+        return 0
+    moved = block(js, "findingModal")
+    return 1 if "marked" not in moved and "innerHTML" not in moved and "cloneNode" not in moved else 0
+'
+pr_report "pablo-code-review render: the bar keeps Flow and Findings, the explanation is opened by a modal that runs after the findings are grouped and before the postit column, moving the nodes and rendering no markup" \
+  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_modal_source_check" "$pr_html")" \
+  "the bar still jumps to the explanation, the modal runs at another point of main, or it renders the findings a second time instead of moving them"
+
+# The dialog, its backdrop, its close button, the hidden finding and the row a reader clicks: each rule over the tokens of
+# the page, in the light scheme and in the dark one, and the sheet never reaches for !important.
+pr_modal_style_check="$pr_css_analyzer"'
+def check(style):
+    if "!important" in style:
+        return 0
+    rules = css_declarations(style)
+    dialog = rules.get(".finding-dialog", {})
+    if "var(--bg)" not in dialog.get("background", "") or "var(--fg)" not in dialog.get("color", ""):
+        return 0
+    if "var(--line)" not in dialog.get("border", "") and "var(--line)" not in dialog.get("border-color", ""):
+        return 0
+    backdrop = rules.get(".finding-dialog::backdrop", {})
+    close = rules.get(".finding-close", {})
+    row = rules.get(".finding-row", {})
+    hidden = rules.get("[hidden]", {})
+    if not backdrop.get("background") or not close.get("border") or not close.get("background"):
+        return 0
+    if "pointer" not in row.get("cursor", "") or "none" not in hidden.get("display", ""):
+        return 0
+    dark = [body for head, body in css_rules(style) if head == "@media (prefers-color-scheme: dark)"]
+    if not any(re.search(r"[.]finding-dialog::backdrop\s*\{[^{}]*background", each) for each in dark):
+        return 0
+    printed = [body for head, body in css_rules(style) if head == "@media print"]
+    return 1 if printed and re.search(r"[.]finding-dialog[^{}]*\{[^{}]*display:\s*none", printed[0]) else 0
+'
+pr_report "pablo-code-review render: the style layer paints the dialog, its backdrop in both schemes, its close button, the hidden finding and the row, and the printed page hides the dialog" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_modal_style_check")" \
+  "the dialog, its backdrop, its close button, the hidden finding or the row goes unpainted, the dark scheme states no backdrop, the printed page keeps the dialog, or the sheet reaches for !important"
+
 # pablo-code-review postit: which items of a round become review comments, the selection they fill and the plan that
 # carries them. The render base round holds the interpretation, the comments and the items of the pipeline fixture.
 # pr_postit_py <label> <python code over review_render, manifest, items_doc and interpretation> <expected output>: the code's printed output.
@@ -4893,8 +5958,6 @@ PY
   pr_report "pablo-code-review postit: $1" "$([ "$got" = "$3" ] && echo 1 || echo 0)" "got '$got'"
 }
 
-# The two gates left, and the one that went: the target and the draft with no comment already raised decide whether an item
-# can be posted, while its severity and its locations decide nothing about it.
 # The two gates left, and the one that went: the target and the draft with no comment already raised decide whether an item
 # can be posted, while its severity and its locations decide nothing about it.
 pr_postit_matrix='
@@ -4925,18 +5988,26 @@ pr_postit_py "the eligibility matrix: a pull request item that carries a draft a
   "$pr_postit_matrix" \
   'eligible=True|range target=False|null draft=False|existing comment=False|no entry=False|no location=True|two locations=True|location without a line=True|optional severity=True'
 
+# The selection is schema v2 and every comment declares whether the user wrote its body: the page gains an editable
+# draft, so the payload of the round opens with `edited: false` and the seven keys of a comment.
 pr_postit_payload='
 payload = review_render.postit_payload(manifest, items_doc, interpretation)
 print(",".join(payload))
 print("; ".join(str(payload[key]) for key in ("schema", "target", "round", "head_sha", "report")))
 print("|".join("{}:{}:{}:{}:{}".format(c["id"], c["severity"], c["path"], c["start"], c["end"]) for c in payload["comments"]))
 print(all(c["draft"] == interpretation["items"][c["id"]]["draft"] for c in payload["comments"]))
+print("|".join(",".join(sorted(c)) for c in payload["comments"]))
+print(all(c["edited"] is False for c in payload["comments"]))
 '
-pr_postit_payload_want='schema,target,round,head_sha,report,comments
-pablo-code-review/postit/v1; https://git.example.test/acme/widget/pull/12; 1; 0123456789abcdef0123456789abcdef01234567; acme-widget-pr12-r1.md
+pr_postit_payload_keys='draft,edited,end,id,path,severity,start'
+pr_postit_payload_keys="$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys"
+pr_postit_payload_want="schema,target,round,head_sha,report,comments
+pablo-code-review/postit/v2; https://git.example.test/acme/widget/pull/12; 1; 0123456789abcdef0123456789abcdef01234567; acme-widget-pr12-r1.md
 B1:BLOCK:src/pay.ts:30:32|H1:HIGH:src/new-util.ts:2:None|L1:LOW:src/order.ts:15:None|L2:LOW:src/pay.ts:31:33|N1:NIT:src/new-util.ts:3:None|G1:GAP:src/order.ts:10:None|G2:GAP:None:None:None|Q1:QUESTION:src/new-util.ts:5:None|Q2:QUESTION:src/other.ts:7:None|Q3:QUESTION:tests/checkout.spec.ts:14:None|Q4:QUESTION:None:None:None
-True'
-pr_postit_py "the payload: every item with a draft and no comment already raised in report order, the report of the round and the first location of each, null on all three where the item cites no location, and end null where the location has no range" \
+True
+$pr_postit_payload_keys
+True"
+pr_postit_py "the payload: every item with a draft and no comment already raised in report order, the report of the round and the first location of each, null on all three where the item cites no location, end null where the location has no range, and the seven keys of a comment with edited false on all of them" \
   "$pr_postit_payload" "$pr_postit_payload_want"
 
 pr_postit_first_location='
@@ -5016,8 +6087,10 @@ pr_selection "a selection missing a top-level key is rejected" 'del doc["report"
   "${S}\$: missing key \"report\""
 pr_selection "a selection with an extra top-level key is rejected" 'doc["note"] = "x"' \
   "${S}\$: unknown key \"note\""
-pr_selection "a schema other than the postit schema is rejected" 'doc["schema"] = "pablo-code-review/postit/v2"' \
-  "${S}schema: must be \"pablo-code-review/postit/v1\""
+# The schema of the selection is v2 since a comment declares whether the user wrote its body: a payload that still
+# declares the schema the page shipped before the editable draft is refused with the schema it must carry now.
+pr_selection "a payload that still declares the schema v1 is rejected" 'doc["schema"] = "pablo-code-review/postit/v1"' \
+  "${S}schema: must be \"pablo-code-review/postit/v2\""
 pr_selection "a target other than the one of the manifest is rejected" 'doc["target"] = "https://git.example.test/acme/widget/pull/9"' \
   "${S}target: must be the target of the manifest: https://git.example.test/acme/widget/pull/12"
 pr_selection "a round other than the one of the manifest is rejected" 'doc["round"] = 2' \
@@ -5079,6 +6152,90 @@ pr_selection_parse "a selection file that is not JSON is rejected" 'text = "{"' 
 pr_selection_parse "a repeated key in the selection file is rejected" 'text = text.replace("\"target\":", "\"target\":\"a\",\"target\":", 1)' \
   "${S}\$: duplicate key \"target\""
 
+# pablo-code-review postit validation: the edited mark of a selection comment, and the draft rule it chooses. Each case
+# lists the edits `edits` holds, one per boundary, and prints the violations each of them draws on a fresh payload of the
+# round, `-` standing for a document with none.
+pr_edited() {
+  want "pablo-code-review postit validation: $1" || return 0
+  local got
+  got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_r_base" "$2" <<'PY' 2>&1
+import json, sys
+scripts, base, code = sys.argv[1:]
+sys.path.insert(0, scripts)
+import review_render
+manifest = json.load(open(base + "/manifest.json"))
+items_doc = json.load(open(base + "/items.json"))
+interpretation = json.load(open(base + "/interpretation.json"))
+edits = []
+exec(code)
+for edit in edits:
+    doc = review_render.postit_payload(manifest, items_doc, interpretation)
+    edit(doc)
+    print("\n".join(review_render.validate_selection(doc, manifest, items_doc, interpretation)) or "-")
+PY
+)"
+  pr_report "pablo-code-review postit validation: $1" "$([ "$got" = "$3" ] && echo 1 || echo 0)" "got '$got'"
+}
+
+pr_edited "the edited mark is required and must be a JSON boolean: a comment without it is rejected, and so is 0, 1, \"false\" and null" \
+'
+def without(doc):
+    del doc["comments"][0]["edited"]
+def zero(doc):
+    doc["comments"][0]["edited"] = 0
+def one(doc):
+    doc["comments"][0]["edited"] = 1
+def written(doc):
+    doc["comments"][0]["edited"] = "false"
+def null(doc):
+    doc["comments"][0]["edited"] = None
+edits += [without, zero, one, written, null]
+' \
+"$(printf '%s\n%s\n%s\n%s\n%s' "${S}comments[0]: missing key \"edited\"" "${S}comments[0].edited: must be a boolean" "${S}comments[0].edited: must be a boolean" "${S}comments[0].edited: must be a boolean" "${S}comments[0].edited: must be a boolean")"
+
+pr_edited "the edited mark chooses the draft rule and nothing else: a body kept as the report writes it and a body the user rewrote are both accepted, an altered body under edited false keeps its message, and the id, the severity and the location are compared either way" \
+'
+def kept(doc):
+    doc["comments"][1]["edited"] = True
+def rewritten(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["draft"] = "Could we rethrow after logging the ids?"
+def altered(doc):
+    doc["comments"][1]["draft"] += "."
+def ineligible(doc):
+    doc["comments"][0]["edited"] = True
+    doc["comments"][0]["id"] = "H2"
+def reseverity(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["severity"] = "LOW"
+def misplaced(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["path"] = "src/order.ts"
+edits += [kept, rewritten, altered, ineligible, reseverity, misplaced]
+' \
+"$(printf '%s\n%s\n%s\n%s\n%s\n%s' '-' '-' "${S}comments[1].draft: must be the draft interpretation.json holds" "${S}comments[0].id: H2 is not eligible for postit" "${S}comments[1].severity: must be \"HIGH\"" "${S}comments[1].path: must be \"src/new-util.ts\"")"
+
+pr_edited "a body the user wrote has to be a body: edited true with a null, a number, an empty string or white space is rejected, since the comment it stands for would reach the pull request empty" \
+'
+def noBody(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["draft"] = None
+def numberBody(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["draft"] = 5
+def emptyBody(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["draft"] = ""
+def blankBody(doc):
+    doc["comments"][1]["edited"] = True
+    doc["comments"][1]["draft"] = " \n\t"
+edits += [noBody, numberBody, emptyBody, blankBody]
+' \
+"${S}comments[1].draft: must be a non-empty string when edited is true
+${S}comments[1].draft: must be a non-empty string when edited is true
+${S}comments[1].draft: must be a non-empty string when edited is true
+${S}comments[1].draft: must be a non-empty string when edited is true"
+
 # The command: the round of the pipeline fixture, finalized, with the selection file its payload fills.
 pr_postit_work="$(pr_collected postit-base "$pr_merge")"
 python3 "$code_review" finalize "$pr_postit_work" > /dev/null 2>&1
@@ -5118,41 +6275,63 @@ pr_postit_before="$(pr_digest "$pr_postit_work")"
 env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_postit_work" --selection "$pr_postit_work/selection.json" \
   > "$pr_postit_out" 2> "$pr_postit_err"
 status=$?
+# The plan line carries the edited mark of every comment and the body that goes out: the draft of the report when the
+# user kept it, the body the user wrote when they marked it, always in the order the selection file holds.
 pr_postit_plan='
 import json, re
-def check(out, want, interpretation):
-    lines = open(out).read().split("\n")
-    while lines and lines[-1] == "":
-        lines.pop()
-    head = "code-review: postit plan; target: https://git.example.test/acme/widget/pull/12; round: 1; head_sha: 0123456789abcdef0123456789abcdef01234567; comments: 11"
+def check(out, want, selection, interpretation):
+    lines = [line for line in open(out).read().split("\n") if line]
+    doc = json.load(open(selection))
+    head = ("code-review: postit plan; target: https://git.example.test/acme/widget/pull/12; round: 1; "
+            "head_sha: 0123456789abcdef0123456789abcdef01234567; comments: " + str(len(doc["comments"])))
     if not lines or lines[0] != head:
         return 0
     drafts = json.load(open(interpretation))["items"]
+    bodies = {entry["id"]: entry["draft"] for entry in doc["comments"]}
     seen = []
     for line in lines[1:]:
-        found = re.fullmatch(r"code-review: postit ([A-Z][0-9]+); severity: ([A-Z]+); location: (\S+); body: (.+)", line)
+        found = re.fullmatch(r"code-review: postit ([A-Z][0-9]+); severity: ([A-Z]+); location: (\S+); edited: (true|false); body: (.+)", line)
         if not found:
             return 0
-        name, severity, where, body = found.groups()
-        if body != json.dumps(drafts[name]["draft"], ensure_ascii=False):
+        name, severity, where, edited, body = found.groups()
+        if body != json.dumps(bodies[name], ensure_ascii=False):
             return 0
-        seen.append(name + "|" + severity + "|" + where)
+        if edited == "false" and bodies[name] != drafts[name]["draft"]:
+            return 0
+        seen.append(name + "|" + severity + "|" + where + "|" + edited)
     return 1 if "\n".join(seen) == want else 0
 '
-pr_postit_want='B1|BLOCK|src/pay.ts:30-32
-H1|HIGH|src/new-util.ts:2
-L1|LOW|src/order.ts:15
-L2|LOW|src/pay.ts:31-33
-N1|NIT|src/new-util.ts:3
-G1|GAP|src/order.ts:10
-G2|GAP|general
-Q1|QUESTION|src/new-util.ts:5
-Q2|QUESTION|src/other.ts:7
-Q3|QUESTION|tests/checkout.spec.ts:14
-Q4|QUESTION|general'
-pr_report "pablo-code-review postit: a valid selection prints the plan line, one line per comment in the order of the file, the range of a line, and location: general for an item that cites none, and no stderr" \
-  "$([ "$status" -eq 0 ] && [ "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4], sys.argv[5]))" "$pr_postit_plan" "$pr_postit_out" "$pr_postit_want" "$pr_postit_work/interpretation.json")" = 1 ] && [ ! -s "$pr_postit_err" ] && echo 1 || echo 0)" \
+pr_postit_want='B1|BLOCK|src/pay.ts:30-32|false
+H1|HIGH|src/new-util.ts:2|false
+L1|LOW|src/order.ts:15|false
+L2|LOW|src/pay.ts:31-33|false
+N1|NIT|src/new-util.ts:3|false
+G1|GAP|src/order.ts:10|false
+G2|GAP|general|false
+Q1|QUESTION|src/new-util.ts:5|false
+Q2|QUESTION|src/other.ts:7|false
+Q3|QUESTION|tests/checkout.spec.ts:14|false
+Q4|QUESTION|general|false'
+pr_report "pablo-code-review postit: a valid selection prints the plan line, one line per comment in the order of the file, the range of a line, location: general for an item that cites none, the edited mark of each and the body of the report, and no stderr" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]))" "$pr_postit_plan" "$pr_postit_out" "$pr_postit_want" "$pr_postit_work/selection.json" "$pr_postit_work/interpretation.json")" = 1 ] && [ ! -s "$pr_postit_err" ] && echo 1 || echo 0)" \
   "exit $status, output '$(cat "$pr_postit_out")', stderr '$(cat "$pr_postit_err")'"
+
+# A body the user rewrote goes out as written, whatever the report holds, and a comment the user left alone keeps the
+# draft of the report; both follow the order of the selection file, not the order of the report.
+pr_write_selection "$pr_c_root/postit-edited.json" 'kept = {entry["id"]: entry for entry in doc["comments"]}
+kept["H1"]["edited"] = True
+kept["H1"]["draft"] = "Could we assert the rounding on a value with three decimals?"
+doc["comments"] = [kept["H1"], kept["B1"]]'
+pr_postit_edited_out="$pr_c_root/postit-edited.out"
+pr_postit_edited_err="$pr_c_root/postit-edited.err"
+env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_postit_work" --selection "$pr_c_root/postit-edited.json" \
+  > "$pr_postit_edited_out" 2> "$pr_postit_edited_err"
+status=$?
+pr_postit_edited_want='H1|HIGH|src/new-util.ts:2|true
+B1|BLOCK|src/pay.ts:30-32|false'
+pr_report "pablo-code-review postit: an edited comment prints edited: true and the body the user wrote, an unedited one prints edited: false and the draft of the report, and the plan follows the order of the file" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]))" "$pr_postit_plan" "$pr_postit_edited_out" "$pr_postit_edited_want" "$pr_c_root/postit-edited.json" "$pr_postit_work/interpretation.json")" = 1 ] && [ ! -s "$pr_postit_edited_err" ] && echo 1 || echo 0)" \
+  "exit $status, output '$(cat "$pr_postit_edited_out" 2>/dev/null)', stderr '$(cat "$pr_postit_edited_err" 2>/dev/null)'"
 pr_report "pablo-code-review postit: the command leaves the work dir as it found it and never calls gh" \
   "$([ "$status" -eq 0 ] && [ "$(pr_digest "$pr_postit_work")" = "$pr_postit_before" ] && [ ! -s "$pr_postit_calls" ] && echo 1 || echo 0)" \
   "gh calls '$(cat "$pr_postit_calls" 2>/dev/null)', work dir changed: $(pr_digest "$pr_postit_work") vs $pr_postit_before"
@@ -5163,6 +6342,16 @@ status=$?
 pr_report "pablo-code-review postit: a selection that breaks the contract is exit 1 with one line per violation, naming the file the command received, and no plan" \
   "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-bad.err")" = "$(printf '%s\n%s' "code-review: $pr_c_root/postit-bad.json: comments[1].draft: must be the draft interpretation.json holds" "code-review: $pr_c_root/postit-bad.json: comments[1].severity: must be \"HIGH\"")" ] && echo 1 || echo 0)" \
   "exit $status, stdout '$out', stderr '$(cat "$pr_c_root/postit-bad.err")'"
+
+# An edited body of white space is no body: the selection the page would hand over is refused, and the command writes
+# nothing, posts nothing and leaves gh alone.
+pr_write_selection "$pr_c_root/postit-blank.json" 'doc["comments"][0]["edited"] = True; doc["comments"][0]["draft"] = " \n\t"'
+pr_postit_blank_before="$(pr_digest "$pr_postit_work")"
+out="$(env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_postit_work" --selection "$pr_c_root/postit-blank.json" 2> "$pr_c_root/postit-blank.err")"
+status=$?
+pr_report "pablo-code-review postit: a selection whose edited body is white space produces no plan, exit 1 with the line of the rule, and leaves the work dir and gh alone" \
+  "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-blank.err")" = "code-review: $pr_c_root/postit-blank.json: comments[0].draft: must be a non-empty string when edited is true" ] && [ "$(pr_digest "$pr_postit_work")" = "$pr_postit_blank_before" ] && [ ! -s "$pr_postit_calls" ] && echo 1 || echo 0)" \
+  "exit $status, stdout '$out', stderr '$(cat "$pr_c_root/postit-blank.err")', gh calls '$(cat "$pr_postit_calls" 2>/dev/null)'"
 
 # An interpretation.json that breaks its contract is refused with the line of the rule it breaks, never as a traceback:
 # the postit step reads the judgment the same way render does.

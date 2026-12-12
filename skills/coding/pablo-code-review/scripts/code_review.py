@@ -743,7 +743,11 @@ def postit(args: argparse.Namespace) -> int:
     )
     for comment in doc["comments"]:
         body = json.dumps(comment["draft"], ensure_ascii=False)
-        print(f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {postit_location(comment)}; body: {body}")
+        edited = "true" if comment["edited"] else "false"
+        print(
+            f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {postit_location(comment)}; "
+            f"edited: {edited}; body: {body}"
+        )
     return 0
 
 

@@ -43,11 +43,13 @@ reader more than it gives a person.
 
 In `pr-review`, `render` also writes `<slug>-r<k>.html` beside the report and prints its path, and a
 person opens it there; no script opens it. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
-collapses the report by section (Flow, Findings, FYI, Explanation, Prior rounds), with expand all and
-collapse all buttons that act on those sections only; the findings of the Explanation are plain, not
-collapsible. The ID of a finding in the Findings tables links to its explanation (`#B1`), whose section
-opens when the link is followed or the page is loaded with that anchor; FYI ids stay plain, they have no
-explanation. `Sources:` and `Locations:` are on separate lines. Only http and https links are kept. It embeds the report text and renders it in the browser with `marked`,
+collapses the report by section (Flow, Findings, FYI, Prior rounds), with expand all and
+collapse all buttons that act on those sections only. A finding has no section of its own: a row of
+the Findings tables, its id and the URL `#B1` all open it in a dialog, which closes with its `Close`
+button, `Esc` or a click on the backdrop. The dialog holds the id, the severity, the location, the
+sources, the fragment of the diff, the explanation, its example and its suggested fix; the page
+carries no Explanation section, and the report keeps its `## Explanation`. FYI ids stay plain, they
+have no explanation. `Sources:` and `Locations:` are on separate lines. Only http and https links are kept. It embeds the report text and renders it in the browser with `marked`,
 `mermaid` and `highlight.js` loaded from jsdelivr at pinned versions with integrity hashes, so it needs
 network access; without it, the page falls back to the raw Markdown. Code blocks are highlighted by the
 language of their fence (Scala, Groovy and `.properties` come as separate language files;
@@ -68,11 +70,14 @@ the block. A code block whose non-blank lines all open with `+`, `-` or a space,
 them a change, is read as a diff fragment: it is painted line by line by its marker, added and
 removed lines tinted and context muted, and the syntax highlighter never sees it. Printing hides
 the toolbar of expand, collapse and jump controls and the floating posting button, opens every
-section, and keeps a finding, a code block and a table from splitting across pages.
+section, and keeps a finding, a code block and a table from splitting across pages; the
+explanations are not printed at all, because they live in the dialog.
 
 The page is also where a comment gets picked. Every row of the Findings tables carries a `Post it`
 box, and so does the title of every explanation: unticked and operable when the item is postable,
-disabled when it is not, which is the only thing that tells the two apart. An item of a pull request
+disabled when it is not, which is the only thing that tells the two apart. The finding dialog opens
+the draft of a postable item in a field the reader can edit, and an item the payload left out keeps
+the draft blockquote the report wrote, with nothing to type in. An item of a pull request
 target is postable when it carries a draft and no comment already raised, and nothing else on the page
 carries a box. Where the comment lands is the item's business, never a condition: on the first
 location the item cites, and as a general comment on the pull request when it cites none or its first
@@ -84,9 +89,12 @@ and a clipboard that refuses the copy leaves the same JSON in a read-only field 
 already selected, for the person to copy by hand. The button hides itself when the round holds
 nothing postable and stays disabled until a box is ticked, and a commit range admits no posting: it
 has no button, and nothing on its page can be ticked. The JSON carries `schema`
-(`pablo-code-review/postit/v1`), the target, the round, the head sha, the report name and one entry
-per ticked item with its id, severity, path, start, end and draft, and `path`, `start` and `end` are
-null when the comment is general. Copying it publishes nothing.
+(`pablo-code-review/postit/v2`), the target, the round, the head sha, the report name and one entry
+per ticked item with its id, severity, path, start, end, `edited` and draft, and `path`, `start` and
+`end` are null when the comment is general. `edited` is a boolean on every comment: `false` with the
+draft the report writes, `true` with the text left in the page. An `edited: false` body must be the
+draft `interpretation.json` holds; an `edited: true` one is free of it and only has to be non-empty.
+An edit changes neither what can be ticked nor where a comment lands. Copying it publishes nothing.
 
 Every code fence of the published report declares a language. A fragment uses the suffix of its file
 and `text` when the path has none; a `fix` should open with the language of its code, and a bare
@@ -220,7 +228,9 @@ complete without it.
   removes either of them automatically, so they are deleted by hand when the space matters.
 - The JSON of a selection, when a person ticks the boxes of the html, reaches that person's clipboard
   and nothing else: no file of the out-dir and none of the round holds it, and the temporary file the
-  pasted JSON is written to for `postit` lives outside both. Losing it costs nothing, because the
+  pasted JSON is written to for `postit` lives outside both. The drafts edited in the page live no
+  longer than that tab: they are in the copied JSON and nowhere else, so a reload drops them and the
+  report keeps the draft it wrote. Losing the JSON costs nothing, because the
   report keeps every draft it names.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
@@ -240,8 +250,9 @@ draft comment matches the comment already on the line.
 
 A third decision belongs to you and is smaller: which items go out as comments. Ticking a box in the
 html and handing over the JSON the page copied is a selection, and `postit` prints the plan it
-implies: one line per comment with its id, its severity, its location and its body, and
-`location: general` for a draft with no line to land on. It does not authorize the posting:
+implies: one line per comment with its id, its severity, its location, `edited: true` or
+`edited: false` and its body, and `location: general` for a draft with no line to land on. It does
+not authorize the posting:
 your express word for that turn is what allows `gh` to write on the pull request, and the ids in the
 answer are the record of what went out.
 
