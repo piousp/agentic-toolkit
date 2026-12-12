@@ -5259,6 +5259,7 @@ if (kind === "editor-only") {
     const label = editorOf(box);
     const area = label.children.find((node) => node.tagName === "TEXTAREA" && hasClass(node, "postit-editor-area"));
     return Boolean(area) && area.value === draftsOf.get(box.children[0].id)
+      && area.id === "draft-" + box.children[0].id && label.htmlFor === area.id
       && label.children.some((node) => node.textContent === "Draft comment")
       && quotedIn(box).length === 0;
   });

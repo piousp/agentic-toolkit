@@ -1696,6 +1696,10 @@ function postitEditor(id) {
   name.textContent = "Draft comment";
   const area = document.createElement("textarea");
   area.className = "postit-editor-area";
+  area.id = "draft-" + id;
+  name.id = "draft-label-" + id;
+  label.htmlFor = area.id;
+  area.setAttribute("aria-labelledby", name.id);
   area.value = comment ? comment.draft : "";
   area.addEventListener("input", () => drafts.set(id, area.value));
   label.append(name, area);
