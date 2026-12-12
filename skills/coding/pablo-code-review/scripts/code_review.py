@@ -721,10 +721,19 @@ def postit(args: argparse.Namespace) -> int:
     if manifest["target"]["kind"] != "pr":
         raise Guard("postit requires a pull request target", 2)
     items_doc = read_object(work / "items.json", ITEMS_KEYS)
-    interpretation = read_object(work / "interpretation.json", ("items",))
-    doc, problems = review_render.parse_selection(read_text(Path(args.selection)))
+    interpretation, problems = review_render.parse_interpretation(read_text(work / "interpretation.json"))
+    if problems:
+        raise refuse(problems, 1)
+    comments = read_object(work / "comments.json", COMMENTS_KEYS) if (work / "comments.json").exists() else None
+    problems = review_render.validate_interpretation(
+        interpretation, items_doc, items_doc["nodes"], manifest["prior"], comments
+    )
+    if problems:
+        raise refuse(problems, 1)
+    selection = Path(args.selection)
+    doc, problems = review_render.parse_selection(read_text(selection), args.selection)
     if not problems:
-        problems = review_render.validate_selection(doc, manifest, items_doc, interpretation)
+        problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=args.selection)
     if problems:
         raise refuse(problems, 1)
     print(

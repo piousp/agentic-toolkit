@@ -70,10 +70,11 @@ removed lines tinted and context muted, and the syntax highlighter never sees it
 the toolbar of expand, collapse and jump controls and the floating posting button, opens every
 section, and keeps a finding, a code block and a table from splitting across pages.
 
-The page is also where a comment gets picked. Every postable item carries a `Post it` box, unticked
-and operable, in its row of the Findings tables and beside the title of its explanation: an item of a
-pull request target is postable when it has a draft, no `existing_comment` and exactly one location
-with a line, and nothing else on the page carries a box. A floating `Post checked comments` button
+The page is also where a comment gets picked. Every row of the Findings tables carries a `Post it`
+box, and so does the title of every explanation: unticked and operable when the item is postable,
+disabled when it is not, which is the only thing that tells the two apart. An item of a pull request
+target is postable when it has a draft, no `existing_comment` and exactly one location with
+a line, and nothing else on the page carries a box. A floating `Post checked comments` button
 then downloads the ticked items as `<slug>-r<k>-postit.json` and copies the same JSON to the
 clipboard, saying so when the copy failed. The button hides itself when the round holds nothing
 postable and stays disabled until a box is ticked. The file carries `schema`

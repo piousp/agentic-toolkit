@@ -1,4 +1,5 @@
-"""Validation of interpretation.json and of the mermaid block, and the rendering of the report. Pure functions, no I/O."""
+"""Validation of interpretation.json, of the mermaid block and of the postit selection, and the rendering of the report
+and of its page. Pure functions, no I/O."""
 
 from __future__ import annotations
 
@@ -25,6 +26,12 @@ POSTIT_SCHEMA = "pablo-code-review/postit/v1"
 SELECTION_FILE = "selection.json"
 SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "comments"}
 SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "draft"}
+SELECTION_HINTS = {
+    "target": "the target of the manifest",
+    "round": "the round of the manifest",
+    "head_sha": "the head of the manifest",
+    "report": "the report of the round",
+}
 FLOWCHART = "flowchart TD"
 LADDER = (("BLOCK", "HIGH", "GAP"), ("MEDIUM",), ("LOW", "NIT"))
 TIERS = tuple(severity.name for severity in Severity if severity.name != "FYI")
@@ -170,9 +177,9 @@ def parse_interpretation(text: str) -> tuple[object, list[str]]:
     return parse_document(FILE, text)
 
 
-def parse_selection(text: str) -> tuple[object, list[str]]:
-    """Read selection.json; a repeated key or a syntax error makes the file ambiguous and is a violation."""
-    return parse_document(SELECTION_FILE, text)
+def parse_selection(text: str, label: str = SELECTION_FILE) -> tuple[object, list[str]]:
+    """Read a selection file; a repeated key or a syntax error makes the file ambiguous and is a violation."""
+    return parse_document(label, text)
 
 
 def validate_interpretation(
@@ -406,39 +413,42 @@ def postit_text(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def validate_selection(doc: object, manifest: dict, items_doc: dict, interpretation: dict) -> list[str]:
-    """Every violation of the selection contract, sorted, one `selection.json: <path>: <problem>` each."""
+def validate_selection(
+    doc: object, manifest: dict, items_doc: dict, interpretation: dict, label: str = SELECTION_FILE
+) -> list[str]:
+    """Every violation of the selection contract, sorted, one `<label>: <path>: <problem>` each."""
     if not isinstance(doc, dict):
-        return [f"{SELECTION_FILE}: $: must be an object"]
-    problems = [f'{SELECTION_FILE}: $: missing key "{key}"' for key in sorted(SELECTION_KEYS - set(doc))]
-    problems += [f'{SELECTION_FILE}: $: unknown key "{key}"' for key in sorted(set(doc) - SELECTION_KEYS)]
+        return [f"{label}: $: must be an object"]
+    problems = [f'{label}: $: missing key "{key}"' for key in sorted(SELECTION_KEYS - set(doc))]
+    problems += [f'{label}: $: unknown key "{key}"' for key in sorted(set(doc) - SELECTION_KEYS)]
     if problems:
         return problems
-    if doc["schema"] != POSTIT_SCHEMA:
-        problems.append(f'{SELECTION_FILE}: schema: must be "{POSTIT_SCHEMA}"')
-    wanted = {
-        "target": ("the target of the manifest", manifest["target"]["text"]),
-        "round": ("the round of the manifest", manifest["round"]),
-        "head_sha": ("the head of the manifest", manifest["head_sha"]),
-        "report": ("the report of the round", f"{manifest['slug']}-r{manifest['round']}.md"),
-    }
-    for key, (hint, value) in wanted.items():
-        if doc[key] != value or (key == "round" and isinstance(doc[key], bool)):
-            problems.append(f"{SELECTION_FILE}: {key}: must be {hint}: {value}")
+    payload = postit_payload(manifest, items_doc, interpretation)
+    schema = payload["schema"]
+    if doc["schema"] != schema:
+        problems.append(f'{label}: schema: must be "{schema}"')
+    for key, hint in SELECTION_HINTS.items():
+        if type(doc[key]) is not type(payload[key]) or doc[key] != payload[key]:
+            problems.append(f"{label}: {key}: must be {hint}: {payload[key]}")
     if not isinstance(doc["comments"], list):
-        return sorted(problems + [f"{SELECTION_FILE}: comments: must be a list"])
-    eligible = {comment["id"]: comment for comment in postit_payload(manifest, items_doc, interpretation)["comments"]}
+        return sorted(problems + [f"{label}: comments: must be a list"])
+    eligible = {comment["id"]: comment for comment in payload["comments"]}
     known = {item["id"] for item in items_doc["items"]}
     seen: set[str] = set()
     for index, entry in enumerate(doc["comments"]):
-        problems += selection_comment_problems(f"{SELECTION_FILE}: comments[{index}]", entry, known, eligible, seen)
+        prefix = f"{label}: comments[{index}]"
+        name = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(name, str) and name in seen:
+            problems.append(f"{prefix}.id: repeated id {name}")
+            continue
+        if isinstance(name, str):
+            seen.add(name)
+        problems += selection_comment_problems(prefix, entry, known, eligible)
     return sorted(problems)
 
 
-def selection_comment_problems(
-    prefix: str, entry: object, known: set[str], eligible: dict[str, dict], seen: set[str]
-) -> list[str]:
-    """The violations of one comment of a selection; a new id is registered in `seen`."""
+def selection_comment_problems(prefix: str, entry: object, known: set[str], eligible: dict[str, dict]) -> list[str]:
+    """The violations of one comment of a selection, its repetition left to the caller that walks the list."""
     if not isinstance(entry, dict):
         return [f"{prefix}: must be an object"]
     problems = [f'{prefix}: missing key "{key}"' for key in sorted(SELECTION_COMMENT_KEYS - set(entry))]
@@ -448,9 +458,6 @@ def selection_comment_problems(
     name = entry["id"]
     if not isinstance(name, str):
         return [f"{prefix}.id: must be a string"]
-    if name in seen:
-        return [f"{prefix}.id: repeated id {name}"]
-    seen.add(name)
     if name not in known:
         return [f"{prefix}.id: unknown id {name}"]
     if name not in eligible:
@@ -911,12 +918,10 @@ def finding_rows(listed: list[dict], places: Places) -> list[str]:
     ]
 
 
-def findings_body(listed: list[dict], places: Places, grouped: bool = True) -> str:
-    """The findings tables: one per report section, or the single table the mechanical report reads."""
+def findings_body(listed: list[dict], places: Places) -> str:
+    """The findings tables: one per report section."""
     if not listed:
         return "No findings."
-    if not grouped:
-        return "\n".join([TABLE_HEAD, TABLE_RULE] + finding_rows(listed, places))
     groups: dict[str, list[dict]] = {}
     for item in listed:
         groups.setdefault(report_section(item), []).append(item)
@@ -926,8 +931,8 @@ def findings_body(listed: list[dict], places: Places, grouped: bool = True) -> s
     )
 
 
-def findings_block(listed: list[dict], places: Places, grouped: bool = True) -> str:
-    return f"## Findings\n{findings_body(listed, places, grouped)}"
+def findings_block(listed: list[dict], places: Places) -> str:
+    return f"## Findings\n{findings_body(listed, places)}"
 
 
 def already_raised(comment: dict) -> str:
@@ -1030,7 +1035,8 @@ def render_findings(manifest: dict, items_doc: dict) -> str:
     ]
     blocks = [front_matter(front), verdict_heading(items_doc)]
     blocks.append("\n".join(summary_lines(manifest, items_doc, FINDINGS_TITLE)))
-    blocks.append(findings_block(listed, places, grouped=False))
+    rows = finding_rows(listed, places)
+    blocks.append("## Findings\n" + ("\n".join([TABLE_HEAD, TABLE_RULE] + rows) if rows else "No findings."))
     fyi = fyi_block(items, places)
     if fyi:
         blocks.append(fyi)
@@ -1192,7 +1198,8 @@ details > summary > h3 { font-size: .82rem; text-transform: uppercase; letter-sp
 .group-count { color: var(--muted); font-size: .75rem; font-weight: 400; }
 h1 .counts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
 h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: .78rem; }
-.chip { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 .45em; font-size: .72rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; color: var(--sev, var(--muted)); }
+.chip, .sev { display: inline-block; border-radius: 999px; font-weight: 600; text-transform: uppercase; white-space: nowrap; }
+.chip { border: 1px solid currentColor; padding: 0 .45em; font-size: .72rem; letter-spacing: .03em; color: var(--sev, var(--muted)); }
 .sev-block { --sev: var(--s-block); }
 .sev-high { --sev: var(--s-high); }
 .sev-medium { --sev: var(--s-medium); }
@@ -1208,12 +1215,13 @@ h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: .7
 .facts .v { overflow-wrap: anywhere; }
 .facts ol { list-style: decimal; margin: .2rem 0 .2rem 1.4rem; }
 .id-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); white-space: nowrap; }
-.sev { display: inline-block; border-radius: 999px; padding: .05em .6em; font-size: .68rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; color: var(--sev, var(--fg)); background: color-mix(in srgb, currentColor 14%, transparent); }
+.sev { padding: .05em .6em; font-size: .68rem; letter-spacing: .06em; color: var(--sev, var(--fg)); background: color-mix(in srgb, currentColor 14%, transparent); }
 .place-cell, .source-cell, .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
 .source-cell, .place-cell { white-space: nowrap; }
 .title-cell { width: 100%; min-width: 16rem; }
 .postit-head, .postit-cell { width: 1%; padding-right: .35rem; padding-left: .35rem; text-align: center; white-space: nowrap; }
 .postit-box { margin: 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
+.postit-box:disabled { cursor: not-allowed; opacity: .45; accent-color: var(--accent); }
 .finding { border-left: 3px solid var(--sev, var(--line)); border-radius: 0 6px 6px 0; background: var(--surface); padding: .55rem .9rem .6rem 1rem; margin: 1.4rem 0; }
 .finding > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin: 0 0 .35rem; }
 .finding .f-id, .finding .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); }
@@ -1239,6 +1247,7 @@ const postit = postitNode ? JSON.parse(JSON.parse(postitNode.textContent)) : nul
 const POSTIT = postit ? postit.comments : [];
 const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
 const POSTIT_HEAD = ["ID", "Severity", "Location", "Sources", "Title"];
+const DOWNLOAD_URL_LIFETIME_MS = 60000;
 const postitBoxes = new Map();
 let postitButton = null;
 let postitStatus = null;
@@ -1282,6 +1291,8 @@ function countFindings(nodes) {
   return nodes.reduce((total, node) => total + (node.tagName === "TABLE" ? Math.max(node.rows.length - 1, 0) : 0), 0);
 }
 function grouped(heading, nodes) {
+  const id = sectionId(heading);
+  if (id) heading.id = id;
   const parts = [heading];
   let group = null;
   let body = [];
@@ -1426,7 +1437,7 @@ function findingBlocks() {
       span("f-place", cut < 0 ? rest : rest.slice(0, cut)),
       span("f-title", cut < 0 ? "" : rest.slice(cut + 2)),
     );
-    if (POSTIT_IDS.has(found[1])) heading.prepend(postitBox(found[1]));
+    heading.prepend(postitBox(found[1]));
     const box = document.createElement("section");
     box.className = "finding sev-" + severity;
     heading.before(box);
@@ -1485,12 +1496,15 @@ function codeClass(info) {
   return FENCE_LANG.test(lang) ? ' class="language-' + lang + '"' : "";
 }
 function postitBox(id) {
+  const postable = POSTIT_IDS.has(id);
   const box = document.createElement("input");
   box.type = "checkbox";
   box.className = "postit-box";
   box.value = id;
   box.checked = false;
-  box.setAttribute("aria-label", "Post it " + id);
+  box.disabled = !postable;
+  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (not postable)");
+  if (!postable) return box;
   box.addEventListener("change", () => setPostitBoxes(id, box.checked));
   if (!postitBoxes.has(id)) postitBoxes.set(id, []);
   postitBoxes.get(id).push(box);
@@ -1514,11 +1528,11 @@ function isFindingsTable(table) {
 function postitCell(id) {
   const cell = document.createElement("td");
   cell.className = "postit-cell";
-  if (POSTIT_IDS.has(id)) cell.append(postitBox(id));
+  cell.append(postitBox(id));
   return cell;
 }
 function postitColumns() {
-  if (!postit) return;
+  if (!postit || !POSTIT.length) return;
   out.querySelectorAll("table").forEach((table) => {
     if (!isFindingsTable(table)) return;
     const head = document.createElement("th");
@@ -1558,7 +1572,7 @@ function postitDownload(text) {
   link.href = url;
   link.download = postitFileName();
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
 async function sendPostit() {
   const text = JSON.stringify(postitSelection(), null, 2);

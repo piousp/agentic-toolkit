@@ -2595,13 +2595,13 @@ for term in maybe perhaps possibly might probably potentially likely unlikely ap
     "interpretation.json: items.B1.draft: 1 hedge found ($term), BLOCK allows 0"
 done
 
-# A phrase hedge counts once: it does not add the shorter terms it contains, so one of them fits the MEDIUM budget.
+# A phrase of the vocabulary is reported as the phrase itself, not as the shorter term it contains: a BLOCK draft that carries
+# one names it, so a vocabulary that lost the phrase falls back to the term and the case goes red on the name it reads.
 for phrase in "It seems" "It appears" "It looks like"; do
   lower="$(printf '%s' "$phrase" | tr '[:upper:]' '[:lower:]')"
-  pr_validate_is "hedge-phrase-${lower// /-}" "one '$lower' is one hedge, so a MEDIUM draft is accepted" \
-    "next(i for i in items_doc[\"items\"] if i[\"id\"] == \"B1\")[\"severity\"] = \"MEDIUM\"
-doc[\"items\"][\"B1\"][\"draft\"] = \"$phrase the retry still sends the old idempotency key.\"" \
-    ''
+  pr_validate_is "hedge-phrase-${lower// /-}" "the phrase hedge '$lower' is one hedge in a BLOCK draft, reported as the phrase" \
+    "doc[\"items\"][\"B1\"][\"draft\"] = \"$phrase the retry still sends the old idempotency key.\"" \
+    "interpretation.json: items.B1.draft: 1 hedge found ($lower), BLOCK allows 0"
 done
 
 pr_validate_is hedge-phrase-plus-term "a phrase hedge and another term are two hedges, not three" \
@@ -2912,6 +2912,12 @@ exec(sys.argv[1])
 PY
 }
 
+# pr_script_diff <page> <bare page>: 1 when the page carries the payload element with its id and exactly one script element
+# and one closing element more than the same page without it, whatever else the page loads.
+pr_script_diff() {
+  pr_py 'page, bare = open(sys.argv[2]).read(), open(sys.argv[3]).read()
+print(1 if page.count("<script") == bare.count("<script") + 1 and page.count("</script") == bare.count("</script") + 1 and page.count("id=\"postit\"") == 1 and "id=\"postit\"" not in bare else 0)' "$1" "$2"
+}
 # The divider: one `---` between consecutive finding blocks of the Explanation, none before the first or after the last.
 pr_divider_check='
 def check(path):
@@ -2962,11 +2968,12 @@ pr_report "pablo-code-review render: the html pins the versions the renderer rec
 pr_report "pablo-code-review render: the html page structure: noscript fallback, mermaid initialised without autostart, collapsible findings and expand/collapse buttons" \
   "$([ "$(grep -c '<noscript><pre>' "$pr_html")" = 1 ] && grep -q 'startOnLoad: false' "$pr_html" && grep -q 'mermaid.run(' "$pr_html" && grep -q 'document.createElement("details")' "$pr_html" && grep -q 'Expand all' "$pr_html" && grep -q 'Collapse all' "$pr_html" && grep -q 'prefers-color-scheme: dark' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && ! grep -q 'OPEN_FINDING' "$pr_html" && grep -q 'querySelectorAll("#out > details")' "$pr_html" && echo 1 || echo 0)" "structure string missing"
 
-# The style layer of the page: it declares its own vertical rhythm instead of inheriting the one typebase.css sets in rem,
-# and no declaration reaches for !important to win the cascade.
-pr_style_check='
-def declarations(style):
-    rules = {}
+# One analyzer of the CSS of the page, shared by every case of the style layer: css_rules walks the sheet in source order,
+# nested at-rules included, and css_declarations folds the plain rules into selector -> declarations.
+pr_css_analyzer='
+def css_rules(style):
+    """Every rule of a sheet in source order, nested at-rules walked, as (head, body); an at-rule carries its own body."""
+    found = []
     def walk(text):
         pos = 0
         while True:
@@ -2980,16 +2987,28 @@ def declarations(style):
                 if depth == 0:
                     break
             body = text[opening + 1:at]
+            found.append((head, body))
             if head.startswith("@"):
                 walk(body)
-            else:
-                declared = [part.split(":", 1) for part in body.split(";") if ":" in part]
-                for selector in head.split(","):
-                    rules.setdefault(" ".join(selector.split()), {}).update((k.strip(), v.strip()) for k, v in declared)
             pos = at + 1
     walk(style)
-    return rules
+    return found
 
+def css_declarations(style):
+    """The declarations of every plain rule: selector -> property -> value, a later rule over an earlier one."""
+    rules = {}
+    for head, body in css_rules(style):
+        if head.startswith("@"):
+            continue
+        declared = [part.split(":", 1) for part in body.split(";") if ":" in part]
+        for selector in head.split(","):
+            rules.setdefault(" ".join(selector.split()), {}).update((k.strip(), v.strip()) for k, v in declared)
+    return rules
+'
+
+# The style layer of the page: it declares its own vertical rhythm instead of inheriting the one typebase.css sets in rem,
+# and no declaration reaches for !important to win the cascade.
+pr_style_check="$pr_css_analyzer"'
 def edges(declared):
     if "margin" in declared:
         parts = declared["margin"].split()
@@ -3002,7 +3021,7 @@ def stands(value):
 def check(path):
     page = open(path).read()
     style = re.search(r"<style>(.*?)</style>", page, re.S).group(1)
-    rules = declarations(style)
+    rules = css_declarations(style)
     if "!important" in style:
         return 0
     if not all("line-height" in rules.get(tag, {}) for tag in ("h1", "h2", "h3")):
@@ -3016,27 +3035,7 @@ pr_report "pablo-code-review render: the style layer rules the vertical rhythm o
 
 # typebase.css@0.5.1 declares `table td, table th` and `ul li, ol li`, two elements each, which outranks a rule of one element
 # whatever its position: the layer of the page has to declare its cells and its list items over the same two elements.
-pr_cascade_check='
-def declarations(style):
-    rules = {}
-    pos = 0
-    while True:
-        opening = style.find("{", pos)
-        if opening < 0:
-            return rules
-        head = " ".join(style[pos:opening].split())
-        depth = 0
-        for at in range(opening, len(style)):
-            depth += {"{": 1, "}": -1}.get(style[at], 0)
-            if depth == 0:
-                break
-        body = style[opening + 1:at]
-        if not head.startswith("@"):
-            declared = [part.split(":", 1) for part in body.split(";") if ":" in part]
-            for selector in head.split(","):
-                rules.setdefault(" ".join(selector.split()), {}).update((k.strip(), v.strip()) for k, v in declared)
-        pos = at + 1
-
+pr_cascade_check="$pr_css_analyzer"'
 def weight(selector):
     ids = len(re.findall(r"#[\w-]+", selector))
     rest = re.sub(r"#[\w-]+", " ", selector)
@@ -3054,7 +3053,7 @@ def wins(rules, sheet, prop, value):
 def check(style, sheet, wanted):
     if "!important" in style:
         return 0
-    rules = declarations(style)
+    rules = css_declarations(style)
     return 1 if all(wins(rules, sheet, prop, value) for prop, value in wanted) else 0
 '
 pr_report "pablo-code-review render: the style layer outranks typebase on the cells: the padding and the line-height of td and th stand, without !important" \
@@ -3063,29 +3062,10 @@ pr_report "pablo-code-review render: the style layer outranks typebase on the li
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE, "ul li", [("line-height", "1.45")]) and check(review_render.HTML_STYLE, "ol li", [("line-height", "1.45")]))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_cascade_check")" "a list item rule of one element loses to typebase's ul li, or the line-height of the items changed"
 
 # The design tokens of the report: one colour per severity, in the light scheme and in the dark one.
-pr_token_check='
+pr_token_check="$pr_css_analyzer"'
 def check(path):
     style = re.search(r"<style>(.*?)</style>", open(path).read(), re.S).group(1)
-    bodies = []
-    def walk(text):
-        pos = 0
-        while True:
-            opening = text.find("{", pos)
-            if opening < 0:
-                return
-            head = " ".join(text[pos:opening].split())
-            depth = 0
-            for at in range(opening, len(text)):
-                depth += {"{": 1, "}": -1}.get(text[at], 0)
-                if depth == 0:
-                    break
-            body = text[opening + 1:at]
-            if head.startswith("@"):
-                walk(body)
-            elif ":root" in [part.strip() for part in head.split(",")]:
-                bodies.append(body.replace(" ", ""))
-            pos = at + 1
-    walk(style)
+    bodies = [body.replace(" ", "") for head, body in css_rules(style) if ":root" in [part.strip() for part in head.split(",")]]
     names = ["block", "high", "medium", "low", "nit", "gap", "question", "fyi"]
     if len(bodies) != 2:
         return 0
@@ -3095,25 +3075,13 @@ pr_report "pablo-code-review render: the page style declares the eight severity 
   "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_token_check" "$pr_html")" "a severity token is missing from :root or from the dark block"
 
 # The findings tables: a head that stays in place while the table scrolls, and rows that alternate and answer the pointer.
-pr_table_check='
+pr_table_check="$pr_css_analyzer"'
 def check(path):
     style = re.search(r"<style>(.*?)</style>", open(path).read(), re.S).group(1)
     rules = {}
-    pos = 0
-    while True:
-        opening = style.find("{", pos)
-        if opening < 0:
-            break
-        head = " ".join(style[pos:opening].split())
-        depth = 0
-        for at in range(opening, len(style)):
-            depth += {"{": 1, "}": -1}.get(style[at], 0)
-            if depth == 0:
-                break
-        body = style[opening + 1:at]
+    for head, body in css_rules(style):
         if not head.startswith("@"):
             rules.setdefault(head, body)
-        pos = at + 1
     head_rule = rules.get("thead th", "").replace(" ", "")
     stripes = [key for key in rules if key.startswith("tbody tr:nth-child(") and ("even" in key or "odd" in key)]
     hover = [key for key in rules if key.startswith("tbody tr:hover")]
@@ -3135,32 +3103,7 @@ pr_report "pablo-code-review render: the style layer declares white-space: nowra
 # The box of a posteable item is a native checkbox: the layer hands it the accent token of the page through
 # accent-color, so it follows the palette of the light scheme and of the dark one instead of the default black,
 # it leaves its size to the browser, and it still reaches for no !important.
-pr_postit_box_check='
-def declarations(style):
-    rules = {}
-    def walk(text):
-        pos = 0
-        while True:
-            opening = text.find("{", pos)
-            if opening < 0:
-                return
-            head = " ".join(text[pos:opening].split())
-            depth = 0
-            for at in range(opening, len(text)):
-                depth += {"{": 1, "}": -1}.get(text[at], 0)
-                if depth == 0:
-                    break
-            body = text[opening + 1:at]
-            if head.startswith("@"):
-                walk(body)
-            else:
-                declared = [part.split(":", 1) for part in body.split(";") if ":" in part]
-                for selector in head.split(","):
-                    rules.setdefault(" ".join(selector.split()), {}).update((k.strip(), v.strip()) for k, v in declared)
-            pos = at + 1
-    walk(style)
-    return rules
-
+pr_postit_box_check="$pr_css_analyzer"'
 def token(scope, name):
     found = re.search(r"--" + re.escape(name) + r":\s*([^;}]+)", scope)
     return found.group(1).strip() if found else ""
@@ -3168,7 +3111,7 @@ def token(scope, name):
 def check(style):
     if "!important" in style:
         return 0
-    boxes = [decl for selector, decl in declarations(style).items() if "postit-box" in selector]
+    boxes = [decl for selector, decl in css_declarations(style).items() if "postit-box" in selector]
     if not boxes or not all(decl.get("accent-color") == "var(--accent)" for decl in boxes):
         return 0
     if any(prop in decl for decl in boxes for prop in ("width", "height", "font-size", "transform", "zoom")):
@@ -3180,28 +3123,29 @@ def check(style):
 pr_report "pablo-code-review render: the style layer gives the postit boxes the accent of the page, in both schemes, at their own size and without !important" \
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_box_check")" "a postit box keeps the default accent, takes a size of its own, or the layer reaches for !important"
 
+# The box of an item the payload left out stays in its row, so the rows read alike: the layer dims it and tells the
+# pointer it takes no click, and it still reaches for no !important.
+pr_postit_off_check='
+def check(style):
+    if "!important" in style:
+        return 0
+    found = re.search(r"[.]postit-box:disabled\s*\{([^}]*)\}", style)
+    if not found:
+        return 0
+    body = found.group(1).replace(" ", "")
+    return 1 if re.search(r"opacity:[.0-9]+", body) and "cursor:not-allowed" in body else 0
+'
+pr_report "pablo-code-review render: the style layer dims the box of an item the payload left out and tells the pointer so, without !important" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_off_check")" "the box of an item the payload left out looks like one that can be posted, or the layer reaches for !important"
+
 # The printed page: the sticky bar is noise on paper and every section goes out open.
-pr_print_check='
+pr_print_check="$pr_css_analyzer"'
 def check(path):
     style = re.search(r"<style>(.*?)</style>", open(path).read(), re.S).group(1)
-    body = None
-    pos = 0
-    while True:
-        opening = style.find("{", pos)
-        if opening < 0:
-            break
-        head = " ".join(style[pos:opening].split())
-        depth = 0
-        for at in range(opening, len(style)):
-            depth += {"{": 1, "}": -1}.get(style[at], 0)
-            if depth == 0:
-                break
-        if head == "@media print":
-            body = style[opening + 1:at]
-            break
-        pos = at + 1
-    if body is None:
+    bodies = [body for head, body in css_rules(style) if head == "@media print"]
+    if not bodies:
         return 0
+    body = bodies[0]
     hidden = re.search(r"[.]bar[^{}]*\{[^{}]*display:\s*none", body)
     shown = re.search(r"details[^{}]*\{[^{}]*display:\s*block", body)
     return 1 if hidden and shown else 0
@@ -3225,27 +3169,7 @@ pr_report "pablo-code-review render: the style layer paints the explanation of a
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_finding_check")" "the explanation keeps a bare left edge, with no surface or no padding"
 
 # The code of a block inside an explanation reads as its own surface, apart from the card, and keeps its border and its radius.
-pr_finding_pre_check='
-def declarations(style):
-    rules = {}
-    pos = 0
-    while True:
-        opening = style.find("{", pos)
-        if opening < 0:
-            return rules
-        head = " ".join(style[pos:opening].split())
-        depth = 0
-        for at in range(opening, len(style)):
-            depth += {"{": 1, "}": -1}.get(style[at], 0)
-            if depth == 0:
-                break
-        body = style[opening + 1:at]
-        if not head.startswith("@"):
-            declared = [part.split(":", 1) for part in body.split(";") if ":" in part]
-            for selector in head.split(","):
-                rules.setdefault(" ".join(selector.split()), {}).update((k.strip(), v.strip()) for k, v in declared)
-        pos = at + 1
-
+pr_finding_pre_check="$pr_css_analyzer"'
 def token(scope, name):
     found = re.search(r"--" + re.escape(name) + r":\s*([^;}]+)", scope)
     return found.group(1).strip() if found else ""
@@ -3260,7 +3184,7 @@ def check(path):
     if not found:
         return 0
     style = found.group(1)
-    rules = declarations(style)
+    rules = css_declarations(style)
     card, block, outer = rules.get(".finding", {}), rules.get(".finding pre", {}), rules.get("pre", {})
     if not card or not block or not outer:
         return 0
@@ -3304,7 +3228,7 @@ pr_report "pablo-code-review render: the page script adds the severity chips, th
   "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_script_check" "$pr_html")" "a decoration is missing from the script or main never runs it"
 
 # The severity of a row is the datum the report is read for: its own chip per level, painted as a pill, not bold text in a cell.
-pr_severity_check='
+pr_severity_check="$pr_css_analyzer"'
 def block(source, name):
     start = source.index("function " + name + "(")
     depth = 0
@@ -3324,13 +3248,44 @@ def check(path):
     if not re.search(r"[\"]sev sev-[\"]", chip) or "toLowerCase()" not in chip or "replaceChildren(" not in chip:
         return 0
     style = re.search(r"<style>(.*?)</style>", page, re.S).group(1)
-    pill = re.search(r"(?:^|\n)[.]sev \{([^{}]*)\}", style)
-    if not pill:
-        return 0
-    return 1 if all(re.search(prop + r":\s*\S", pill.group(1)) for prop in ("border-radius", "background", "color")) else 0
+    effective = {prop for selector, declared in css_declarations(style).items() if ".sev" in [part.strip() for part in selector.split(",")] for prop in declared}
+    return 1 if all(prop in effective for prop in ("border-radius", "background", "color")) else 0
 '
 pr_report "pablo-code-review render: the script emits the severity of a row as its chip per level and the layer paints it with a radius, a background and its colour" \
   "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3]))" "$pr_severity_check" "$pr_html")" "the severity is still text in the cell, or the chip of a level carries no radius, background or colour"
+
+# The chip of the header and the severity of a row are the same pill: one rule carries what the two have in common and
+# each keeps a modifier of its own, so the radius, the weight and the casing of a pill are written once.
+pr_pill_check="$pr_css_analyzer"'
+def rules(style):
+    found = []
+    for head, body in css_rules(style):
+        if head.startswith("@"):
+            continue
+        selectors = [sel.strip() for sel in head.split(",")]
+        props = [part.split(":", 1)[0].strip() for part in body.split(";") if ":" in part]
+        found.append((selectors, props))
+    return found
+
+def check(style):
+    if "!important" in style:
+        return 0
+    shared = [props for selectors, props in rules(style) if ".chip" in selectors and ".sev" in selectors]
+    if len(shared) != 1:
+        return 0
+    recipe = set(shared[0])
+    if not {"display", "border-radius", "font-weight", "text-transform", "white-space"} <= recipe:
+        return 0
+    modifiers = {name: [props for selectors, props in rules(style) if selectors == [name]] for name in (".chip", ".sev")}
+    if not all(len(alone) == 1 for alone in modifiers.values()):
+        return 0
+    return 1 if all(set(alone[0]) - recipe for alone in modifiers.values()) else 0
+'
+pr_report "pablo-code-review render: the chip of the header and the severity of a row share one pill rule and keep a modifier each" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_pill_check")" "a pill keeps its own copy of the shared recipe, or the two share no rule at all"
+
+pr_report "pablo-code-review render: the module docstring names the selection of the postit beside the interpretation and the mermaid block" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; text = (review_render.__doc__ or "").lower(); print(1 if all(word in text for word in ("interpretation.json", "mermaid", "selection")) else 0)' "$ROOT/skills/coding/pablo-code-review/scripts")" "the module docstring still promises only the interpretation.json and the mermaid block"
 
 # The colouring of a diff fragment: it reads the markers of a fragment, never a fix block, and it writes text, never markup.
 pr_diff_check='
@@ -4075,31 +4030,34 @@ pr_report "pablo-code-review render: the pure sheet is pure-min alone, with no r
   "$(pr_py "exec(sys.argv[2]); print(sheets_pure_only(open(sys.argv[3]).read()))" "$pr_sheet_check" "$pr_html")" "pure sheet layer wrong"
 
 # The page style reverts what the base sheets fix, so they never degrade the report.
-pr_style_check='
-def declarations(text, *selectors):
-    bodies = []
-    for heading, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text):
-        parts = [part.strip() for part in heading.split(",")]
-        if all(selector in parts for selector in selectors):
-            bodies.append(re.sub(r"\s+", " ", body))
-    return " ".join(bodies)
+pr_revert_check="$pr_css_analyzer"'
 def reverts(style):
-    html = declarations(style, "html")
-    table = declarations(style, "table")
-    cells = declarations(style, "table th", "table td")
-    ok = "font-size: 100%" in html and "font-family: system-ui, sans-serif" in html
-    ok = ok and "border-collapse: collapse" in table and "border-spacing: 0" in table and "overflow-x: auto" in table
-    ok = ok and all(needle in cells for needle in ("border: 1px solid var(--line)", "padding: .3rem .6rem", "line-height: 1.45", "text-align: left", "vertical-align: top"))
-    return 1 if ok and "background: var(--code)" in declarations(style, "th") else 0
+    rules = css_declarations(style)
+    html, table, head = rules.get("html", {}), rules.get("table", {}), rules.get("th", {})
+    cells = [rules.get("table th", {}), rules.get("table td", {})]
+    ok = html.get("font-size") == "100%" and html.get("font-family") == "system-ui, sans-serif"
+    ok = ok and table.get("border-collapse") == "collapse" and table.get("border-spacing") == "0" and table.get("overflow-x") == "auto"
+    wanted = {"border": "1px solid var(--line)", "padding": ".3rem .6rem", "line-height": "1.45", "text-align": "left", "vertical-align": "top"}
+    ok = ok and all(cell.get(prop) == value for cell in cells for prop, value in wanted.items())
+    return 1 if ok and head.get("background") == "var(--code)" else 0
 '
 pr_report "pablo-code-review render: the page style reverts what the base sheets fix on html, table and th, td and keeps the borders" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(reverts(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_style_check")" "page style does not revert the base sheets"
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(reverts(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_revert_check")" "page style does not revert the base sheets"
 
 pr_variant hostile-code 'doc["items"]["B1"]["fix"] = "```ts\nconst s = \"</script><img src=x onerror=alert(7)>\";\n```"
 doc["items"]["H1"]["example"] = "```text\n<!-- </script><script>alert(8)</script> -->\n```"'
 pr_hostile_html="${pr_vrep%.md}.html"
+# The same round without its payload: the page of a round with one holds exactly one script element more, whatever else the
+# page loads.
+pr_hostile_bare="$pr_c_root/hostile-bare.html"
+python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_vrep" "$pr_hostile_bare" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import review_render
+open(sys.argv[3], "w").write(review_render.render_html(open(sys.argv[2]).read()))
+PY
 pr_report "pablo-code-review render: hostile text inside code blocks stays inert in the html and still round-trips in the payload" \
-  "$([ "$status" -eq 0 ] && [ -s "$pr_hostile_html" ] && ! grep -qF '<img src=x' "$pr_hostile_html" && ! grep -qF '<script>alert' "$pr_hostile_html" && ! grep -qF '<!-- ' "$pr_hostile_html" && [ "$(grep -o '</script>' "$pr_hostile_html" | wc -l | tr -d ' ')" = 9 ] && [ "$(grep -o '<script' "$pr_hostile_html" | wc -l | tr -d ' ')" = 9 ] && pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '<img src=x onerror=alert(7)>' in a and '<script>alert(8)</script>' in a else 0)" "$pr_html_payload" "$pr_hostile_html" | grep -qx 1 && grep -q 'code: (token) =>' "$pr_hostile_html" && grep -q 'escapeHtml(token.text) + "</code></pre>' "$pr_hostile_html" && echo 1 || echo 0)" "hostile code text became live"
+  "$([ "$status" -eq 0 ] && [ -s "$pr_hostile_html" ] && ! grep -qF '<img src=x' "$pr_hostile_html" && ! grep -qF '<script>alert' "$pr_hostile_html" && ! grep -qF '<!-- ' "$pr_hostile_html" && [ "$(pr_script_diff "$pr_hostile_html" "$pr_hostile_bare")" = 1 ] && pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '<img src=x onerror=alert(7)>' in a and '<script>alert(8)</script>' in a else 0)" "$pr_html_payload" "$pr_hostile_html" | grep -qx 1 && grep -q 'code: (token) =>' "$pr_hostile_html" && grep -q 'escapeHtml(token.text) + "</code></pre>' "$pr_hostile_html" && echo 1 || echo 0)" "hostile code text became live"
 pr_variant link-injection \
   'doc["items"]["H1"]["explanation"] = "See [click](javascript:alert(1)) and ![p](data:text/html,x) and [v](vbscript:x) and <a href=\"javascript:alert(2)\">z</a>"'
 pr_inj_html="${pr_vrep%.md}.html"
@@ -4289,6 +4247,8 @@ sys.path.insert(0, sys.argv[1])
 import review_render
 open(sys.argv[3], "w").write(review_render.render_html(open(sys.argv[2]).read()))
 PY
+# The payload element decodes to the document it was built from: the keys in their order, the round, the head and the comments
+# of the round in report order. Which script element carries it is settled by pr_script_diff.
 pr_postit_payload_check='
 def element(page):
     found = re.findall(r"<script type=\"application/json\" id=\"postit\">(.*?)</script>", page, re.S)
@@ -4297,10 +4257,6 @@ def check(bare, page):
     without, with_payload = open(bare).read(), open(page).read()
     got = element(with_payload)
     if got is None or element(without) is not None:
-        return 0
-    if without.count("<script") != 8 or without.count("</script>") != 8:
-        return 0
-    if with_payload.count("<script") != 9 or with_payload.count("</script>") != 9:
         return 0
     if list(got) != ["schema", "target", "round", "head_sha", "report", "comments"]:
         return 0
@@ -4311,8 +4267,8 @@ def check(bare, page):
     return 1 if [comment["start"] for comment in got["comments"][:2]] == [30, 2] and got["comments"][0]["end"] == 32 else 0
 '
 pr_report "pablo-code-review render: the page carries the payload of the round once, and the page of a round with no payload holds one script element fewer" \
-  "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4]))" "$pr_postit_payload_check" "$pr_postit_bare" "$pr_html")" \
-  "the payload element is missing, doubled, or the page of a round without one changed its script elements"
+  "$([ "$(pr_script_diff "$pr_html" "$pr_postit_bare")" = 1 ] && pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4]))" "$pr_postit_payload_check" "$pr_postit_bare" "$pr_html" | grep -qx 1 && echo 1 || echo 0)" \
+  "the payload element is missing, doubled, or the page of a round without one did not hold exactly one script element fewer"
 
 # The page code that reads the payload: one node check per case, over the script of a generated page. A machine with no
 # node reports the case as passing, as the parse check of the page script does.
@@ -4365,11 +4321,17 @@ let postitStatus = null;
 const document = {
   body: { children: [], append(...kids) { this.children.push(...kids); } },
   createElement(tag) {
-    const node = { tagName: tag.toUpperCase(), children: [], className: "", value: "", checked: false };
+    const node = { tagName: tag.toUpperCase(), children: [], className: "", value: "", checked: false, id: "", textContent: "" };
     node.setAttribute = (name, value) => { node[name] = value; };
     node.append = (...kids) => { node.children.push(...kids); };
+    node.prepend = (...kids) => { node.children.unshift(...kids); };
+    node.replaceChildren = (...kids) => { node.children = kids; };
+    node.querySelector = () => null;
     node.addEventListener = (name, handler) => { node[name] = handler; };
     return node;
+  },
+  createTextNode(text) {
+    return { nodeType: 3, textContent: text };
   },
 };
 function setup(payload) {
@@ -4399,11 +4361,35 @@ if (kind === "cells") {
   const boxed = postitCell("B1");
   const box = boxed.children[0];
   const many = postitCell("H2");
+  const off = many.children[0];
   const noLine = postitCell("G2");
+  const offNoLine = noLine.children[0];
   say(boxed.children.length === 1 && Boolean(box) && box.tagName === "INPUT" && box.type === "checkbox"
     && box.className === "postit-box" && box.value === "B1" && box["aria-label"] === "Post it B1"
     && box.checked === false && box.disabled !== true
-    && many.children.length === 0 && noLine.children.length === 0);
+    && many.children.length === 1 && Boolean(off) && off.tagName === "INPUT" && off.type === "checkbox"
+    && off.className === "postit-box" && off.value === "H2" && off.checked === false && off.disabled === true
+    && off["aria-label"] === "Post it H2 (not postable)"
+    && noLine.children.length === 1 && Boolean(offNoLine) && offNoLine.value === "G2" && offNoLine.checked === false
+    && offNoLine.disabled === true && offNoLine["aria-label"] === "Post it G2 (not postable)");
+}
+if (kind === "off-boxes") {
+  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitCell", "sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  setup(real);
+  postitPanel();
+  const live = postitBox("B1");
+  const off = postitCell("H2").children[0];
+  setPostitBoxes("H2", true);
+  const apart = Boolean(off) && off.checked === false && !postitBoxes.has("H2");
+  if (off) off.checked = true;
+  refreshPostit();
+  const counted = postitButton.disabled === true;
+  live.checked = true;
+  live.change();
+  const on = postitButton.disabled === false && checkedIds().join(",") === "B1";
+  live.checked = false;
+  live.change();
+  say(apart && counted && on && postitButton.disabled === true && checkedIds().length === 0);
 }
 if (kind === "sync") {
   eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox"].map((name) => block(js, name)).join("\n"));
@@ -4416,23 +4402,133 @@ if (kind === "sync") {
   second.change();
   say(bothOn && first.checked === false && first !== second);
 }
-if (kind === "panel") {
+if (kind === "panel-empty") {
   eval(["sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup({ ...real, comments: [] });
   postitPanel();
-  const empty = document.body.children.length === 0;
+  say(document.body.children.length === 0);
+}
+if (kind === "panel-ready") {
+  eval(["sendPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   postitPanel();
   const bar = document.body.children[0];
   const button = bar && bar.children[0];
   const status = bar && bar.children[1];
-  say(empty && Boolean(bar) && bar.className === "postit-bar" && Boolean(button)
+  say(document.body.children.length === 1 && Boolean(bar) && bar.className === "postit-bar" && Boolean(button)
     && button.textContent === "Post checked comments" && button.disabled === true
     && Boolean(status) && status["role"] === "status");
 }
 if (kind === "name") {
   eval(block(js, "postitFileName"));
   say(postitFileName() === "acme-widget-pr12-r1-postit.json" && postitFileName().endsWith("-postit.json"));
+}
+if (kind === "empty-columns") {
+  const head = JSON.parse(js.match(/const POSTIT_HEAD = (\[[^\]]*\]);/)[1]);
+  eval(constant(js, "POSTIT_HEAD") + "\n" + ["isFindingsTable", "postitBox", "postitCell", "postitColumns"].map((name) => block(js, name)).join("\n"));
+  const table = () => {
+    const cells = head.map((name) => ({ textContent: name }));
+    const row = { cells: [{ textContent: "B1" }, { textContent: "BLOCK" }, { textContent: "pay.ts:30" }, { textContent: "code-qa" }, { textContent: "a title" }] };
+    row.prepend = (cell) => row.cells.unshift(cell);
+    return { tHead: { rows: [{ cells, prepend: (cell) => cells.unshift(cell) }] }, rows: [row], querySelectorAll: () => [row] };
+  };
+  const columns = (payload) => {
+    setup(payload);
+    const box = table();
+    globalThis.out = { querySelectorAll: () => [box] };
+    postitColumns();
+    return [box.tHead.rows[0].cells.length, box.rows[0].cells.length];
+  };
+  const empty = columns({ ...real, comments: [] });
+  const full = columns(real);
+  say(empty[0] === head.length && empty[1] === 5 && full[0] === head.length + 1 && full[1] === 6);
+}
+if (kind === "jumps") {
+  eval(constant(js, "OPEN_SECTIONS") + "\n" + ["sectionId", "details", "countFindings", "grouped", "groupCount", "span", "section"].map((name) => block(js, name)).join("\n"));
+  const element = (tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  };
+  const ids = new Set();
+  for (const line of marked(page).split("\n")) {
+    if (!line.startsWith("## ")) continue;
+    for (const node of section(element("h2", line.slice(3)), [])) if (node && node.id) ids.add(node.id);
+  }
+  const jumps = JSON.parse(js.match(/const JUMP = (\[[\s\S]*?\]);/)[1]);
+  say(jumps.length > 0 && jumps.every((entry) => ids.has(entry[1])));
+}
+if (kind === "columns-dom") {
+  eval(constant(js, "POSTIT_HEAD") + "\n" + ["isFindingsTable", "postitBox", "postitCell", "postitColumns"].map((name) => block(js, name)).join("\n"));
+  const head = JSON.parse(js.match(/const POSTIT_HEAD = (\[[^\]]*\]);/)[1]);
+  const draw = (names, list) => {
+    const cells = names.map((name) => ({ textContent: name, className: "" }));
+    const rows = list.map((id) => {
+      const row = { cells: [{ textContent: id, className: "" }, ...names.slice(1).map(() => ({ textContent: "", className: "" }))] };
+      row.prepend = (cell) => row.cells.unshift(cell);
+      return row;
+    });
+    return {
+      tHead: { rows: [{ cells, prepend: (cell) => cells.unshift(cell) }] },
+      rows,
+      querySelectorAll: () => rows,
+    };
+  };
+  const groups = [["B1", "H2"], ["H1", "L2"], ["G2", "G1"], ["N1", "Q4"]];
+  const findings = groups.map((list) => draw(head, list));
+  const fyi = draw(["ID", "Location", "Sources", "Title"], ["Q2"]);
+  const prior = draw(["Prior item", "Title", "Status"], ["r1:H1"]);
+  const short = draw(["ID", "Severity", "Location", "Title"], ["L1"]);
+  const tables = [...findings, fyi, prior, short];
+  setup(real);
+  globalThis.out = { querySelectorAll: () => tables };
+  postitColumns();
+  const postable = new Set(POSTIT.map((comment) => comment.id));
+  const first = (node) => node.tHead.rows[0].cells[0];
+  const boxOf = (row, id) => {
+    const cell = row.cells[0];
+    const box = cell.children[0];
+    const aria = postable.has(id) ? "Post it " + id : "Post it " + id + " (not postable)";
+    return cell.tagName === "TD" && cell.className === "postit-cell" && cell.children.length === 1
+      && box.tagName === "INPUT" && box.type === "checkbox" && box.value === id && box.checked === false
+      && box.disabled !== postable.has(id) && box["aria-label"] === aria;
+  };
+  let carried = 0;
+  findings.forEach((table, at) => {
+    if (first(table).textContent !== "Post it" || first(table).className !== "postit-head") return;
+    if (table.tHead.rows[0].cells.length !== head.length + 1) return;
+    table.rows.forEach((row, index) => {
+      const id = groups[at][index];
+      if (row.cells.length !== head.length + 1) return;
+      if (boxOf(row, id)) carried += 1;
+    });
+  });
+  const boxes = tables.reduce((total, table) => total
+    + table.rows.reduce((sum, row) => sum + (row.cells[0].children || []).length, 0), 0);
+  const untouched = (table, name, size) => first(table).textContent === name && first(table).className === ""
+    && table.tHead.rows[0].cells.length === size
+    && table.rows.every((row) => row.cells.length === size && row.cells[0].className === "");
+  say(carried === 8 && boxes === 8
+    && untouched(fyi, "ID", 4) && untouched(prior, "Prior item", 3) && untouched(short, "ID", 4));
+}
+if (kind === "selection") {
+  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox", "postitSelection", "postitFileName"].map((name) => block(js, name)).join("\n"));
+  setup(real);
+  const later = postitBox("L2");
+  const earlier = postitBox("B1");
+  postitBox("N1");
+  later.checked = true;
+  later.change();
+  earlier.checked = true;
+  earlier.change();
+  const picked = JSON.parse(JSON.stringify(postitSelection(), null, 2));
+  const kept = ["schema", "target", "round", "head_sha", "report"];
+  const whole = (comment) => JSON.stringify(real.comments.find((one) => one.id === comment.id));
+  say(Object.keys(picked).join(",") === "schema,target,round,head_sha,report,comments"
+    && kept.every((key) => picked[key] === real[key])
+    && picked.comments.map((comment) => comment.id).join(",") === "B1,L2"
+    && picked.comments.every((comment) => JSON.stringify(comment) === whole(comment))
+    && postitFileName() === "acme-widget-pr12-r1-postit.json");
 }
 JS
 # pr_node <script> <page> <case>: the node check prints 1 or 0; a machine without node reports the case as passing.
@@ -4449,22 +4545,86 @@ pr_report "pablo-code-review render: the boxes column goes to the four findings 
   "$([ "$status" -eq 0 ] && [ "$(pr_node "$pr_postit_page_js" "$pr_postit_prior_html" columns)" = 1 ] && grep -q 'Post it' "$pr_html" && echo 1 || echo 0)" \
   "exit $status, mode $([ -s "$pr_postit_prior_html" ] && echo page || echo 'no page'): the head of a findings table is not the one the column reads"
 
-# A row: a posteable id carries a box, and an id the payload left out keeps the cell empty.
-pr_report "pablo-code-review render: a posteable row carries an unchecked box and an ineligible one keeps the cell empty, as the fixture leaves the two-location item with an existing comment and the item with no line out" \
-  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" cells)" = 1 ] && echo 1 || echo 0)" \
-  "the cell of a row is not the box of its id, or an ineligible item carries one"
+# The same fact over a DOM of every table of a round: the four findings tables, the FYI one, the prior rounds one, and a
+# findings head that lost a column. Each findings table gains the head and one cell per row, the posteable row with a box
+# of its own and the one the payload left out with a disabled one, and no other table gains anything.
+pr_report "pablo-code-review render: the head and the cells of the column go to the four findings tables alone, every row with its box and the item the payload left out disabled, and a findings head missing a column gets neither" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" columns-dom)" = 1 ] && echo 1 || echo 0)" \
+  "a findings table of the page goes without its head or its boxes, a row without a box, an item of the payload left out without a disabled box, or the FYI, prior rounds or short head table gains one"
 
-pr_report "pablo-code-review render: the explanation of a posteable item carries its own box, and the two boxes of one id are kept in step" \
-  "$(grep -qF 'if (POSTIT_IDS.has(found[1])) heading.prepend(postitBox(found[1]));' "$pr_html" && [ "$(pr_node "$pr_postit_page_js" "$pr_html" sync)" = 1 ] && echo 1 || echo 0)" \
-  "the explanation block carries no box, or the boxes of one id do not follow each other"
+# A row: every id carries a box of its own, disabled when the payload left it out, as the fixture leaves the
+# two-location item with an existing comment and the item with no line out.
+pr_report "pablo-code-review render: every row carries an unchecked box, the one of an ineligible item disabled with a label that says so, as the fixture leaves the two-location item with an existing comment and the item with no line out" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" cells)" = 1 ] && grep -qF 'box.disabled = !postable;' "$pr_html" && grep -qF 'cell.append(postitBox(id));' "$pr_html" && echo 1 || echo 0)" \
+  "the cell of a row is not the box of its id, an ineligible item carries no box or an operable one, or the cell gates its box on the payload"
 
-pr_report "pablo-code-review render: the floating button is absent when the payload holds no comment, starts disabled, and the page reaches no network" \
-  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel)" = 1 ] && ! grep -qE 'fetch\(|XMLHttpRequest|sendBeacon' "$pr_html" && echo 1 || echo 0)" \
-  "the button shows up without comments or starts enabled, or the page carries a network call"
+# The boxes the payload left out take no click, never hold the checked state and never reach the button.
+pr_report "pablo-code-review render: the box of an item the payload left out stays out of the sync and off the button, which needs a ticked box that can be posted" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" off-boxes)" = 1 ] && echo 1 || echo 0)" \
+  "a box the payload left out follows the checked state of its id, or it counts toward the button"
+
+pr_report "pablo-code-review render: the explanation of every item carries its own box, disabled when the payload left the item out, and the two boxes of one posteable id are kept in step" \
+  "$(grep -qF 'heading.prepend(postitBox(found[1]));' "$pr_html" && ! grep -qF 'if (POSTIT_IDS.has(found[1]))' "$pr_html" && [ "$(pr_node "$pr_postit_page_js" "$pr_html" sync)" = 1 ] && echo 1 || echo 0)" \
+  "the explanation of an item the payload left out carries no box, the heading gates its box on the payload, or the boxes of one id do not follow each other"
+
+pr_report "pablo-code-review render: the floating button is absent when the payload holds no comment" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel-empty)" = 1 ] && echo 1 || echo 0)" \
+  "the bar of the postit shows up on a round whose payload holds no comment"
+
+pr_report "pablo-code-review render: the floating button starts disabled and carries a status line" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel-ready)" = 1 ] && echo 1 || echo 0)" \
+  "the bar of the postit is missing, its button does not start disabled, or it carries no status line"
+
+pr_report "pablo-code-review render: the page reaches no network" \
+  "$(! grep -qE 'fetch\(|XMLHttpRequest|sendBeacon' "$pr_html" && echo 1 || echo 0)" \
+  "the page carries a network call"
 
 pr_report "pablo-code-review render: the downloaded file is named after the report of the round and ends in -postit.json" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" name)" = 1 ] && grep -qF 'link.download = postitFileName();' "$pr_html" && grep -qF 'new Blob([text]' "$pr_html" && echo 1 || echo 0)" \
   "the name is not the one of the report, or the file is not handed over as a blob through a link"
+
+# Two ids marked, the last one first: the document the button saves keeps the round, the target, the head and the report of
+# the payload, and its comments are those two in the order of the payload, each with its own draft.
+pr_report "pablo-code-review render: the selection keeps the round, the target, the head and the report of the payload, and only the comments of the marked ids, in the order of the payload and with their draft" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" selection)" = 1 ] && echo 1 || echo 0)" \
+  "the selection lost a field of the payload, kept a comment nobody marked, reordered the comments, or changed a draft"
+
+pr_report "pablo-code-review render: a round with no postable draft carries no postit head and no postit cell in its findings tables" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" empty-columns)" = 1 ] && echo 1 || echo 0)" \
+  "a findings table of a round with no postable draft carries the postit head or an empty postit cell"
+
+# The blob URL of a download is released after a named delay, long enough for the browser to start the transfer: the
+# page carries no bare setTimeout(..., 0) that would revoke it out from under a slow download.
+pr_revoke_check='
+def block(source, name):
+    start = source.index("function " + name + "(")
+    depth = 0
+    for at in range(source.index("{", start), len(source)):
+        depth += {"{": 1, "}": -1}.get(source[at], 0)
+        if depth == 0:
+            return source[start:at + 1]
+    return ""
+
+def check(page_text):
+    scripts = re.findall(r"<script>(.*?)</script>", page_text, re.S)
+    js = scripts[-1] if scripts else ""
+    body = block(js, "postitDownload") if js else ""
+    if "URL.revokeObjectURL(url)" not in body:
+        return 0
+    delay = re.search(r"setTimeout\(\(\) => URL[.]revokeObjectURL\(url\), ([A-Za-z_][A-Za-z0-9_]*)\)", body)
+    if not delay:
+        return 0
+    value = re.search(r"const " + delay.group(1) + r" = ([0-9]+);", js)
+    return 1 if value and int(value.group(1)) > 0 else 0
+'
+pr_report "pablo-code-review render: the blob url of a download is released after a named delay, never after a bare zero" \
+  "$(pr_py "exec(sys.argv[2]); print(check(open(sys.argv[3]).read()))" "$pr_revoke_check" "$pr_html")" "the page revokes the blob url with a literal delay, or with a constant that holds no time"
+
+# Every jump of the bar lands somewhere: for each entry of JUMP, the section of the page that carries its heading has
+# that target as its id, so the anchor of the bar is never inert.
+pr_report "pablo-code-review render: every entry of the JUMP bar names an id the page gives to a section" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" jumps)" = 1 ] && echo 1 || echo 0)" \
+  "an entry of the JUMP bar names a target no section of the page carries as its id"
 
 # The payload element escapes its text: a draft that closes a script element, opens a comment or carries an ampersand
 # stays a string of JSON, and the object it decodes to is the payload it was built from.
@@ -4616,6 +4776,8 @@ pr_selection "a round other than the one of the manifest is rejected" 'doc["roun
   "${S}round: must be the round of the manifest: 1"
 pr_selection "a round written as a boolean is not the integer of the manifest" 'doc["round"] = True' \
   "${S}round: must be the round of the manifest: 1"
+pr_selection "a round written as a float is not the integer of the manifest" 'doc["round"] = 1.0' \
+  "${S}round: must be the round of the manifest: 1"
 pr_selection "a head other than the one of the manifest is rejected" 'doc["head_sha"] = "f" * 40' \
   "${S}head_sha: must be the head of the manifest: 0123456789abcdef0123456789abcdef01234567"
 pr_selection "a report other than the one of the round is rejected" 'doc["report"] = "acme-widget-pr12-r2.md"' \
@@ -4734,9 +4896,24 @@ pr_report "pablo-code-review postit: the command leaves the work dir as it found
 pr_write_selection "$pr_c_root/postit-bad.json" 'doc["comments"][1]["severity"] = "LOW"; doc["comments"][1]["draft"] += "."'
 out="$(python3 "$code_review" postit "$pr_postit_work" --selection "$pr_c_root/postit-bad.json" 2> "$pr_c_root/postit-bad.err")"
 status=$?
-pr_report "pablo-code-review postit: a selection that breaks the contract is exit 1 with one line per violation and no plan" \
-  "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-bad.err")" = "$(printf '%s\n%s' 'code-review: selection.json: comments[1].draft: must be the draft interpretation.json holds' 'code-review: selection.json: comments[1].severity: must be "HIGH"')" ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review postit: a selection that breaks the contract is exit 1 with one line per violation, naming the file the command received, and no plan" \
+  "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-bad.err")" = "$(printf '%s\n%s' "code-review: $pr_c_root/postit-bad.json: comments[1].draft: must be the draft interpretation.json holds" "code-review: $pr_c_root/postit-bad.json: comments[1].severity: must be \"HIGH\"")" ] && echo 1 || echo 0)" \
   "exit $status, stdout '$out', stderr '$(cat "$pr_c_root/postit-bad.err")'"
+
+# An interpretation.json that breaks its contract is refused with the line of the rule it breaks, never as a traceback:
+# the postit step reads the judgment the same way render does.
+cp -R "$pr_postit_work" "$pr_c_root/postit-no-draft"
+python3 - "$pr_c_root/postit-no-draft/interpretation.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+del doc["items"]["H1"]["draft"]
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PY
+out="$(python3 "$code_review" postit "$pr_c_root/postit-no-draft" --selection "$pr_postit_work/selection.json" 2>&1)"
+status=$?
+pr_report "pablo-code-review postit: an interpretation.json item without its draft is exit 1 with the missing key and no traceback" \
+  "$([ "$status" -eq 1 ] && [ "$out" = 'code-review: interpretation.json: items.H1: missing key "draft"' ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
 
 cp -R "$pr_postit_work" "$pr_c_root/postit-range"
 python3 - "$pr_c_root/postit-range/manifest.json" <<'PY'
