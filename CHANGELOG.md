@@ -6,7 +6,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
-- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`: `pablo-atelier` drives one approved plan step through a closed run document, from the approved baseline to a draft pull request, with objective guards, a probability-decided seat and a closed operation contract.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`: `pablo-atelier` drives one approved plan step through a closed run document, from the approved baseline to a draft pull request, with objective guards, a probability-decided seat and a closed operation contract.
 - `tests/fixtures/pablo-atelier/`, `tests/run_tests.sh`: the fixtures and the cases of the ten seams of `pablo-atelier` prove the closed vocabulary, the objective guards, the projection, the replay, the escalation and the published artifact without network access.
 
 ### Changed

@@ -11967,6 +11967,7 @@ for directory, subdirectories, names in os.walk(skill):
             continue
         found.add(os.path.relpath(os.path.join(directory, name), skill))
 expected = {
+    "README.md",
     "SKILL.md",
     "scripts/atelier_decision.py",
     "scripts/atelier_kernel.py",
