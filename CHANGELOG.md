@@ -12,6 +12,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `AGENTS.md`, `README.md`, `skills/README.md`: the generated tables list `pablo-atelier` and count it in its category.
+- `harness/PROMPT.md`, `harness/PROMPT.es.md`: an approved run's plan may be approved by the run's decision seat as well as by the user, so the exemption stops requiring a human signature it could not verify.
 
 ## 2026-12-13
 
