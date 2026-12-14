@@ -267,11 +267,15 @@ run needs no other document:
 ATELIER_DECISION_BASE_URL           the endpoint base the request posts to
 ATELIER_DECISION_API_KEY            the bearer token of that endpoint
 ATELIER_DECISION_MODEL              the classifier the operator mapped for this seat
-ATELIER_DECISION_THRESHOLD          mandatory, no default: a number between 0 and 1
-ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass
-ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger
+ATELIER_DECISION_THRESHOLD          a number between 0 and 1; 0.70 when it is absent
+ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass; 65536 when it is absent
+ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger; 131072 when it is absent
 ATELIER_DECISION_TIMEOUT_SECONDS    positive seconds; 120 when it is absent
 ```
+
+The three that belong to an account carry no default and stop the command with `TOOL_ENV_MISSING`
+when one is missing; the four that do not are defaults this skill carries, so a fresh clone runs
+unconfigured and the environment only overrides them.
 
 `init` freezes the threshold, both budgets and the timeout in `<run-dir>/config.json`, and every later
 decision reads those four values from there and never from the environment at the moment of the

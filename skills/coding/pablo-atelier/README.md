@@ -117,6 +117,23 @@ a lock, CAS or protocol conflict, an unsupported schema or a corrupt document, w
 
 ## The decision seat
 
+Four numbers configure the seat. This module carries a default for each one, so a fresh clone runs
+without being configured, and the run freezes the four at `init`: they land in the run's own
+`config.json`, the applied threshold travels in every decision receipt, and the environment only
+everrides them.
+
+| Variable | Default | What it is |
+|---|---|---|
+| `ATELIER_DECISION_THRESHOLD` | `0.70` | the probability a label needs to be decisive |
+| `ATELIER_DECISION_STATE_BYTES` | `65536` | the evidence the first pass may carry |
+| `ATELIER_DECISION_STATE_BYTES_SECOND` | `131072` | the evidence the second pass may carry, always larger |
+| `ATELIER_DECISION_TIMEOUT_SECONDS` | `120` | how long a call may take |
+
+Three more belong to an account and keep no default: `ATELIER_DECISION_BASE_URL`,
+`ATELIER_DECISION_API_KEY` and `ATELIER_DECISION_MODEL`. A run that needs an endpoint and does not
+find them stops with `TOOL_ENV_MISSING` before writing anything. A saved response file needs none of
+the three, and then the file is the whole boundary.
+
 A confirmation is one question in the `choice` contract of the decision endpoint: `allow`, `deny`,
 `uncertain`, each with its own criterion. The label is derived in code from the returned
 probabilities and the frozen threshold, never from the returned choice or its confidence; an exact

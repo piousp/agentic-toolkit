@@ -46,6 +46,13 @@ ENDPOINT_PATH = "/v1/systemone"
 
 DEFAULT_TIMEOUT_SECONDS = 120.0
 
+# The run freezes these four at `init`, records them in its own config document and
+# names the threshold it applied in every decision receipt. They carry a default so a
+# fresh clone behaves the same on any machine; the environment overrides them.
+DEFAULT_THRESHOLD = 0.70
+DEFAULT_STATE_BYTES = 65536
+DEFAULT_STATE_BYTES_SECOND = 131072
+
 BASE_URL_VARIABLE = "ATELIER_DECISION_BASE_URL"
 API_KEY_VARIABLE = "ATELIER_DECISION_API_KEY"
 MODEL_VARIABLE = "ATELIER_DECISION_MODEL"
@@ -85,16 +92,18 @@ def config_from_environment(
 ) -> Union[Pass[DecisionConfig], Failure]:
     """Return the configuration the environment carries, or the rejection of a bad one.
 
-    The threshold is mandatory and has no default. A saved response needs no base
-    URL, no key and no model, so in that mode those three names are never read:
-    the file is the whole boundary and the process environment stays untouched.
+    The threshold, the two state budgets and the timeout fall back to the defaults this
+    module declares, so a fresh clone runs without being configured. A saved response
+    needs no base URL, no key and no model, so in that mode those three names are never
+    read: the file is the whole boundary and the process environment stays untouched.
+    The three that belong to an account keep no default and fail closed when absent.
     """
     details: List[str] = []
     threshold = _parse_number(environ.get(THRESHOLD_VARIABLE))
-    if threshold is None or threshold < 0.0 or threshold > 1.0:
-        details.append(
-            THRESHOLD_VARIABLE + " must be a number between 0 and 1, and has no default"
-        )
+    if threshold is None:
+        threshold = DEFAULT_THRESHOLD
+    if threshold < 0.0 or threshold > 1.0:
+        details.append(THRESHOLD_VARIABLE + " must be a number between 0 and 1")
     timeout_text = environ.get(TIMEOUT_VARIABLE)
     timeout = DEFAULT_TIMEOUT_SECONDS if timeout_text is None else _parse_number(timeout_text)
     if timeout is None or timeout <= 0.0:
@@ -203,16 +212,19 @@ def state_budget(
 ) -> Union[Pass[int], Failure]:
     """Return the byte budget the pass under way declares for the state it sends.
 
-    Each pass names its own variable and reads only that one: the second budget
-    is never taken from the first, and a pass without a budget of its own is a
-    rejection instead of a default.
+    Each pass names its own variable and falls back to this module's default for that
+    pass, so the second budget is never taken from the first: the default of the second
+    is strictly larger, and an explicit value that does not grow is refused later.
     """
     if passNumber not in (1, 2):
         return Failure("DECISION_INVALID", "the pass must be 1 or 2, got " + repr(passNumber))
     variable = STATE_BYTES_VARIABLE if passNumber == 1 else STATE_BYTES_SECOND_VARIABLE
+    fallback = DEFAULT_STATE_BYTES if passNumber == 1 else DEFAULT_STATE_BYTES_SECOND
     budget = _parse_positive_integer(environ.get(variable))
     if budget is None:
-        return Failure("DECISION_INVALID", variable + " must be a positive number of bytes")
+        if environ.get(variable) is not None:
+            return Failure("DECISION_INVALID", variable + " must be a positive number of bytes")
+        budget = fallback
     return Pass(budget)
 
 

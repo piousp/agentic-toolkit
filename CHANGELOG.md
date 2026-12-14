@@ -13,6 +13,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `AGENTS.md`, `README.md`, `skills/README.md`: the generated tables list `pablo-atelier` and count it in its category.
 - `harness/PROMPT.md`, `harness/PROMPT.es.md`: an approved run's plan may be approved by the run's decision seat as well as by the user, so the exemption stops requiring a human signature it could not verify.
+- `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/run_tests.sh`: the decision seat carries a default for the threshold and the two state budgets, so a fresh clone runs unconfigured; the base URL, the key and the model keep no default.
 
 ## 2026-12-13
 

@@ -6321,6 +6321,35 @@ check(config.timeout_seconds == 120.0, "T15: the timeout is " + repr(config.time
 unread = [name for name in environment.read if name in endpoint_names]
 check(unread == [], "T15: the response file read the endpoint environment: " + repr(unread))
 
+# The four that are not the account carry a default, so a fresh clone runs
+# without being configured; the environment overrides any of them.
+check(
+    decision.DEFAULT_THRESHOLD == 0.70,
+    "T15: the default threshold is " + repr(decision.DEFAULT_THRESHOLD),
+)
+bare = RecordedEnvironment({"ATELIER_DECISION_BASE_URL": "https://example.test",
+                            "ATELIER_DECISION_API_KEY": "synthetic",
+                            "ATELIER_DECISION_MODEL": "synthetic-model"})
+defaulted = decision.config_from_environment(bare, use_response_file=False)
+check(isinstance(defaulted, decision.Pass), "T15: the defaulted config was refused: " + repr(defaulted))
+check(defaulted.value.threshold == decision.DEFAULT_THRESHOLD,
+      "T15: the threshold default is " + repr(defaulted.value.threshold))
+overridden = decision.config_from_environment(
+    dict(bare, ATELIER_DECISION_THRESHOLD="0.95"), use_response_file=False
+)
+check(isinstance(overridden, decision.Pass), "T15: the override was refused: " + repr(overridden))
+check(overridden.value.threshold == 0.95,
+      "T15: the override is " + repr(overridden.value.threshold))
+bad = decision.config_from_environment(
+    dict(bare, ATELIER_DECISION_THRESHOLD="1.5"), use_response_file=False
+)
+check(isinstance(bad, decision.Failure) and bad.code == "DECISION_INVALID",
+      "T15: an out-of-range threshold was accepted: " + repr(bad))
+no_account = decision.config_from_environment({}, use_response_file=False)
+check(isinstance(no_account, decision.Failure) and no_account.code == "DECISION_INVALID",
+      "T15: an endpoint without the account names was accepted: " + repr(no_account))
+check("missing" in no_account.detail, "T15: the rejection does not name what is missing: " + no_account.detail)
+
 questions = {
     "q1": decision.DecisionQuestion(
         instructions="Decide whether the step may sign its evidence.",
@@ -7244,16 +7273,20 @@ check(
     "T24: the two budgets are " + repr((one_file_budget, two_file_budget)),
 )
 
-# Each pass reads its own variable: neither one is taken from the other, and
-# neither one has a default.
+# Each pass reads its own variable and never the variable of the other one. A pass
+# with no variable of its own takes the default this module declares for that pass,
+# and the second default is strictly larger than the first so the second pass can
+# see more evidence than the first.
 first_only = {"ATELIER_DECISION_STATE_BYTES": str(one_file_budget)}
 budget = state_budget(first_only, 1)
 check(isinstance(budget, decision.Pass), "T24: the first budget was refused: " + repr(budget))
 check(budget.value == one_file_budget, "T24: the first budget is " + repr(budget.value))
 stolen = state_budget(first_only, 2)
 check(
-    isinstance(stolen, decision.Failure) and stolen.code == "DECISION_INVALID",
-    "T24: the second pass took the first budget: " + repr(stolen),
+    isinstance(stolen, decision.Pass)
+    and stolen.value == decision.DEFAULT_STATE_BYTES_SECOND
+    and stolen.value != one_file_budget,
+    "T24: the second pass did not fall back to its own default: " + repr(stolen),
 )
 second_only = {"ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget)}
 budget = state_budget(second_only, 2)
@@ -7261,13 +7294,30 @@ check(isinstance(budget, decision.Pass), "T24: the second budget was refused: " 
 check(budget.value == two_file_budget, "T24: the second budget is " + repr(budget.value))
 stolen = state_budget(second_only, 1)
 check(
-    isinstance(stolen, decision.Failure) and stolen.code == "DECISION_INVALID",
-    "T24: the first pass took the second budget: " + repr(stolen),
+    isinstance(stolen, decision.Pass)
+    and stolen.value == decision.DEFAULT_STATE_BYTES
+    and stolen.value != two_file_budget,
+    "T24: the first pass did not fall back to its own default: " + repr(stolen),
 )
 missing = state_budget({}, 1)
 check(
-    isinstance(missing, decision.Failure) and missing.code == "DECISION_INVALID",
-    "T24: a pass without a budget was accepted: " + repr(missing),
+    isinstance(missing, decision.Pass) and missing.value == decision.DEFAULT_STATE_BYTES,
+    "T24: a pass without a budget did not take its default: " + repr(missing),
+)
+missing_second = state_budget({}, 2)
+check(
+    isinstance(missing_second, decision.Pass)
+    and missing_second.value == decision.DEFAULT_STATE_BYTES_SECOND,
+    "T24: the second pass without a budget did not take its default: " + repr(missing_second),
+)
+check(
+    decision.DEFAULT_STATE_BYTES < decision.DEFAULT_STATE_BYTES_SECOND,
+    "T24: the second default is not larger than the first",
+)
+refused = state_budget({"ATELIER_DECISION_STATE_BYTES": "0"}, 1)
+check(
+    isinstance(refused, decision.Failure) and refused.code == "DECISION_INVALID",
+    "T24: an explicit budget of zero was accepted: " + repr(refused),
 )
 
 
