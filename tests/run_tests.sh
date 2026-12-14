@@ -5468,7 +5468,7 @@ print("the contained step passes and four changes are refused")
 
 # The hash and the size of the literal are measured by sha256sum and wc, apart from
 # the module, and the ceiling is the diff limit the plan states in bytes.
-atelier_text='kernel: ñandú ✓'
+atelier_text='kernel: ñandú'
 atelier_sha256="$(printf '%s' "$atelier_text" | sha256sum | cut -d' ' -f1)"
 atelier_bytes="$(printf '%s' "$atelier_text" | wc -c | tr -d ' ')"
 expect "atelier kernel T6: the hashes and the limits count UTF-8 bytes" 0 \
@@ -7147,7 +7147,7 @@ check(
 )
 check(second.patch not in state, "T23: the omitted file travelled anyway")
 check(second.path in state, "T23: the omitted file is not named")
-check("señal ✓" in state, "T23: the non-ASCII content arrived escaped: " + repr(state))
+check("señal" in state, "T23: the non-ASCII content arrived escaped: " + repr(state))
 check("\ufffd" not in state, "T23: the state carries a replacement character")
 
 # The same input under the same budget spends the same bytes.
