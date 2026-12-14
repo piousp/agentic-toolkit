@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-13
+
+### Changed
+
+- `harness/PROMPT.md`, `harness/PROMPT.es.md`: an approved plan authorizes the edits its steps make inside the recorded `allowedPaths`, and leaves the irreversible operations to the run's decision seat under its guards, with global package uninstallation kept for explicit human authorization.
+
 ## 2026-12-08
 
 ### Changed
