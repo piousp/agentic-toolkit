@@ -12231,6 +12231,106 @@ if problems:
 print(str(len(scanned)) + " versioned files carry neither synthetic value and no skill frontmatter declares a model")
 ' "$ROOT"
 
+expect "atelier artifact T60: the documented subcommands are exactly the parser subcommands" 0 \
+  python3 -c '
+import argparse
+import os
+import re
+import sys
+
+root = sys.argv[1]
+skill = os.path.join(root, "skills", "coding", "pablo-atelier", "SKILL.md")
+scripts = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts")
+UNDOCUMENTED = "t60-synthetic-command"
+ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
+
+
+def commands_section(text):
+    lines = text.split("\n")
+    if "## Commands" not in lines:
+        return []
+    start = lines.index("## Commands")
+    section = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        section.append(line)
+    return section
+
+
+def documented_commands(text):
+    commands = []
+    for line in commands_section(text):
+        columns = line.split("|")
+        if line.startswith("|") and len(columns) > 2:
+            found = ROW.search(columns[1])
+            if found:
+                commands.append(found.group(1))
+    return commands
+
+
+def parser_commands(module):
+    for action in module.build_parser()._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return list(action.choices)
+    return []
+
+
+def repeated(names):
+    return sorted({name for name in names if names.count(name) > 1})
+
+
+def compare(documented, accepted):
+    problems = []
+    if not documented:
+        problems.append("the Commands table documents no subcommand")
+    if not accepted:
+        problems.append("the parser registers no subcommand")
+    if repeated(documented):
+        problems.append("the Commands table repeats " + repr(repeated(documented)))
+    if repeated(accepted):
+        problems.append("the parser registers " + repr(repeated(accepted)) + " twice")
+    for name in sorted(set(documented) - set(accepted)):
+        problems.append("the Commands table documents and the parser refuses " + repr(name))
+    for name in sorted(set(accepted) - set(documented)):
+        problems.append("the parser accepts and the Commands table does not document " + repr(name))
+    return problems
+
+
+sys.path.insert(0, scripts)
+import atelier_machine
+
+with open(skill, encoding="utf-8") as handle:
+    documented = documented_commands(handle.read())
+accepted = parser_commands(atelier_machine)
+problems = compare(documented, accepted)
+
+mutants = (
+    ("one documented command removed", documented[1:], accepted),
+    ("one undocumented subcommand added", documented, accepted + [UNDOCUMENTED]),
+)
+detected = 0
+for label, left, right in mutants:
+    if compare(left, right):
+        detected += 1
+    else:
+        problems.append("the comparison stays green with " + label)
+
+if problems:
+    for problem in problems:
+        print("T60: " + problem)
+    sys.exit(1)
+print(
+    "T60: "
+    + str(len(documented))
+    + " documented commands and "
+    + str(len(accepted))
+    + " parser subcommands compared, "
+    + str(detected)
+    + " of 2 mutations detected"
+)
+' "$ROOT"
+
 # --- summary ---
 if [ -s "$nf_log" ]; then
   while IFS= read -r name; do
