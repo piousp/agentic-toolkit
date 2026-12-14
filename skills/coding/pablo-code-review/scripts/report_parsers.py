@@ -165,21 +165,25 @@ class Problems:
 
 
 class Severity(Enum):
-    """The report severities, most severe first, with the policy each one carries."""
+    """The report severities, most severe first, with the policy each one carries: `draft_required` for the three that always
+    carry a draft comment, `draft_allowed` for every severity that admits one, FYI alone refusing it."""
 
-    BLOCK = (0, "B", True, 0, True)
-    HIGH = (1, "H", True, 0, True)
-    MEDIUM = (2, "M", True, 1, True)
-    LOW = (3, "L", True, 1, False)
-    NIT = (4, "N", True, 1, False)
-    GAP = (5, "G", True, 1, False)
-    QUESTION = (6, "Q", True, 1, False)
-    FYI = (7, "F", False, 1, False)
+    BLOCK = (0, "B", True, True, 0, True)
+    HIGH = (1, "H", True, True, 0, True)
+    MEDIUM = (2, "M", True, True, 1, True)
+    LOW = (3, "L", False, True, 1, False)
+    NIT = (4, "N", False, True, 1, False)
+    GAP = (5, "G", False, True, 1, False)
+    QUESTION = (6, "Q", False, True, 1, False)
+    FYI = (7, "F", False, False, 1, False)
 
-    def __init__(self, rank: int, letter: str, draft_required: bool, hedges_allowed: int, example_required: bool) -> None:
+    def __init__(
+        self, rank: int, letter: str, draft_required: bool, draft_allowed: bool, hedges_allowed: int, example_required: bool
+    ) -> None:
         self.rank = rank
         self.letter = letter
         self.draft_required = draft_required
+        self.draft_allowed = draft_allowed
         self.hedges_allowed = hedges_allowed
         self.example_required = example_required
 

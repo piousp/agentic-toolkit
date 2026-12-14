@@ -29,20 +29,33 @@ flowchart TD
 ```
 
 ## Findings
+### Convergent
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+
+### Code-review
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
+| N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
+| Q2 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
+
+### Code-QA
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
 | B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
-| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
-| L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
 | L2 | LOW | [pay.ts:31-33](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L31-L33) | code-qa | the retry count is read from a mutable module variable |
-| N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
 | G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
 | Q1 | QUESTION | [new-util.ts:5](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L5) | code-qa | Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding |
-| Q2 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
-| Q3 | QUESTION | [checkout.spec.ts:14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/tests/checkout.spec.ts#L14) | tests-reviewer | the assertion still reads the currency the diff dropped from the signature |
 | Q4 | QUESTION | — | code-qa | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner |
+
+### Test-review
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
+| Q3 | QUESTION | [checkout.spec.ts:14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/tests/checkout.spec.ts#L14) | tests-reviewer | the assertion still reads the currency the diff dropped from the signature |
 
 ### FYI (not counted)
 | ID | Location | Sources | Title |
