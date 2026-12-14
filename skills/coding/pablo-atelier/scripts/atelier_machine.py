@@ -1,0 +1,6707 @@
+#!/usr/bin/env python3
+"""The run document of the atelier: init, closed parsing, atomic persistence and CAS.
+
+One run owns one document, `<run-dir>/run.json`. Every mutation carries a request
+id whose payload is fingerprinted, so a repeated request returns the receipt it
+already has instead of running again. The document is replaced atomically and is
+never repaired, archived or reset: one this module cannot read is refused and
+left exactly as it was found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
+
+from atelier_decision import (
+    LABELS,
+    STATE_BYTES_SECOND_VARIABLE,
+    STATE_BYTES_VARIABLE,
+    THRESHOLD_VARIABLE,
+    TIMEOUT_VARIABLE,
+    DiffFile,
+    DecisionQuestion,
+    EndpointTransport,
+    ProjectionInput,
+    ResponseFileTransport,
+    build_request,
+    canonical_json,
+    config_from_environment,
+    decide,
+    project_state,
+    state_budget,
+)
+from atelier_kernel import (
+    DOMAIN_REJECTION_CODES,
+    PROTOCOL_ERROR_CODES,
+    DEV_NULL,
+    BaselineEvidence,
+    CheckReceipt,
+    CommandRequest,
+    CommandRunner,
+    Exit,
+    Failure,
+    GitRunner,
+    GuardCheckEntry,
+    GuardReceipt,
+    ImplementationInput,
+    Pass,
+    PathPolicyInput,
+    evaluate_path_policy,
+    RepoIdentity,
+    RunRequest,
+    SubprocessCommandRunner,
+    SubprocessGitRunner,
+    Ticket,
+    TicketCheck,
+    WorkspaceRecord,
+    classify_check,
+    evaluate_implementation,
+    contain_step,
+    is_safe_repository_path,
+    parse_run_request,
+    recheck_objective,
+    parse_ticket_check,
+    run_check,
+    sha256_hex,
+)
+
+DOCUMENT_FILE = "run.json"
+
+CONFIG_FILE = "config.json"
+
+CONFIG_KEYS: Tuple[str, ...] = ("config", "sealed")
+
+FROZEN_KEYS: Tuple[str, ...] = ("stateBytes", "stateBytesSecond", "threshold", "timeoutSeconds")
+
+INIT_PAYLOAD_KEYS: Tuple[str, ...] = (
+    "approvedPlanSha256",
+    "branch",
+    "command",
+    "config",
+    "head",
+    "repo",
+    "requestSha256",
+)
+
+LOCK_FILE = "run.lock"
+
+SCHEMA_VERSION = 1
+
+RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
+    "schemaVersion",
+    "runId",
+    "repo",
+    "request",
+    "requestSha256",
+    "approvedPlanText",
+    "approvedPlanSha256",
+    "approval",
+    "workspace",
+    "state",
+    "revision",
+    "receipts",
+    "attempts",
+    "planDecision",
+    "attempt",
+    "review",
+    "pendingOperation",
+    "verdict",
+)
+
+RECEIPT_KEYS: Tuple[str, ...] = (
+    "requestId",
+    "payloadSha256",
+    "revision",
+    "from",
+    "requested",
+    "outcome",
+    "code",
+    "guard",
+    "reason",
+    "paths",
+    "attemptRef",
+    "artifactSha256",
+    "createdAt",
+    "decision",
+    "operation",
+)
+
+REPO_KEYS: Tuple[str, ...] = ("name", "dir", "branch", "head")
+
+WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
+
+APPROVAL_KEYS: Tuple[str, ...] = ("approval", "approvedAt")
+
+GUARD_KEYS: Tuple[str, ...] = ("name", "status", "checks")
+
+GUARD_CHECK_KEYS: Tuple[str, ...] = ("name", "status", "detail")
+
+ATTEMPT_COUNTER_KEYS: Tuple[str, ...] = ("implementation", "repair", "review", "decision")
+
+ANALYST_RECOMMENDATIONS: Tuple[str, ...] = LABELS
+
+ANALYST_VERIFICATIONS: Tuple[str, ...] = ("Verified", "Inferred", "Unverified")
+
+ANALYST_ROW_KEYS: Tuple[str, ...] = (
+    "questionId",
+    "recommendation",
+    "verification",
+    "evidence",
+    "rationale",
+    "notCovered",
+)
+
+NEEDS_HUMAN_STATE = "NEEDS_HUMAN"
+
+PLAN_CRITERIA: Mapping[str, str] = {
+    "allow": "allow when the answer the plan needs stays inside the approved area and uses its approved check",
+    "deny": "deny when the answer needs a path, a check or a scope the run did not approve",
+    "uncertain": "uncertain when the evidence is not enough to decide either way",
+}
+
+RUN_STATES: Tuple[str, ...] = (
+    "initialized",
+    "baselined",
+    "implementation-open",
+    "implementation-recorded",
+    "guarded",
+    "review-open",
+    "review-recorded",
+    "review-clean",
+    "repair-open",
+    "repair-dispatched",
+    "repair-recorded",
+    "verified",
+    "completed",
+    "failed",
+)
+
+RECEIPT_OUTCOMES: Tuple[str, ...] = ("advanced", "rejected", "completed")
+
+VERDICTS: Tuple[str, ...] = ("verified", "failed")
+
+TERMINAL_STATES: Tuple[str, ...] = ("completed", "failed")
+
+REPAIR_BUDGET: int = 2
+
+REVIEW_DIR = "review"
+
+REPORT_SECTIONS: Tuple[str, ...] = (
+    "State and evidence",
+    "Changed files",
+    "Flags and open questions",
+    "Not verified",
+)
+
+REACHED_LINE = re.compile(r"^-\s+Reached:\s+(DONE|S7)([\s;]|$)")
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one command leaves for the caller: the exit code and the document it prints."""
+
+    status: int
+    document: Any
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A command that stops before it can commit, with a code of the vocabulary or none."""
+
+    code: Optional[str]
+    detail: str
+
+
+@dataclass(frozen=True)
+class MeasuredRepository:
+    """The repository identity init measures and seals beside the approved one."""
+
+    name: str
+    directory: str
+    branch: str
+    head: str
+
+    def identity(self) -> RepoIdentity:
+        """Return the identity a run request is read against."""
+        return RepoIdentity(self.name, self.branch)
+
+
+def utc_now() -> str:
+    """Return the current instant as a UTC timestamp, the clock boundary of this module."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def refuse(code: Optional[str], detail: str) -> Outcome:
+    """Return the outcome of a command that stops without committing anything."""
+    return Outcome(2, {"error": {"code": code, "detail": detail}})
+
+
+def read_bytes(path: str) -> Union[Pass[bytes], Refusal]:
+    """Return the bytes of a file, or the refusal that names why they cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            return Pass(handle.read())
+    except OSError as error:
+        return Refusal(None, "cannot read " + path + ": " + str(error))
+
+
+def read_text(path: str, label: str) -> Union[Pass[str], Refusal]:
+    """Return the text of a file, or the refusal that names what it is not."""
+    raw = read_bytes(path)
+    if isinstance(raw, Refusal):
+        return raw
+    try:
+        return Pass(raw.value.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        return Refusal(None, label + " is not valid UTF-8: " + str(error))
+
+
+def measure_repository(
+    directory: str, git: GitRunner
+) -> Union[Pass[MeasuredRepository], Refusal]:
+    """Return the name, branch and HEAD of the repository the run is pointed at."""
+    answers: List[str] = []
+    for args in (
+        ("rev-parse", "--show-toplevel"),
+        ("rev-parse", "--abbrev-ref", "HEAD"),
+        ("rev-parse", "HEAD"),
+    ):
+        result = git.run(args)
+        if result.status != 0:
+            return Refusal(
+                None,
+                "git "
+                + " ".join(args)
+                + " exited "
+                + str(result.status)
+                + ": "
+                + result.stderr.strip(),
+            )
+        answers.append(result.stdout.strip())
+    toplevel, branch, head = answers
+    name = os.path.basename(toplevel.rstrip("/")) or toplevel
+    return Pass(MeasuredRepository(name, os.path.realpath(directory), branch, head))
+
+
+def request_sha256(manifest: Mapping[str, Any]) -> str:
+    """Return the fingerprint of a run request: the sha256 of its canonical JSON."""
+    return sha256_hex(canonical_json(manifest))
+
+
+def document_core_sha256(document: Mapping[str, Any]) -> str:
+    """Return the fingerprint of the state a receipt reached, without its receipts."""
+    core = {
+        key: document[key]
+        for key in (
+            "runId",
+            "requestSha256",
+            "approvedPlanSha256",
+            "workspace",
+            "state",
+            "revision",
+        )
+    }
+    return sha256_hex(canonical_json(core))
+
+
+def build_receipt(
+    request_id: str,
+    payload_sha256: str,
+    revision: int,
+    previous_state: Optional[str],
+    requested: str,
+    outcome: str,
+    code: Optional[str],
+    guard: Optional[Mapping[str, Any]],
+    reason: str,
+    paths: Tuple[str, ...],
+    created_at: str,
+) -> Dict[str, Any]:
+    """Return the receipt one transition commits."""
+    return {
+        "requestId": request_id,
+        "payloadSha256": payload_sha256,
+        "revision": revision,
+        "from": previous_state,
+        "requested": requested,
+        "outcome": outcome,
+        "code": code,
+        "guard": guard,
+        "reason": reason,
+        "paths": list(paths),
+        "attemptRef": None,
+        "artifactSha256": "",
+        "createdAt": created_at,
+        "decision": None,
+        "operation": None,
+    }
+
+
+def initial_document(
+    request: RunRequest,
+    manifest: Mapping[str, Any],
+    plan_text: str,
+    measured: MeasuredRepository,
+) -> Dict[str, Any]:
+    """Return revision 1 of the run document, sealed from the approved artifacts."""
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "runId": request.runId,
+        "repo": {
+            "name": measured.name,
+            "dir": measured.directory,
+            "branch": measured.branch,
+            "head": measured.head,
+        },
+        "request": manifest,
+        "requestSha256": request_sha256(manifest),
+        "approvedPlanText": plan_text,
+        "approvedPlanSha256": sha256_hex(plan_text),
+        "approval": {
+            "approval": request.approvedPlan.approval,
+            "approvedAt": request.approvedPlan.approvedAt,
+        },
+        "workspace": {
+            "repo": request.workspace.repo,
+            "branch": request.workspace.branch,
+            "baseCommit": request.workspace.baseCommit,
+        },
+        "state": "initialized",
+        "revision": 1,
+        "receipts": [],
+        "attempts": {name: 0 for name in ATTEMPT_COUNTER_KEYS},
+        "planDecision": None,
+        "attempt": None,
+        "review": None,
+        "pendingOperation": None,
+        "verdict": None,
+    }
+
+
+def write_text_atomic(run_dir: str, name: str, text: str) -> None:
+    """Replace one file of the run directory atomically: a temporary file beside it, then a rename."""
+    target = os.path.join(run_dir, name)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix="." + name + ".", suffix=".tmp", dir=run_dir
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def write_document(run_dir: str, document: Mapping[str, Any]) -> None:
+    """Replace the run document atomically: a temporary file beside it, then a rename."""
+    write_text_atomic(
+        run_dir,
+        DOCUMENT_FILE,
+        json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+    )
+
+
+def write_config(run_dir: str, sealed: Mapping[str, Any]) -> None:
+    """Replace the frozen configuration atomically, in the canonical JSON it is read as."""
+    write_text_atomic(run_dir, CONFIG_FILE, canonical_json(sealed) + "\n")
+
+
+def commit_document(
+    run_dir: str, document: Dict[str, Any], receipt: Dict[str, Any], state: str
+) -> Dict[str, Any]:
+    """Append the receipt, fingerprint the state it reached and replace the document."""
+    updated = dict(document)
+    updated["state"] = state
+    updated["revision"] = receipt["revision"]
+    updated["receipts"] = list(document["receipts"]) + [receipt]
+    receipt["artifactSha256"] = document_core_sha256(updated)
+    write_document(run_dir, updated)
+    return receipt
+
+
+def init_payload(
+    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Optional[Mapping[str, Any]]
+) -> Mapping[str, Any]:
+    """Return what an init request means: the plan, the request, the measured repository and the frozen values."""
+    return {
+        "command": "init",
+        "approvedPlanSha256": document["approvedPlanSha256"],
+        "config": None if frozen is None else dict(frozen),
+        "requestSha256": document["requestSha256"],
+        "repo": measured.name,
+        "branch": measured.branch,
+        "head": measured.head,
+    }
+
+
+def sealed_config(
+    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Mapping[str, Any]
+) -> Dict[str, Any]:
+    """Return the configuration a run freezes: the four values, and the payload whose hash seals them."""
+    return {"config": dict(frozen), "sealed": dict(init_payload(document, measured, frozen))}
+
+
+def decisions_required(document: Mapping[str, Any]) -> bool:
+    """Return whether the run the request seals asks the decision seat a question of its own."""
+    request = document.get("request")
+    if not _is_record(request):
+        return False
+    return bool(request.get("planQuestions")) or bool(request.get("operations"))
+
+
+def configured(environ: Mapping[str, str]) -> bool:
+    """Return whether the environment configures the decision seat at all."""
+    return any(
+        environ.get(name)
+        for name in (
+            THRESHOLD_VARIABLE,
+            STATE_BYTES_VARIABLE,
+            STATE_BYTES_SECOND_VARIABLE,
+            TIMEOUT_VARIABLE,
+        )
+    )
+
+
+def decision_configuration(
+    environ: Mapping[str, str]
+) -> Union[Pass[Optional[Dict[str, Any]]], Failure]:
+    """Return the configuration a run freezes, or None when the environment configures none."""
+    if not configured(environ):
+        return Pass(None)
+    return frozen_configuration(environ)
+
+
+def frozen_configuration(
+    environ: Mapping[str, str]
+) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the four values a run freezes, or the rejection of a set that cannot be frozen.
+
+    The threshold has no default, each pass declares its own budget, and the
+    second budget is strictly larger than the first: a second pass over the same
+    bytes would pay for noise.
+    """
+    config = config_from_environment(environ, use_response_file=True)
+    if isinstance(config, Failure):
+        return config
+    first = state_budget(environ, 1)
+    if isinstance(first, Failure):
+        return first
+    second = state_budget(environ, 2)
+    if isinstance(second, Failure):
+        return second
+    if second.value <= first.value:
+        return Failure(
+            "DECISION_INVALID",
+            STATE_BYTES_SECOND_VARIABLE
+            + " must be greater than "
+            + STATE_BYTES_VARIABLE
+            + ", got "
+            + str(second.value)
+            + " and "
+            + str(first.value),
+        )
+    return Pass(
+        {
+            "stateBytes": first.value,
+            "stateBytesSecond": second.value,
+            "threshold": config.value.threshold,
+            "timeoutSeconds": config.value.timeout_seconds,
+        }
+    )
+
+
+def frozen_environment(frozen: Mapping[str, Any]) -> Dict[str, str]:
+    """Return the frozen values under the names one decision reads them by."""
+    return {
+        THRESHOLD_VARIABLE: repr(frozen.get("threshold")),
+        STATE_BYTES_VARIABLE: str(frozen.get("stateBytes")),
+        STATE_BYTES_SECOND_VARIABLE: str(frozen.get("stateBytesSecond")),
+        TIMEOUT_VARIABLE: str(frozen.get("timeoutSeconds")),
+    }
+
+
+def validate_config(value: Any, document: Mapping[str, Any]) -> List[str]:
+    """Return every defect the frozen configuration carries, empty when it is closed.
+
+    The file is read against the document it belongs to: the four values are
+    recomputed, the payload they seal is recomputed and hashed, and its hash must
+    be the one revision 1 committed.
+    """
+    if not _is_record(value):
+        return ["the frozen configuration is not a JSON object"]
+    details: List[str] = []
+    for key in _unknown_fields(value, CONFIG_KEYS):
+        details.append("the frozen configuration carries the unknown field: " + key)
+    for key in CONFIG_KEYS:
+        if key not in value:
+            details.append("the frozen configuration is missing the field: " + key)
+    frozen = value.get("config")
+    payload = value.get("sealed")
+    if not _is_record(frozen):
+        details.append("config must be a JSON object")
+    else:
+        for key in _unknown_fields(frozen, FROZEN_KEYS):
+            details.append("config carries the unknown field: " + key)
+        for key in FROZEN_KEYS:
+            if key not in frozen:
+                details.append("config is missing the field: " + key)
+        again = frozen_configuration(frozen_environment(frozen))
+        if isinstance(again, Failure):
+            details.append(again.detail)
+        elif canonical_json(again.value) != canonical_json(frozen):
+            details.append("config does not hold the four frozen values")
+    if not _is_record(payload):
+        details.append("sealed must be a JSON object")
+        return details
+    for key in _unknown_fields(payload, INIT_PAYLOAD_KEYS):
+        details.append("sealed carries the unknown field: " + key)
+    for key in INIT_PAYLOAD_KEYS:
+        if key not in payload:
+            details.append("sealed is missing the field: " + key)
+    if payload.get("command") != "init":
+        details.append("sealed is not an init payload")
+    if payload.get("config") != frozen:
+        details.append("sealed does not carry the frozen values")
+    repo = document.get("repo")
+    if not _is_record(repo):
+        details.append("the run document carries no repository")
+    else:
+        if payload.get("repo") != repo.get("name") or payload.get("branch") != repo.get("branch"):
+            details.append("sealed does not carry the repository of the run")
+    receipts = document.get("receipts")
+    first = receipts[0] if isinstance(receipts, list) and receipts else None
+    if not _is_record(first):
+        details.append("the run document carries no first receipt to seal the configuration")
+    elif sha256_hex(canonical_json(payload)) != first.get("payloadSha256"):
+        details.append("the sealed payload is not the one revision 1 committed")
+    return details
+
+
+def read_config(
+    run_dir: str, document: Mapping[str, Any]
+) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the values the run froze, or the refusal that reads nothing."""
+    path = os.path.join(run_dir, CONFIG_FILE)
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as error:
+        return Failure("STORE_INCONSISTENT", "cannot read " + path + ": " + str(error))
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return Failure(
+            "STORE_INCONSISTENT", "the frozen configuration is not valid JSON: " + str(error)
+        )
+    defects = validate_config(parsed, document)
+    if defects:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the frozen configuration is corrupt: " + "; ".join(defects),
+        )
+    if (canonical_json(parsed) + "\n").encode("utf-8") != raw:
+        return Failure(
+            "STORE_INCONSISTENT", "the frozen configuration is not canonical JSON"
+        )
+    return Pass(dict(parsed["config"]))
+
+
+def decision_environment(
+    run_dir: str, document: Mapping[str, Any]
+) -> Union[Pass[Dict[str, str]], Failure]:
+    """Return the environment one decision reads: the frozen values, and the endpoint it resolves now."""
+    environ = dict(os.environ)
+    if not os.path.exists(os.path.join(run_dir, CONFIG_FILE)):
+        return Pass(environ)
+    frozen = read_config(run_dir, document)
+    if isinstance(frozen, Failure):
+        return frozen
+    environ.update(frozen_environment(frozen.value))
+    return Pass(environ)
+
+
+class LockHeld(Exception):
+    """The run lock is taken by another writer."""
+
+
+@contextmanager
+def run_lock(run_dir: str) -> Iterator[None]:
+    """Hold the run lock for the mutation under way, or report the writer that holds it."""
+    path = os.path.join(run_dir, LOCK_FILE)
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        raise LockHeld(path)
+    try:
+        os.write(descriptor, (str(os.getpid()) + "\n").encode("utf-8"))
+        yield
+    finally:
+        os.close(descriptor)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _is_record(value: Any) -> bool:
+    """Return whether a JSON value is a document."""
+    return isinstance(value, dict)
+
+
+def _is_integer(value: Any) -> bool:
+    """Return whether a JSON value is an integer and not a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_sha256(value: Any) -> bool:
+    """Return whether a JSON value is a sha256, in lowercase hex."""
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _unknown_fields(record: Mapping[str, Any], allowed: Tuple[str, ...]) -> Tuple[str, ...]:
+    """Return the keys of a document the closed schema does not know."""
+    return tuple(key for key in record if key not in allowed)
+
+
+def _validate_record(
+    value: Any, label: str, keys: Tuple[str, ...], details: List[str]
+) -> None:
+    """Record every defect of a record whose exact keys carry non-empty strings."""
+    if not _is_record(value):
+        details.append(label + " must be a JSON object")
+        return
+    for key in _unknown_fields(value, keys):
+        details.append(label + " carries the unknown field: " + key)
+    for key in keys:
+        entry = value.get(key)
+        if not isinstance(entry, str) or entry == "":
+            details.append(label + "." + key + " must be a non-empty string")
+
+
+def _validate_guard(value: Any, label: str, details: List[str]) -> None:
+    """Record every defect of the guard a receipt carries."""
+    if value is None:
+        return
+    if not _is_record(value):
+        details.append(label + " must be a JSON object or null")
+        return
+    for key in _unknown_fields(value, GUARD_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    for key in GUARD_KEYS:
+        if key not in value:
+            details.append(label + " is missing the field: " + key)
+    if not isinstance(value.get("name"), str) or value.get("name") == "":
+        details.append(label + ".name must be a non-empty string")
+    if value.get("status") not in ("passed", "failed"):
+        details.append(label + ".status must be passed or failed")
+    checks = value.get("checks")
+    if not isinstance(checks, list):
+        details.append(label + ".checks must be an array")
+        return
+    for index, entry in enumerate(checks):
+        _validate_record(entry, label + ".checks[" + str(index) + "]", GUARD_CHECK_KEYS, details)
+
+
+def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
+    """Record every defect of one receipt of the document."""
+    if not _is_record(value):
+        details.append(label + " must be a JSON object")
+        return
+    for key in _unknown_fields(value, RECEIPT_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    for key in RECEIPT_KEYS:
+        if key not in value:
+            details.append(label + " is missing the field: " + key)
+    if not isinstance(value.get("requestId"), str) or value.get("requestId") == "":
+        details.append(label + ".requestId must be a non-empty string")
+    if not _is_sha256(value.get("payloadSha256")):
+        details.append(label + ".payloadSha256 must be a sha256 in lowercase hex")
+    if not _is_integer(value.get("revision")) or value.get("revision") < 1:
+        details.append(label + ".revision must be a positive integer")
+    if value.get("from") is not None and not isinstance(value.get("from"), str):
+        details.append(label + ".from must be a state name or null")
+    if not isinstance(value.get("requested"), str) or value.get("requested") == "":
+        details.append(label + ".requested must be a non-empty string")
+    if value.get("outcome") not in RECEIPT_OUTCOMES:
+        details.append(label + ".outcome must be one of " + ", ".join(RECEIPT_OUTCOMES))
+    code = value.get("code")
+    if code is not None and code not in DOMAIN_REJECTION_CODES + PROTOCOL_ERROR_CODES:
+        details.append(label + ".code is not a code of the vocabulary: " + repr(code))
+    _validate_guard(value.get("guard"), label + ".guard", details)
+    if not isinstance(value.get("reason"), str):
+        details.append(label + ".reason must be a string")
+    paths = value.get("paths")
+    if not isinstance(paths, list) or not all(
+        isinstance(path, str) and is_safe_repository_path(path) for path in paths
+    ):
+        details.append(label + ".paths must be an array of repository paths")
+    if value.get("attemptRef") is not None and not _is_record(value.get("attemptRef")):
+        details.append(label + ".attemptRef must be a JSON object or null")
+    if not _is_sha256(value.get("artifactSha256")):
+        details.append(label + ".artifactSha256 must be a sha256 in lowercase hex")
+    if not isinstance(value.get("createdAt"), str) or value.get("createdAt") == "":
+        details.append(label + ".createdAt must be a non-empty string")
+    if value.get("decision") is not None and not _is_record(value.get("decision")):
+        details.append(label + ".decision must be a JSON object or null")
+    if value.get("operation") is not None and not _is_record(value.get("operation")):
+        details.append(label + ".operation must be a JSON object or null")
+
+
+def validate_document(value: Any) -> List[str]:
+    """Return every defect the run document carries, empty when the document is closed.
+
+    The whole document is read on every access: an unknown key, a missing key, a
+    bad type, a hash that does not match what it seals or a receipt that leaves
+    the monotonic order is a defect of the store, never a value to repair.
+    """
+    if not _is_record(value):
+        return ["the run document is not a JSON object"]
+    details: List[str] = []
+    for key in _unknown_fields(value, RUN_DOCUMENT_KEYS):
+        details.append("the run document carries the unknown field: " + key)
+    for key in RUN_DOCUMENT_KEYS:
+        if key not in value:
+            details.append("the run document is missing the field: " + key)
+    if value.get("schemaVersion") != SCHEMA_VERSION:
+        details.append(
+            "schemaVersion must be exactly "
+            + str(SCHEMA_VERSION)
+            + ", got "
+            + repr(value.get("schemaVersion"))
+        )
+    if not isinstance(value.get("runId"), str) or value.get("runId") == "":
+        details.append("runId must be a non-empty string")
+    _validate_record(value.get("repo"), "repo", REPO_KEYS, details)
+    request = value.get("request")
+    if not _is_record(request):
+        details.append("request must be a JSON object")
+    elif value.get("requestSha256") != request_sha256(request):
+        details.append("requestSha256 does not match the sha256 of the sealed request")
+    plan_text = value.get("approvedPlanText")
+    if not isinstance(plan_text, str):
+        details.append("approvedPlanText must be a string")
+    elif value.get("approvedPlanSha256") != sha256_hex(plan_text):
+        details.append("approvedPlanSha256 does not match the sha256 of the approved plan")
+    _validate_record(value.get("approval"), "approval", APPROVAL_KEYS, details)
+    _validate_record(value.get("workspace"), "workspace", WORKSPACE_KEYS, details)
+    if value.get("state") not in RUN_STATES:
+        details.append("state is not a state of the workflow: " + repr(value.get("state")))
+    revision = value.get("revision")
+    if not _is_integer(revision) or revision < 1:
+        details.append("revision must be a positive integer")
+    receipts = value.get("receipts")
+    if not isinstance(receipts, list):
+        details.append("receipts must be an array")
+        receipts = []
+    if not receipts:
+        details.append("the run document carries no receipt")
+    for index, receipt in enumerate(receipts):
+        _validate_receipt(receipt, "receipts[" + str(index) + "]", details)
+    revisions = [
+        receipt.get("revision")
+        for receipt in receipts
+        if _is_record(receipt) and _is_integer(receipt.get("revision"))
+    ]
+    request_ids = [
+        receipt.get("requestId") for receipt in receipts if _is_record(receipt)
+    ]
+    if len(set(request_ids)) != len(request_ids):
+        details.append("receipts repeat a request id")
+    if revisions != sorted(set(revisions)):
+        details.append("receipt revisions are not strictly increasing: " + repr(revisions))
+    if revisions and _is_integer(revision) and revision != revisions[-1]:
+        details.append(
+            "revision is "
+            + str(revision)
+            + " and the last receipt is at revision "
+            + str(revisions[-1])
+        )
+    attempts = value.get("attempts")
+    if not _is_record(attempts):
+        details.append("attempts must be a JSON object")
+    else:
+        for key in _unknown_fields(attempts, ATTEMPT_COUNTER_KEYS):
+            details.append("attempts carries the unknown field: " + key)
+        for key in ATTEMPT_COUNTER_KEYS:
+            if not _is_integer(attempts.get(key)) or attempts.get(key) < 0:
+                details.append("attempts." + key + " must be a non-negative integer")
+    for key in ("planDecision", "attempt", "review", "pendingOperation"):
+        if value.get(key) is not None and not _is_record(value.get(key)):
+            details.append(key + " must be a JSON object or null")
+    verdict = value.get("verdict")
+    if verdict is not None and verdict not in VERDICTS:
+        details.append("verdict must be null, verified or failed, got " + repr(verdict))
+    return details
+
+
+def read_document(run_dir: str) -> Union[Pass[Optional[Dict[str, Any]]], Failure]:
+    """Return the document a run directory holds, or the refusal that reads nothing."""
+    path = os.path.join(run_dir, DOCUMENT_FILE)
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return Pass(None)
+    except OSError as error:
+        return Failure(None, "cannot read " + path + ": " + str(error))
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return Failure("STORE_INCONSISTENT", "the run document is not valid JSON: " + str(error))
+    defects = validate_document(document)
+    if defects:
+        return Failure(
+            "STORE_INCONSISTENT", "the run document is corrupt: " + "; ".join(defects)
+        )
+    if os.path.exists(os.path.join(run_dir, CONFIG_FILE)) or decisions_required(document):
+        frozen = read_config(run_dir, document)
+        if isinstance(frozen, Failure):
+            return frozen
+    return Pass(document)
+
+
+def stored_receipt(
+    document: Mapping[str, Any], request_id: str
+) -> Optional[Mapping[str, Any]]:
+    """Return the receipt the document already holds for a request id, when it holds one."""
+    for receipt in document.get("receipts", []):
+        if receipt.get("requestId") == request_id:
+            return receipt
+    return None
+
+
+def resolve_request(
+    document: Optional[Dict[str, Any]],
+    request_id: str,
+    payload_sha256: str,
+    expected_revision: int,
+) -> Union[Pass[Optional[Mapping[str, Any]]], Failure]:
+    """Return the receipt a replay returns, or None when the caller may commit.
+
+    The request id is resolved before the expected revision, so a replay of a
+    committed request never depends on the revision the caller assumed.
+    """
+    if document is not None:
+        previous = stored_receipt(document, request_id)
+        if previous is not None:
+            if previous.get("payloadSha256") != payload_sha256:
+                return Failure(
+                    "REQUEST_ID_CONFLICT",
+                    "request id " + request_id + " was already committed with another payload",
+                )
+            return Pass(previous)
+    current_revision = 0 if document is None else document["revision"]
+    if expected_revision != current_revision:
+        return Failure(
+            "REVISION_CONFLICT",
+            "expected revision "
+            + str(expected_revision)
+            + ", the run document is at revision "
+            + str(current_revision),
+        )
+    return Pass(None)
+
+
+def command_init(
+    run_dir: str,
+    repo: str,
+    request_path: str,
+    plan_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Create revision 1 of a run document, or refuse the invocation that asked for it."""
+    if not os.path.isdir(run_dir):
+        return refuse(None, "the run directory does not exist: " + run_dir)
+    if not os.path.isdir(repo):
+        return refuse(None, "the repository directory does not exist: " + repo)
+    plan = read_bytes(plan_path)
+    if isinstance(plan, Refusal):
+        return refuse(plan.code, plan.detail)
+    plan_text = read_text(plan_path, "the approved plan")
+    if isinstance(plan_text, Refusal):
+        return refuse(plan_text.code, plan_text.detail)
+    request_text = read_text(request_path, "the run request")
+    if isinstance(request_text, Refusal):
+        return refuse(request_text.code, request_text.detail)
+    measured = measure_repository(repo, SubprocessGitRunner(repo))
+    if isinstance(measured, Refusal):
+        return refuse(measured.code, measured.detail)
+    parsed = parse_run_request(request_text.value, plan.value, measured.value.identity())
+    if isinstance(parsed, Failure):
+        return refuse(parsed.code, parsed.detail)
+    document = initial_document(
+        parsed.value, json.loads(request_text.value), plan_text.value, measured.value
+    )
+    frozen: Optional[Dict[str, Any]] = None
+    resolved_config = decision_configuration(os.environ)
+    if isinstance(resolved_config, Failure):
+        return refuse(resolved_config.code, resolved_config.detail)
+    frozen = resolved_config.value
+    try:
+        with run_lock(run_dir):
+            return initialize(
+                run_dir, document, measured.value, frozen, request_id, expected_revision, created_at
+            )
+    except LockHeld:
+        return refuse(
+            "RUN_BUSY", "another writer holds " + os.path.join(run_dir, LOCK_FILE)
+        )
+
+
+def initialize(
+    run_dir: str,
+    document: Dict[str, Any],
+    measured: MeasuredRepository,
+    frozen: Optional[Mapping[str, Any]],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Commit revision 1 under the lock, or return the receipt the request already has."""
+    payload_sha256 = sha256_hex(canonical_json(init_payload(document, measured, frozen)))
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    resolved = resolve_request(current.value, request_id, payload_sha256, expected_revision)
+    if isinstance(resolved, Failure):
+        return refuse(resolved.code, resolved.detail)
+    if resolved.value is not None:
+        return Outcome(0, resolved.value)
+    if current.value is not None:
+        return refuse(
+            "REVISION_CONFLICT",
+            "revision 1 of this run is already committed in "
+            + os.path.join(run_dir, DOCUMENT_FILE),
+        )
+    if frozen is not None:
+        write_config(run_dir, sealed_config(document, measured, frozen))
+    receipt = build_receipt(
+        request_id,
+        payload_sha256,
+        1,
+        None,
+        "init",
+        "advanced",
+        None,
+        None,
+        "the run document was created from the approved plan and the run request",
+        (),
+        created_at,
+    )
+    commit_document(run_dir, document, receipt, "initialized")
+    return Outcome(0, receipt)
+
+
+def command_status(run_dir: str, as_json: bool) -> Outcome:
+    """Read the run document without writing it, or refuse the store that cannot be read."""
+    if not os.path.isdir(run_dir):
+        return refuse(None, "the run directory does not exist: " + run_dir)
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    if current.value is None:
+        return refuse(None, "there is no run document in " + run_dir)
+    document = current.value
+    if as_json:
+        return Outcome(0, document)
+    return Outcome(
+        0,
+        "runId="
+        + document["runId"]
+        + " state="
+        + document["state"]
+        + " revision="
+        + str(document["revision"])
+        + "\n",
+    )
+
+
+def baseline_payload(
+    document: Mapping[str, Any], check: TicketCheck
+) -> Mapping[str, Any]:
+    """Return what a baseline request means: the approved check on the sealed base."""
+    return {
+        "command": "baseline",
+        "baseCommit": document["workspace"]["baseCommit"],
+        "head": document["repo"]["head"],
+        "check": {
+            "argv": list(check.argv),
+            "cwd": check.cwd,
+            "timeoutMs": check.timeoutMs,
+        },
+    }
+
+
+def approved_check(document: Mapping[str, Any]) -> Union[Pass[TicketCheck], Failure]:
+    """Return the check the approved plan of a run names, as the kernel reads it."""
+    approved = document["request"].get("approvedPlan")
+    if not _is_record(approved) or not _is_record(approved.get("check")):
+        return Failure("STORE_INCONSISTENT", "the sealed request carries no approved check")
+    check = parse_ticket_check(canonical_json(approved["check"]))
+    if isinstance(check, Failure):
+        return Failure(
+            "STORE_INCONSISTENT", "the approved check does not parse: " + check.detail
+        )
+    return check
+
+
+def check_guard(entry: GuardCheckEntry) -> Mapping[str, Any]:
+    """Return the guard one classified check leaves behind."""
+    return {
+        "name": "baseline",
+        "status": entry.status,
+        "checks": [
+            {"name": entry.name, "status": entry.status, "detail": entry.detail}
+        ],
+    }
+
+
+def refusal_guard(code: str, detail: str) -> Mapping[str, Any]:
+    """Return the guard a check that never ran to completion leaves behind."""
+    return {
+        "name": "baseline",
+        "status": "failed",
+        "checks": [
+            {
+                "name": "baseline",
+                "status": "failed",
+                "detail": code + ": " + detail,
+            }
+        ],
+    }
+
+
+def command_baseline(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Run the approved check on the clean base and commit the receipt it produces."""
+    if not os.path.isdir(run_dir):
+        return refuse(None, "the run directory does not exist: " + run_dir)
+    try:
+        with run_lock(run_dir):
+            return baseline_locked(run_dir, request_id, expected_revision, created_at)
+    except LockHeld:
+        return refuse(
+            "RUN_BUSY", "another writer holds " + os.path.join(run_dir, LOCK_FILE)
+        )
+
+
+def baseline_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Commit the baseline of the run under the lock, or return the receipt it has."""
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    if current.value is None:
+        return refuse(None, "there is no run document in " + run_dir)
+    document = current.value
+    check = approved_check(document)
+    if isinstance(check, Failure):
+        return refuse(check.code, check.detail)
+    payload_sha256 = sha256_hex(canonical_json(baseline_payload(document, check.value)))
+    resolved = resolve_request(document, request_id, payload_sha256, expected_revision)
+    if isinstance(resolved, Failure):
+        return refuse(resolved.code, resolved.detail)
+    if resolved.value is not None:
+        return Outcome(0, resolved.value)
+    if document["state"] != "initialized":
+        receipt = build_receipt(
+            request_id,
+            payload_sha256,
+            document["revision"] + 1,
+            document["state"],
+            "baseline",
+            "rejected",
+            "INVALID_TRANSITION",
+            None,
+            "the baseline runs from the initialized state, the run is "
+            + document["state"],
+            (),
+            created_at,
+        )
+        commit_document(run_dir, document, receipt, document["state"])
+        return Outcome(1, receipt)
+    return baseline_check(document, check.value, run_dir, request_id, payload_sha256, created_at)
+
+
+def baseline_check(
+    document: Dict[str, Any],
+    check: TicketCheck,
+    run_dir: str,
+    request_id: str,
+    payload_sha256: str,
+    created_at: str,
+) -> Outcome:
+    """Run the approved check and commit either its evidence or the rejection it produced."""
+    revision = document["revision"] + 1
+    executed = run_check(check, SubprocessCommandRunner(document["repo"]["dir"]))
+    if not executed.ok:
+        error = executed.error[0]
+        receipt = build_receipt(
+            request_id,
+            payload_sha256,
+            revision,
+            document["state"],
+            "baseline",
+            "rejected",
+            error.code,
+            refusal_guard(error.code, error.detail),
+            "the approved check could not be read on the clean base: " + error.detail,
+            (),
+            created_at,
+        )
+        commit_document(run_dir, document, receipt, document["state"])
+        return Outcome(1, receipt)
+    classified = classify_check(executed.value)
+    guard = check_guard(classified.entry)
+    if classified.error is not None:
+        receipt = build_receipt(
+            request_id,
+            payload_sha256,
+            revision,
+            document["state"],
+            "baseline",
+            "rejected",
+            "BASELINE_FAILED",
+            guard,
+            "the approved check did not pass on the clean base: "
+            + classified.entry.detail,
+            (),
+            created_at,
+        )
+        commit_document(run_dir, document, receipt, document["state"])
+        return Outcome(1, receipt)
+    receipt = build_receipt(
+        request_id,
+        payload_sha256,
+        revision,
+        document["state"],
+        "baseline",
+        "advanced",
+        None,
+        guard,
+        "the approved check passed on the clean base",
+        (),
+        created_at,
+    )
+    commit_document(run_dir, document, receipt, "baselined")
+    return Outcome(0, receipt)
+
+
+def repository_paths(value: Any) -> Tuple[str, ...]:
+    """Return the repository paths of a sealed list, dropping what is not one."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(path for path in value if isinstance(path, str) and is_safe_repository_path(path))
+
+
+def sealed_step(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the step the sealed request carries, with the dispatch and the seam it was approved with."""
+    request = document.get("request")
+    step = request.get("step") if _is_record(request) else None
+    if not _is_record(step):
+        return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
+    for key in ("number", "ticket", "dispatch", "seam"):
+        if key not in step:
+            return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
+    return Pass(step)
+
+
+def plan_questions_pending(document: Mapping[str, Any]) -> bool:
+    """Return whether the run still owes the single batch of plan questions."""
+    request = document.get("request")
+    questions = request.get("planQuestions") if _is_record(request) else None
+    if not questions:
+        return False
+    decision = document.get("planDecision")
+    return not (_is_record(decision) and decision.get("closed") is True)
+
+
+def report_defects(text: str) -> Tuple[str, ...]:
+    """Return every defect that keeps a text out of a closed S7 report."""
+    lines = text.split("\n")
+    headings = tuple(line[3:].strip() for line in lines if line.startswith("## "))
+    defects: List[str] = []
+    if headings != REPORT_SECTIONS:
+        defects.append(
+            "the report carries the sections " + repr(headings) + ", expected " + repr(REPORT_SECTIONS)
+        )
+    reached = tuple(line for line in lines if REACHED_LINE.match(line.strip()))
+    if len(reached) != 1:
+        defects.append(
+            "the report carries " + str(len(reached)) + " state lines that reach the end, expected one"
+        )
+    return tuple(defects)
+
+
+def request_payload(command: str, extra: Mapping[str, Any]) -> str:
+    """Return the fingerprint of one mutating request: its command and what it asks for."""
+    payload: Dict[str, Any] = {"command": command}
+    payload.update(extra)
+    return sha256_hex(canonical_json(payload))
+
+
+def open_document(run_dir: str) -> Union[Pass[Dict[str, Any]], Outcome]:
+    """Return the run document, or the refusal that stops before a command reads it."""
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    if current.value is None:
+        return refuse(None, "there is no run document in " + run_dir)
+    return Pass(current.value)
+
+
+def commit_transition(
+    run_dir: str,
+    document: Mapping[str, Any],
+    request_id: str,
+    payload_sha256: str,
+    requested: str,
+    state: str,
+    outcome: str,
+    code: Optional[str],
+    guard: Optional[Mapping[str, Any]],
+    reason: str,
+    paths: Tuple[str, ...],
+    created_at: str,
+    updates: Optional[Mapping[str, Any]] = None,
+    attempt_ref: Optional[Mapping[str, Any]] = None,
+    status: int = 0,
+    operation: Optional[Mapping[str, Any]] = None,
+    decision: Optional[Mapping[str, Any]] = None,
+) -> Outcome:
+    """Commit one transition: the fields it changes, the state it reaches and its receipt."""
+    updated: Dict[str, Any] = dict(document)
+    if updates is not None:
+        updated.update(updates)
+    receipt = build_receipt(
+        request_id,
+        payload_sha256,
+        document["revision"] + 1,
+        document["state"],
+        requested,
+        outcome,
+        code,
+        guard,
+        reason,
+        paths,
+        created_at,
+    )
+    receipt["attemptRef"] = attempt_ref
+    receipt["operation"] = operation
+    receipt["decision"] = decision
+    commit_document(run_dir, updated, receipt, state)
+    return Outcome(status, receipt)
+
+
+def reject_transition(
+    run_dir: str,
+    document: Mapping[str, Any],
+    request_id: str,
+    payload_sha256: str,
+    requested: str,
+    code: str,
+    reason: str,
+    created_at: str,
+    guard: Optional[Mapping[str, Any]] = None,
+    paths: Tuple[str, ...] = (),
+    attempt_ref: Optional[Mapping[str, Any]] = None,
+) -> Outcome:
+    """Commit a rejection receipt that leaves the run in the state it found."""
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        requested,
+        document["state"],
+        "rejected",
+        code,
+        guard,
+        reason,
+        paths,
+        created_at,
+        attempt_ref=attempt_ref,
+        status=1,
+    )
+
+
+def plan_mutation(
+    run_dir: str,
+    document: Mapping[str, Any],
+    request_id: str,
+    payload_sha256: str,
+    expected_revision: int,
+    requested: str,
+    created_at: str,
+) -> Union[Pass[Optional[Mapping[str, Any]]], Outcome]:
+    """Return the receipt a replay returns, or None when the request may commit its transition."""
+    resolved = resolve_request(dict(document), request_id, payload_sha256, expected_revision)
+    if isinstance(resolved, Failure):
+        return refuse(resolved.code, resolved.detail)
+    if resolved.value is not None:
+        return Pass(resolved.value)
+    if document["state"] in TERMINAL_STATES:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            "RUN_COMPLETED",
+            "the run is closed in " + document["state"],
+            created_at,
+        )
+    return Pass(None)
+
+
+def with_lock(run_dir: str, body: Callable[[str], Outcome]) -> Outcome:
+    """Run one mutating body under the run lock, or report the writer that holds it."""
+    if not os.path.isdir(run_dir):
+        return refuse(None, "the run directory does not exist: " + run_dir)
+    try:
+        with run_lock(run_dir):
+            return body(run_dir)
+    except LockHeld:
+        return refuse("RUN_BUSY", "another writer holds " + os.path.join(run_dir, LOCK_FILE))
+
+
+def attempt_document(
+    kind: str,
+    number: int,
+    base_head: str,
+    dispatch: str,
+    seam: str,
+    steps: List[Dict[str, Any]],
+    created_at: str,
+    plan_sha256: Optional[str] = None,
+    manifest_sha256: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return the attempt one opening transition seals."""
+    return {
+        "kind": kind,
+        "number": number,
+        "baseHead": base_head,
+        "dispatchSha256": sha256_hex(dispatch),
+        "seam": seam,
+        "reportSha256s": [],
+        "commitReceipt": None,
+        "diffSha256": None,
+        "paths": [],
+        "steps": steps,
+        "planSha256": plan_sha256,
+        "manifestSha256": manifest_sha256,
+        "openedAt": created_at,
+    }
+
+
+def command_implement_start(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Open the approved step, seal its dispatch and print the bytes the skill dispatches."""
+    return with_lock(
+        run_dir,
+        lambda directory: implement_start_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def implement_start_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the dispatch of the approved step under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    sealed = sealed_step(document)
+    if isinstance(sealed, Failure):
+        return refuse(sealed.code, sealed.detail)
+    step = sealed.value
+    dispatch = step["dispatch"]
+    payload_sha256 = request_payload(
+        "implement-start",
+        {"dispatchSha256": sha256_hex(dispatch), "seam": step["seam"]},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "implement-start", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, dispatch)
+    if document["state"] != "baselined":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-start",
+            "INVALID_TRANSITION",
+            "the implementation opens from baselined, the run is " + document["state"],
+            created_at,
+        )
+    if plan_questions_pending(document):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-start",
+            "DECISION_PENDING",
+            "the single batch of plan questions is still open",
+            created_at,
+        )
+    repo_dir = document["repo"]["dir"]
+    measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
+    if isinstance(measured, Refusal):
+        return refuse(measured.code, measured.detail)
+    base_commit = document["workspace"]["baseCommit"]
+    if measured.value.head != base_commit:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-start",
+            "WORKSPACE_MISMATCH",
+            "HEAD is " + measured.value.head + ", the run was approved on " + base_commit,
+            created_at,
+        )
+    attempts = dict(document["attempts"])
+    attempts["implementation"] += 1
+    ticket = step["ticket"] if _is_record(step["ticket"]) else {}
+    attempt = attempt_document(
+        "implementation",
+        1,
+        measured.value.head,
+        dispatch,
+        step["seam"],
+        [{"number": step["number"], "ticket": ticket}],
+        created_at,
+    )
+    commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "implement-start",
+        "implementation-open",
+        "advanced",
+        None,
+        None,
+        "the approved step was opened and its dispatch sealed",
+        repository_paths(ticket.get("allowedPaths")),
+        created_at,
+        updates={"attempts": attempts, "attempt": attempt},
+        attempt_ref={"kind": "implementation", "attempt": 1},
+    )
+    return Outcome(0, dispatch)
+
+
+def command_implement_record(
+    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal a closed S7 report for the open step, without running the implementer again."""
+    return with_lock(
+        run_dir,
+        lambda directory: implement_record_locked(
+            directory, report_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def implement_record_locked(
+    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the report of the open attempt under the lock, or return what stopped it."""
+    report = read_text(report_path, "the implementation report")
+    if isinstance(report, Refusal):
+        return refuse(report.code, report.detail)
+    report_sha256 = sha256_hex(report.value)
+    payload_sha256 = request_payload("implement-record", {"reportSha256": report_sha256})
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "implement-record", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "implementation-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-record",
+            "INVALID_TRANSITION",
+            "the report is recorded from implementation-open, the run is " + document["state"],
+            created_at,
+        )
+    attempt = document["attempt"]
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the open run carries no attempt")
+    defects = report_defects(report.value)
+    if defects:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-record",
+            "TICKET_INVALID",
+            "the report is not a closed S7 report: " + "; ".join(defects),
+            created_at,
+        )
+    sealed = dict(attempt)
+    sealed["reportSha256s"] = list(attempt.get("reportSha256s", [])) + [report_sha256]
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "implement-record",
+        "implementation-recorded",
+        "advanced",
+        None,
+        None,
+        "the closed S7 report of the step was sealed with its hash",
+        (),
+        created_at,
+        updates={"attempt": sealed},
+        attempt_ref={"kind": attempt.get("kind"), "attempt": attempt.get("number")},
+    )
+
+
+def step_ticket(document: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
+    """Return the ticket of the approved step, as the kernel reads it."""
+    step = sealed_step(document)
+    if isinstance(step, Failure):
+        return step
+    return read_ticket_document(step.value.get("ticket"))
+
+
+def read_ticket_document(value: Any) -> Union[Pass[Ticket], Failure]:
+    """Return one ticket document as a ticket, or the rejection that refuses it."""
+    if not _is_record(value):
+        return Failure("STORE_INCONSISTENT", "the sealed step carries no ticket")
+    ticket = value
+    if not _is_record(ticket):
+        return Failure("STORE_INCONSISTENT", "the sealed step carries no ticket")
+    check = parse_ticket_check(canonical_json(ticket.get("check")))
+    if isinstance(check, Failure):
+        return Failure("STORE_INCONSISTENT", "the sealed check does not parse: " + check.detail)
+    allowed = repository_paths(ticket.get("allowedPaths"))
+    if not allowed:
+        return Failure("STORE_INCONSISTENT", "the sealed ticket names no allowed path")
+    return Pass(
+        Ticket(
+            str(ticket.get("id", "")),
+            str(ticket.get("title", "")),
+            str(ticket.get("objective", "")),
+            str(ticket.get("testIntent", "")),
+            allowed,
+            repository_paths(ticket.get("contextPaths")),
+            check.value,
+        )
+    )
+
+
+def attempt_ticket(attempt: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
+    """Return the ticket of the step the attempt sealed, as the kernel reads it."""
+    steps = attempt.get("steps")
+    if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
+        return Failure("STORE_INCONSISTENT", "the sealed attempt names no step")
+    return read_ticket_document(steps[0].get("ticket"))
+
+
+def guard_evidence(name: str, receipt: GuardReceipt) -> Mapping[str, Any]:
+    """Return the guard one set of objective checks leaves behind."""
+    return {
+        "name": name,
+        "status": receipt.status,
+        "checks": [
+            {"name": entry.name, "status": entry.status, "detail": entry.detail}
+            for entry in receipt.checks
+        ],
+    }
+
+
+def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the reference a receipt makes to the attempt it names."""
+    return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
+
+
+def command_guard(
+    run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Measure the current attempt against the objective guards of its ticket."""
+    if scope != "attempt":
+        return refuse(None, "--scope must be attempt, got " + repr(scope))
+    return with_lock(
+        run_dir,
+        lambda directory: guard_locked(directory, scope, request_id, expected_revision, created_at),
+    )
+
+
+def guard_locked(
+    run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Run the guards of the open attempt under the lock, or return what stopped them."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    attempt = document["attempt"]
+    extra = {
+        "scope": scope,
+        "attempt": attempt.get("number") if _is_record(attempt) else None,
+        "baseHead": attempt.get("baseHead") if _is_record(attempt) else None,
+    }
+    payload_sha256 = request_payload("guard", extra)
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "guard", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] not in ("implementation-recorded", "repair-recorded"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "guard",
+            "INVALID_TRANSITION",
+            "the attempt is measured from implementation-recorded or repair-recorded, the run is "
+            + document["state"],
+            created_at,
+        )
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the run carries no attempt to measure")
+    ticket = attempt_ticket(attempt)
+    if isinstance(ticket, Failure):
+        return refuse(ticket.code, ticket.detail)
+    repo_dir = document["repo"]["dir"]
+    outcome = evaluate_implementation(
+        ImplementationInput(
+            ticket=ticket.value,
+            git=SubprocessGitRunner(repo_dir),
+            runner=SubprocessCommandRunner(repo_dir),
+            recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            baseRef=attempt["baseHead"],
+            baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+        )
+    )
+    guard = guard_evidence("attempt", outcome.evidence.guard)
+    if not outcome.ok:
+        error = outcome.error[0]
+        blamed = tuple(path for entry in outcome.error for path in entry.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "guard",
+            error.code,
+            error.detail,
+            created_at,
+            guard=guard,
+            paths=blamed,
+            attempt_ref=attempt_ref(attempt),
+        )
+    diff = outcome.evidence.diff
+    files = diff.files if diff is not None else ()
+    sealed = dict(attempt)
+    sealed["diffSha256"] = diff.sha256 if diff is not None else None
+    sealed["paths"] = list(files)
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "guard",
+        "guarded",
+        "advanced",
+        None,
+        guard,
+        "the objective guards of the attempt passed",
+        files,
+        created_at,
+        updates={"attempt": sealed},
+        attempt_ref=attempt_ref(attempt),
+    )
+
+
+def review_out_dir(run_dir: str) -> str:
+    """Return the directory the reviews of one run write to, inside the run directory."""
+    return os.path.join(os.path.realpath(run_dir), REVIEW_DIR)
+
+
+def command_review_start(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the committed range, the head and the output directory of the next review."""
+    return with_lock(
+        run_dir,
+        lambda directory: review_start_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def review_start_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal one review under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    attempt = document["attempt"]
+    extra = {
+        "attempt": attempt.get("number") if _is_record(attempt) else None,
+        "baseHead": attempt.get("baseHead") if _is_record(attempt) else None,
+    }
+    payload_sha256 = request_payload("review-start", extra)
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "review-start", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "guarded":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens from guarded, the run is " + document["state"],
+            created_at,
+            attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
+        )
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
+    repo_dir = document["repo"]["dir"]
+    git = SubprocessGitRunner(repo_dir)
+    status = git.run(("status", "--porcelain", "--untracked-files=all"))
+    if status.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git status exited " + str(status.status) + ": " + status.stderr.strip(),
+        )
+    if status.stdout.strip() != "":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "WORKSPACE_MISMATCH",
+            "the review reads a committed range and the attempt still has changes: "
+            + status.stdout.strip(),
+            created_at,
+            paths=repository_paths(status.stdout.strip().split("\n")),
+            attempt_ref=attempt_ref(attempt),
+        )
+    head_result = git.run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    if head == attempt["baseHead"]:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "WORKSPACE_MISMATCH",
+            "HEAD is still the base of the attempt at " + head + ", so no commit is there to review",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    base = document["workspace"]["baseCommit"]
+    attempts = dict(document["attempts"])
+    attempts["review"] += 1
+    round_number = attempts["review"]
+    review = {
+        "objective": base + ".." + head,
+        "base": base,
+        "head": head,
+        "round": round_number,
+        "outDir": review_out_dir(run_dir),
+        "workDir": None,
+        "verdict": None,
+        "counts": None,
+        "gate": None,
+        "itemsSha256": None,
+    }
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "review-start",
+        "review-open",
+        "advanced",
+        None,
+        None,
+        "the review of round "
+        + str(round_number)
+        + " was sealed at "
+        + head
+        + " over "
+        + review["objective"],
+        (),
+        created_at,
+        updates={"attempts": attempts, "review": review},
+        attempt_ref=attempt_ref(attempt),
+    )
+
+ITEMS_DOCUMENT_KEYS: Tuple[str, ...] = ("schema", "agents", "verdict", "counts", "nodes", "items")
+
+ITEMS_SCHEMA = "pablo-code-review/items/v1"
+
+REVIEW_MANIFEST_KEYS: Tuple[str, ...] = (
+    "target",
+    "slug",
+    "round",
+    "head_sha",
+    "worktree_head",
+    "diff",
+    "files",
+    "prior",
+)
+
+SEVERITIES: Tuple[str, ...] = ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI")
+
+BLOCKING_SEVERITIES: Tuple[str, ...] = ("BLOCK", "HIGH", "MEDIUM")
+
+GATING_AGENT_VERDICTS: Tuple[str, ...] = ("NEEDS CLARIFICATION", "UNSOUND")
+
+REVIEW_VERDICTS: Tuple[str, ...] = ("PASS", "NEEDS WORK", "BLOCK")
+
+
+@dataclass(frozen=True)
+class ReviewEvidence:
+    """The gate of one fresh review: what the item list counts and what the gate decided."""
+
+    verdict: str
+    counts: Mapping[str, int]
+    blocked: bool
+    guard: Mapping[str, Any]
+    itemsSha256: str
+    paths: Tuple[str, ...]
+
+
+def review_gate_guard(evidence: Optional[ReviewEvidence], entries: Tuple[GuardCheckEntry, ...]) -> Mapping[str, Any]:
+    """Return the guard the review gate leaves in a receipt."""
+    status = "failed" if evidence is None or evidence.blocked else "passed"
+    checks = (
+        tuple(evidence.guard["checks"])
+        if evidence is not None
+        else tuple(
+            {"name": entry.name, "status": entry.status, "detail": entry.detail} for entry in entries
+        )
+    )
+    return {"name": "review-gate", "status": status, "checks": list(checks)}
+
+
+def gate_checks(
+    verdict: str, counts: Mapping[str, int], gating_agents: Tuple[str, ...]
+) -> Tuple[GuardCheckEntry, ...]:
+    """Return one guard entry per rule of the atelier gate."""
+    entries = [
+        GuardCheckEntry(
+            name.lower() + "-count",
+            "failed" if counts.get(name, 0) else "passed",
+            str(counts.get(name, 0)) + " " + name + " item(s)",
+        )
+        for name in BLOCKING_SEVERITIES
+    ]
+    entries.append(
+        GuardCheckEntry(
+            "verdict", "failed" if verdict != "PASS" else "passed", "the review closed " + verdict
+        )
+    )
+    entries.append(
+        GuardCheckEntry(
+            "agent-verdicts",
+            "failed" if gating_agents else "passed",
+            "gating agents: " + (", ".join(gating_agents) if gating_agents else "none"),
+        )
+    )
+    return tuple(entries)
+
+
+def read_review_file(path: str, code: str, label: str) -> Union[Pass[Any], Failure]:
+    """Return the JSON document of a review artifact, or the rejection that refuses it."""
+    raw = read_text(path, label)
+    if isinstance(raw, Refusal):
+        return Failure(code, raw.detail)
+    try:
+        return Pass(json.loads(raw.value))
+    except json.JSONDecodeError as error:
+        return Failure(code, label + " is not valid JSON: " + str(error))
+
+
+def item_paths(items: Sequence[Any]) -> Tuple[str, ...]:
+    """Return the repository paths the items of a review name, sorted and without repetition."""
+    named: List[str] = []
+    for item in items:
+        if not _is_record(item):
+            continue
+        locations = item.get("locations")
+        collected = locations if isinstance(locations, list) else [item.get("location")]
+        for where in collected:
+            path = where.get("path") if _is_record(where) else None
+            if isinstance(path, str) and is_safe_repository_path(path) and path not in named:
+                named.append(path)
+    return tuple(sorted(named))
+
+
+def items_gate(raw: Any) -> Union[Pass[ReviewEvidence], Failure]:
+    """Return the gate the atelier computes over a fresh item list, never the verdict alone."""
+    if not _is_record(raw):
+        return Failure("REVIEW_BLOCKED", "items.json is not a JSON object")
+    unknown = _unknown_fields(raw, ITEMS_DOCUMENT_KEYS)
+    if unknown:
+        return Failure("REVIEW_BLOCKED", "items.json carries the unknown field: " + unknown[0])
+    for key in ITEMS_DOCUMENT_KEYS:
+        if key not in raw:
+            return Failure("REVIEW_BLOCKED", "items.json is missing the field: " + key)
+    if raw["schema"] != ITEMS_SCHEMA:
+        return Failure("REVIEW_BLOCKED", "items.json declares the schema " + repr(raw["schema"]))
+    verdict = raw["verdict"]
+    if verdict not in REVIEW_VERDICTS:
+        return Failure("REVIEW_BLOCKED", "items.json declares the verdict " + repr(verdict))
+    agents = raw["agents"]
+    if not _is_record(agents):
+        return Failure("REVIEW_BLOCKED", "items.json.agents is not a JSON object")
+    gating: List[str] = []
+    for name, one in agents.items():
+        if not _is_record(one):
+            return Failure("REVIEW_BLOCKED", "items.json.agents." + name + " is not a JSON object")
+        if one.get("verdict") is not None and not isinstance(one.get("verdict"), str):
+            return Failure("REVIEW_BLOCKED", "items.json.agents." + name + " carries no verdict")
+        if one.get("verdict") in GATING_AGENT_VERDICTS:
+            gating.append(name)
+    declared = raw["counts"]
+    if not _is_record(declared):
+        return Failure("REVIEW_BLOCKED", "items.json.counts is not a JSON object")
+    for name in SEVERITIES:
+        if not _is_integer(declared.get(name)) or declared.get(name) < 0:
+            return Failure("REVIEW_BLOCKED", "items.json.counts." + name + " is not a count")
+    items = raw["items"]
+    if not isinstance(items, list):
+        return Failure("REVIEW_BLOCKED", "items.json.items is not an array")
+    counts: Dict[str, int] = {name: 0 for name in SEVERITIES}
+    for index, item in enumerate(items):
+        if not _is_record(item):
+            return Failure("REVIEW_BLOCKED", "items.json.items[" + str(index) + "] is not an object")
+        severity = item.get("severity")
+        if severity not in SEVERITIES:
+            return Failure(
+                "REVIEW_BLOCKED",
+                "items.json.items[" + str(index) + "] carries the severity " + repr(severity),
+            )
+        counts[severity] += 1
+    if not isinstance(raw["nodes"], list):
+        return Failure("REVIEW_BLOCKED", "items.json.nodes is not an array")
+    blocked = verdict != "PASS" or bool(gating) or any(counts[name] for name in BLOCKING_SEVERITIES)
+    checks = gate_checks(verdict, counts, tuple(sorted(gating)))
+    evidence = ReviewEvidence(
+        verdict=verdict,
+        counts=counts,
+        blocked=blocked,
+        guard={"name": "review-gate", "status": "failed" if blocked else "passed", "checks": [
+            {"name": entry.name, "status": entry.status, "detail": entry.detail} for entry in checks
+        ]},
+        itemsSha256="",
+        paths=item_paths(items),
+    )
+    return Pass(evidence)
+
+
+def review_evidence(
+    document: Mapping[str, Any], work: str, git: GitRunner
+) -> Union[Pass[ReviewEvidence], Failure]:
+    """Return the gate of the review in a work dir, or the rejection that keeps it from counting.
+
+    Freshness is objective: the work dir sits inside the sealed output directory, the
+    manifest names the sealed round and head, and the diff it carries is the diff of
+    the sealed range as the repository holds it now.
+    """
+    sealed = document.get("review")
+    if not _is_record(sealed):
+        return Failure("STORE_INCONSISTENT", "the run carries no sealed review")
+    resolved = os.path.realpath(work)
+    out_dir = os.path.realpath(str(sealed.get("outDir", "")))
+    if not resolved.startswith(out_dir + os.sep):
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the review work dir " + resolved + " is outside the sealed directory " + out_dir,
+        )
+    if not os.path.isdir(resolved):
+        return Failure("REVIEW_BLOCKED", "the review work dir does not exist: " + resolved)
+    manifest = read_review_file(
+        os.path.join(resolved, "manifest.json"), "REVIEW_BLOCKED", "the review manifest"
+    )
+    if isinstance(manifest, Failure):
+        return manifest
+    record = manifest.value
+    if not _is_record(record):
+        return Failure("REVIEW_BLOCKED", "the review manifest is not a JSON object")
+    for key in REVIEW_MANIFEST_KEYS:
+        if key not in record:
+            return Failure("REVIEW_BLOCKED", "the review manifest is missing the field: " + key)
+    if record["round"] != sealed.get("round"):
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the review manifest is round "
+            + repr(record["round"])
+            + ", the sealed round is "
+            + repr(sealed.get("round")),
+        )
+    if record["head_sha"] != sealed.get("head"):
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the review manifest reviewed the head "
+            + repr(record["head_sha"])
+            + ", the sealed head is "
+            + repr(sealed.get("head")),
+        )
+    if not isinstance(record["diff"], str) or record["diff"] == "":
+        return Failure("REVIEW_BLOCKED", "the review manifest names no diff")
+    patch = read_text(os.path.join(resolved, record["diff"]), "the review diff")
+    if isinstance(patch, Refusal):
+        return Failure("REVIEW_BLOCKED", patch.detail)
+    objective = str(sealed.get("objective", ""))
+    fresh = git.run(("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", objective))
+    if fresh.status != 0:
+        return Failure(
+            "REVIEW_BLOCKED",
+            "git diff "
+            + objective
+            + " exited "
+            + str(fresh.status)
+            + ": "
+            + fresh.stderr.strip(),
+        )
+    if sha256_hex(patch.value) != sha256_hex(fresh.stdout):
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the diff of the review is not the diff of " + objective + " as the repository holds it",
+        )
+    raw_items = read_text(os.path.join(resolved, "items.json"), "items.json")
+    if isinstance(raw_items, Refusal):
+        return Failure("REVIEW_BLOCKED", raw_items.detail)
+    try:
+        items_document = json.loads(raw_items.value)
+    except json.JSONDecodeError as error:
+        return Failure("REVIEW_BLOCKED", "items.json is not valid JSON: " + str(error))
+    gate = items_gate(items_document)
+    if isinstance(gate, Failure):
+        return gate
+    return Pass(
+        ReviewEvidence(
+            verdict=gate.value.verdict,
+            counts=gate.value.counts,
+            blocked=gate.value.blocked,
+            guard=gate.value.guard,
+            itemsSha256=sha256_hex(raw_items.value),
+            paths=gate.value.paths,
+        )
+    )
+
+
+def command_review_record(
+    run_dir: str, work: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Record a fresh review and decide the gate the atelier computes over its items."""
+    return with_lock(
+        run_dir,
+        lambda directory: review_record_locked(
+            directory, work, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def review_record_locked(
+    run_dir: str, work: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Commit the gate of one review under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    resolved = os.path.realpath(work)
+    payload_sha256 = request_payload("review-record", {"work": resolved})
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "review-record", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "review-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "INVALID_TRANSITION",
+            "the review is recorded from review-open, the run is " + document["state"],
+            created_at,
+        )
+    review = document["review"]
+    if not _is_record(review):
+        return refuse("STORE_INCONSISTENT", "the open review is not a sealed review")
+    evaluated = review_evidence(document, resolved, SubprocessGitRunner(document["repo"]["dir"]))
+    if isinstance(evaluated, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "REVIEW_BLOCKED",
+            evaluated.detail,
+            created_at,
+            guard=review_gate_guard(
+                None, (GuardCheckEntry("freshness", "failed", evaluated.detail),)
+            ),
+        )
+    evidence = evaluated.value
+    sealed = dict(review)
+    sealed["workDir"] = resolved
+    sealed["verdict"] = evidence.verdict
+    sealed["counts"] = dict(evidence.counts)
+    sealed["gate"] = "blocked" if evidence.blocked else "clean"
+    sealed["itemsSha256"] = evidence.itemsSha256
+    updates: Dict[str, Any] = {"review": sealed}
+    if not evidence.blocked:
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "review-clean",
+            "advanced",
+            None,
+            evidence.guard,
+            "the fresh review of round "
+            + str(review["round"])
+            + " at "
+            + str(review["head"])
+            + " carries no blocking finding",
+            evidence.paths,
+            created_at,
+            updates=updates,
+        )
+    repairs = document["attempts"]["repair"]
+    if repairs >= REPAIR_BUDGET:
+        updates["verdict"] = "failed"
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "failed",
+            "rejected",
+            "ATTEMPT_BUDGET_EXHAUSTED",
+            evidence.guard,
+            "the review of round "
+            + str(review["round"])
+            + " still blocks after "
+            + str(repairs)
+            + " repair cycle(s)",
+            evidence.paths,
+            created_at,
+            updates=updates,
+            status=1,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "review-record",
+        "review-recorded",
+        "advanced",
+        None,
+        evidence.guard,
+        "the review of round "
+        + str(review["round"])
+        + " blocks and a repair cycle is required",
+        evidence.paths,
+        created_at,
+        updates=updates,
+    )
+
+def ticket_document(ticket: Ticket) -> Dict[str, Any]:
+    """Return the sealed form of a ticket, the shape the run request carries."""
+    return {
+        "id": ticket.id,
+        "title": ticket.title,
+        "objective": ticket.objective,
+        "testIntent": ticket.testIntent,
+        "allowedPaths": list(ticket.allowedPaths),
+        "contextPaths": list(ticket.contextPaths),
+        "check": {
+            "argv": list(ticket.check.argv),
+            "cwd": ticket.check.cwd,
+            "timeoutMs": ticket.check.timeoutMs,
+        },
+    }
+
+
+def dispatch_mode(dispatch: str) -> Optional[str]:
+    """Return the mode a sealed dispatch declares, or None when it declares none."""
+    for mode in ("tdd", "refactor"):
+        if re.search(r"mode:\s*" + mode + r"\b", dispatch):
+            return mode
+    return None
+
+
+def command_repair_open(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Open one of the two repair cycles of the run."""
+    return with_lock(
+        run_dir,
+        lambda directory: repair_open_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def repair_open_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Open a repair cycle under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    review = document["review"]
+    payload_sha256 = request_payload(
+        "repair-open", {"reviewRound": review.get("round") if _is_record(review) else None}
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "repair-open", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "review-recorded":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "INVALID_TRANSITION",
+            "a repair opens from review-recorded, the run is " + document["state"],
+            created_at,
+        )
+    if document["attempts"]["repair"] >= REPAIR_BUDGET:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "ATTEMPT_BUDGET_EXHAUSTED",
+            "the run already spent "
+            + str(document["attempts"]["repair"])
+            + " of "
+            + str(REPAIR_BUDGET)
+            + " repair cycles",
+            created_at,
+        )
+    attempts = dict(document["attempts"])
+    attempts["repair"] += 1
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "repair-open",
+        "repair-open",
+        "advanced",
+        None,
+        None,
+        "the repair cycle " + str(attempts["repair"]) + " was opened",
+        (),
+        created_at,
+        updates={"attempts": attempts},
+    )
+
+
+def command_repair_start(
+    run_dir: str,
+    plan_path: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal a contained repair plan before any step of it is dispatched."""
+    return with_lock(
+        run_dir,
+        lambda directory: repair_start_locked(
+            directory, plan_path, manifest_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def repair_start_locked(
+    run_dir: str,
+    plan_path: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the repair plan under the lock, or return the rejection that refuses it."""
+    plan = read_text(plan_path, "the repair plan")
+    if isinstance(plan, Refusal):
+        return refuse(plan.code, plan.detail)
+    manifest = read_text(manifest_path, "the repair manifest")
+    if isinstance(manifest, Refusal):
+        return refuse(manifest.code, manifest.detail)
+    payload_sha256 = request_payload(
+        "repair-start",
+        {"planSha256": sha256_hex(plan.value), "manifestSha256": sha256_hex(manifest.value)},
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "repair-start", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "repair-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "INVALID_TRANSITION",
+            "the repair plan is sealed from repair-open, the run is " + document["state"],
+            created_at,
+        )
+    parsed = parse_run_request(
+        manifest.value,
+        plan.value.encode("utf-8"),
+        RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
+    )
+    if isinstance(parsed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            parsed.code,
+            "the repair manifest does not parse: " + parsed.detail,
+            created_at,
+        )
+    repair = parsed.value
+    if repair.runId != document["runId"]:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "TICKET_INVALID",
+            "the repair manifest belongs to the run " + repair.runId,
+            created_at,
+        )
+    if dispatch_mode(repair.step.dispatch) != "tdd":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "TICKET_INVALID",
+            "the repair dispatch is not a tdd dispatch: " + repair.step.dispatch,
+            created_at,
+        )
+    approved = approved_check(document)
+    if isinstance(approved, Failure):
+        return refuse(approved.code, approved.detail)
+    step = sealed_step(document)
+    if isinstance(step, Failure):
+        return refuse(step.code, step.detail)
+    area = repository_paths(step.value["ticket"].get("allowedPaths"))
+    contained = contain_step(
+        area,
+        repair.step.ticket.allowedPaths,
+        repair.step.ticket.check,
+        approved.value,
+    )
+    if not contained.ok:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            "the repair plan widens the approved step: " + str(contained.reason),
+            created_at,
+            paths=contained.paths,
+        )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited " + str(head_result.status) + ": " + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    if repair.workspace.baseCommit != head:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "WORKSPACE_MISMATCH",
+            "the repair starts from " + repair.workspace.baseCommit + ", HEAD is " + head,
+            created_at,
+        )
+    attempt = attempt_document(
+        "repair",
+        document["attempts"]["repair"],
+        head,
+        repair.step.dispatch,
+        repair.step.seam,
+        [{"number": repair.step.number, "ticket": ticket_document(repair.step.ticket)}],
+        created_at,
+        plan_sha256=sha256_hex(plan.value),
+        manifest_sha256=sha256_hex(manifest.value),
+    )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "repair-start",
+        "repair-dispatched",
+        "advanced",
+        None,
+        None,
+        "the contained repair plan was sealed before its step is dispatched",
+        repair.step.ticket.allowedPaths,
+        created_at,
+        updates={"attempt": attempt},
+        attempt_ref={"kind": "repair", "attempt": attempt["number"]},
+    )
+
+
+def repair_report_names(directory: str) -> Tuple[str, ...]:
+    """Return the report files a reports dir holds, sorted by name."""
+    return tuple(
+        sorted(
+            name
+            for name in os.listdir(directory)
+            if name.endswith(".md") and os.path.isfile(os.path.join(directory, name))
+        )
+    )
+
+
+def command_repair_record(
+    run_dir: str, reports: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal exactly one closed S7 report for every step the repair plan sealed."""
+    return with_lock(
+        run_dir,
+        lambda directory: repair_record_locked(
+            directory, reports, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def repair_record_locked(
+    run_dir: str, reports: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the reports of the repair under the lock, or return the rejection that refuses them."""
+    resolved = os.path.realpath(reports)
+    if not os.path.isdir(resolved):
+        return refuse(None, "the reports directory does not exist: " + resolved)
+    names = repair_report_names(resolved)
+    texts: List[str] = []
+    for name in names:
+        report = read_text(os.path.join(resolved, name), "the repair report " + name)
+        if isinstance(report, Refusal):
+            return refuse(report.code, report.detail)
+        texts.append(report.value)
+    payload_sha256 = request_payload(
+        "repair-record", {"reportSha256s": [sha256_hex(text) for text in texts]}
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "repair-record", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "repair-dispatched":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-record",
+            "INVALID_TRANSITION",
+            "the repair reports are recorded from repair-dispatched, the run is " + document["state"],
+            created_at,
+        )
+    attempt = document["attempt"]
+    if not _is_record(attempt) or not isinstance(attempt.get("steps"), list):
+        return refuse("STORE_INCONSISTENT", "the dispatked repair carries no sealed step")
+    steps = attempt["steps"]
+    if len(texts) != len(steps):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-record",
+            "TICKET_INVALID",
+            "the repair sealed "
+            + str(len(steps))
+            + " step(s) and the reports dir holds "
+            + str(len(texts))
+            + " report(s)",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    defects: List[str] = []
+    for name, text in zip(names, texts):
+        defects.extend(name + ": " + defect for defect in report_defects(text))
+    if defects:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-record",
+            "TICKET_INVALID",
+            "a repair report is not closed: " + "; ".join(defects),
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    sealed = dict(attempt)
+    sealed["reportSha256s"] = [sha256_hex(text) for text in texts]
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "repair-record",
+        "repair-recorded",
+        "advanced",
+        None,
+        None,
+        "every sealed step of the repair carries one closed S7 report",
+        (),
+        created_at,
+        updates={"attempt": sealed},
+        attempt_ref=attempt_ref(attempt),
+    )
+
+
+OPERATION_KINDS: Tuple[str, ...] = (
+    "commit",
+    "delete",
+    "push",
+    "rebase",
+    "global-install",
+    "open-pr",
+)
+
+OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
+    "commit": ("kind", "operationId", "message"),
+    "delete": ("kind", "operationId", "paths"),
+    "push": ("kind", "operationId", "remote"),
+    "rebase": ("kind", "operationId", "baseRef"),
+    "global-install": ("kind", "operationId", "argv", "verifyArgv"),
+    "open-pr": ("kind", "operationId", "title", "bodyFile"),
+}
+
+OPERATION_CRITERIA: Mapping[str, str] = {
+    "allow": "allow when every guard of the operation passed and the evidence is the evidence the run registered",
+    "deny": "deny when the operation changes evidence the run did not approve, removes what it still needs, or reaches a ref, a remote or a global tool the run did not approve",
+    "uncertain": "uncertain when the evidence is not enough to decide either way",
+}
+
+PATH_PATTERN = re.compile(r"[*?\[\]]")
+
+GLOB_MARKERS: Tuple[str, ...] = ("*", "?", "[")
+
+INSTALL_FORBIDDEN: Tuple[str, ...] = ("uninstall", "remove", "rm", "un", "update", "install-script")
+
+
+@dataclass(frozen=True)
+class Commit:
+    """The mandatory commit of the run branch: the range every review reads."""
+
+    operationId: str
+    message: str
+    kind = "commit"
+
+
+@dataclass(frozen=True)
+class Delete:
+    """The removal of exact tracked files the run approved."""
+
+    operationId: str
+    paths: Tuple[str, ...]
+    kind = "delete"
+
+
+@dataclass(frozen=True)
+class Push:
+    """The publication of the run branch, and of that branch alone."""
+
+    operationId: str
+    remote: str
+    kind = "push"
+
+
+@dataclass(frozen=True)
+class Rebase:
+    """The rebase of the run branch onto an approved base."""
+
+    operationId: str
+    baseRef: str
+    kind = "rebase"
+
+
+@dataclass(frozen=True)
+class GlobalInstall:
+    """One global install, with the exact version and without lifecycle scripts."""
+
+    operationId: str
+    argv: Tuple[str, ...]
+    verifyArgv: Tuple[str, ...]
+    kind = "global-install"
+
+
+@dataclass(frozen=True)
+class OpenPr:
+    """A draft pull request of the run branch against the base the run registered."""
+
+    operationId: str
+    title: str
+    bodyFile: str
+    kind = "open-pr"
+
+
+Operation = Union[Commit, Delete, Push, Rebase, GlobalInstall, OpenPr]
+
+
+def operation_document(operation: Operation) -> Dict[str, Any]:
+    """Return the document form of one operation, the shape the request and the receipt carry."""
+    if isinstance(operation, Commit):
+        return {"kind": "commit", "operationId": operation.operationId, "message": operation.message}
+    if isinstance(operation, Delete):
+        return {"kind": "delete", "operationId": operation.operationId, "paths": list(operation.paths)}
+    if isinstance(operation, Push):
+        return {"kind": "push", "operationId": operation.operationId, "remote": operation.remote}
+    if isinstance(operation, Rebase):
+        return {"kind": "rebase", "operationId": operation.operationId, "baseRef": operation.baseRef}
+    if isinstance(operation, GlobalInstall):
+        return {
+            "kind": "global-install",
+            "operationId": operation.operationId,
+            "argv": list(operation.argv),
+            "verifyArgv": list(operation.verifyArgv),
+        }
+    return {
+        "kind": "open-pr",
+        "operationId": operation.operationId,
+        "title": operation.title,
+        "bodyFile": operation.bodyFile,
+    }
+
+
+def _operation_refusal(detail: str) -> Failure:
+    """Return the refusal of an operation the closed contract does not hold."""
+    return Failure("TOOL_REFUSED", detail)
+
+
+def _read_operation_text(record: Mapping[str, Any], key: str) -> Union[Pass[str], Failure]:
+    """Return one non-empty text field of an operation document."""
+    value = record.get(key)
+    if not isinstance(value, str) or value == "":
+        return _operation_refusal("the operation field " + key + " must be a non-empty string")
+    return Pass(value)
+
+
+def _read_operation_argv(record: Mapping[str, Any], key: str) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return one argument vector of an operation document, without a shell or a pattern."""
+    value = record.get(key)
+    if not isinstance(value, list) or not value:
+        return _operation_refusal("the operation field " + key + " must be a non-empty array")
+    if not all(isinstance(entry, str) and entry != "" for entry in value):
+        return _operation_refusal("the operation field " + key + " must hold non-empty strings")
+    return Pass(tuple(value))
+
+
+def parse_operation(raw: Any) -> Union[Pass[Operation], Failure]:
+    """Return the operation a document names, or the refusal of a form outside the contract.
+
+    The vocabulary is closed: a kind the contract does not carry and a field the
+    kind does not carry are refused here, so a merge, a forced push, a refspec or
+    an unapproved base never reaches a guard or a model.
+    """
+    if not _is_record(raw):
+        return _operation_refusal("the operation is not a JSON object")
+    kind = raw.get("kind")
+    if kind not in OPERATION_KINDS:
+        return _operation_refusal("no operation of kind " + repr(kind) + " exists in this contract")
+    keys = OPERATION_KEYS[kind]
+    unknown = _unknown_fields(raw, keys)
+    if unknown:
+        return _operation_refusal("the " + kind + " operation carries the unknown field: " + unknown[0])
+    for key in keys:
+        if key not in raw:
+            return _operation_refusal("the " + kind + " operation is missing the field: " + key)
+    identifier = _read_operation_text(raw, "operationId")
+    if isinstance(identifier, Failure):
+        return identifier
+    if kind == "commit":
+        message = _read_operation_text(raw, "message")
+        if isinstance(message, Failure):
+            return message
+        return Pass(Commit(identifier.value, message.value))
+    if kind == "delete":
+        paths = raw.get("paths")
+        if not isinstance(paths, list) or not paths:
+            return _operation_refusal("the delete operation must name at least one path")
+        for path in paths:
+            if not isinstance(path, str) or not is_safe_repository_path(path):
+                return _operation_refusal("the delete operation names a path it cannot remove: " + repr(path))
+            if any(marker in path for marker in GLOB_MARKERS):
+                return _operation_refusal("the delete operation names a pattern, not a file: " + path)
+        if len(set(paths)) != len(paths):
+            return _operation_refusal("the delete operation repeats a path")
+        return Pass(Delete(identifier.value, tuple(paths)))
+    if kind == "push":
+        remote = _read_operation_text(raw, "remote")
+        if isinstance(remote, Failure):
+            return remote
+        return Pass(Push(identifier.value, remote.value))
+    if kind == "rebase":
+        base = _read_operation_text(raw, "baseRef")
+        if isinstance(base, Failure):
+            return base
+        return Pass(Rebase(identifier.value, base.value))
+    if kind == "global-install":
+        argv = _read_operation_argv(raw, "argv")
+        if isinstance(argv, Failure):
+            return argv
+        verify = _read_operation_argv(raw, "verifyArgv")
+        if isinstance(verify, Failure):
+            return verify
+        return Pass(GlobalInstall(identifier.value, argv.value, verify.value))
+    title = _read_operation_text(raw, "title")
+    if isinstance(title, Failure):
+        return title
+    body = _read_operation_text(raw, "bodyFile")
+    if isinstance(body, Failure):
+        return body
+    return Pass(OpenPr(identifier.value, title.value, body.value))
+
+
+def approved_operation(document: Mapping[str, Any], raw: Any) -> Union[Pass[Operation], Failure]:
+    """Return the operation when the sealed request approved exactly it, or the refusal."""
+    parsed = parse_operation(raw)
+    if isinstance(parsed, Failure):
+        return parsed
+    wanted = canonical_json(operation_document(parsed.value))
+    for entry in document["request"].get("operations") or ():
+        if canonical_json(entry) == wanted:
+            return parsed
+    return _operation_refusal(
+        "the operation " + parsed.value.operationId + " is not one the sealed request approved"
+    )
+
+
+@dataclass(frozen=True)
+class OperationGuard:
+    """The verdict of one operation guard beside the evidence it froze for the seat."""
+
+    ok: bool
+    code: Optional[str]
+    detail: str
+    checks: Tuple[GuardCheckEntry, ...]
+    frozen: Mapping[str, Any]
+
+
+def operation_guard(
+    entries: Tuple[GuardCheckEntry, ...], frozen: Mapping[str, Any]
+) -> OperationGuard:
+    """Return the guard one set of entries leaves, with the code of the first rejection."""
+    failed = next((entry for entry in entries if entry.status != "passed"), None)
+    if failed is None:
+        return OperationGuard(True, None, "the guards of the operation passed", entries, frozen)
+    code, _, detail = failed.detail.partition(": ")
+    return OperationGuard(False, code or "WORKSPACE_MISMATCH", detail or failed.detail, entries, frozen)
+
+
+def guard_document(guard: OperationGuard) -> Mapping[str, Any]:
+    """Return the guard a receipt carries for one operation."""
+    return guard_evidence(
+        "operation", GuardReceipt("passed" if guard.ok else "failed", guard.checks)
+    )
+
+
+def git_text(git: GitRunner, args: Tuple[str, ...]) -> Union[Pass[str], Failure]:
+    """Return the trimmed output of one git read, or the rejection that names the failure."""
+    result = git.run(args)
+    if result.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "git "
+            + " ".join(args)
+            + " exited "
+            + str(result.status)
+            + ": "
+            + result.stderr.strip(),
+        )
+    return Pass(result.stdout.strip())
+
+
+def repository_status(git: GitRunner) -> Union[Pass[str], Failure]:
+    """Return the porcelain status of the repository, untracked files included."""
+    return git_text(git, ("status", "--porcelain", "--untracked-files=all"))
+
+
+def repository_branch(git: GitRunner) -> Union[Pass[str], Failure]:
+    """Return the branch the repository is on."""
+    return git_text(git, ("rev-parse", "--abbrev-ref", "HEAD"))
+
+
+def repository_head(git: GitRunner) -> Union[Pass[str], Failure]:
+    """Return the commit the repository is on."""
+    return git_text(git, ("rev-parse", "HEAD"))
+
+
+def staged_paths(git: GitRunner) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the paths the index of the repository holds."""
+    read = git_text(git, ("diff", "--cached", "--name-only"))
+    if isinstance(read, Failure):
+        return read
+    return Pass(tuple(path for path in read.value.split("\n") if path))
+
+
+def check_fingerprint(receipt: Optional[CheckReceipt]) -> str:
+    """Return the fingerprint of one check receipt, or an empty text when none ran."""
+    if receipt is None:
+        return ""
+    classified = classify_check(receipt)
+    return sha256_hex(
+        canonical_json(
+            {
+                "argv": list(receipt.argv),
+                "cwd": receipt.cwd,
+                "status": classified.entry.status,
+                "stdout": receipt.stdout,
+                "stderr": receipt.stderr,
+            }
+        )
+    )
+
+
+def frozen_evidence(
+    document: Mapping[str, Any],
+    branch: str,
+    head: str,
+    base: str,
+    paths: Tuple[str, ...],
+    diff_sha256: Optional[str],
+    check: str,
+    clean: bool,
+) -> Dict[str, Any]:
+    """Return the evidence the seat sees, the record an execution is compared against."""
+    return {
+        "state": document["state"],
+        "branch": branch,
+        "head": head,
+        "base": base,
+        "paths": list(paths),
+        "diffSha256": diff_sha256,
+        "checkSha256": check,
+        "clean": clean,
+    }
+
+
+def implementation_evidence(
+    document: Mapping[str, Any], git: GitRunner, runner: CommandRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the measured evidence of the open attempt, or the rejection of its guard."""
+    attempt = document["attempt"]
+    if not _is_record(attempt):
+        return Failure("STORE_INCONSISTENT", "the run carries no attempt to measure")
+    ticket = attempt_ticket(attempt)
+    if isinstance(ticket, Failure):
+        return Failure(ticket.code, ticket.detail)
+    measured = evaluate_implementation(
+        ImplementationInput(
+            ticket=ticket.value,
+            git=git,
+            runner=runner,
+            recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            baseRef=attempt["baseHead"],
+            baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+        )
+    )
+    entries = [
+        GuardCheckEntry(entry.name, entry.status, entry.detail)
+        for entry in measured.evidence.guard.checks
+    ]
+    if not measured.ok:
+        error = measured.error[0]
+        entries = [
+            GuardCheckEntry(
+                entry.name,
+                entry.status,
+                error.code + ": " + entry.detail if entry.status != "passed" else entry.detail,
+            )
+            for entry in entries
+        ]
+        return Pass(
+            {
+                "ok": False,
+                "code": error.code,
+                "detail": error.detail,
+                "paths": tuple(path for entry in measured.error for path in entry.paths),
+                "checks": tuple(entries),
+                "frozen": {},
+            }
+        )
+    diff = measured.evidence.diff
+    head = attempt["baseHead"]
+    branch = document["repo"]["branch"]
+    return Pass(
+        {
+            "ok": True,
+            "checks": tuple(entries),
+            "paths": diff.files if diff is not None else (),
+            "diffSha256": diff.sha256 if diff is not None else None,
+            "checkSha256": check_fingerprint(measured.evidence.ticketCheck),
+            "branch": branch,
+            "head": head,
+        }
+    )
+
+
+def guard_commit(
+    document: Mapping[str, Any], operation: Operation, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of the mandatory commit: the run branch, its base and the measured attempt."""
+    if document["state"] != "guarded":
+        return operation_guard(
+            (GuardCheckEntry("state", "failed", "INVALID_TRANSITION: the commit runs from guarded, the run is " + document["state"]),),
+            {},
+        )
+    measured = implementation_evidence(document, git, runner)
+    if isinstance(measured, Failure):
+        return operation_guard(
+            (GuardCheckEntry("evidence", "failed", measured.code + ": " + measured.detail),), {}
+        )
+    evidence = measured.value
+    if not evidence["ok"]:
+        return operation_guard(evidence["checks"], {})
+    status = repository_status(git)
+    if isinstance(status, Failure):
+        return operation_guard(
+            (GuardCheckEntry("workspace", "failed", status.code + ": " + status.detail),), {}
+        )
+    frozen = frozen_evidence(
+        document,
+        evidence["branch"],
+        evidence["head"],
+        evidence["head"],
+        evidence["paths"],
+        evidence["diffSha256"],
+        evidence["checkSha256"],
+        status.value == "",
+    )
+    return operation_guard(evidence["checks"], frozen)
+
+
+def guard_delete(
+    document: Mapping[str, Any], operation: Delete, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of a delete: exact tracked files, inside the scope, clean in HEAD."""
+    if document["state"] not in ("baselined", "repair-open"):
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: a delete runs from baselined or repair-open, the run is "
+                    + document["state"],
+                ),
+            ),
+            {},
+        )
+    ticket = step_ticket(document)
+    if isinstance(ticket, Failure):
+        return operation_guard(
+            (GuardCheckEntry("ticket", "failed", ticket.code + ": " + ticket.detail),), {}
+        )
+    entries: List[GuardCheckEntry] = []
+    for path in operation.paths:
+        listed = git_text(git, ("ls-files", "--", path))
+        if isinstance(listed, Failure):
+            return operation_guard(
+                (GuardCheckEntry("tracked", "failed", listed.code + ": " + listed.detail),), {}
+            )
+        names = tuple(line for line in listed.value.split("\n") if line)
+        if names != (path,):
+            entries.append(
+                GuardCheckEntry(
+                    "tracked",
+                    "failed",
+                    "WORKSPACE_MISMATCH: the operation names "
+                    + path
+                    + ", which is not exactly one tracked file",
+                )
+            )
+    policy = evaluate_path_policy(
+        PathPolicyInput(ticket.value.allowedPaths, ticket.value.contextPaths, operation.paths)
+    )
+    if not policy.ok:
+        for error in policy.error:
+            entries.append(
+                GuardCheckEntry("path-policy", "failed", error.code + ": " + error.detail)
+            )
+    for path in operation.paths:
+        status = git_text(git, ("status", "--porcelain", "--untracked-files=all", "--", path))
+        if isinstance(status, Failure):
+            return operation_guard(
+                (GuardCheckEntry("clean", "failed", status.code + ": " + status.detail),), {}
+            )
+        if status.value != "":
+            entries.append(
+                GuardCheckEntry(
+                    "clean",
+                    "failed",
+                    "WORKSPACE_MISMATCH: the file is not clean in HEAD: " + path,
+                )
+            )
+    branch = repository_branch(git)
+    head = repository_head(git)
+    if isinstance(branch, Failure) or isinstance(head, Failure):
+        failure = branch if isinstance(branch, Failure) else head
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", failure.code + ": " + failure.detail),), {}
+        )
+    if branch.value != document["repo"]["branch"]:
+        entries.append(
+            GuardCheckEntry(
+                "identity",
+                "failed",
+                "WORKSPACE_MISMATCH: the repository is on "
+                + branch.value
+                + ", the run branch is "
+                + document["repo"]["branch"],
+            )
+        )
+    if entries:
+        return operation_guard(tuple(entries), {})
+    frozen = frozen_evidence(
+        document, branch.value, head.value, head.value, operation.paths, None, "", True
+    )
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is " + document["state"]),
+            GuardCheckEntry("tracked", "passed", str(len(operation.paths)) + " tracked file(s)"),
+            GuardCheckEntry("path-policy", "passed", "every path is inside the approved scope"),
+            GuardCheckEntry("clean", "passed", "every file is clean in HEAD"),
+            GuardCheckEntry("identity", "passed", "the repository is on " + branch.value),
+        ),
+        frozen,
+    )
+
+
+def probe_delete(
+    document: Mapping[str, Any], operation: Delete, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of a delete says: absent files, present files, or nothing readable."""
+    gone: List[str] = []
+    present: List[str] = []
+    for path in operation.paths:
+        listed = git_text(git, ("ls-files", "--", path))
+        if isinstance(listed, Failure):
+            return listed
+        if listed.value == "" and not os.path.exists(os.path.join(document["repo"]["dir"], path)):
+            gone.append(path)
+        else:
+            present.append(path)
+    if not present:
+        return Pass({"status": "present", "paths": list(frozen.get("paths", ()))})
+    if len(gone) == 0:
+        return Pass({"status": "absent", "paths": present})
+    return Pass({"status": "unknown", "paths": present})
+
+
+def effect_delete(
+    document: Mapping[str, Any], operation: Delete, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Remove exactly the named paths and nothing else."""
+    removed = git.run(("rm", "--") + operation.paths)
+    if removed.status != 0:
+        return Failure("WORKSPACE_MISMATCH", "git rm exited " + str(removed.status) + ": " + removed.stderr.strip())
+    return Pass({"command": ["git", "rm", "--"] + list(operation.paths)})
+
+
+APPROVED_REMOTE = "origin"
+
+
+def guard_push(
+    document: Mapping[str, Any], operation: Push, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of a push: the registered branch and head, clean, green, unforced."""
+    if document["state"] != "verified":
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: a push runs from verified, the run is " + document["state"],
+                ),
+            ),
+            {},
+        )
+    if operation.remote != APPROVED_REMOTE:
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "remote",
+                    "failed",
+                    "TOOL_REFUSED: the run approved "
+                    + APPROVED_REMOTE
+                    + ", the operation names "
+                    + operation.remote,
+                ),
+            ),
+            {},
+        )
+    entries: List[GuardCheckEntry] = []
+    branch = repository_branch(git)
+    head = repository_head(git)
+    if isinstance(branch, Failure) or isinstance(head, Failure):
+        failure = branch if isinstance(branch, Failure) else head
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", failure.code + ": " + failure.detail),), {}
+        )
+    if branch.value != document["repo"]["branch"] or head.value != document["repo"]["head"]:
+        entries.append(
+            GuardCheckEntry(
+                "identity",
+                "failed",
+                "WORKSPACE_MISMATCH: the repository is on "
+                + branch.value
+                + " at "
+                + head.value
+                + ", the run registered "
+                + document["repo"]["branch"]
+                + " at "
+                + document["repo"]["head"],
+            )
+        )
+    status = repository_status(git)
+    if isinstance(status, Failure):
+        return operation_guard(
+            (GuardCheckEntry("clean", "failed", status.code + ": " + status.detail),), {}
+        )
+    if status.value != "":
+        entries.append(
+            GuardCheckEntry("clean", "failed", "WORKSPACE_MISMATCH: the tree is not clean: " + status.value)
+        )
+    ticket = step_ticket(document)
+    if isinstance(ticket, Failure):
+        return operation_guard(
+            (GuardCheckEntry("check", "failed", ticket.code + ": " + ticket.detail),), {}
+        )
+    checked = recheck_objective(ticket.value, runner)
+    if isinstance(checked, Failure):
+        entries.append(
+            GuardCheckEntry("check", "failed", checked.code + ": " + checked.detail)
+        )
+    elif checked.value.status != "passed":
+        entries.append(
+            GuardCheckEntry("check", "failed", "CHECK_FAILED: " + checked.value.check.status)
+        )
+    if entries:
+        return operation_guard(tuple(entries), {})
+    refspec = document["repo"]["branch"] + ":" + document["repo"]["branch"]
+    dry = git.run(("push", "--dry-run", APPROVED_REMOTE, refspec))
+    if dry.status != 0:
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "dry-run",
+                    "failed",
+                    "WORKSPACE_MISMATCH: git push --dry-run exited "
+                    + str(dry.status)
+                    + ": "
+                    + (dry.stderr.strip() or dry.stdout.strip()),
+                ),
+            ),
+            {},
+        )
+    frozen = frozen_evidence(
+        document,
+        branch.value,
+        head.value,
+        head.value,
+        (),
+        None,
+        check_fingerprint(
+            checked.value.check if not isinstance(checked, Failure) and checked.value else None
+        ),
+        True,
+    )
+    frozen["refspec"] = refspec
+    frozen["remote"] = operation.remote
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is verified"),
+            GuardCheckEntry("identity", "passed", branch.value + " at " + head.value),
+            GuardCheckEntry("clean", "passed", "the tree is clean"),
+            GuardCheckEntry("check", "passed", "the approved check is green"),
+            GuardCheckEntry("dry-run", "passed", "the refspec updates without force"),
+        ),
+        frozen,
+    )
+
+
+def probe_push(
+    document: Mapping[str, Any], operation: Push, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of a push says: the remote value, its absence, or nothing readable."""
+    listed = git_text(git, ("ls-remote", operation.remote, "refs/heads/" + document["repo"]["branch"]))
+    if isinstance(listed, Failure):
+        return listed
+    if listed.value == "":
+        return Pass({"status": "absent"})
+    value = listed.value.split()[0]
+    if value == frozen.get("head"):
+        return Pass({"status": "present", "remoteHead": value})
+    return Pass({"status": "unknown", "remoteHead": value})
+
+
+def effect_push(
+    document: Mapping[str, Any], operation: Push, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Push the run branch to the approved remote with one refspec and never a force."""
+    refspec = document["repo"]["branch"] + ":" + document["repo"]["branch"]
+    pushed = git.run(("push", operation.remote, refspec))
+    if pushed.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "git push exited " + str(pushed.status) + ": " + (pushed.stderr.strip() or pushed.stdout.strip()),
+        )
+    return Pass({"command": ["git", "push", operation.remote, refspec], "remoteHead": frozen.get("head")})
+
+
+def verified_identity(
+    document: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Tuple[str, str, Tuple[GuardCheckEntry, ...]]], Failure]:
+    """Return the branch and head of a verified run, or the entries that reject them."""
+    branch = repository_branch(git)
+    head = repository_head(git)
+    if isinstance(branch, Failure) or isinstance(head, Failure):
+        failure = branch if isinstance(branch, Failure) else head
+        return failure
+    entries: Tuple[GuardCheckEntry, ...] = ()
+    if branch.value != document["repo"]["branch"] or head.value != document["repo"]["head"]:
+        entries = (
+            GuardCheckEntry(
+                "identity",
+                "failed",
+                "WORKSPACE_MISMATCH: the repository is on "
+                + branch.value
+                + " at "
+                + head.value
+                + ", the run registered "
+                + document["repo"]["branch"]
+                + " at "
+                + document["repo"]["head"],
+            ),
+        )
+    return Pass((branch.value, head.value, entries))
+
+
+def green_check(
+    document: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[Tuple[str, Optional[CheckReceipt]]], Failure]:
+    """Return the fingerprint of a fresh green run of the approved check, or the rejection."""
+    ticket = step_ticket(document)
+    if isinstance(ticket, Failure):
+        return ticket
+    checked = recheck_objective(ticket.value, runner)
+    if isinstance(checked, Failure):
+        return checked
+    if checked.value.status != "passed":
+        return Failure(
+            "CHECK_FAILED", "the approved check is " + classify_check(checked.value.check).entry.detail
+        )
+    return Pass((check_fingerprint(checked.value.check), checked.value.check))
+
+
+def clean_tree(git: GitRunner) -> Union[Pass[None], Failure]:
+    """Return nothing when the tree is clean, or the rejection that names what it holds."""
+    status = repository_status(git)
+    if isinstance(status, Failure):
+        return status
+    if status.value != "":
+        return Failure("WORKSPACE_MISMATCH", "the tree is not clean: " + status.value)
+    return Pass(None)
+
+
+def guard_rebase(
+    document: Mapping[str, Any], operation: Rebase, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of a rebase: the run branch, clean, green, onto an approved base it comes from."""
+    if document["state"] != "verified":
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: a rebase runs from verified, the run is " + document["state"],
+                ),
+            ),
+            {},
+        )
+    identity = verified_identity(document, git)
+    if isinstance(identity, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", identity.code + ": " + identity.detail),), {}
+        )
+    branch, head, entries = identity.value
+    entries = list(entries)
+    clean = clean_tree(git)
+    if isinstance(clean, Failure):
+        entries.append(GuardCheckEntry("clean", "failed", clean.code + ": " + clean.detail))
+    green = green_check(document, runner)
+    if isinstance(green, Failure):
+        entries.append(GuardCheckEntry("check", "failed", green.code + ": " + green.detail))
+    base = git_text(git, ("rev-parse", "--verify", operation.baseRef + "^{commit}"))
+    if isinstance(base, Failure):
+        entries.append(
+            GuardCheckEntry(
+                "base",
+                "failed",
+                "WORKSPACE_MISMATCH: the base " + operation.baseRef + " is not a commit of this repository",
+            )
+        )
+    else:
+        common = git_text(git, ("merge-base", operation.baseRef, head))
+        registered = document["workspace"]["baseCommit"]
+        if isinstance(common, Failure) or common.value != registered:
+            entries.append(
+                GuardCheckEntry(
+                    "base",
+                    "failed",
+                    "WORKSPACE_MISMATCH: the run branch and "
+                    + operation.baseRef
+                    + " do not share the registered base commit "
+                    + registered,
+                )
+            )
+    if entries:
+        return operation_guard(tuple(entries), {})
+    counts = git_text(git, ("rev-list", "--count", base.value + ".." + head))
+    if isinstance(counts, Failure):
+        return operation_guard(
+            (GuardCheckEntry("base", "failed", counts.code + ": " + counts.detail),), {}
+        )
+    frozen = frozen_evidence(document, branch, head, head, (), None, green.value[0], True)
+    frozen["baseRef"] = operation.baseRef
+    frozen["baseTip"] = base.value
+    frozen["commits"] = counts.value
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is verified"),
+            GuardCheckEntry("identity", "passed", branch + " at " + head),
+            GuardCheckEntry("clean", "passed", "the tree is clean"),
+            GuardCheckEntry("check", "passed", "the approved check is green"),
+            GuardCheckEntry("base", "passed", operation.baseRef + " is the base of the run branch"),
+        ),
+        frozen,
+    )
+
+
+def probe_rebase(
+    document: Mapping[str, Any], operation: Rebase, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of a rebase says: the new head, its absence, or nothing readable."""
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    if head.value == frozen.get("head"):
+        return Pass({"status": "absent"})
+    base = git_text(git, ("rev-parse", "--verify", operation.baseRef + "^{commit}"))
+    if isinstance(base, Failure):
+        return Pass({"status": "unknown", "head": head.value})
+    ancestor = git.run(("merge-base", "--is-ancestor", base.value, head.value))
+    counts = git_text(git, ("rev-list", "--count", base.value + ".." + head.value))
+    if isinstance(counts, Failure):
+        return counts
+    if ancestor.status == 0 and counts.value == str(frozen.get("commits")):
+        return Pass({"status": "present", "head": head.value, "base": base.value})
+    return Pass({"status": "unknown", "head": head.value})
+
+
+def effect_rebase(
+    document: Mapping[str, Any], operation: Rebase, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Rebase the run branch onto the approved base, once."""
+    rebased = git.run(("rebase", operation.baseRef))
+    if rebased.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "git rebase exited " + str(rebased.status) + ": " + (rebased.stderr.strip() or rebased.stdout.strip()),
+        )
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    return Pass({"command": ["git", "rebase", operation.baseRef], "head": head.value})
+
+
+def registered_base(
+    document: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[str], Failure]:
+    """Return the one branch of this repository that carries the registered base commit."""
+    listed = git_text(
+        git,
+        (
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "--points-at",
+            document["workspace"]["baseCommit"],
+            "refs/heads",
+        ),
+    )
+    if isinstance(listed, Failure):
+        return listed
+    branches = [
+        name
+        for name in listed.value.split("\n")
+        if name and name != document["repo"]["branch"]
+    ]
+    if len(branches) != 1:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the registered base branch of the run cannot be established from " + repr(branches),
+        )
+    return Pass(branches[0])
+
+
+def push_registered(document: Mapping[str, Any]) -> bool:
+    """Return whether the run already executed the push of its branch."""
+    for receipt in reversed(document["receipts"]):
+        operation = receipt.get("operation")
+        if not _is_record(operation):
+            continue
+        if operation.get("kind") == "push" and operation.get("status") in ("executed", "reconciled"):
+            return True
+    return False
+
+
+def pull_request(
+    document: Mapping[str, Any], operation: OpenPr, runner: CommandRunner
+) -> Union[Pass[Any], Failure]:
+    """Return what the approved tool says about the pull request of the run branch."""
+    ticket = step_ticket(document)
+    timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
+    result = runner.run(
+        CommandRequest(
+            (
+                "gh",
+                "pr",
+                "list",
+                "--head",
+                document["repo"]["branch"],
+                "--json",
+                "number,url,baseRefName",
+            ),
+            document["repo"]["dir"],
+            timeout,
+        )
+    )
+    if not isinstance(result.outcome, Exit):
+        return Failure("TOOL_ENV_MISSING", "the approved tool could not be run")
+    if result.outcome.code != 0:
+        return Failure("TOOL_REFUSED", "the approved tool exited " + str(result.outcome.code))
+    try:
+        listed = json.loads(result.stdout)
+    except ValueError:
+        return Pass(None)
+    if not isinstance(listed, list):
+        return Pass(None)
+    return Pass(listed)
+
+
+def guard_open_pr(
+    document: Mapping[str, Any], operation: OpenPr, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of a pull request: the pushed branch, the registered base, no merge."""
+    if document["state"] != "verified":
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: a pull request runs from verified, the run is " + document["state"],
+                ),
+            ),
+            {},
+        )
+    if not push_registered(document):
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "push",
+                    "failed",
+                    "INVALID_TRANSITION: the run branch was not pushed, so no pull request of it exists",
+                ),
+            ),
+            {},
+        )
+    identity = verified_identity(document, git)
+    if isinstance(identity, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", identity.code + ": " + identity.detail),), {}
+        )
+    branch, head, entries = identity.value
+    entries = list(entries)
+    base = registered_base(document, git)
+    if isinstance(base, Failure):
+        entries.append(GuardCheckEntry("base", "failed", base.code + ": " + base.detail))
+    clean = clean_tree(git)
+    if isinstance(clean, Failure):
+        entries.append(GuardCheckEntry("clean", "failed", clean.code + ": " + clean.detail))
+    green = green_check(document, runner)
+    if isinstance(green, Failure):
+        entries.append(GuardCheckEntry("check", "failed", green.code + ": " + green.detail))
+    body = read_bytes(operation.bodyFile)
+    if isinstance(body, Refusal):
+        entries.append(
+            GuardCheckEntry(
+                "body", "failed", "TOOL_REFUSED: the approved body is not readable: " + operation.bodyFile
+            )
+        )
+    elif body.value.strip() == b"":
+        entries.append(
+            GuardCheckEntry("body", "failed", "TOOL_REFUSED: the approved body is empty")
+        )
+    remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + document["repo"]["branch"]))
+    if isinstance(remote, Failure):
+        entries.append(GuardCheckEntry("push", "failed", remote.code + ": " + remote.detail))
+    elif remote.value == "" or remote.value.split()[0] != head:
+        entries.append(
+            GuardCheckEntry(
+                "push",
+                "failed",
+                "WORKSPACE_MISMATCH: the remote branch is not the local head " + head,
+            )
+        )
+    listed = pull_request(document, operation, runner)
+    if isinstance(listed, Failure):
+        entries.append(GuardCheckEntry("pull-request", "failed", listed.code + ": " + listed.detail))
+    elif listed.value is None:
+        entries.append(
+            GuardCheckEntry(
+                "pull-request", "failed", "TOOL_REFUSED: the approved tool did not report a readable list"
+            )
+        )
+    elif listed.value:
+        entries.append(
+            GuardCheckEntry(
+                "pull-request",
+                "failed",
+                "INVALID_TRANSITION: the branch already carries a pull request",
+            )
+        )
+    if entries:
+        return operation_guard(tuple(entries), {})
+    frozen = frozen_evidence(document, branch, head, base.value, (), None, green.value[0], True)
+    frozen["baseRef"] = base.value
+    frozen["remote"] = APPROVED_REMOTE
+    frozen["bodySha256"] = sha256_hex(body.value.decode("utf-8", "replace"))
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is verified"),
+            GuardCheckEntry("push", "passed", "the run branch is published at " + head),
+            GuardCheckEntry("identity", "passed", branch + " at " + head),
+            GuardCheckEntry("base", "passed", "the registered base is " + base.value),
+            GuardCheckEntry("clean", "passed", "the tree is clean"),
+            GuardCheckEntry("check", "passed", "the approved check is green"),
+            GuardCheckEntry("body", "passed", "the approved body was read"),
+            GuardCheckEntry("pull-request", "passed", "the branch carries no pull request"),
+        ),
+        frozen,
+    )
+
+
+def probe_open_pr(
+    document: Mapping[str, Any], operation: OpenPr, frozen: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of a pull request says: the open one, its absence, or nothing."""
+    listed = pull_request(document, operation, runner)
+    if isinstance(listed, Failure):
+        return listed
+    if listed.value is None:
+        return Pass({"status": "unknown"})
+    if not listed.value:
+        return Pass({"status": "absent"})
+    entry = listed.value[0]
+    if not _is_record(entry):
+        return Pass({"status": "unknown"})
+    base = entry.get("baseRefName")
+    if base != frozen.get("baseRef"):
+        return Pass({"status": "unknown", "base": base})
+    return Pass(
+        {
+            "status": "present",
+            "pr": {
+                "number": entry.get("number"),
+                "url": entry.get("url"),
+                "base": base,
+            },
+        }
+    )
+
+
+def effect_open_pr(
+    document: Mapping[str, Any], operation: OpenPr, frozen: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Open the draft pull request of the run branch against the registered base, once."""
+    ticket = step_ticket(document)
+    timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
+    argv = (
+        "gh",
+        "pr",
+        "create",
+        "--draft",
+        "--head",
+        document["repo"]["branch"],
+        "--base",
+        str(frozen.get("baseRef", "")),
+        "--title",
+        operation.title,
+        "--body-file",
+        operation.bodyFile,
+    )
+    created = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
+    if not isinstance(created.outcome, Exit) or created.outcome.code != 0:
+        return Failure(
+            "TOOL_REFUSED",
+            "the approved tool did not open the pull request: "
+            + (created.stderr.strip() or created.stdout.strip() or repr(created.outcome)),
+        )
+    return Pass({"command": list(argv), "url": created.stdout.strip()})
+
+
+PINNED_PACKAGE = re.compile(r"^(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+
+INSTALL_FORBIDDEN: Tuple[str, ...] = ("uninstall", "remove", "rm", "un", "link", "publish")
+
+
+def install_defect(argv: Tuple[str, ...]) -> Optional[str]:
+    """Return why an argument vector is not a pinned global install, or None when it is one."""
+    if not argv or argv[0] != "npm":
+        return "the argv does not run npm"
+    if len(argv) < 2 or argv[1] != "install":
+        return "the argv does not install"
+    for entry in argv:
+        if entry in INSTALL_FORBIDDEN:
+            return "the argv removes, links or publishes a package"
+    if "--global" not in argv:
+        return "the argv is not a global install"
+    if argv[-1] != "--ignore-scripts":
+        return "the argv would run lifecycle scripts"
+    packages = [entry for entry in argv[2:] if not entry.startswith("-")]
+    if len(packages) != 1:
+        return "the argv installs " + str(len(packages)) + " packages"
+    if not PINNED_PACKAGE.match(packages[0]):
+        return "the package " + packages[0] + " carries no exact version"
+    return None
+
+
+def install_verified(argv: Tuple[str, ...], verify: Tuple[str, ...]) -> Optional[str]:
+    """Return why the probe of an install does not probe the same pinned package."""
+    if len(verify) < 2 or verify[0] != "npm" or verify[1] != "ls":
+        return "the probe is not npm ls"
+    if "--global" not in verify:
+        return "the probe does not read the global tree"
+    packages = [entry for entry in argv[2:] if not entry.startswith("-")]
+    if not packages or packages[0] not in verify:
+        return "the probe does not read " + (packages[0] if packages else "the package")
+    return None
+
+
+def run_argv(
+    document: Mapping[str, Any], argv: Tuple[str, ...], runner: CommandRunner
+) -> Union[Pass[CommandResult], Failure]:
+    """Run one approved argument vector from the repository root."""
+    ticket = step_ticket(document)
+    timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
+    result = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
+    if not isinstance(result.outcome, Exit):
+        return Failure("TOOL_ENV_MISSING", "the approved tool could not be run: " + " ".join(argv))
+    return Pass(result)
+
+
+def guard_global_install(
+    document: Mapping[str, Any],
+    operation: GlobalInstall,
+    git: GitRunner,
+    runner: CommandRunner,
+) -> OperationGuard:
+    """Return the guard of a global install: pinned argv, no lifecycle scripts, package absent."""
+    if document["state"] != "initialized":
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: a global install runs from initialized, the run is "
+                    + document["state"],
+                ),
+            ),
+            {},
+        )
+    defect = install_defect(operation.argv)
+    if defect is not None:
+        return operation_guard(
+            (GuardCheckEntry("argv", "failed", "TOOL_REFUSED: " + defect),), {}
+        )
+    probed = install_verified(operation.argv, operation.verifyArgv)
+    if probed is not None:
+        return operation_guard(
+            (GuardCheckEntry("verify", "failed", "TOOL_REFUSED: " + probed),), {}
+        )
+    absent = run_argv(document, operation.verifyArgv, runner)
+    if isinstance(absent, Failure):
+        return operation_guard(
+            (GuardCheckEntry("verify", "failed", absent.code + ": " + absent.detail),), {}
+        )
+    if isinstance(absent.value.outcome, Exit) and absent.value.outcome.code == 0:
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "verify",
+                    "failed",
+                    "TOOL_REFUSED: the package is already installed in the global tree",
+                ),
+            ),
+            {},
+        )
+    branch = repository_branch(git)
+    head = repository_head(git)
+    if isinstance(branch, Failure) or isinstance(head, Failure):
+        failure = branch if isinstance(branch, Failure) else head
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", failure.code + ": " + failure.detail),), {}
+        )
+    frozen = frozen_evidence(document, branch.value, head.value, head.value, (), None, "", True)
+    frozen["argv"] = list(operation.argv)
+    frozen["verifyArgv"] = list(operation.verifyArgv)
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is initialized"),
+            GuardCheckEntry("argv", "passed", "the argv is one pinned global install"),
+            GuardCheckEntry("verify", "passed", "the package is absent from the global tree"),
+            GuardCheckEntry("identity", "passed", branch.value + " at " + head.value),
+        ),
+        frozen,
+    )
+
+
+def probe_global_install(
+    document: Mapping[str, Any], operation: GlobalInstall, frozen: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of an install says: its own probe, or nothing readable."""
+    probed = run_argv(document, operation.verifyArgv, runner)
+    if isinstance(probed, Failure):
+        return probed
+    if isinstance(probed.value.outcome, Exit) and probed.value.outcome.code == 0:
+        return Pass({"status": "present", "verify": "passed"})
+    return Pass({"status": "absent", "verify": "failed"})
+
+
+def effect_global_install(
+    document: Mapping[str, Any], operation: GlobalInstall, frozen: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Run the approved argument vector once, and nothing else."""
+    executed = run_argv(document, operation.argv, runner)
+    if isinstance(executed, Failure):
+        return executed
+    if not isinstance(executed.value.outcome, Exit) or executed.value.outcome.code != 0:
+        return Failure("TOOL_REFUSED", "the approved install did not finish")
+    return Pass({"command": list(operation.argv)})
+
+
+def guard_operation(
+    document: Mapping[str, Any], operation: Operation, git: GitRunner, runner: CommandRunner
+) -> OperationGuard:
+    """Return the guard of one operation, before any decision and again before executing it."""
+    if isinstance(operation, Commit):
+        return guard_commit(document, operation, git, runner)
+    if isinstance(operation, Delete):
+        return guard_delete(document, operation, git, runner)
+    if isinstance(operation, Push):
+        return guard_push(document, operation, git, runner)
+    if isinstance(operation, Rebase):
+        return guard_rebase(document, operation, git, runner)
+    if isinstance(operation, OpenPr):
+        return guard_open_pr(document, operation, git, runner)
+    if isinstance(operation, GlobalInstall):
+        return guard_global_install(document, operation, git, runner)
+    return operation_guard(
+        (GuardCheckEntry("kind", "failed", "TOOL_REFUSED: the " + operation.kind + " operation is not guarded yet"),),
+        {},
+    )
+
+
+def operation_action(operation: Operation) -> str:
+    """Return the exact action of one operation, in the words the seat reads."""
+    if isinstance(operation, Commit):
+        return "commit the measured paths of the attempt on the run branch with the message " + operation.message
+    if isinstance(operation, Delete):
+        return "remove exactly the tracked files " + ", ".join(operation.paths)
+    if isinstance(operation, Push):
+        return "push the run branch to " + operation.remote + " as runBranch:runBranch, never forced"
+    if isinstance(operation, Rebase):
+        return "rebase the run branch onto " + operation.baseRef
+    if isinstance(operation, GlobalInstall):
+        return "run " + " ".join(operation.argv) + " once, then " + " ".join(operation.verifyArgv)
+    return "open the draft pull request " + operation.title + " of the run branch against the registered base"
+
+
+def operation_question(
+    operation: Operation, frozen: Mapping[str, Any]
+) -> DecisionQuestion:
+    """Return the one question of an operation, written by code and never by a model."""
+    evidence = (
+        "state "
+        + str(frozen.get("state", ""))
+        + ", branch "
+        + str(frozen.get("branch", ""))
+        + ", head "
+        + str(frozen.get("head", ""))
+        + ", base "
+        + str(frozen.get("base", ""))
+        + ", "
+        + str(len(frozen.get("paths", ())))
+        + " measured path(s), diff "
+        + str(frozen.get("diffSha256", ""))
+        + ", check "
+        + str(frozen.get("checkSha256", ""))
+        + ", tree clean "
+        + str(frozen.get("clean", ""))
+    )
+    return DecisionQuestion(
+        operation.operationId + ": " + operation_action(operation) + ". evidence: " + evidence,
+        dict(OPERATION_CRITERIA),
+    )
+
+
+def operation_diff(
+    document: Mapping[str, Any], operation: Operation, frozen: Mapping[str, Any], git: GitRunner
+) -> Tuple[DiffFile, ...]:
+    """Return the diff files the seat sees, one whole file at a time."""
+    if not isinstance(operation, Commit):
+        return ()
+    base = str(frozen.get("base", ""))
+    files: List[DiffFile] = []
+    for path in frozen.get("paths", ()):
+        tracked = git.run(("ls-files", "--", path))
+        if tracked.status == 0 and tracked.stdout.strip():
+            result = git.run(
+                ("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base, "--", path)
+            )
+        else:
+            result = git.run(
+                (
+                    "-c",
+                    "core.quotePath=false",
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-index",
+                    "--",
+                    DEV_NULL,
+                    path,
+                )
+            )
+        if result.stdout:
+            files.append(DiffFile(path, result.stdout))
+    return tuple(files)
+
+
+def operation_metadata(
+    document: Mapping[str, Any], operation: Operation, frozen: Mapping[str, Any], pass_number: int
+) -> Mapping[str, Any]:
+    """Return the metadata of one operation projection, written by code before any byte of diff."""
+    return {
+        "runId": document["runId"],
+        "state": document["state"],
+        "pass": pass_number,
+        "operation": operation_document(operation),
+        "guard": {
+            "name": "operation",
+            "checks": [
+                {"name": name, "status": status, "detail": detail}
+                for name, status, detail in frozen.get("checks", ())
+            ],
+        },
+        "evidence": {
+            key: str(frozen.get(key, "")) for key in ("branch", "head", "base", "checkSha256")
+        },
+    }
+
+
+def operation_state(
+    document: Mapping[str, Any],
+    operation: Operation,
+    frozen: Mapping[str, Any],
+    git: GitRunner,
+    budget: int,
+    questions: Mapping[str, DecisionQuestion],
+    pass_number: int,
+) -> Union[Pass[Any], Failure]:
+    """Return the state one pass of an operation sends, under the budget the run froze."""
+    return project_state(
+        ProjectionInput(
+            operation_metadata(document, operation, frozen, pass_number),
+            questions,
+            operation_diff(document, operation, frozen, git),
+        ),
+        budget,
+    )
+
+
+def operation_open_projection(
+    run_dir: str,
+    document: Mapping[str, Any],
+    operation: Operation,
+    frozen: Mapping[str, Any],
+    git: GitRunner,
+) -> Union[Pass[Any], Failure]:
+    """Return the state the seat reads first, under the budget the run froze in init."""
+    environment = decision_environment(run_dir, document)
+    if isinstance(environment, Failure):
+        return environment
+    budget = state_budget(environment.value, 1)
+    if isinstance(budget, Failure):
+        return budget
+    return operation_state(
+        document,
+        operation,
+        frozen,
+        git,
+        budget.value,
+        {operation.operationId: operation_question(operation, frozen)},
+        1,
+    )
+
+
+def projection_document(projection: Any) -> Dict[str, Any]:
+    """Return one projection as the document the run records, its state included."""
+    document = dict(projection.record.as_document())
+    document["state"] = projection.state
+    return document
+
+
+def escalation_record() -> Dict[str, Any]:
+    """Return the escalation of one question before its first pass."""
+    return {
+        "stage": "pass-1",
+        "projections": [],
+        "analyst": None,
+        "human": None,
+        "needsHuman": None,
+    }
+
+
+def projection_grew(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """Return whether a second projection carries strictly more evidence than the first."""
+    if current["includedDiffBytes"] > previous["includedDiffBytes"]:
+        return True
+    return len(current["includedFiles"]) > len(previous["includedFiles"])
+
+
+def second_pass_question(
+    first: DecisionQuestion,
+    omitted: Tuple[str, ...],
+    patches: Mapping[str, str],
+    guard_detail: str,
+) -> DecisionQuestion:
+    """Return the second question of the same seat, written by code over more evidence.
+
+    The template adds the complete diff of the files the first pass left out, the
+    criterion of each label on its own, and the guard evidence the first question
+    did not carry. The labels stay the three the first question used.
+    """
+    criteria = {label: label + ": " + first.criteria[label] for label in LABELS}
+    complete = "; ".join(path + ": " + patches[path] for path in omitted if path in patches)
+    instructions = (
+        first.instructions
+        + " Second pass of the same question, over more evidence."
+        + " Guard evidence: " + guard_detail + "."
+        + " Files the first pass left out, complete: "
+        + (complete if complete else "none") + "."
+        + " Criterion of each label, on its own: "
+        + "; ".join(criteria[label] for label in LABELS)
+        + "."
+    )
+    return DecisionQuestion(instructions, criteria)
+
+
+def operation_intent(
+    operation: Operation, pending: Mapping[str, Any], request_sha256: str, created_at: str
+) -> Dict[str, Any]:
+    """Return the execution intent recorded before the effect, the record a crash is read against."""
+    return {
+        "operationId": operation.operationId,
+        "kind": operation.kind,
+        "frozenSha256": pending["frozenSha256"],
+        "projectionSha256": pending["projection"]["sha256"],
+        "decisionRequestSha256": request_sha256,
+        "state": pending["state"],
+        "recordedAt": created_at,
+    }
+
+
+def operation_evidence(
+    operation: Operation,
+    status: str,
+    request_sha256: str,
+    pre_state_sha256: str,
+    post_state_sha256: str,
+    detail: str,
+) -> Dict[str, Any]:
+    """Return the operation block of a receipt."""
+    return {
+        "operationId": operation.operationId,
+        "kind": operation.kind,
+        "status": status,
+        "requestSha256": request_sha256,
+        "preStateSha256": pre_state_sha256,
+        "postStateSha256": post_state_sha256,
+        "detail": detail,
+    }
+
+
+def commit_message(operation_id: str, title: Optional[str]) -> str:
+    """Return the commit message, which carries the operation id a crash is reconciled by."""
+    return "atelier: " + (title or "the approved step") + " [" + operation_id + "]"
+
+
+def command_operation_open(
+    run_dir: str,
+    kind: Optional[str],
+    operation_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Open one guarded operation, freeze what the seat will see and register it."""
+    if (kind is None) == (operation_path is None):
+        return refuse(None, "operation-open takes exactly one of --kind and --operation")
+    if kind is not None and kind != "commit":
+        return refuse(None, "--kind takes commit, got " + repr(kind))
+    return with_lock(
+        run_dir,
+        lambda directory: operation_open_locked(
+            directory, kind, operation_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def operation_open_locked(
+    run_dir: str,
+    kind: Optional[str],
+    operation_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Freeze and register one operation under the lock, or return what refused it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    supplied: Any = None
+    if operation_path is not None:
+        text = read_text(operation_path, "the operation")
+        if isinstance(text, Refusal):
+            return refuse(text.code, text.detail)
+        try:
+            supplied = json.loads(text.value)
+        except ValueError:
+            return refuse(None, "the operation is not valid JSON")
+        extra: Mapping[str, Any] = {"operationSha256": sha256_hex(text.value)}
+    else:
+        sealed = sealed_step(document)
+        title = None
+        if isinstance(sealed, Pass) and _is_record(sealed.value["ticket"]):
+            entry = sealed.value["ticket"].get("title")
+            title = entry if isinstance(entry, str) else None
+        supplied = {
+            "kind": "commit",
+            "operationId": request_id,
+            "message": commit_message(request_id, title),
+        }
+        extra = {"kind": "commit", "operationId": request_id, "message": supplied["message"]}
+    payload_sha256 = request_payload("operation-open", extra)
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "operation-open", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    approved = parse_operation(supplied) if kind is not None else approved_operation(document, supplied)
+    if isinstance(approved, Failure):
+        return reject_transition(
+            run_dir, document, request_id, payload_sha256, "operation-open",
+            approved.code, approved.detail, created_at,
+        )
+    operation = approved.value
+    repo_dir = document["repo"]["dir"]
+    git = SubprocessGitRunner(repo_dir)
+    runner = SubprocessCommandRunner(repo_dir)
+    guard = guard_operation(document, operation, git, runner)
+    guard_doc = guard_document(guard)
+    if not guard.ok:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-open",
+            guard.code or "WORKSPACE_MISMATCH",
+            guard.detail,
+            created_at,
+            guard=guard_doc,
+            paths=repository_paths(list(guard.frozen.get("paths", ()))),
+        )
+    projected = operation_open_projection(run_dir, document, operation, guard.frozen, git)
+    if isinstance(projected, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-open",
+            projected.code,
+            projected.detail,
+            created_at,
+            guard=guard_doc,
+        )
+    projection = projection_document(projected.value)
+    pending = {
+        "request": operation_document(operation),
+        "guard": guard_doc,
+        "projection": projection,
+        "state": document["state"],
+        "decisions": [],
+        "intent": None,
+        "result": None,
+        "frozen": dict(guard.frozen),
+        "frozenSha256": sha256_hex(canonical_json(guard.frozen)),
+        "escalation": escalation_record(),
+    }
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "operation-open",
+        document["state"],
+        "advanced",
+        None,
+        guard_doc,
+        "the operation and its guard were frozen before any question was asked",
+        tuple(guard.frozen.get("paths", ())),
+        created_at,
+        updates={"pendingOperation": pending},
+        attempt_ref=attempt_ref(document["attempt"]) if _is_record(document["attempt"]) else None,
+        operation=operation_evidence(
+            operation, "open", payload_sha256, pending["frozenSha256"], "", guard.detail
+        ),
+    )
+
+
+def pending_operation(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the pending operation of the run, or the rejection of a run that holds none."""
+    pending = document.get("pendingOperation")
+    if not _is_record(pending):
+        return Failure("INVALID_TRANSITION", "the run carries no open operation")
+    return Pass(pending)
+
+
+def pending_operation_of(document: Mapping[str, Any]) -> Union[Pass[Tuple[Operation, Mapping[str, Any]]], Failure]:
+    """Return the pending operation as a value and as the record the run sealed."""
+    pending = pending_operation(document)
+    if isinstance(pending, Failure):
+        return pending
+    parsed = parse_operation(pending.value.get("request"))
+    if isinstance(parsed, Failure):
+        return Failure("STORE_INCONSISTENT", parsed.detail)
+    return Pass((parsed.value, pending.value))
+
+
+def decision_transport(
+    response_file: Optional[str], config: Any
+) -> Any:
+    """Return the boundary one decision travels over: a saved file, or the endpoint."""
+    if response_file is not None:
+        return ResponseFileTransport(response_file)
+    return EndpointTransport(config.base_url, config.api_key, config.timeout_seconds)
+
+
+def escalation_stage(
+    escalation: Mapping[str, Any], stage: str, projections: Sequence[Any]
+) -> Dict[str, Any]:
+    """Return the escalation moved to one stage, carrying the projections it collected."""
+    record = dict(escalation)
+    record["stage"] = stage
+    record["projections"] = list(projections)
+    return record
+
+
+def pass_two_stage(pass_number: int) -> str:
+    """Return what answers a question a pass left open: the second pass, or the analyst."""
+    return "pass-2" if pass_number == 1 else "analyst"
+
+
+def guard_evidence_text(guard: Mapping[str, Any]) -> str:
+    """Return the guard of a frozen operation as the one line a second question carries."""
+    checks = guard.get("checks")
+    entries = tuple(
+        entry for entry in (checks if isinstance(checks, list) else ()) if _is_record(entry)
+    )
+    named = ", ".join(
+        str(entry.get("name", "")) + " " + str(entry.get("status", "")) for entry in entries
+    )
+    return str(guard.get("status", "")) + " (" + named + ")"
+
+
+def second_pass_projection(
+    previous: Mapping[str, Any], projected: Any
+) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the projection of a second pass, or the rejection of one that adds no evidence."""
+    current = projection_document(projected)
+    if not projection_grew(previous, current):
+        return Failure(
+            "INVALID_TRANSITION",
+            "the second pass adds no evidence: "
+            + str(current["includedDiffBytes"])
+            + " included bytes and "
+            + str(len(current["includedFiles"]))
+            + " included file(s) against "
+            + str(previous["includedDiffBytes"])
+            + " and "
+            + str(len(previous["includedFiles"])),
+        )
+    return Pass(current)
+
+
+def omission_patches(
+    previous: Mapping[str, Any], files: Tuple[DiffFile, ...]
+) -> Tuple[Tuple[str, ...], Dict[str, str]]:
+    """Return the paths the first pass left out and the complete text of each one."""
+    patches = {item.path: item.patch for item in files}
+    omitted = tuple(
+        path for path in previous.get("omittedFiles") or () if isinstance(path, str)
+    )
+    return omitted, patches
+
+
+def operation_decision_refusal(
+    document: Mapping[str, Any],
+    pending: Mapping[str, Any],
+    escalation: Mapping[str, Any],
+    pass_number: int,
+) -> Optional[Refusal]:
+    """Return what stops one pass of an operation before any call, or None when it may run."""
+    if pending.get("result") is not None:
+        return Refusal("INVALID_TRANSITION", "the operation was already executed")
+    if document["state"] != pending.get("state"):
+        return Refusal(
+            "INVALID_TRANSITION",
+            "the operation was opened in "
+            + str(pending.get("state"))
+            + " and the run is "
+            + document["state"],
+        )
+    expected = "pass-1" if pass_number == 1 else "pass-2"
+    if escalation.get("stage") != expected:
+        return Refusal(
+            "INVALID_TRANSITION",
+            "pass "
+            + str(pass_number)
+            + " is not open: the escalation of the operation is at "
+            + str(escalation.get("stage")),
+        )
+    return None
+
+
+def operation_pass(
+    document: Mapping[str, Any],
+    operation: Operation,
+    pending: Mapping[str, Any],
+    escalation: Mapping[str, Any],
+    pass_number: int,
+    budget: int,
+) -> Union[Pass[Tuple[Dict[str, Any], DecisionQuestion]], Failure]:
+    """Return the state and the question one pass of an operation sends.
+
+    The first pass sends the projection the operation was opened with and the
+    question of the operation. The second pass sends more evidence: the files the
+    first one left out travel whole, and the question carries their complete diff,
+    the criterion of each label on its own and the guard of the operation.
+    """
+    frozen = pending.get("frozen") or {}
+    first = operation_question(operation, frozen)
+    if pass_number == 1:
+        return Pass((dict(pending["projection"]), first))
+    git = SubprocessGitRunner(document["repo"]["dir"])
+    previous = (
+        escalation["projections"][0]
+        if escalation.get("projections")
+        else pending["projection"]
+    )
+    omitted, patches = omission_patches(previous, operation_diff(document, operation, frozen, git))
+    question = second_pass_question(
+        first, omitted, patches, guard_evidence_text(pending.get("guard") or {})
+    )
+    projected = operation_state(
+        document, operation, frozen, git, budget, {operation.operationId: question}, 2
+    )
+    if isinstance(projected, Failure):
+        return projected
+    grown = second_pass_projection(previous, projected.value)
+    if isinstance(grown, Failure):
+        return grown
+    return Pass((grown.value, question))
+
+
+def read_recommendation(
+    text: str, question_ids: Sequence[str]
+) -> Union[Pass[Tuple[Dict[str, str], ...]], Failure]:
+    """Return the rows of one analyst recommendation, or the rejection of what is not one.
+
+    One row per pending question, with the six fields the analyst writes, is read
+    closed: a missing row, a row for an id that was not asked, a second row for
+    the same id or an unknown field refuses the whole file.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return Failure("MODEL_OUTPUT_INVALID", "the recommendation is not valid JSON")
+    if not _is_record(data):
+        return Failure("MODEL_OUTPUT_INVALID", "the recommendation is not a JSON object")
+    unknown = _unknown_fields(data, ("rows",))
+    if unknown:
+        return Failure(
+            "MODEL_OUTPUT_INVALID",
+            "the recommendation carries the unknown field: " + unknown[0],
+        )
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return Failure("MODEL_OUTPUT_INVALID", "the recommendation carries no rows array")
+    details: List[str] = []
+    resolved: Dict[str, Dict[str, str]] = {}
+    for index, row in enumerate(rows):
+        label = "rows[" + str(index) + "]"
+        if not _is_record(row):
+            details.append(label + " is not a JSON object")
+            continue
+        for key in _unknown_fields(row, ANALYST_ROW_KEYS):
+            details.append(label + " carries the unknown field: " + key)
+        for key in ANALYST_ROW_KEYS:
+            if not isinstance(row.get(key), str) or row.get(key) == "":
+                details.append(label + "." + key + " must be a non-empty string")
+        if row.get("recommendation") not in ANALYST_RECOMMENDATIONS:
+            details.append(
+                label + ".recommendation is not one of " + ", ".join(ANALYST_RECOMMENDATIONS)
+            )
+        if row.get("verification") not in ANALYST_VERIFICATIONS:
+            details.append(
+                label + ".verification is not one of " + ", ".join(ANALYST_VERIFICATIONS)
+            )
+        question_id = row.get("questionId")
+        if not isinstance(question_id, str) or question_id == "":
+            continue
+        if question_id in resolved:
+            details.append("the recommendation carries two rows for " + question_id)
+            continue
+        resolved[question_id] = {key: str(row.get(key, "")) for key in ANALYST_ROW_KEYS}
+    if sorted(resolved) != sorted(question_ids):
+        details.append(
+            "the recommendation answers "
+            + repr(sorted(resolved))
+            + ", the pending questions are "
+            + repr(sorted(question_ids))
+        )
+    if details:
+        return Failure("MODEL_OUTPUT_INVALID", "; ".join(details))
+    return Pass(tuple(resolved[question_id] for question_id in question_ids))
+
+
+def analyst_labels(rows: Sequence[Mapping[str, str]]) -> Dict[str, str]:
+    """Return the label of every row, degrading to uncertain every unverified one."""
+    return {
+        row["questionId"]: (
+            "uncertain" if row["verification"] == "Unverified" else row["recommendation"]
+        )
+        for row in rows
+    }
+
+
+def settled_label(labels: Mapping[str, str]) -> str:
+    """Return the label a batch of rows settles to: deny first, then uncertain, then allow."""
+    for label in ("deny", "uncertain"):
+        if label in labels.values():
+            return label
+    return "allow"
+
+
+def analyst_document(
+    rows: Sequence[Mapping[str, str]], labels: Mapping[str, str], recommendation_sha256: str, created_at: str
+) -> Dict[str, Any]:
+    """Return the analyst rows as the document the run records, with the labels code read from them."""
+    return {
+        "source": "analyst",
+        "labels": dict(labels),
+        "rows": [dict(row) for row in rows],
+        "verification": {row["questionId"]: row["verification"] for row in rows},
+        "recommendationSha256": recommendation_sha256,
+        "recordedAt": created_at,
+    }
+
+
+def needs_human_block(
+    scope: str,
+    question_ids: Sequence[str],
+    request_id: str,
+    payload_sha256: str,
+    evidence: Any,
+    created_at: str,
+) -> Dict[str, Any]:
+    """Return the condition of a run that waits for a person, with the command that resumes it."""
+    return {
+        "state": NEEDS_HUMAN_STATE,
+        "scope": scope,
+        "questions": list(question_ids),
+        "requestId": request_id,
+        "payloadSha256": payload_sha256,
+        "evidence": evidence,
+        "resumeCommand": "decision-human --scope " + scope + " --approval FILE",
+        "recordedAt": created_at,
+    }
+
+
+def read_approval(
+    text: str, needs_human: Mapping[str, Any]
+) -> Union[Pass[str], Failure]:
+    """Return the request id one human approval names, or the rejection of one that names other evidence."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return Failure("DECISION_INVALID", "the approval is not valid JSON")
+    if not _is_record(data):
+        return Failure("DECISION_INVALID", "the approval is not a JSON object")
+    unknown = _unknown_fields(data, ("requestId", "payloadSha256"))
+    if unknown:
+        return Failure("DECISION_INVALID", "the approval carries the unknown field: " + unknown[0])
+    for key in ("requestId", "payloadSha256"):
+        if not isinstance(data.get(key), str) or data.get(key) == "":
+            return Failure("DECISION_INVALID", "the approval needs a non-empty " + key)
+    if data["requestId"] != needs_human.get("requestId"):
+        return Failure(
+            "INVALID_TRANSITION",
+            "the approval names request "
+            + data["requestId"]
+            + " and the run waits on "
+            + str(needs_human.get("requestId")),
+        )
+    if data["payloadSha256"] != needs_human.get("payloadSha256"):
+        return Failure(
+            "INVALID_TRANSITION",
+            "the approval names another payload than the evidence the run froze",
+        )
+    return Pass(data["requestId"])
+
+
+def command_operation_decide(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record one decision pass over the frozen operation."""
+    if pass_number not in (1, 2):
+        return refuse(None, "--pass takes 1 or 2, got " + repr(pass_number))
+    return with_lock(
+        run_dir,
+        lambda directory: operation_decide_locked(
+            directory, pass_number, response_file, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def operation_decide_locked(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Decide one pass under the lock, or return the rejection that keeps the effect from running."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    resolved = pending_operation_of(document)
+    if isinstance(resolved, Failure):
+        return reject_transition(
+            run_dir, document, request_id, request_payload("operation-decide", {"pass": pass_number}),
+            "operation-decide", resolved.code, resolved.detail, created_at,
+        )
+    operation, pending = resolved.value
+    response_sha256 = ""
+    if response_file is not None:
+        raw = read_bytes(response_file)
+        if isinstance(raw, Refusal):
+            response_sha256 = ""
+        else:
+            response_sha256 = sha256_hex(raw.value.decode("utf-8", "replace"))
+    payload_sha256 = request_payload(
+        "operation-decide",
+        {
+            "pass": pass_number,
+            "operationId": operation.operationId,
+            "frozenSha256": pending.get("frozenSha256"),
+            "responseSha256": response_sha256,
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "operation-decide", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    guard_doc = pending.get("guard")
+    escalation = (
+        pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
+    )
+    refusal = operation_decision_refusal(document, pending, escalation, pass_number)
+    if refusal is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            refusal.code,
+            refusal.detail,
+            created_at,
+            guard=guard_doc,
+        )
+    environment = decision_environment(run_dir, document)
+    if isinstance(environment, Failure):
+        return refuse(environment.code, environment.detail)
+    budget = state_budget(environment.value, pass_number)
+    if isinstance(budget, Failure):
+        return refuse(budget.code, budget.detail)
+    config = config_from_environment(environment.value, response_file is not None)
+    if isinstance(config, Failure):
+        return refuse(config.code, config.detail)
+    prepared = operation_pass(document, operation, pending, escalation, pass_number, budget.value)
+    if isinstance(prepared, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            prepared.code,
+            prepared.detail,
+            created_at,
+            guard=guard_doc,
+        )
+    projection, question = prepared.value
+    built = build_request(
+        config.value.source,
+        config.value.model,
+        str(projection["state"]),
+        {operation.operationId: question},
+        pass_number,
+    )
+    if isinstance(built, Failure):
+        return refuse(built.code, built.detail)
+    decided = decide(built.value, config.value.threshold, decision_transport(response_file, config.value))
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    projections = list(escalation["projections"]) + [projection]
+    if isinstance(decided, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            document["state"],
+            "rejected",
+            decided.code,
+            guard_doc,
+            "the output of pass " + str(pass_number) + " was not readable: " + decided.detail,
+            (),
+            created_at,
+            updates={
+                "attempts": attempts,
+                "pendingOperation": {
+                    **dict(pending),
+                    "escalation": escalation_stage(
+                        escalation, pass_two_stage(pass_number), projections
+                    ),
+                },
+            },
+            status=1,
+            operation=operation_evidence(
+                operation,
+                "unreadable",
+                payload_sha256,
+                pending["frozenSha256"],
+                "",
+                "the output of pass " + str(pass_number) + " was not readable",
+            ),
+        )
+    evidence = decided.value
+    evidence_doc = evidence.as_document()
+    label = evidence.labels[operation.operationId]
+    intent = operation_intent(operation, pending, evidence.requestSha256, created_at)
+    decisions = list(pending.get("decisions") or [])
+    decisions.append(evidence_doc)
+    if label == "allow":
+        updated = dict(pending)
+        updated["decisions"] = decisions
+        updated["intent"] = intent
+        updated["escalation"] = escalation_stage(escalation, "authorized", projections)
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            document["state"],
+            "advanced",
+            None,
+            guard_doc,
+            "the seat allowed the operation and its execution intent was recorded",
+            (),
+            created_at,
+            updates={"attempts": attempts, "pendingOperation": updated},
+            operation=operation_evidence(
+                operation,
+                "allowed",
+                payload_sha256,
+                pending["frozenSha256"],
+                "",
+                "allowed by pass " + str(pass_number),
+            ),
+            decision=evidence_doc,
+        )
+    updated = dict(pending)
+    updated["decisions"] = decisions
+    updated["escalation"] = escalation_stage(escalation, pass_two_stage(pass_number), projections)
+    if label == "deny":
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            "failed",
+            "rejected",
+            "CONFIRMATION_DENIED",
+            guard_doc,
+            "the seat denied the operation, so its mandatory effect never runs",
+            (),
+            created_at,
+            updates={"attempts": attempts, "pendingOperation": updated, "verdict": "failed"},
+            status=1,
+            operation=operation_evidence(
+                operation,
+                "denied",
+                payload_sha256,
+                pending["frozenSha256"],
+                "",
+                "denied by pass " + str(pass_number),
+            ),
+            decision=evidence_doc,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "operation-decide",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        guard_doc,
+        "pass "
+        + str(pass_number)
+        + " left the operation uncertain and "
+        + updated["escalation"]["stage"]
+        + " answers it",
+        (),
+        created_at,
+        updates={"attempts": attempts, "pendingOperation": updated},
+        status=1,
+        operation=operation_evidence(
+            operation,
+            "uncertain",
+            payload_sha256,
+            pending["frozenSha256"],
+            "",
+            "uncertain in pass " + str(pass_number),
+        ),
+        decision=evidence_doc,
+    )
+
+
+def contained_in(path: str, roots: Sequence[str]) -> bool:
+    """Return whether a repository path is one of the roots or sits under one."""
+    return any(
+        path == root.rstrip("/") or path.startswith(root.rstrip("/") + "/") for root in roots
+    )
+
+
+def plan_extension_paths(document: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the paths a plan answer may choose: the approved area, never a context path."""
+    request = document["request"]
+    area = repository_paths(request["approvedPlan"]["areaScope"])
+    context = repository_paths(request["step"]["ticket"]["contextPaths"])
+    return tuple(path for path in area if not contained_in(path, context))
+
+
+def plan_batch_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the paths the single batch of plan questions may approve."""
+    extension = plan_extension_paths(document)
+    sealed = sealed_step(document)
+    if isinstance(sealed, Failure):
+        return sealed
+    ticket = sealed.value.get("ticket")
+    declared = repository_paths(ticket.get("allowedPaths") if _is_record(ticket) else None)
+    context = repository_paths(document["request"]["step"]["ticket"]["contextPaths"])
+    outside = tuple(
+        path
+        for path in declared
+        if not contained_in(path, extension) or contained_in(path, context)
+    )
+    if outside:
+        return Failure(
+            "TICKET_OUTSIDE_GOAL",
+            "the approved step declares " + ", ".join(outside) + ", which a plan answer can never choose",
+        )
+    return Pass(extension)
+
+
+def plan_number(document: Mapping[str, Any]) -> Any:
+    """Return the number of the approved step the run sealed."""
+    sealed = sealed_step(document)
+    return sealed.value["number"] if isinstance(sealed, Pass) else None
+
+
+def plan_question(
+    question_id: str, document: Mapping[str, Any], extension: Sequence[str]
+) -> DecisionQuestion:
+    """Return one plan question, written by code from the sealed request and the approved area."""
+    return DecisionQuestion(
+        question_id
+        + ": resolve the plan question the run declared before implementation. paths an answer may choose: "
+        + (", ".join(extension) if extension else "none")
+        + ". approved plan "
+        + str(document["approvedPlanSha256"])
+        + ", branch "
+        + str(document["repo"]["branch"])
+        + ", base "
+        + str(document["workspace"]["baseCommit"])
+        + ", step "
+        + str(plan_number(document))
+        + ".",
+        dict(PLAN_CRITERIA),
+    )
+
+
+def plan_questions(
+    ids: Sequence[str], document: Mapping[str, Any], extension: Sequence[str]
+) -> Dict[str, DecisionQuestion]:
+    """Return the questions of one pass of the plan batch."""
+    return {question_id: plan_question(question_id, document, extension) for question_id in ids}
+
+
+def plan_metadata(
+    document: Mapping[str, Any], extension: Sequence[str], pass_number: int
+) -> Mapping[str, Any]:
+    """Return the metadata of one plan projection, written by code before any byte of evidence."""
+    return {
+        "runId": document["runId"],
+        "state": document["state"],
+        "pass": pass_number,
+        "scope": "plan",
+        "plan": {
+            "sha256": document["approvedPlanSha256"],
+            "step": plan_number(document),
+            "paths": list(extension),
+        },
+        "evidence": {
+            "branch": str(document["repo"]["branch"]),
+            "head": str(document["repo"]["head"]),
+            "base": str(document["workspace"]["baseCommit"]),
+        },
+    }
+
+
+def plan_diff(
+    document: Mapping[str, Any], extension: Sequence[str], git: GitRunner
+) -> Tuple[DiffFile, ...]:
+    """Return the files the approved area already holds, one whole section each."""
+    base = str(document["workspace"]["baseCommit"])
+    listed = git.run(("ls-tree", "-r", "--name-only", base, "--") + tuple(extension))
+    if listed.status != 0:
+        return ()
+    files: List[DiffFile] = []
+    for path in sorted(name for name in listed.stdout.split("\n") if name):
+        shown = git.run(("show", base + ":" + path))
+        if shown.status == 0 and shown.stdout:
+            files.append(DiffFile(path, shown.stdout))
+    return tuple(files)
+
+
+def plan_state(
+    document: Mapping[str, Any],
+    extension: Sequence[str],
+    git: GitRunner,
+    budget: int,
+    questions: Mapping[str, DecisionQuestion],
+    pass_number: int,
+) -> Union[Pass[Any], Failure]:
+    """Return the state one pass of the plan batch sends, under the budget the run froze."""
+    return project_state(
+        ProjectionInput(
+            plan_metadata(document, extension, pass_number),
+            questions,
+            plan_diff(document, extension, git),
+        ),
+        budget,
+    )
+
+
+def plan_decision_refusal(
+    document: Mapping[str, Any],
+    decision: Optional[Mapping[str, Any]],
+    escalation: Mapping[str, Any],
+    pass_number: int,
+) -> Optional[Refusal]:
+    """Return what stops one pass of the plan batch before any call, or None when it may run."""
+    if document["state"] != "baselined":
+        return Refusal(
+            "INVALID_TRANSITION",
+            "the batch of plan questions closes before implement-start, and the run is "
+            + document["state"],
+        )
+    expected = "pass-1" if pass_number == 1 else "pass-2"
+    if escalation.get("stage") != expected:
+        return Refusal(
+            "INVALID_TRANSITION",
+            "pass "
+            + str(pass_number)
+            + " is not open: the batch of plan questions is at "
+            + str(escalation.get("stage")),
+        )
+    if pass_number == 2 and not _is_record(decision):
+        return Refusal("INVALID_TRANSITION", "the second pass needs a first one")
+    return None
+
+
+def plan_decision_document(
+    ids: Sequence[str],
+    settled: Mapping[str, str],
+    closed: bool,
+    escalation: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Return the batch of plan questions as the run records it after one pass."""
+    return {"closed": closed, "ids": list(ids), "labels": dict(settled), "escalation": dict(escalation)}
+
+
+def command_plan_decide(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Close one pass of the single batch of plan questions."""
+    if pass_number not in (1, 2):
+        return refuse(None, "--pass takes 1 or 2, got " + repr(pass_number))
+    return with_lock(
+        run_dir,
+        lambda directory: plan_decide_locked(
+            directory, pass_number, response_file, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def plan_decide_locked(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Close one pass of the plan batch under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    ids = tuple(document["request"].get("planQuestions") or ())
+    response_sha256 = ""
+    if response_file is not None:
+        raw = read_bytes(response_file)
+        if not isinstance(raw, Refusal):
+            response_sha256 = sha256_hex(raw.value.decode("utf-8", "replace"))
+    payload_sha256 = request_payload(
+        "plan-decide",
+        {"pass": pass_number, "planQuestions": list(ids), "responseSha256": response_sha256},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "plan-decide", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    decision = document.get("planDecision")
+    decision = decision if _is_record(decision) else None
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    if not ids:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "plan-decide",
+            "INVALID_TRANSITION",
+            "the run declares no plan question",
+            created_at,
+        )
+    refusal = plan_decision_refusal(document, decision, escalation, pass_number)
+    if refusal is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "plan-decide",
+            refusal.code,
+            refusal.detail,
+            created_at,
+        )
+    paths = plan_batch_paths(document)
+    if isinstance(paths, Failure):
+        return reject_transition(
+            run_dir, document, request_id, payload_sha256, "plan-decide", paths.code, paths.detail, created_at
+        )
+    environment = decision_environment(run_dir, document)
+    if isinstance(environment, Failure):
+        return refuse(environment.code, environment.detail)
+    budget = state_budget(environment.value, pass_number)
+    if isinstance(budget, Failure):
+        return refuse(budget.code, budget.detail)
+    config = config_from_environment(environment.value, response_file is not None)
+    if isinstance(config, Failure):
+        return refuse(config.code, config.detail)
+    open_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    git = SubprocessGitRunner(document["repo"]["dir"])
+    previous: Mapping[str, Any] = {}
+    if pass_number == 2:
+        previous = escalation["projections"][0] if escalation.get("projections") else {}
+        if not _is_record(previous):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "plan-decide",
+                "INVALID_TRANSITION",
+                "the second pass needs the state of the first one",
+                created_at,
+            )
+        omitted, patches = omission_patches(previous, plan_diff(document, paths.value, git))
+        questions = {
+            question_id: second_pass_question(
+                plan_question(question_id, document, paths.value),
+                omitted,
+                patches,
+                "the batch of plan questions has no guard of its own",
+            )
+            for question_id in open_ids
+        }
+    else:
+        questions = plan_questions(open_ids, document, paths.value)
+    projected = plan_state(document, paths.value, git, budget.value, questions, pass_number)
+    if isinstance(projected, Failure):
+        return reject_transition(
+            run_dir, document, request_id, payload_sha256, "plan-decide", projected.code, projected.detail, created_at
+        )
+    projection = projection_document(projected.value)
+    if pass_number == 2:
+        grown = second_pass_projection(previous, projected.value)
+        if isinstance(grown, Failure):
+            return reject_transition(
+                run_dir, document, request_id, payload_sha256, "plan-decide", grown.code, grown.detail, created_at
+            )
+        projection = grown.value
+    built = build_request(
+        config.value.source, config.value.model, str(projection["state"]), questions, pass_number
+    )
+    if isinstance(built, Failure):
+        return refuse(built.code, built.detail)
+    decided = decide(built.value, config.value.threshold, decision_transport(response_file, config.value))
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    projections = list(escalation["projections"]) + [projection]
+    asked = tuple(questions)
+    if isinstance(decided, Failure):
+        record = escalation_stage(escalation, pass_two_stage(pass_number), projections)
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "plan-decide",
+            document["state"],
+            "rejected",
+            decided.code,
+            None,
+            "the output of pass " + str(pass_number) + " of the plan batch was not readable: " + decided.detail,
+            (),
+            created_at,
+            updates={
+                "attempts": attempts,
+                "planDecision": plan_decision_document(ids, settled, False, record),
+            },
+            status=1,
+        )
+    evidence = decided.value
+    settled.update(
+        {
+            question_id: label
+            for question_id, label in evidence.labels.items()
+            if label != "uncertain"
+        }
+    )
+    unresolved = tuple(
+        question_id for question_id in asked if evidence.labels.get(question_id) == "uncertain"
+    )
+    closed = not unresolved
+    record = escalation_stage(
+        escalation, "authorized" if closed else pass_two_stage(pass_number), projections
+    )
+    evidence_doc = evidence.as_document()
+    if closed:
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "plan-decide",
+            document["state"],
+            "advanced",
+            None,
+            None,
+            "the batch of plan questions is closed by pass " + str(pass_number),
+            (),
+            created_at,
+            updates={
+                "attempts": attempts,
+                "planDecision": plan_decision_document(ids, settled, True, record),
+            },
+            decision=evidence_doc,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "plan-decide",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        None,
+        "pass "
+        + str(pass_number)
+        + " left "
+        + str(len(unresolved))
+        + " plan question(s) open and "
+        + record["stage"]
+        + " answers them",
+        (),
+        created_at,
+        updates={
+            "attempts": attempts,
+            "planDecision": plan_decision_document(ids, settled, False, record),
+        },
+        status=1,
+        decision=evidence_doc,
+    )
+
+
+def command_decision_analyst(
+    run_dir: str,
+    scope: str,
+    recommendation_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the recommendation of the analyst over the questions a scope holds open."""
+    if scope not in ("plan", "operation"):
+        return refuse(None, "--scope takes plan or operation, got " + repr(scope))
+    return with_lock(
+        run_dir,
+        lambda directory: analyst_locked(
+            directory, scope, recommendation_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def analyst_locked(
+    run_dir: str,
+    scope: str,
+    recommendation_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record one analyst recommendation under the lock, or return what stopped it."""
+    recommendation = read_text(recommendation_path, "the analyst recommendation")
+    if isinstance(recommendation, Refusal):
+        return refuse(recommendation.code, recommendation.detail)
+    recommendation_sha256 = sha256_hex(recommendation.value)
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    if scope == "operation":
+        return analyst_operation(document, run_dir, recommendation, request_id, expected_revision, created_at)
+    return analyst_plan(document, run_dir, recommendation, request_id, expected_revision, created_at)
+
+
+def analyst_operation(
+    document: Mapping[str, Any],
+    run_dir: str,
+    recommendation: Pass[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the analyst rows of the operation the first two passes left open."""
+    resolved = pending_operation_of(document)
+    if isinstance(resolved, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            request_payload("decision-analyst", {"scope": "operation"}),
+            "decision-analyst",
+            resolved.code,
+            resolved.detail,
+            created_at,
+        )
+    operation, pending = resolved.value
+    recommendation_sha256 = sha256_hex(recommendation.value)
+    payload_sha256 = request_payload(
+        "decision-analyst",
+        {
+            "scope": "operation",
+            "operationId": operation.operationId,
+            "frozenSha256": pending.get("frozenSha256"),
+            "recommendationSha256": recommendation_sha256,
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-analyst", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    guard_doc = pending.get("guard")
+    escalation = (
+        pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
+    )
+    if pending.get("result") is not None or escalation.get("stage") != "analyst":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "INVALID_TRANSITION",
+            "no question of the operation is open for an analyst: the escalation is at "
+            + str(escalation.get("stage")),
+            created_at,
+            guard=guard_doc,
+        )
+    if document["state"] != pending.get("state"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "INVALID_TRANSITION",
+            "the operation was opened in " + str(pending.get("state")) + " and the run is " + document["state"],
+            created_at,
+            guard=guard_doc,
+        )
+    rows = read_recommendation(recommendation.value, (operation.operationId,))
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    if isinstance(rows, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "rejected",
+            rows.code,
+            guard_doc,
+            "the analyst recommendation is not readable: " + rows.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts},
+            status=1,
+        )
+    labels = analyst_labels(rows.value)
+    analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
+    label = settled_label(labels)
+    updated = dict(pending)
+    updated["decisions"] = list(pending.get("decisions") or []) + [analyst_doc]
+    record = escalation_stage(escalation, "authorized", escalation["projections"])
+    record["analyst"] = analyst_doc
+    if label == "allow":
+        updated["escalation"] = record
+        updated["intent"] = operation_intent(operation, pending, recommendation_sha256, created_at)
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "advanced",
+            None,
+            guard_doc,
+            "the analyst allowed the operation with verified evidence and its execution intent was recorded",
+            (),
+            created_at,
+            updates={"attempts": attempts, "pendingOperation": updated},
+            operation=operation_evidence(
+                operation, "allowed", payload_sha256, pending["frozenSha256"], "", "allowed by the analyst"
+            ),
+            decision=analyst_doc,
+        )
+    if label == "deny":
+        updated["escalation"] = record
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "failed",
+            "rejected",
+            "CONFIRMATION_DENIED",
+            guard_doc,
+            "the analyst denied the operation, so its mandatory effect never runs",
+            (),
+            created_at,
+            updates={"attempts": attempts, "pendingOperation": updated, "verdict": "failed"},
+            status=1,
+            operation=operation_evidence(
+                operation, "denied", payload_sha256, pending["frozenSha256"], "", "denied by the analyst"
+            ),
+            decision=analyst_doc,
+        )
+    needs_human = needs_human_block(
+        "operation",
+        (operation.operationId,),
+        request_id,
+        str(pending.get("frozenSha256")),
+        analyst_doc,
+        created_at,
+    )
+    record = escalation_stage(escalation, "human", escalation["projections"])
+    record["analyst"] = analyst_doc
+    record["needsHuman"] = needs_human
+    updated["escalation"] = record
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-analyst",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        guard_doc,
+        "the analyst did not settle the operation and the run waits for a person",
+        (),
+        created_at,
+        updates={"attempts": attempts, "pendingOperation": updated},
+        status=1,
+        operation=operation_evidence(
+            operation, "needs-human", payload_sha256, pending["frozenSha256"], "", "the operation needs a person"
+        ),
+        decision=analyst_doc,
+    )
+
+
+def analyst_plan(
+    document: Mapping[str, Any],
+    run_dir: str,
+    recommendation: Pass[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the analyst rows of the plan questions the first two passes left open."""
+    ids = tuple(document["request"].get("planQuestions") or ())
+    decision = document.get("planDecision") if _is_record(document.get("planDecision")) else None
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    recommendation_sha256 = sha256_hex(recommendation.value)
+    payload_sha256 = request_payload(
+        "decision-analyst",
+        {"scope": "plan", "planQuestions": list(ids), "recommendationSha256": recommendation_sha256},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-analyst", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if escalation.get("stage") != "analyst" or not pending_ids:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "INVALID_TRANSITION",
+            "no plan question is open for an analyst: the batch is at " + str(escalation.get("stage")),
+            created_at,
+        )
+    rows = read_recommendation(recommendation.value, pending_ids)
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    if isinstance(rows, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "rejected",
+            rows.code,
+            None,
+            "the analyst recommendation is not readable: " + rows.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts},
+            status=1,
+        )
+    labels = analyst_labels(rows.value)
+    analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
+    settled.update(
+        {question_id: label for question_id, label in labels.items() if label != "uncertain"}
+    )
+    unresolved = tuple(
+        question_id for question_id in pending_ids if labels.get(question_id) == "uncertain"
+    )
+    closed = not unresolved
+    record = escalation_stage(
+        escalation, "authorized" if closed else "human", escalation["projections"]
+    )
+    record["analyst"] = analyst_doc
+    if not closed:
+        record["needsHuman"] = needs_human_block(
+            "plan",
+            unresolved,
+            request_id,
+            str(document["approvedPlanSha256"]),
+            analyst_doc,
+            created_at,
+        )
+    record_document = plan_decision_document(ids, settled, closed, record)
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-analyst",
+        document["state"],
+        "advanced" if closed else "rejected",
+        None if closed else "DECISION_PENDING",
+        None,
+        "the analyst answered the plan questions the two passes left open"
+        if closed
+        else "the analyst did not settle every plan question and the run waits for a person",
+        (),
+        created_at,
+        updates={"attempts": attempts, "planDecision": record_document},
+        status=0 if closed else 1,
+        decision=analyst_doc,
+    )
+
+
+def command_decision_human(
+    run_dir: str,
+    scope: str,
+    approval_path: str,
+    plan_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the escape a person signs after the run stopped for one."""
+    if scope not in ("plan", "operation"):
+        return refuse(None, "--scope takes plan or operation, got " + repr(scope))
+    return with_lock(
+        run_dir,
+        lambda directory: human_locked(
+            directory, scope, approval_path, plan_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def human_locked(
+    run_dir: str,
+    scope: str,
+    approval_path: str,
+    plan_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record one human approval under the lock, or return what stopped it."""
+    approval = read_text(approval_path, "the human approval")
+    if isinstance(approval, Refusal):
+        return refuse(approval.code, approval.detail)
+    if scope == "operation":
+        return human_operation(run_dir, approval, request_id, expected_revision, created_at)
+    return human_plan(run_dir, approval, plan_path, request_id, expected_revision, created_at)
+
+
+def human_operation(
+    run_dir: str,
+    approval: Pass[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the person who approved the operation the analyst did not settle."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    resolved = pending_operation_of(document)
+    if isinstance(resolved, Failure):
+        return refuse(resolved.code, resolved.detail)
+    operation, pending = resolved.value
+    payload_sha256 = request_payload(
+        "decision-human",
+        {
+            "scope": "operation",
+            "operationId": operation.operationId,
+            "frozenSha256": pending.get("frozenSha256"),
+            "approvalSha256": sha256_hex(approval.value),
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    guard_doc = pending.get("guard")
+    escalation = (
+        pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
+    )
+    needs_human = escalation.get("needsHuman")
+    if escalation.get("stage") != "human" or not _is_record(needs_human):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            "INVALID_TRANSITION",
+            "the operation does not wait for a person: the escalation is at " + str(escalation.get("stage")),
+            created_at,
+            guard=guard_doc,
+        )
+    named = read_approval(approval.value, needs_human)
+    if isinstance(named, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            named.code,
+            named.detail,
+            created_at,
+            guard=guard_doc,
+        )
+    approval_doc = {
+        "source": "human",
+        "labels": {operation.operationId: "allow"},
+        "approvalSha256": sha256_hex(approval.value),
+        "recordedAt": created_at,
+    }
+    record = escalation_stage(escalation, "authorized", escalation["projections"])
+    record["human"] = approval_doc
+    updated = dict(pending)
+    updated["decisions"] = list(pending.get("decisions") or []) + [approval_doc]
+    updated["escalation"] = record
+    updated["intent"] = operation_intent(operation, pending, sha256_hex(approval.value), created_at)
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-human",
+        document["state"],
+        "advanced",
+        None,
+        guard_doc,
+        "a person approved the operation and its execution intent was recorded; every guard is measured again before it runs",
+        (),
+        created_at,
+        updates={"pendingOperation": updated},
+        operation=operation_evidence(
+            operation, "allowed", payload_sha256, pending["frozenSha256"], "", "approved by a person"
+        ),
+        decision=approval_doc,
+    )
+
+
+def human_plan(
+    run_dir: str,
+    approval: Pass[str],
+    plan_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the person who closed the batch of plan questions a run stopped on."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    ids = tuple(document["request"].get("planQuestions") or ())
+    decision = document.get("planDecision") if _is_record(document.get("planDecision")) else None
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    new_plan: Optional[str] = None
+    if plan_path is not None:
+        plan = read_text(plan_path, "the approved plan")
+        if isinstance(plan, Refusal):
+            return refuse(plan.code, plan.detail)
+        new_plan = plan.value
+    payload_sha256 = request_payload(
+        "decision-human",
+        {
+            "scope": "plan",
+            "planQuestions": list(ids),
+            "approvalSha256": sha256_hex(approval.value),
+            "planSha256": None if new_plan is None else sha256_hex(new_plan),
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    needs_human = escalation.get("needsHuman")
+    if escalation.get("stage") != "human" or not _is_record(needs_human) or not pending_ids:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            "INVALID_TRANSITION",
+            "the batch of plan questions does not wait for a person: it is at " + str(escalation.get("stage")),
+            created_at,
+        )
+    named = read_approval(approval.value, needs_human)
+    if isinstance(named, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            named.code,
+            named.detail,
+            created_at,
+        )
+    updates: Dict[str, Any] = {}
+    if new_plan is not None:
+        new_sha256 = sha256_hex(new_plan)
+        if new_sha256 == document["approvedPlanSha256"]:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "decision-human",
+                "INVALID_TRANSITION",
+                "a wider plan needs an approved plan whose hash is not the one the run already sealed",
+                created_at,
+            )
+        updates["approvedPlanText"] = new_plan
+        updates["approvedPlanSha256"] = new_sha256
+        updates["approval"] = {
+            "approval": document["approval"]["approval"],
+            "approvedAt": created_at,
+        }
+    approval_doc = {
+        "source": "human",
+        "labels": {question_id: "allow" for question_id in pending_ids},
+        "approvalSha256": sha256_hex(approval.value),
+        "planSha256": None if new_plan is None else sha256_hex(new_plan),
+        "recordedAt": created_at,
+    }
+    settled.update(approval_doc["labels"])
+    record = escalation_stage(escalation, "authorized", escalation["projections"])
+    record["human"] = approval_doc
+    updates["planDecision"] = plan_decision_document(ids, settled, True, record)
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-human",
+        document["state"],
+        "advanced",
+        None,
+        None,
+        "a person closed the batch of plan questions",
+        (),
+        created_at,
+        updates=updates,
+        decision=approval_doc,
+    )
+
+
+def probe_commit(
+    document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return what the post-state of a commit says: its one commit, its absence, or nothing readable."""
+    found = git.run(("log", "--fixed-strings", "--grep=" + operation.operationId, "--format=%H"))
+    if found.status != 0:
+        return Failure("WORKSPACE_MISMATCH", "git log exited " + str(found.status) + ": " + found.stderr.strip())
+    commits = [line for line in found.stdout.split("\n") if line]
+    if not commits:
+        return Pass({"status": "absent", "head": None})
+    if len(commits) > 1:
+        return Pass({"status": "unknown", "head": commits[0], "count": len(commits)})
+    parent = git.run(("rev-parse", commits[0] + "^"))
+    if parent.status != 0:
+        return Pass({"status": "unknown", "head": commits[0]})
+    if parent.stdout.strip() != frozen.get("base"):
+        return Pass({"status": "unknown", "head": commits[0]})
+    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commits[0]))
+    if isinstance(touched, Failure):
+        return touched
+    named = tuple(path for path in touched.value.split("\n") if path)
+    if tuple(sorted(named)) != tuple(sorted(frozen.get("paths", ()))):
+        return Pass({"status": "unknown", "head": commits[0]})
+    status = repository_status(git)
+    if isinstance(status, Failure):
+        return status
+    if status.value != "":
+        return Pass({"status": "unknown", "head": commits[0]})
+    return Pass(
+        {
+            "status": "present",
+            "head": commits[0],
+            "parent": parent.stdout.strip(),
+            "paths": list(frozen.get("paths", ())),
+        }
+    )
+
+
+def probe_operation(
+    document: Mapping[str, Any],
+    operation: Operation,
+    frozen: Mapping[str, Any],
+    git: GitRunner,
+    runner: CommandRunner,
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the post-state of one operation, never a guess: present, absent or unknown."""
+    if isinstance(operation, Commit):
+        return probe_commit(document, operation, frozen, git)
+    if isinstance(operation, Delete):
+        return probe_delete(document, operation, frozen, git)
+    if isinstance(operation, Push):
+        return probe_push(document, operation, frozen, git)
+    if isinstance(operation, Rebase):
+        return probe_rebase(document, operation, frozen, git)
+    if isinstance(operation, OpenPr):
+        return probe_open_pr(document, operation, frozen, runner)
+    if isinstance(operation, GlobalInstall):
+        return probe_global_install(document, operation, frozen, runner)
+    return Failure(
+        "HUMAN_APPROVAL_REQUIRED",
+        "the post-state of the " + operation.kind + " operation cannot be established yet",
+    )
+
+
+def effect_commit(
+    document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Prepare exactly the measured paths and commit them once on the run branch."""
+    paths = tuple(frozen.get("paths", ()))
+    if not paths:
+        return Failure("EMPTY_DIFF", "the attempt measured no path to commit")
+    staged = staged_paths(git)
+    if isinstance(staged, Failure):
+        return staged
+    foreign = tuple(path for path in staged.value if path not in paths)
+    if foreign:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the index holds paths the attempt did not measure: " + ", ".join(foreign),
+        )
+    added = git.run(("add", "--") + paths)
+    if added.status != 0:
+        return Failure("WORKSPACE_MISMATCH", "git add exited " + str(added.status) + ": " + added.stderr.strip())
+    prepared = staged_paths(git)
+    if isinstance(prepared, Failure):
+        return prepared
+    if tuple(sorted(prepared.value)) != tuple(sorted(paths)):
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the prepared paths are "
+            + ", ".join(prepared.value)
+            + " and the measured ones are "
+            + ", ".join(paths),
+        )
+    committed = git.run(("commit", "-q", "-m", operation.message, "--") + paths)
+    if committed.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "git commit exited " + str(committed.status) + ": " + committed.stderr.strip(),
+        )
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    return Pass({"head": head.value, "command": ["git", "commit", "-m", operation.message]})
+
+
+def effect_operation(
+    document: Mapping[str, Any],
+    operation: Operation,
+    frozen: Mapping[str, Any],
+    git: GitRunner,
+    runner: CommandRunner,
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Run the effect of one operation exactly once."""
+    if isinstance(operation, Commit):
+        return effect_commit(document, operation, frozen, git)
+    if isinstance(operation, Delete):
+        return effect_delete(document, operation, frozen, git)
+    if isinstance(operation, Push):
+        return effect_push(document, operation, frozen, git)
+    if isinstance(operation, Rebase):
+        return effect_rebase(document, operation, frozen, git)
+    if isinstance(operation, OpenPr):
+        return effect_open_pr(document, operation, frozen, runner)
+    if isinstance(operation, GlobalInstall):
+        return effect_global_install(document, operation, frozen, runner)
+    return Failure(
+        "TOOL_REFUSED", "the " + operation.kind + " operation has no effect yet"
+    )
+
+
+def operation_updates(
+    document: Mapping[str, Any], operation: Operation, post: Mapping[str, Any], request_id: str
+) -> Tuple[str, Dict[str, Any]]:
+    """Return the state and the fields one executed operation leaves in the document."""
+    updates: Dict[str, Any] = {}
+    state = document["state"]
+    if isinstance(operation, Commit):
+        repository = dict(document["repo"])
+        if post.get("head"):
+            repository["head"] = post["head"]
+        updates["repo"] = repository
+        attempt = document["attempt"]
+        if _is_record(attempt):
+            sealed = dict(attempt)
+            sealed["commitReceipt"] = request_id
+            updates["attempt"] = sealed
+        state = "guarded"
+    elif isinstance(operation, Rebase):
+        repository = dict(document["repo"])
+        if post.get("head"):
+            repository["head"] = post["head"]
+        updates["repo"] = repository
+        updates["review"] = None
+        updates["verdict"] = None
+        state = "guarded"
+    elif isinstance(operation, OpenPr):
+        state = "completed"
+    return state, updates
+
+
+def command_operation_execute(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Repeat the guard, execute one allowed operation once and record its post-state."""
+    return with_lock(
+        run_dir,
+        lambda directory: operation_execute_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def operation_execute_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Execute one operation under the lock, or return the rejection that stops it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    resolved = pending_operation_of(document)
+    if isinstance(resolved, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            request_payload("operation-execute", {}),
+            "operation-execute",
+            resolved.code,
+            resolved.detail,
+            created_at,
+        )
+    operation, pending = resolved.value
+    payload_sha256 = request_payload(
+        "operation-execute",
+        {"operationId": operation.operationId, "frozenSha256": pending.get("frozenSha256")},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "operation-execute", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    guard_doc = pending.get("guard")
+    if pending.get("result") is not None:
+        for receipt in reversed(document["receipts"]):
+            if _is_record(receipt.get("operation")) and receipt["operation"].get("operationId") == operation.operationId:
+                return Outcome(0, receipt)
+        return refuse("STORE_INCONSISTENT", "the executed operation left no receipt")
+    labels = [
+        decision.get("labels", {}).get(operation.operationId)
+        for decision in pending.get("decisions") or []
+        if _is_record(decision)
+    ]
+    if not labels:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            "DECISION_PENDING",
+            "the operation carries no decision to execute",
+            created_at,
+            guard=guard_doc,
+        )
+    if labels[-1] != "allow":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            "CONFIRMATION_DENIED",
+            "the operation was not allowed",
+            created_at,
+            guard=guard_doc,
+        )
+    if not _is_record(pending.get("intent")):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            "INVALID_TRANSITION",
+            "the operation carries no execution intent",
+            created_at,
+            guard=guard_doc,
+        )
+    if document["state"] != pending.get("state"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            "WORKSPACE_MISMATCH",
+            "the operation was opened in " + str(pending.get("state")) + " and the run is " + document["state"],
+            created_at,
+            guard=guard_doc,
+        )
+    repo_dir = document["repo"]["dir"]
+    git = SubprocessGitRunner(repo_dir)
+    runner = SubprocessCommandRunner(repo_dir)
+    frozen = pending.get("frozen") or {}
+    replayed_guard = pending.get("guard")
+    probe = probe_operation(document, operation, frozen, git, runner)
+    if isinstance(probe, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            probe.code,
+            probe.detail,
+            created_at,
+            guard=replayed_guard,
+        )
+    observed = probe.value
+    if observed["status"] == "unknown":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-execute",
+            "HUMAN_APPROVAL_REQUIRED",
+            "the post-state of the operation cannot be established objectively, so a person reconciles it",
+            created_at,
+            guard=replayed_guard,
+        )
+    if observed["status"] == "present":
+        status = "reconciled"
+        post = dict(observed)
+        detail = "the post-state of the operation was already there and its effect was not repeated"
+    else:
+        guard = guard_operation(document, operation, git, runner)
+        replayed_guard = guard_document(guard)
+        if not guard.ok:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "operation-execute",
+                guard.code or "WORKSPACE_MISMATCH",
+                guard.detail,
+                created_at,
+                guard=replayed_guard,
+                paths=repository_paths(list(guard.frozen.get("paths", ()))),
+            )
+        if sha256_hex(canonical_json(guard.frozen)) != pending.get("frozenSha256"):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "operation-execute",
+                "WORKSPACE_MISMATCH",
+                "the evidence the seat decided on is not the evidence of the workspace now",
+                created_at,
+                guard=replayed_guard,
+            )
+        effected = effect_operation(document, operation, frozen, git, runner)
+        if isinstance(effected, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "operation-execute",
+                effected.code,
+                effected.detail,
+                created_at,
+                guard=replayed_guard,
+            )
+        status = "executed"
+        post = dict(effected.value)
+        post["probe"] = "present"
+        detail = "the operation ran once and its post-state was recorded"
+    after = probe_operation(document, operation, frozen, git, runner)
+    if isinstance(after, Pass):
+        if after.value.get("status") == "present":
+            for key, value in after.value.items():
+                if key != "status":
+                    post.setdefault(key, value)
+            post["probe"] = "present"
+        else:
+            post["probe"] = str(after.value.get("status", "unknown"))
+            status = "uncertain"
+    post_state_sha256 = sha256_hex(canonical_json({key: str(post.get(key, "")) for key in sorted(post)}))
+    result = {
+        "status": status,
+        "probe": post.get("probe", "present"),
+        "postState": {key: str(post.get(key, "")) for key in sorted(post)},
+        "postStateSha256": post_state_sha256,
+        "command": list(post.get("command", [])),
+        "pr": post.get("pr"),
+        "detail": detail,
+    }
+    updated = dict(pending)
+    updated["result"] = result
+    state, updates = operation_updates(document, operation, post, request_id)
+    updates["pendingOperation"] = updated
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "operation-execute",
+        state,
+        "advanced",
+        None,
+        replayed_guard,
+        detail,
+        tuple(frozen.get("paths", ())),
+        created_at,
+        updates=updates,
+        operation=operation_evidence(
+            operation, status, payload_sha256, pending["frozenSha256"], post_state_sha256, detail
+        ),
+    )
+
+
+def fresh_objective_check(
+    document: Mapping[str, Any], runner: CommandRunner
+) -> Union[Pass[GuardCheckEntry], Failure]:
+    """Return the entry of a fresh run of the approved check, or the code that refuses it."""
+    ticket = step_ticket(document)
+    if isinstance(ticket, Failure):
+        return ticket
+    checked = recheck_objective(ticket.value, runner)
+    if isinstance(checked, Failure):
+        return Failure("OBJECTIVE_RECHECK_FAILED", checked.detail)
+    classified = classify_check(checked.value.check)
+    if classified.error is not None:
+        return Failure(classified.error.code, classified.error.detail)
+    return Pass(classified.entry)
+
+
+def committed_range_paths(
+    document: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the paths the committed range of the run touches, or the rejection of the read."""
+    base = document["workspace"]["baseCommit"]
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    read = git_text(git, ("diff", "--name-only", "--no-ext-diff", base, head.value))
+    if isinstance(read, Failure):
+        return read
+    return Pass(tuple(sorted(path for path in read.value.split("\n") if path)))
+
+
+def command_verify(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Repeat the objective verification of the run and close it as verified."""
+    return with_lock(
+        run_dir,
+        lambda directory: verify_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def verify_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Repeat the final verification under the lock, or return the rejection that stops it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    payload_sha256 = request_payload("verify", {"head": document["repo"]["head"]})
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "verify", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "review-clean":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            "INVALID_TRANSITION",
+            "the final verification follows a clean review, the run is " + document["state"],
+            created_at,
+        )
+    repo_dir = document["repo"]["dir"]
+    changed = committed_range_paths(document, SubprocessGitRunner(repo_dir))
+    if isinstance(changed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            changed.code,
+            changed.detail,
+            created_at,
+        )
+    ticket = step_ticket(document)
+    if isinstance(ticket, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            ticket.code,
+            ticket.detail,
+            created_at,
+        )
+    policy = evaluate_path_policy(
+        PathPolicyInput(ticket.value.allowedPaths, ticket.value.contextPaths, changed.value)
+    )
+    if not policy.ok:
+        error = policy.error[0]
+        blamed = tuple(path for entry in policy.error for path in entry.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            error.code,
+            error.detail,
+            created_at,
+            guard=guard_evidence(
+                "verification",
+                GuardReceipt(
+                    "failed",
+                    (GuardCheckEntry("path-policy", "failed", error.code + ": " + error.detail),),
+                ),
+            ),
+            paths=blamed,
+        )
+    checked = fresh_objective_check(document, SubprocessCommandRunner(repo_dir))
+    if isinstance(checked, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            checked.code,
+            checked.detail,
+            created_at,
+            guard=guard_evidence(
+                "verification",
+                GuardReceipt(
+                    "failed",
+                    (GuardCheckEntry("ticket-check", "failed", checked.code + ": " + checked.detail),),
+                ),
+            ),
+        )
+    entry = checked.value
+    checks = (
+        GuardCheckEntry(
+            "path-policy",
+            "passed",
+            str(len(changed.value)) + " committed file(s) inside the approved paths",
+        ),
+        entry,
+    )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "verify",
+        "verified",
+        "advanced",
+        None,
+        guard_evidence("verification", GuardReceipt(entry.status, checks)),
+        "the final verification repeated the containment and the approved check from a fresh run",
+        changed.value,
+        created_at,
+        updates={"verdict": "verified"},
+    )
+
+
+def command_complete(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Close the run on its own branch, after the verified state and with a clean workspace."""
+    return with_lock(
+        run_dir,
+        lambda directory: complete_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def complete_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Close the run under the lock, or return the rejection that keeps it open."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    payload_sha256 = request_payload("complete", {"head": document["repo"]["head"]})
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "complete", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "verified":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "complete",
+            "INVALID_TRANSITION",
+            "the run closes from verified, the run is " + document["state"],
+            created_at,
+        )
+    git = SubprocessGitRunner(document["repo"]["dir"])
+    entries: List[GuardCheckEntry] = []
+    identity = verified_identity(document, git)
+    if isinstance(identity, Failure):
+        entries.append(GuardCheckEntry("identity", "failed", identity.code + ": " + identity.detail))
+    else:
+        branch, head, mismatches = identity.value
+        if mismatches:
+            entries.extend(mismatches)
+        else:
+            entries.append(
+                GuardCheckEntry("identity", "passed", "the run branch " + branch + " at " + head)
+            )
+    clean = clean_tree(git)
+    if isinstance(clean, Failure):
+        entries.append(GuardCheckEntry("clean", "failed", clean.code + ": " + clean.detail))
+    else:
+        entries.append(GuardCheckEntry("clean", "passed", "the workspace holds no change"))
+    failed = next((entry for entry in entries if entry.status != "passed"), None)
+    status = "failed" if failed else "passed"
+    guard = guard_evidence("completion", GuardReceipt(status, tuple(entries)))
+    if failed is not None:
+        code, _, detail = failed.detail.partition(": ")
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "complete",
+            code or "WORKSPACE_MISMATCH",
+            detail or failed.detail,
+            created_at,
+            guard=guard,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "complete",
+        "completed",
+        "completed",
+        None,
+        guard,
+        "the run closed on its own branch with a verified verdict and a clean workspace",
+        (),
+        created_at,
+        updates={"verdict": "verified"},
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the command line the skill drives."""
+    parser = argparse.ArgumentParser(
+        prog="atelier_machine.py", description="The run document of one atelier run."
+    )
+    parser.add_argument("run_dir", help="the directory that holds run.json")
+    commands = parser.add_subparsers(dest="command", required=True)
+    status = commands.add_parser("status", help="read the document without writing it")
+    status.add_argument("--json", action="store_true", dest="as_json")
+    init = commands.add_parser("init", help="create revision 1 from the approved plan")
+    init.add_argument("--repo", required=True, dest="repo")
+    init.add_argument("--request", required=True, dest="request")
+    init.add_argument("--plan", required=True, dest="plan")
+    baseline = commands.add_parser("baseline", help="run the approved check on the clean base")
+    implement_start = commands.add_parser(
+        "implement-start", help="open the approved step and seal its dispatch"
+    )
+    implement_record = commands.add_parser(
+        "implement-record", help="seal a closed S7 report for the open step"
+    )
+    implement_record.add_argument("--report", required=True, dest="report")
+    guard = commands.add_parser("guard", help="measure the current attempt against its guards")
+    guard.add_argument("--scope", required=True, dest="scope")
+    review_start = commands.add_parser("review-start", help="seal the next review of the run")
+    review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
+    review_record.add_argument("--work", required=True, dest="work")
+    repair_open = commands.add_parser("repair-open", help="open one of the two repair cycles")
+    repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
+    repair_start.add_argument("--plan", required=True, dest="plan")
+    repair_start.add_argument("--manifest", required=True, dest="manifest")
+    repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
+    repair_record.add_argument("--reports", required=True, dest="reports")
+    verify = commands.add_parser("verify", help="take the objective verification again and close verified")
+    complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
+    operation_open = commands.add_parser(
+        "operation-open", help="open one guarded operation and freeze what the seat sees"
+    )
+    operation_open.add_argument("--kind", required=False, dest="kind")
+    operation_open.add_argument("--operation", required=False, dest="operation")
+    operation_decide = commands.add_parser(
+        "operation-decide", help="record one decision pass over the frozen operation"
+    )
+    operation_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
+    operation_decide.add_argument("--response-file", required=False, dest="response_file")
+    plan_decide = commands.add_parser(
+        "plan-decide", help="close one pass of the single batch of plan questions"
+    )
+    plan_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
+    plan_decide.add_argument("--response-file", required=False, dest="response_file")
+    decision_analyst = commands.add_parser(
+        "decision-analyst", help="record the recommendation of the analyst"
+    )
+    decision_analyst.add_argument("--scope", required=True, dest="scope")
+    decision_analyst.add_argument("--recommendation", required=True, dest="recommendation")
+    decision_human = commands.add_parser(
+        "decision-human", help="record the escape a person signs"
+    )
+    decision_human.add_argument("--scope", required=True, dest="scope")
+    decision_human.add_argument("--approval", required=True, dest="approval")
+    decision_human.add_argument("--plan", required=False, dest="plan")
+    operation_execute = commands.add_parser(
+        "operation-execute", help="execute one allowed operation once and record its post-state"
+    )
+    for writer in (
+        init,
+        baseline,
+        implement_start,
+        implement_record,
+        guard,
+        review_start,
+        review_record,
+        repair_open,
+        repair_start,
+        repair_record,
+        verify,
+        complete,
+        operation_open,
+        operation_decide,
+        operation_execute,
+        plan_decide,
+        decision_analyst,
+        decision_human,
+    ):
+        writer.add_argument("--request-id", required=True, dest="request_id")
+        writer.add_argument(
+            "--expected-revision", required=True, type=int, dest="expected_revision"
+        )
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run one command and return the exit code the caller observes."""
+    arguments = build_parser().parse_args(argv)
+    created_at = utc_now()
+    try:
+        if arguments.command == "status":
+            outcome = command_status(arguments.run_dir, arguments.as_json)
+        elif arguments.command == "init":
+            outcome = command_init(
+                arguments.run_dir,
+                arguments.repo,
+                arguments.request,
+                arguments.plan,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "baseline":
+            outcome = command_baseline(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "implement-start":
+            outcome = command_implement_start(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "implement-record":
+            outcome = command_implement_record(
+                arguments.run_dir,
+                arguments.report,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "guard":
+            outcome = command_guard(
+                arguments.run_dir,
+                arguments.scope,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "review-start":
+            outcome = command_review_start(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "review-record":
+            outcome = command_review_record(
+                arguments.run_dir,
+                arguments.work,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "repair-open":
+            outcome = command_repair_open(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "repair-start":
+            outcome = command_repair_start(
+                arguments.run_dir,
+                arguments.plan,
+                arguments.manifest,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "repair-record":
+            outcome = command_repair_record(
+                arguments.run_dir,
+                arguments.reports,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "verify":
+            outcome = command_verify(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "complete":
+            outcome = command_complete(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "operation-open":
+            outcome = command_operation_open(
+                arguments.run_dir,
+                arguments.kind,
+                arguments.operation,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "operation-decide":
+            outcome = command_operation_decide(
+                arguments.run_dir,
+                arguments.pass_number,
+                arguments.response_file,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "operation-execute":
+            outcome = command_operation_execute(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "plan-decide":
+            outcome = command_plan_decide(
+                arguments.run_dir,
+                arguments.pass_number,
+                arguments.response_file,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "decision-analyst":
+            outcome = command_decision_analyst(
+                arguments.run_dir,
+                arguments.scope,
+                arguments.recommendation,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "decision-human":
+            outcome = command_decision_human(
+                arguments.run_dir,
+                arguments.scope,
+                arguments.approval,
+                arguments.plan,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        else:
+            outcome = refuse(None, arguments.command + " is not implemented")
+    except OSError as error:
+        outcome = refuse(None, str(error))
+    if isinstance(outcome.document, str):
+        sys.stdout.write(outcome.document)
+    else:
+        sys.stdout.write(canonical_json(outcome.document) + "\n")
+    return outcome.status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

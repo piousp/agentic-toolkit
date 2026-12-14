@@ -79,6 +79,7 @@ tests/run_tests.sh
 - `agents/general/worker/AGENT.md`
 - `agents/research/scout/AGENT.md`
 - `agents/research/web-scout/AGENT.md`
+- `skills/coding/pablo-atelier/SKILL.md`
 - `skills/coding/pablo-code-review/SKILL.md`
 - `skills/coding/pablo-coding-style/SKILL.md`
 - `skills/coding/pablo-refactor/SKILL.md`

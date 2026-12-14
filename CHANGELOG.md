@@ -2,6 +2,17 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-14
+
+### Added
+
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`: `pablo-atelier` drives one approved plan step through a closed run document, from the approved baseline to a draft pull request, with objective guards, a probability-decided seat and a closed operation contract.
+- `tests/fixtures/pablo-atelier/`, `tests/run_tests.sh`: the fixtures and the cases of the ten seams of `pablo-atelier` prove the closed vocabulary, the objective guards, the projection, the replay, the escalation and the published artifact without network access.
+
+### Changed
+
+- `AGENTS.md`, `README.md`, `skills/README.md`: the generated tables list `pablo-atelier` and count it in its category.
+
 ## 2026-12-13
 
 ### Changed

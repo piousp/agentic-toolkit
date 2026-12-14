@@ -5227,6 +5227,6959 @@ elif want "installer scenarios: install.ps1"; then
   echo "skip installer scenarios: install.ps1 (pwsh not found)"
 fi
 
+# pablo-atelier S1 kernel-contract: the closed kernel the whole run rests on.
+# Every function of the module is pure, so each case hands it literals and reads
+# a closed result: a value it accepted or a rejection code of the vocabulary.
+atelier_scripts="skills/coding/pablo-atelier/scripts"
+atelier_fix="$FIX/pablo-atelier"
+
+expect "atelier kernel T1: the rejection vocabulary is closed and literal" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+# The two families as they are specified apart from the module: the 30 domain
+# codes, the three additions among them, and the 4 protocol codes.
+domain = (
+    "ATTEMPT_BUDGET_EXHAUSTED",
+    "ATTEMPT_IN_FLIGHT",
+    "BASELINE_FAILED",
+    "CHECK_DISAGREEMENT",
+    "CHECK_FAILED",
+    "CHECK_TIMEOUT",
+    "CONFIRMATION_DENIED",
+    "DECISION_INVALID",
+    "DECISION_PENDING",
+    "DERIVATION_PENDING",
+    "DIFF_INVALID",
+    "DIFF_OUTSIDE_PATHS",
+    "EMPTY_DIFF",
+    "ESCALATION_EXHAUSTED",
+    "EVIDENCE_TOO_LARGE",
+    "GOAL_INVALID",
+    "HUMAN_APPROVAL_REQUIRED",
+    "INVALID_TRANSITION",
+    "MODEL_OUTPUT_INVALID",
+    "MODEL_UNAVAILABLE",
+    "OBJECTIVE_RECHECK_FAILED",
+    "RESTART_LIMIT_REACHED",
+    "REVIEW_BLOCKED",
+    "RUN_COMPLETED",
+    "SCHEMA_UNSUPPORTED",
+    "TICKET_INVALID",
+    "TICKET_OUTSIDE_GOAL",
+    "TOOL_ENV_MISSING",
+    "TOOL_REFUSED",
+    "WORKSPACE_MISMATCH",
+)
+protocol = (
+    "RUN_BUSY",
+    "REQUEST_ID_CONFLICT",
+    "REVISION_CONFLICT",
+    "STORE_INCONSISTENT",
+)
+check(
+    tuple(kernel.DOMAIN_REJECTION_CODES) == domain,
+    "T1: the domain vocabulary is " + repr(tuple(kernel.DOMAIN_REJECTION_CODES)),
+)
+check(
+    tuple(kernel.PROTOCOL_ERROR_CODES) == protocol,
+    "T1: the protocol vocabulary is " + repr(tuple(kernel.PROTOCOL_ERROR_CODES)),
+)
+print("both vocabularies match the literal lists")
+'
+
+expect "atelier kernel T2: a repository path stays inside the repository" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+# Each of the six ways a path leaves the repository, and the nested path that stays in it.
+rejected = (
+    "/etc/passwd",
+    "C:/temp/file.py",
+    "src\\nested\\file.py",
+    "src/../file.py",
+    "src/.git/config",
+    "",
+)
+for path in rejected:
+    check(
+        kernel.is_safe_repository_path(path) is False,
+        "T2: accepted the path " + repr(path),
+    )
+check(
+    kernel.is_safe_repository_path("src/nested/file.py") is True,
+    "T2: refused src/nested/file.py",
+)
+print("six escapes are refused and a nested path is accepted")
+'
+
+expect "atelier kernel T3: the check names argv, the root and a positive integer timeout" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import sys
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def document(name):
+    with open(os.path.join(sys.argv[1], name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+rejected = (
+    "check-argv-empty.json",
+    "check-cwd.json",
+    "check-timeout-zero.json",
+    "check-timeout-negative.json",
+    "check-timeout-fraction.json",
+    "check-timeout-boolean.json",
+)
+for name in rejected:
+    result = kernel.parse_ticket_check(document(name))
+    check(
+        isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID",
+        "T3: " + name + " gave " + repr(result),
+    )
+accepted = kernel.parse_ticket_check(document("check-valid.json"))
+check(
+    isinstance(accepted, kernel.Pass),
+    "T3: the valid check gave " + repr(accepted),
+)
+check(accepted.value.argv == ("python3", "-V"), "T3: argv is " + repr(accepted.value.argv))
+check(accepted.value.cwd == ".", "T3: cwd is " + repr(accepted.value.cwd))
+check(accepted.value.timeoutMs == 1000, "T3: timeoutMs is " + repr(accepted.value.timeoutMs))
+print("six invalid checks are refused and a positive integer timeout is accepted")
+' "$atelier_fix"
+
+expect "atelier kernel T4: the run request refuses an unsupported or unknown shape" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import sys
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def document(name):
+    with open(os.path.join(sys.argv[1], name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+plan = document("plan.txt").encode("utf-8")
+identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+refused = (
+    ("request-unknown-key.json", "TICKET_INVALID"),
+    ("request-schema-2.json", "SCHEMA_UNSUPPORTED"),
+    ("request-duplicate-paths.json", "TICKET_INVALID"),
+    ("request-empty-paths.json", "TICKET_INVALID"),
+    ("request-hash-mismatch.json", "GOAL_INVALID"),
+)
+for name, code in refused:
+    result = kernel.parse_run_request(document(name), plan, identity)
+    check(
+        isinstance(result, kernel.Failure) and result.code == code,
+        "T4: " + name + " gave " + repr(result),
+    )
+accepted = kernel.parse_run_request(document("request-valid.json"), plan, identity)
+check(isinstance(accepted, kernel.Pass), "T4: the valid request gave " + repr(accepted))
+check(accepted.value.runId == "run-fixture", "T4: runId is " + repr(accepted.value.runId))
+check(
+    accepted.value.step.ticket.allowedPaths == ("skills/coding/pablo-atelier/scripts",),
+    "T4: allowedPaths is " + repr(accepted.value.step.ticket.allowedPaths),
+)
+print("five unsupported shapes are refused and the valid request is read")
+' "$atelier_fix"
+
+expect "atelier kernel T5: a step stays inside the approved area and uses its check" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def check_of(argv, timeout):
+    return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+
+area = ("skills/coding/pablo-atelier",)
+approved = check_of(("python3", "-V"), 1000)
+inside = kernel.contain_step(
+    area,
+    ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+    approved,
+    approved,
+)
+check(inside.ok is True, "T5: a contained step is " + repr(inside))
+check(inside.code is None, "T5: a contained step carries " + repr(inside.code))
+at_area = kernel.contain_step(area, ("skills/coding/pablo-atelier",), approved, approved)
+check(at_area.ok is True, "T5: the area path itself is " + repr(at_area))
+outside = kernel.contain_step(
+    area,
+    (
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+        "skills/coding/pablo-atelier-evil/step.py",
+    ),
+    approved,
+    approved,
+)
+check(outside.ok is False, "T5: a path outside the area is " + repr(outside))
+check(outside.code == "TICKET_OUTSIDE_GOAL", "T5: the path rejection is " + repr(outside.code))
+check(
+    outside.paths == ("skills/coding/pablo-atelier-evil/step.py",),
+    "T5: the rejected paths are " + repr(outside.paths),
+)
+for argv, timeout in ((("python3", "-W"), 1000), (("python3", "-V"), 2000)):
+    changed = kernel.contain_step(
+        area,
+        ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+        check_of(argv, timeout),
+        approved,
+    )
+    check(
+        changed.ok is False and changed.code == "TICKET_OUTSIDE_GOAL",
+        "T5: a changed check gave " + repr(changed),
+    )
+print("the contained step passes and four changes are refused")
+'
+
+# The hash and the size of the literal are measured by sha256sum and wc, apart from
+# the module, and the ceiling is the diff limit the plan states in bytes.
+atelier_text='kernel: ñandú ✓'
+atelier_sha256="$(printf '%s' "$atelier_text" | sha256sum | cut -d' ' -f1)"
+atelier_bytes="$(printf '%s' "$atelier_text" | wc -c | tr -d ' ')"
+expect "atelier kernel T6: the hashes and the limits count UTF-8 bytes" 0 \
+  env PYTHONPATH="$atelier_scripts" ATELIER_TEXT="$atelier_text" ATELIER_SHA256="$atelier_sha256" ATELIER_BYTES="$atelier_bytes" python3 -c '
+import os
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+text = os.environ["ATELIER_TEXT"]
+check(
+    kernel.sha256_hex(text) == os.environ["ATELIER_SHA256"],
+    "T6: the sha256 of the UTF-8 bytes is " + kernel.sha256_hex(text),
+)
+check(
+    kernel.byte_size(text) == int(os.environ["ATELIER_BYTES"]),
+    "T6: the size is " + repr(kernel.byte_size(text)),
+)
+check(
+    kernel.byte_size(text) != len(text),
+    "T6: the size counted characters, not bytes: " + repr(kernel.byte_size(text)),
+)
+limits = {
+    "TICKET_MAX_BYTES": 65536,
+    "GOAL_MAX_BYTES": 131072,
+    "DIFF_MAX_BYTES": 262144,
+    "CHECK_STREAM_MAX_BYTES": 1048576,
+    "JUDGE_OUTPUT_MAX_BYTES": 65536,
+}
+for name, value in limits.items():
+    check(
+        getattr(kernel, name) == value,
+        "T6: " + name + " is " + repr(getattr(kernel, name)) + ", want " + repr(value),
+    )
+accepted = kernel.enforce_evidence_ceiling("a" * 262144, 262144)
+check(
+    isinstance(accepted, kernel.Pass) and accepted.value == 262144,
+    "T6: the diff exactly at the limit gave " + repr(accepted),
+)
+refused = kernel.enforce_evidence_ceiling("a" * 262145, 262144)
+check(
+    isinstance(refused, kernel.Failure) and refused.code == "EVIDENCE_TOO_LARGE",
+    "T6: the diff one byte over the limit gave " + repr(refused),
+)
+print("the metrics count bytes and the ceiling accepts the limit and refuses one more")
+'
+
+# pablo-atelier S2 objective-guards: the objective guards of one implementation
+# slice. Git and the ticket check arrive as injected runners, so a case hands a
+# fixture or a temporary repository and reads a closed result: the evidence it
+# accepted, or the rejection codes that stopped the run.
+expect "atelier guards T7: a failed baseline or an unclassifiable outcome fails closed" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+class UnusedGit:
+    root = "."
+
+    def run(self, args):
+        raise SystemExit("T7: git ran before the baseline gate: " + " ".join(args))
+
+
+# A baseline that did not pass, by exit code, by timeout or by a check that never
+# started, stops the run before git is asked anything.
+recorded = kernel.WorkspaceRecord(branch="main", head="0" * 40)
+for outcome in (kernel.Exit(1), kernel.Timeout(), kernel.SpawnError("no such executable")):
+    baseline = kernel.BaselineEvidence(argv=("python3", "-m", "check"), outcome=outcome)
+    result = kernel.evaluate_workspace(
+        kernel.WorkspaceInput(recorded=recorded, baseRef="0" * 40, baseline=baseline),
+        UnusedGit(),
+    )
+    check(result.ok is False, "T7: a failed baseline gave " + repr(result))
+    check(
+        tuple(error.code for error in result.error) == ("BASELINE_FAILED",),
+        "T7: a failed baseline gave " + repr([error.code for error in result.error]),
+    )
+
+# A zero exit is the one baseline that continues, and a receipt that classifies
+# without an error is the one check that passes.
+receipt = kernel.CheckReceipt(
+    argv=("python3", "-m", "check"), cwd=".", outcome=kernel.Exit(0), stdout="", stderr=""
+)
+classified = kernel.classify_check(receipt)
+check(classified.error is None, "T7: a zero exit gave " + repr(classified.error))
+check(
+    classified.entry.status == "passed",
+    "T7: a zero exit is " + repr(classified.entry.status),
+)
+
+# An outcome kind this build cannot classify never passes a check.
+for unknown in ("exit0", 3, {"kind": "exit", "code": 0}, None):
+    receipt = kernel.CheckReceipt(
+        argv=("python3", "-m", "check"), cwd=".", outcome=unknown, stdout="", stderr=""
+    )
+    classified = kernel.classify_check(receipt)
+    check(
+        classified.entry.status == "failed",
+        "T7: the unknown outcome " + repr(unknown) + " is " + repr(classified.entry.status),
+    )
+    check(
+        classified.error is not None and classified.error.code == "CHECK_FAILED",
+        "T7: the unknown outcome " + repr(unknown) + " gave " + repr(classified.error),
+    )
+print("three failed baselines are refused and four unknown outcomes fail closed")
+'
+
+expect "atelier guards T8: the workspace identity is the sealed branch and HEAD" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import shutil
+import subprocess
+import tempfile
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(root, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=root, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+root = tempfile.mkdtemp(prefix="atelier-guards-t8-")
+try:
+    run(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    run(root, "add", "notes.txt")
+    run(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    branch = run(root, "rev-parse", "--abbrev-ref", "HEAD")
+    head = run(root, "rev-parse", "HEAD")
+    with open(os.path.join(root, "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("second line\n")
+    git = kernel.SubprocessGitRunner(root)
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+
+    # A branch or a HEAD that moved away from the sealed identity stops the run.
+    for recorded in (
+        kernel.WorkspaceRecord(branch="another-branch", head=head),
+        kernel.WorkspaceRecord(branch=branch, head="1" * 40),
+        kernel.WorkspaceRecord(branch="another-branch", head="1" * 40),
+    ):
+        result = kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=recorded, baseRef=head, baseline=baseline), git
+        )
+        check(result.ok is False, "T8: " + repr(recorded) + " gave " + repr(result))
+        codes = tuple(error.code for error in result.error)
+        moved = int(recorded.branch != branch) + int(recorded.head != head)
+        check(
+            codes == ("WORKSPACE_MISMATCH",) * moved,
+            "T8: " + repr(recorded) + " gave " + repr(codes),
+        )
+
+    # The sealed identity continues: the same branch at the same HEAD is the
+    # workspace the ticket was approved on, and no rejection names it.
+    accepted = kernel.evaluate_workspace(
+        kernel.WorkspaceInput(
+            recorded=kernel.WorkspaceRecord(branch=branch, head=head),
+            baseRef=head,
+            baseline=baseline,
+        ),
+        git,
+    )
+    check(accepted.ok is True, "T8: the sealed identity gave " + repr(accepted))
+    check(
+        all(error.code != "WORKSPACE_MISMATCH" for error in accepted.error),
+        "T8: the sealed identity was refused as a mismatch: " + repr(accepted.error),
+    )
+    print("three moved identities are refused and the sealed one continues")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+'
+
+expect "atelier guards T9: an empty attempt is no implementation evidence" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import shutil
+import subprocess
+import tempfile
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(root, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=root, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+root = tempfile.mkdtemp(prefix="atelier-guards-t9-")
+try:
+    run(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    run(root, "add", "notes.txt")
+    run(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=run(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=run(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    git = kernel.SubprocessGitRunner(root)
+
+    def evaluate():
+        return kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+            git,
+        )
+
+    # A tree with neither a changed nor an untracked file against its base is no
+    # evidence that anything was implemented.
+    empty = evaluate()
+    check(empty.ok is False, "T9: the empty attempt gave " + repr(empty))
+    check(
+        tuple(error.code for error in empty.error) == ("EMPTY_DIFF",),
+        "T9: the empty attempt gave " + repr([error.code for error in empty.error]),
+    )
+
+    # One new file git does not track is already an attempt.
+    with open(os.path.join(root, "draft.txt"), "w", encoding="utf-8") as handle:
+        handle.write("draft line\n")
+    attempted = evaluate()
+    check(attempted.ok is True, "T9: the new file gave " + repr(attempted))
+    check(
+        attempted.value.untrackedFiles == ("draft.txt",),
+        "T9: the new files are " + repr(attempted.value.untrackedFiles),
+    )
+    print("the empty attempt is refused and one untracked file is evidence")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+'
+
+expect "atelier guards T10: binary content and whitespace damage are refused by name" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import shutil
+import subprocess
+import tempfile
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(root, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=root, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(root, name, data):
+    mode = "wb" if isinstance(data, bytes) else "w"
+    arguments = {} if isinstance(data, bytes) else {"encoding": "utf-8"}
+    with open(os.path.join(root, name), mode, **arguments) as handle:
+        handle.write(data)
+
+
+root = tempfile.mkdtemp(prefix="atelier-guards-t10-")
+try:
+    run(root, "init", "-q")
+    write(root, "ws.txt", "first line\nsecond line\n")
+    write(root, "plain.txt", "plain line\n")
+    run(root, "add", "ws.txt", "plain.txt")
+    run(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=run(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=run(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    git = kernel.SubprocessGitRunner(root)
+
+    def evaluate():
+        return kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+            git,
+        )
+
+    def refused(blamed):
+        result = evaluate()
+        check(result.ok is False, "T10: " + repr(blamed) + " gave " + repr(result))
+        check(
+            tuple(error.code for error in result.error) == ("DIFF_INVALID",),
+            "T10: " + repr(blamed) + " gave " + repr([error.code for error in result.error]),
+        )
+        check(
+            result.error[0].paths == (blamed,),
+            "T10: " + repr(blamed) + " blamed " + repr(result.error[0].paths),
+        )
+
+    # Trailing whitespace in a tracked file.
+    write(root, "ws.txt", "first line\nsecond line  \n")
+    refused("ws.txt")
+    run(root, "checkout", "--", "ws.txt")
+
+    # Trailing whitespace in a file git does not track yet.
+    write(root, "ws-new.txt", "new line  \n")
+    refused("ws-new.txt")
+    os.remove(os.path.join(root, "ws-new.txt"))
+
+    # A binary file, which git reports as a marker instead of content.
+    write(root, "blob.bin", b"binary\x00content\n")
+    refused("blob.bin")
+    os.remove(os.path.join(root, "blob.bin"))
+
+    # The same tree without damage is accepted, so the guard reads the damage
+    # and not the attempt itself.
+    write(root, "plain.txt", "plain line\nsecond line\n")
+    accepted = evaluate()
+    check(accepted.ok is True, "T10: the clean attempt gave " + repr(accepted))
+    check(
+        accepted.value.diffCheck.output == "",
+        "T10: the clean attempt reports " + repr(accepted.value.diffCheck.output),
+    )
+    print("binary content and both whitespace damages are refused by name")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+'
+
+expect "atelier guards T11: evidence over its ceiling is refused and never truncated" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import shutil
+import subprocess
+import tempfile
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(root, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=root, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+class FixtureCommandRunner:
+    """A check runner whose two streams are the size the case needs to measure."""
+
+    def __init__(self, stdout="", stderr=""):
+        self.root = tempfile.mkdtemp(prefix="atelier-guards-t11-runner-")
+        self.stdout = stdout
+        self.stderr = stderr
+
+    def run(self, request):
+        return kernel.CommandResult(
+            outcome=kernel.Exit(0), stdout=self.stdout, stderr=self.stderr
+        )
+
+
+runners = []
+root = tempfile.mkdtemp(prefix="atelier-guards-t11-")
+try:
+    # A diff one byte over the diff ceiling is refused, not cut down to size.
+    run(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    run(root, "add", "notes.txt")
+    run(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=run(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=run(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    with open(os.path.join(root, "overflow.txt"), "w", encoding="utf-8") as handle:
+        handle.write("a" * 262145 + "\n")
+    result = kernel.evaluate_workspace(
+        kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+        kernel.SubprocessGitRunner(root),
+    )
+    check(
+        result.ok is False,
+        "T11: the oversize diff was accepted: "
+        + repr([error.code for error in result.error])
+        + " with "
+        + repr(kernel.byte_size(result.value.patch) if result.value else 0)
+        + " bytes of patch",
+    )
+    check(
+        tuple(error.code for error in result.error) == ("EVIDENCE_TOO_LARGE",),
+        "T11: the oversize diff gave " + repr([error.code for error in result.error]),
+    )
+    check(
+        result.value is None,
+        "T11: the oversize diff kept evidence instead of refusing",
+    )
+
+    # Each stream of a check is measured against its own limit, and a stream that
+    # sits exactly on the limit is kept whole.
+    check_of_ticket = kernel.TicketCheck(argv=("python3", "-V"), cwd=".", timeoutMs=1000)
+    for stream in ("stdout", "stderr"):
+        runner = FixtureCommandRunner(**{stream: "a" * 1048577})
+        runners.append(runner)
+        refused = kernel.run_check(check_of_ticket, runner)
+        check(
+            refused.ok is False,
+            "T11: the oversize " + stream + " gave " + repr(refused),
+        )
+        check(
+            tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",),
+            "T11: the oversize " + stream + " gave "
+            + repr([error.code for error in refused.error]),
+        )
+    exact = FixtureCommandRunner(stdout="a" * 1048576)
+    runners.append(exact)
+    kept = kernel.run_check(check_of_ticket, exact)
+    check(kept.ok is True, "T11: the stream on the limit gave " + repr(kept))
+    check(
+        kernel.byte_size(kept.value.stdout) == 1048576,
+        "T11: the stream on the limit became " + repr(kernel.byte_size(kept.value.stdout)),
+    )
+    print("the oversize diff and both oversize streams are refused and the limit is kept whole")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+    for runner in runners:
+        shutil.rmtree(runner.root, ignore_errors=True)
+'
+
+expect "atelier guards T12: the path policy names every offender and contextPaths wins" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+allowed = ("skills/coding/pablo-atelier/scripts", "docs/guide.md")
+context = ("docs/guide.md", "tests/run_tests.sh")
+inside = "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+# A sibling directory that only shares the text of the allowed path: a prefix
+# comparison accepts it, containment does not.
+lookalike = "skills/coding/pablo-atelier/scripts-old/atelier_kernel.py"
+both_lists = "docs/guide.md"
+result = kernel.evaluate_path_policy(
+    kernel.PathPolicyInput(
+        allowedPaths=allowed,
+        contextPaths=context,
+        changedFiles=(inside, lookalike, both_lists),
+    )
+)
+check(result.ok is False, "T12: the offending attempt gave " + repr(result))
+check(
+    tuple(error.code for error in result.error) == ("DIFF_OUTSIDE_PATHS",) * 2,
+    "T12: the offending attempt gave " + repr([error.code for error in result.error]),
+)
+check(
+    tuple(path for error in result.error for path in error.paths) == (lookalike, both_lists),
+    "T12: the policy blamed "
+    + repr(tuple(path for error in result.error for path in error.paths)),
+)
+check(
+    "contextPaths" in result.error[1].detail,
+    "T12: a path in both lists was blamed as " + repr(result.error[1].detail),
+)
+
+# A change that stays inside the scope is accepted, and the value is empty.
+clean = kernel.evaluate_path_policy(
+    kernel.PathPolicyInput(
+        allowedPaths=allowed,
+        contextPaths=context,
+        changedFiles=(inside, "docs/nested.md"),
+    )
+)
+check(clean.ok is False, "T12: docs/nested.md is outside the two lists: " + repr(clean))
+accepted = kernel.evaluate_path_policy(
+    kernel.PathPolicyInput(allowedPaths=allowed, contextPaths=context, changedFiles=(inside,))
+)
+check(accepted.ok is True, "T12: the contained attempt gave " + repr(accepted))
+check(accepted.value == (), "T12: the contained attempt returned " + repr(accepted.value))
+print("two offenders are named exactly and containment decides the scope")
+'
+
+expect "atelier guards T13: a valid attempt leaves complete evidence and an exact receipt" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(root, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=root, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(root, name, text):
+    with open(os.path.join(root, name), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+root = tempfile.mkdtemp(prefix="atelier-guards-t13-")
+try:
+    run(root, "init", "-q")
+    write(root, "notes.txt", "first line\n")
+    write(root, "draft.txt", "draft line\n")
+    run(root, "add", "notes.txt")
+    run(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=run(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=run(root, "rev-parse", "HEAD"),
+    )
+    write(root, "notes.txt", "first line\nsecond line\n")
+    runner = kernel.SubprocessCommandRunner(root)
+
+    def ticket_with(check):
+        return kernel.Ticket(
+            id="t13",
+            title="the guard slice",
+            objective="read the workspace",
+            testIntent="one check",
+            allowedPaths=("notes.txt", "draft.txt"),
+            contextPaths=(),
+            check=check,
+        )
+
+    def evaluate(check):
+        return kernel.evaluate_implementation(
+            kernel.ImplementationInput(
+                ticket=ticket_with(check),
+                git=kernel.SubprocessGitRunner(root),
+                runner=runner,
+                recorded=sealed,
+                baseRef=sealed.head,
+                baseline=kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0)),
+            )
+        )
+
+    # A green, bounded check over a tracked and a new file is complete evidence.
+    green = kernel.TicketCheck(
+        argv=(
+            "python3",
+            "-c",
+            "import sys; print(\"checked\"); print(\"warn\", file=sys.stderr)",
+        ),
+        cwd=".",
+        timeoutMs=60000,
+    )
+    outcome = evaluate(green)
+    check(outcome.ok is True, "T13: the green attempt gave " + repr(outcome.error))
+    check(outcome.error == (), "T13: the green attempt gave " + repr(outcome.error))
+    evidence = outcome.evidence
+    check(evidence.diff is not None, "T13: the evidence carries no diff")
+    check(
+        evidence.diff.files == ("draft.txt", "notes.txt"),
+        "T13: the evidence names " + repr(evidence.diff.files),
+    )
+    for fragment in ("+++ b/notes.txt", "+++ b/draft.txt", "+second line", "+draft line"):
+        check(
+            fragment in evidence.diff.patch,
+            "T13: the patch does not carry " + repr(fragment),
+        )
+    check(
+        evidence.diff.sha256
+        == hashlib.sha256(evidence.diff.patch.encode("utf-8")).hexdigest(),
+        "T13: the patch hash is " + repr(evidence.diff.sha256),
+    )
+    receipt = evidence.ticketCheck
+    check(receipt is not None, "T13: the evidence carries no check receipt")
+    check(receipt.argv == green.argv, "T13: the receipt argv is " + repr(receipt.argv))
+    check(receipt.cwd == root, "T13: the receipt cwd is " + repr(receipt.cwd))
+    check(receipt.stdout == "checked\n", "T13: the receipt stdout is " + repr(receipt.stdout))
+    check(receipt.stderr == "warn\n", "T13: the receipt stderr is " + repr(receipt.stderr))
+    check(
+        isinstance(receipt.outcome, kernel.Exit) and receipt.outcome.code == 0,
+        "T13: the receipt outcome is " + repr(receipt.outcome),
+    )
+    check(
+        evidence.guard.status == "passed",
+        "T13: the guard status is " + repr(evidence.guard.status),
+    )
+    check(
+        tuple(entry.name for entry in evidence.guard.checks)
+        == ("workspace", "path-policy", "ticket-check"),
+        "T13: the guard checks are " + repr([entry.name for entry in evidence.guard.checks]),
+    )
+
+    # A check that exits non-zero refuses the attempt.
+    failed = evaluate(kernel.TicketCheck(argv=("python3", "-c", "import sys; sys.exit(3)"), cwd=".", timeoutMs=60000))
+    check(failed.ok is False, "T13: the exit 3 attempt gave " + repr(failed.ok))
+    check(
+        tuple(error.code for error in failed.error) == ("CHECK_FAILED",),
+        "T13: the exit 3 attempt gave " + repr([error.code for error in failed.error]),
+    )
+
+    # A check that passes its limit is stopped, and the child never survives it.
+    sleeper = (
+        "python3",
+        "-c",
+        "import os, sys, time; print(os.getpid(), flush=True); time.sleep(10)",
+    )
+    started = time.monotonic()
+    timed_out = evaluate(kernel.TicketCheck(argv=sleeper, cwd=".", timeoutMs=200))
+    elapsed = time.monotonic() - started
+    check(timed_out.ok is False, "T13: the timeout attempt gave " + repr(timed_out.ok))
+    check(
+        tuple(error.code for error in timed_out.error) == ("CHECK_TIMEOUT",),
+        "T13: the timeout attempt gave " + repr([error.code for error in timed_out.error]),
+    )
+    check(elapsed < 10.0, "T13: the timeout waited " + repr(round(elapsed, 1)) + " seconds")
+    child = int(timed_out.evidence.ticketCheck.stdout.split()[0])
+    try:
+        os.kill(child, 0)
+    except ProcessLookupError:
+        dead = True
+    else:
+        dead = False
+    check(dead, "T13: the child " + repr(child) + " survived the timeout")
+
+    # A check whose executable does not exist never started, and never passes.
+    missing = evaluate(
+        kernel.TicketCheck(argv=("atelier-no-such-executable",), cwd=".", timeoutMs=1000)
+    )
+    check(missing.ok is False, "T13: the missing executable gave " + repr(missing.ok))
+    check(
+        tuple(error.code for error in missing.error) == ("CHECK_FAILED",),
+        "T13: the missing executable gave "
+        + repr([error.code for error in missing.error]),
+    )
+    print("the green attempt is complete evidence and three failed checks are refused")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+'
+
+expect "atelier guards T14: the objective recheck reports the current red and the current green" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import os
+import shutil
+import tempfile
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def write(root, name, text):
+    with open(os.path.join(root, name), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+root = tempfile.mkdtemp(prefix="atelier-guards-t14-")
+try:
+    check_of_ticket = kernel.TicketCheck(
+        argv=(
+            "python3",
+            "-c",
+            "import sys; data = open(\"state.txt\").read().strip();"
+            " print(\"observed:\" + data); sys.exit(0 if data == \"ok\" else 1)",
+        ),
+        cwd=".",
+        timeoutMs=60000,
+    )
+    ticket = kernel.Ticket(
+        id="t14",
+        title="the objective recheck",
+        objective="report the current run of the check",
+        testIntent="one check that reads the workspace",
+        allowedPaths=("state.txt",),
+        contextPaths=(),
+        check=check_of_ticket,
+    )
+    runner = kernel.SubprocessCommandRunner(root)
+
+    # The workspace is broken now: the receipt says so and carries what it saw.
+    write(root, "state.txt", "broken\n")
+    red = kernel.recheck_objective(ticket, runner)
+    check(red.ok is True, "T14: the red recheck gave " + repr(red))
+    check(red.value is not None, "T14: the red recheck carries no receipt")
+    check(red.value.status == "failed", "T14: the red recheck is " + repr(red.value.status))
+    check(
+        red.value.check.stdout == "observed:broken\n",
+        "T14: the red receipt stdout is " + repr(red.value.check.stdout),
+    )
+    check(
+        isinstance(red.value.check.outcome, kernel.Exit)
+        and red.value.check.outcome.code == 1,
+        "T14: the red receipt outcome is " + repr(red.value.check.outcome),
+    )
+
+    # The workspace was corrected: a second recheck runs the check again instead
+    # of reporting the receipt it kept.
+    write(root, "state.txt", "ok\n")
+    green = kernel.recheck_objective(ticket, runner)
+    check(green.ok is True, "T14: the green recheck gave " + repr(green))
+    check(green.value is not None, "T14: the green recheck carries no receipt")
+    check(green.value.status == "passed", "T14: the green recheck is " + repr(green.value.status))
+    check(
+        green.value.check.stdout == "observed:ok\n",
+        "T14: the green receipt stdout is " + repr(green.value.check.stdout),
+    )
+    check(
+        green.value.check.stdout != red.value.check.stdout,
+        "T14: the green receipt reused the stale output " + repr(green.value.check.stdout),
+    )
+    check(
+        isinstance(green.value.check.outcome, kernel.Exit)
+        and green.value.check.outcome.code == 0,
+        "T14: the green receipt outcome is " + repr(green.value.check.outcome),
+    )
+    print("the red and the green recheck each report their own fresh receipt")
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+'
+
+# pablo-atelier S3 decision-response: the request the decision seat receives, the
+# saved-answer boundary and the label code derives from the probabilities. No case
+# reaches the network: a saved response file is the whole boundary.
+expect "atelier decision T15: the request uses the choice contract and the response file touches no environment" 0 \
+  env -u ATELIER_DECISION_BASE_URL -u ATELIER_DECISION_API_KEY -u ATELIER_DECISION_MODEL \
+  PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+fixture = Path(sys.argv[1]) / "decision-response-allow.json"
+
+
+class RecordedEnvironment(dict):
+    """The process environment, recording every name the client reads."""
+
+    def __init__(self, values):
+        super().__init__(values)
+        self.read = []
+
+    def get(self, name, default=None):
+        self.read.append(name)
+        return super().get(name, default)
+
+
+endpoint_names = (
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+)
+
+environment = RecordedEnvironment({"ATELIER_DECISION_THRESHOLD": "0.80"})
+resolved = decision.config_from_environment(environment, use_response_file=True)
+check(isinstance(resolved, decision.Pass), "T15: the response file was refused: " + repr(resolved))
+config = resolved.value
+check(config.source == "response-file", "T15: the source is " + repr(config.source))
+check(config.model is None, "T15: the model is " + repr(config.model))
+check(config.base_url is None, "T15: the base url is " + repr(config.base_url))
+check(config.api_key is None, "T15: an api key was resolved")
+check(config.threshold == 0.80, "T15: the threshold is " + repr(config.threshold))
+check(config.timeout_seconds == 120.0, "T15: the timeout is " + repr(config.timeout_seconds))
+unread = [name for name in environment.read if name in endpoint_names]
+check(unread == [], "T15: the response file read the endpoint environment: " + repr(unread))
+
+questions = {
+    "q1": decision.DecisionQuestion(
+        instructions="Decide whether the step may sign its evidence.",
+        criteria={
+            "allow": "The step stays inside the approved paths.",
+            "deny": "The step leaves the approved paths.",
+            "uncertain": "The evidence does not settle either label.",
+        },
+    )
+}
+state = "{\"files\": [\"a.py\", \"b.py\"], \"step\": 3}"
+built = decision.build_request("response-file", None, state, questions)
+check(isinstance(built, decision.Pass), "T15: the request was refused: " + repr(built))
+request = built.value
+expected = (
+    "{\"model\":null,\"questions\":{\"q1\":{\"criteria\":"
+    "{\"allow\":\"The step stays inside the approved paths.\","
+    "\"deny\":\"The step leaves the approved paths.\","
+    "\"uncertain\":\"The evidence does not settle either label.\"},"
+    "\"instructions\":\"Decide whether the step may sign its evidence.\","
+    "\"type\":\"choice\"}},"
+    "\"state\":{\"files\":[\"a.py\",\"b.py\"],\"step\":3}}"
+)
+check(request.text == expected, "T15: the canonical body is " + repr(request.text))
+check(
+    request.sha256 == hashlib.sha256(expected.encode("utf-8")).hexdigest(),
+    "T15: the request hash is " + repr(request.sha256),
+)
+check(
+    sorted(request.body) == ["model", "questions", "state"],
+    "T15: the body carries " + repr(sorted(request.body)),
+)
+check(request.body["model"] is None, "T15: the body model is " + repr(request.body["model"]))
+check(
+    request.body["state"] == {"files": ["a.py", "b.py"], "step": 3},
+    "T15: the body state is " + repr(request.body["state"]),
+)
+question = request.body["questions"]["q1"]
+check(
+    sorted(question) == ["criteria", "instructions", "type"],
+    "T15: the question carries " + repr(sorted(question)),
+)
+check(question["type"] == "choice", "T15: the question type is " + repr(question["type"]))
+check(
+    question["criteria"]
+    == {
+        "allow": "The step stays inside the approved paths.",
+        "deny": "The step leaves the approved paths.",
+        "uncertain": "The evidence does not settle either label.",
+    },
+    "T15: the criteria are " + repr(question["criteria"]),
+)
+check(
+    "ATELIER_DECISION" not in request.text,
+    "T15: the body carries an environment name: " + repr(request.text),
+)
+
+named = decision.build_request("endpoint", "fixture-model", state, questions)
+check(isinstance(named, decision.Pass), "T15: the endpoint request was refused: " + repr(named))
+check(
+    named.value.body["model"] == "fixture-model",
+    "T15: the endpoint model is " + repr(named.value.body["model"]),
+)
+
+transport = decision.ResponseFileTransport(str(fixture))
+decided = decision.decide(request, config.threshold, transport)
+check(isinstance(decided, decision.Pass), "T15: the saved answer was refused: " + repr(decided))
+evidence = decided.value
+check(evidence.source == "response-file", "T15: the evidence source is " + repr(evidence.source))
+check(evidence.model is None, "T15: the evidence model is " + repr(evidence.model))
+check(
+    evidence.requestSha256 == request.sha256,
+    "T15: the evidence request hash is " + repr(evidence.requestSha256),
+)
+check(
+    evidence.responseSha256
+    == hashlib.sha256(fixture.read_text(encoding="utf-8").encode("utf-8")).hexdigest(),
+    "T15: the evidence response hash is " + repr(evidence.responseSha256),
+)
+check(evidence.threshold == 0.80, "T15: the evidence threshold is " + repr(evidence.threshold))
+print("the request carries the choice contract and a saved answer decides without environment or network")
+' "$atelier_fix"
+
+expect "atelier decision T16: the label is the highest probability, never the returned choice" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+fixtures = Path(sys.argv[1])
+questions = {
+    "q1": decision.DecisionQuestion(
+        instructions="Decide whether the step may sign its evidence.",
+        criteria={
+            "allow": "The step stays inside the approved paths.",
+            "deny": "The step leaves the approved paths.",
+            "uncertain": "The evidence does not settle either label.",
+        },
+    )
+}
+built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+check(isinstance(built, decision.Pass), "T16: the request was refused: " + repr(built))
+transport = decision.ResponseFileTransport(str(fixtures / "decision-response-allow.json"))
+decided = decision.decide(built.value, 0.80, transport)
+check(isinstance(decided, decision.Pass), "T16: the saved answer was refused: " + repr(decided))
+evidence = decided.value
+check(
+    evidence.labels == {"q1": "allow"},
+    "T16: the label is " + repr(evidence.labels) + " and the returned choice was deny",
+)
+check(
+    evidence.returnedChoices == {"q1": "deny"},
+    "T16: the returned choice is " + repr(evidence.returnedChoices),
+)
+check(
+    evidence.probabilities == {"q1": {"allow": 0.8, "deny": 0.1, "uncertain": 0.1}},
+    "T16: the probabilities are " + repr(evidence.probabilities),
+)
+check(evidence.threshold == 0.80, "T16: the threshold is " + repr(evidence.threshold))
+print("the label is allow by probability while the seat answered deny by choice")
+' "$atelier_fix"
+
+expect "atelier decision T17: a maximum below the threshold or an exact tie at the top is uncertain" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def label_of(fixtures, name, threshold):
+    questions = {
+        "q1": decision.DecisionQuestion(
+            instructions="Decide whether the step may sign its evidence.",
+            criteria={
+                "allow": "The step stays inside the approved paths.",
+                "deny": "The step leaves the approved paths.",
+                "uncertain": "The evidence does not settle either label.",
+            },
+        )
+    }
+    built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+    check(isinstance(built, decision.Pass), "T17: the request was refused: " + repr(built))
+    transport = decision.ResponseFileTransport(str(fixtures / name))
+    decided = decision.decide(built.value, threshold, transport)
+    check(isinstance(decided, decision.Pass), "T17: the saved answer was refused: " + repr(decided))
+    return decided.value.labels["q1"]
+
+
+fixtures = Path(sys.argv[1])
+
+# A maximum that does not reach the threshold never wins by being the least
+# improbable: .79 under .80 asks again.
+below = label_of(fixtures, "decision-response-below-threshold.json", 0.80)
+check(below == "uncertain", "T17: a maximum of .79 under .80 is " + repr(below))
+
+# An exact tie at the top is the conservative label, whether it sits under the
+# threshold or the threshold would let the alphabetically first label win.
+tied = label_of(fixtures, "decision-response-tie.json", 0.80)
+check(tied == "uncertain", "T17: a .45/.45/.10 tie under .80 is " + repr(tied))
+tied_above = label_of(fixtures, "decision-response-tie.json", 0.40)
+check(tied_above == "uncertain", "T17: a .45/.45/.10 tie over .40 is " + repr(tied_above))
+print("a maximum under the threshold and an exact tie at the top are both uncertain")
+' "$atelier_fix"
+
+expect "atelier decision T18: a decisive deny is still a denial" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+fixtures = Path(sys.argv[1])
+questions = {
+    "q1": decision.DecisionQuestion(
+        instructions="Decide whether the step may sign its evidence.",
+        criteria={
+            "allow": "The step stays inside the approved paths.",
+            "deny": "The step leaves the approved paths.",
+            "uncertain": "The evidence does not settle either label.",
+        },
+    )
+}
+built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+check(isinstance(built, decision.Pass), "T18: the request was refused: " + repr(built))
+transport = decision.ResponseFileTransport(str(fixtures / "decision-response-deny.json"))
+decided = decision.decide(built.value, 0.80, transport)
+check(isinstance(decided, decision.Pass), "T18: the saved answer was refused: " + repr(decided))
+evidence = decided.value
+check(
+    evidence.labels == {"q1": "deny"},
+    "T18: the label is " + repr(evidence.labels) + " and the returned choice was allow",
+)
+check(
+    evidence.returnedChoices == {"q1": "allow"},
+    "T18: the returned choice is " + repr(evidence.returnedChoices),
+)
+check(
+    evidence.probabilities == {"q1": {"allow": 0.05, "deny": 0.9, "uncertain": 0.05}},
+    "T18: the probabilities are " + repr(evidence.probabilities),
+)
+print("a decisive deny stays a denial while the seat named allow")
+' "$atelier_fix"
+
+expect "atelier decision T19: a malformed response wins the new closed code" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def refusal(fixtures, name):
+    questions = {
+        "q1": decision.DecisionQuestion(
+            instructions="Decide whether the step may sign its evidence.",
+            criteria={
+                "allow": "The step stays inside the approved paths.",
+                "deny": "The step leaves the approved paths.",
+                "uncertain": "The evidence does not settle either label.",
+            },
+        )
+    }
+    built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+    check(isinstance(built, decision.Pass), "T19: the request was refused: " + repr(built))
+    transport = decision.ResponseFileTransport(str(fixtures / name))
+    return decision.decide(built.value, 0.80, transport)
+
+
+fixtures = Path(sys.argv[1])
+
+# Every way an answer can arrive unreadable is the same closed rejection: the
+# text is not JSON, it carries no answers, it skips the id that was asked, it
+# skips the probabilities, or a probability is not a usable number.
+malformed = (
+    "decision-response-invalid.json",
+    "decision-response-no-answers.json",
+    "decision-response-missing-answer.json",
+    "decision-response-missing-probabilities.json",
+    "decision-response-boolean.json",
+    "decision-response-string.json",
+    "decision-response-nan.json",
+    "decision-response-out-of-range.json",
+)
+for name in malformed:
+    result = refusal(fixtures, name)
+    check(
+        isinstance(result, decision.Failure),
+        "T19: " + name + " was read as " + repr(result),
+    )
+    check(
+        result.code == "MODEL_OUTPUT_INVALID",
+        "T19: " + name + " gave " + repr(result.code),
+    )
+print("eight unreadable responses are refused as MODEL_OUTPUT_INVALID")
+' "$atelier_fix"
+
+expect "atelier decision T20: confidence and joint never move the label and every metadata survives" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+fixtures = Path(sys.argv[1])
+questions = {
+    "q1": decision.DecisionQuestion(
+        instructions="Decide whether the step may sign its evidence.",
+        criteria={
+            "allow": "The step stays inside the approved paths.",
+            "deny": "The step leaves the approved paths.",
+            "uncertain": "The evidence does not settle either label.",
+        },
+    )
+}
+built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+check(isinstance(built, decision.Pass), "T20: the request was refused: " + repr(built))
+request = built.value
+transport = decision.ResponseFileTransport(str(fixtures / "decision-response-metadata.json"))
+decided = decision.decide(request, 0.60, transport)
+check(isinstance(decided, decision.Pass), "T20: the saved answer was refused: " + repr(decided))
+evidence = decided.value
+
+# The choice says deny, confidence and joint say deny, and the probabilities, which
+# do not sum to one, say allow: only the probabilities and the threshold decide.
+check(
+    evidence.labels == {"q1": "allow"},
+    "T20: the label is " + repr(evidence.labels) + " while confidence and joint say deny",
+)
+
+document = evidence.as_document()
+check(
+    tuple(document)
+    == (
+        "source",
+        "model",
+        "pass",
+        "requestSha256",
+        "responseSha256",
+        "probabilities",
+        "returnedChoices",
+        "threshold",
+        "labels",
+        "confidence",
+        "joint",
+        "usage",
+        "cost",
+        "energy",
+        "projection",
+    ),
+    "T20: the evidence document carries " + repr(tuple(document)),
+)
+check(
+    tuple(document["projection"])
+    == (
+        "sha256",
+        "truncated",
+        "originalDiffBytes",
+        "includedDiffBytes",
+        "includedFiles",
+        "omittedFiles",
+    ),
+    "T20: the evidence carries a projection of " + repr(document["projection"]),
+)
+check(document["source"] == "response-file", "T20: the source is " + repr(document["source"]))
+check(document["model"] is None, "T20: the model is " + repr(document["model"]))
+check(document["pass"] == 1, "T20: the pass is " + repr(document["pass"]))
+check(
+    document["requestSha256"] == request.sha256,
+    "T20: the request hash is " + repr(document["requestSha256"]),
+)
+check(
+    document["probabilities"] == {"q1": {"allow": 0.7, "deny": 0.2, "uncertain": 0.05}},
+    "T20: the probabilities are " + repr(document["probabilities"]),
+)
+check(
+    document["returnedChoices"] == {"q1": "deny"},
+    "T20: the returned choices are " + repr(document["returnedChoices"]),
+)
+check(document["threshold"] == 0.60, "T20: the threshold is " + repr(document["threshold"]))
+check(document["labels"] == {"q1": "allow"}, "T20: the labels are " + repr(document["labels"]))
+check(
+    document["confidence"] == {"q1": {"allow": 0.02, "deny": 0.97, "uncertain": 0.01}},
+    "T20: the confidence is " + repr(document["confidence"]),
+)
+check(
+    document["joint"] == {"q1": {"allow": 0.01, "deny": 0.98, "uncertain": 0.01}},
+    "T20: the joint is " + repr(document["joint"]),
+)
+check(
+    document["usage"] == {"input_tokens": 1234, "output_tokens": 56, "total_tokens": 1290},
+    "T20: the usage is " + repr(document["usage"]),
+)
+check(
+    document["cost"] == {"currency": "USD", "amount": 0.0123},
+    "T20: the cost is " + repr(document["cost"]),
+)
+check(
+    document["energy"] == {"joules": 42.5},
+    "T20: the energy is " + repr(document["energy"]),
+)
+print("the label follows the probabilities and the confidence, joint, usage, cost and energy survive")
+' "$atelier_fix"
+
+# pablo-atelier S4 decision-projection: the state the decision seat receives is
+# canonical, carries no credential, and is cut by whole files under a byte budget
+# each pass declares for itself. No case reaches the network: a saved response is
+# the whole boundary.
+expect "atelier projection T21: the projection is canonical and carries no credential" 0 \
+  env ATELIER_DECISION_API_KEY=fixture-decision-key-not-a-real-credential \
+  ATELIER_DECISION_THRESHOLD=0.80 \
+  ATELIER_DECISION_STATE_BYTES=65536 \
+  ATELIER_DECISION_STATE_BYTES_SECOND=131072 \
+  PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def spec_json(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def required(name):
+    value = getattr(decision, name, None)
+    check(value is not None, "T21: the module does not carry " + name)
+    return value
+
+
+ProjectionInput = required("ProjectionInput")
+project_state = required("project_state")
+decide_projected = required("decide_projected")
+fixtures = Path(sys.argv[1])
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+    "uncertain": "The evidence does not settle either label.",
+}
+question_one = decision.DecisionQuestion(
+    instructions="Decide whether step 4 may land.", criteria=criteria
+)
+question_two = decision.DecisionQuestion(
+    instructions="Decide whether the diff may travel whole.", criteria=criteria
+)
+
+# The same logical state, built twice with its maps in another order: a metadata
+# map and a questions map inserted in a different sequence.
+first = ProjectionInput(
+    metadata={
+        "step": 4,
+        "seam": "S4 decision-projection",
+        "ticket": {"id": "p4", "paths": ["a.py", "b.py"]},
+    },
+    questions={"q1": question_one, "q2": question_two},
+    diff=(),
+)
+second = ProjectionInput(
+    metadata={
+        "ticket": {"paths": ["a.py", "b.py"], "id": "p4"},
+        "seam": "S4 decision-projection",
+        "step": 4,
+    },
+    questions={"q2": question_two, "q1": question_one},
+    diff=(),
+)
+
+projected = project_state(first, 65536)
+check(isinstance(projected, decision.Pass), "T21: the projection was refused: " + repr(projected))
+again = project_state(second, 65536)
+check(isinstance(again, decision.Pass), "T21: the second projection was refused: " + repr(again))
+state = projected.value.state
+check(state == again.value.state, "T21: the reordered maps gave another state: " + repr(state))
+check(
+    projected.value.record.sha256 == again.value.record.sha256,
+    "T21: the reordered maps gave another hash: " + repr(projected.value.record.sha256),
+)
+check(
+    projected.value.record.sha256 == hashlib.sha256(state.encode("utf-8")).hexdigest(),
+    "T21: the recorded hash is not the hash of the state: "
+    + repr(projected.value.record.sha256),
+)
+
+# Canonical: sorted keys, fixed separators, no padding around them.
+check(state == spec_json(json.loads(state)), "T21: the state is not canonical JSON: " + repr(state))
+document = json.loads(state)
+check(
+    list(document) == ["diff", "metadata", "questions"],
+    "T21: the state carries " + repr(list(document)),
+)
+check(
+    document["diff"]
+    == {
+        "files": [],
+        "omittedFiles": [],
+        "truncated": False,
+        "originalDiffBytes": 0,
+        "includedDiffBytes": 0,
+    },
+    "T21: an empty diff projects as " + repr(document["diff"]),
+)
+check(document["metadata"]["step"] == 4, "T21: the metadata is " + repr(document["metadata"]))
+check(
+    document["questions"]["q1"]
+    == {
+        "type": "choice",
+        "instructions": "Decide whether step 4 may land.",
+        "criteria": criteria,
+    },
+    "T21: the question is " + repr(document["questions"]["q1"]),
+)
+check(
+    sorted(document["questions"]) == ["q1", "q2"],
+    "T21: the questions are " + repr(sorted(document["questions"])),
+)
+
+record = projected.value.record
+check(record.truncated is False, "T21: the record is truncated")
+check(record.includedFiles == (), "T21: the record includes " + repr(record.includedFiles))
+check(record.omittedFiles == (), "T21: the record omits " + repr(record.omittedFiles))
+check(
+    record.originalDiffBytes == 0 and record.includedDiffBytes == 0,
+    "T21: the record measures " + repr((record.originalDiffBytes, record.includedDiffBytes)),
+)
+check(
+    tuple(record.as_document())
+    == (
+        "sha256",
+        "truncated",
+        "originalDiffBytes",
+        "includedDiffBytes",
+        "includedFiles",
+        "omittedFiles",
+    ),
+    "T21: the record carries " + repr(tuple(record.as_document())),
+)
+
+# The key sits in the environment of this very process: nothing of it may reach
+# what travels or what is kept.
+api_key = os.environ["ATELIER_DECISION_API_KEY"]
+check(api_key != "", "T21: the environment carries no api key to keep out")
+config = decision.config_from_environment(os.environ, use_response_file=True)
+check(isinstance(config, decision.Pass), "T21: the config was refused: " + repr(config))
+transport = decision.ResponseFileTransport(str(fixtures / "projection-response-two-questions.json"))
+decided = decide_projected(config.value, 1, os.environ, first, transport)
+check(isinstance(decided, decision.Pass), "T21: the decision was refused: " + repr(decided))
+outcome = decided.value
+check(outcome.request.state == state, "T21: the request state is " + repr(outcome.request.state))
+check(
+    outcome.request.sha256 == hashlib.sha256(outcome.request.text.encode("utf-8")).hexdigest(),
+    "T21: the request hash is not the hash of its text",
+)
+for carrier, text in (
+    ("the body", outcome.request.text),
+    ("the state", outcome.projection.state),
+    ("the record", spec_json(outcome.projection.record.as_document())),
+    ("the evidence", spec_json(outcome.evidence.as_document())),
+):
+    check(api_key not in text, "T21: " + carrier + " carries the api key: " + repr(text))
+    check(
+        "ATELIER_DECISION" not in text,
+        "T21: " + carrier + " carries an environment name: " + repr(text),
+    )
+check(
+    outcome.evidence.labels == {"q1": "allow", "q2": "deny"},
+    "T21: the labels are " + repr(outcome.evidence.labels),
+)
+print("the projection is canonical, deterministic and free of every credential the environment carries")
+' "$atelier_fix"
+
+expect "atelier projection T22: a diff that fits travels whole" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def spec_json(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def required(name):
+    value = getattr(decision, name, None)
+    check(value is not None, "T22: the module does not carry " + name)
+    return value
+
+
+DiffFile = required("DiffFile")
+ProjectionInput = required("ProjectionInput")
+project_state = required("project_state")
+fixtures = Path(sys.argv[1])
+
+saved = json.loads((fixtures / "projection-diff-two-files.json").read_text(encoding="utf-8"))
+files = tuple(DiffFile(entry["path"], entry["patch"]) for entry in saved["files"])
+check(len(files) == 2, "T22: the fixture carries " + str(len(files)) + " file(s)")
+ordered = tuple(sorted(files, key=lambda item: item.path))
+check(
+    tuple(item.path for item in files) != tuple(item.path for item in ordered),
+    "T22: the fixture is already in path order, so it proves nothing about order",
+)
+characters = sum(len(item.patch) for item in ordered)
+original_bytes = sum(len(item.patch.encode("utf-8")) for item in ordered)
+check(
+    characters < original_bytes,
+    "T22: the fixture content is ASCII, so it proves nothing about bytes",
+)
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+    "uncertain": "The evidence does not settle either label.",
+}
+instructions = "Decide whether the whole diff may travel."
+metadata = {"step": 4, "seam": "S4 decision-projection"}
+questions = {"q1": decision.DecisionQuestion(instructions=instructions, criteria=criteria)}
+budget = 65536
+
+projected = project_state(
+    ProjectionInput(metadata=metadata, questions=questions, diff=files), budget
+)
+check(isinstance(projected, decision.Pass), "T22: the projection was refused: " + repr(projected))
+state = projected.value.state
+record = projected.value.record
+check(
+    len(state.encode("utf-8")) <= budget,
+    "T22: the state is " + str(len(state.encode("utf-8"))) + " bytes over its budget",
+)
+check(record.truncated is False, "T22: the record was truncated with room to spare")
+check(
+    record.omittedFiles == (),
+    "T22: the record omits " + repr(record.omittedFiles),
+)
+check(
+    record.includedFiles == tuple(item.path for item in ordered),
+    "T22: the record includes " + repr(record.includedFiles),
+)
+check(
+    record.originalDiffBytes == original_bytes,
+    "T22: the original size is " + repr(record.originalDiffBytes),
+)
+check(
+    record.includedDiffBytes == original_bytes,
+    "T22: the included size is " + repr(record.includedDiffBytes),
+)
+check(
+    record.sha256 == hashlib.sha256(state.encode("utf-8")).hexdigest(),
+    "T22: the recorded hash is " + repr(record.sha256),
+)
+
+# The whole state, spelled out: the two files in path order, each one complete.
+expected = {
+    "metadata": metadata,
+    "questions": {
+        "q1": {
+            "type": "choice",
+            "instructions": instructions,
+            "criteria": criteria,
+        }
+    },
+    "diff": {
+        "files": [{"path": item.path, "patch": item.patch} for item in ordered],
+        "omittedFiles": [],
+        "truncated": False,
+        "originalDiffBytes": original_bytes,
+        "includedDiffBytes": original_bytes,
+    },
+}
+check(state == spec_json(expected), "T22: the state is " + repr(state))
+check("ñandú" in state, "T22: the non-ASCII content arrived escaped: " + repr(state))
+
+carried = json.loads(state)["diff"]["files"]
+check(len(carried) == 2, "T22: the state carries " + str(len(carried)) + " file(s)")
+for entry, item in zip(carried, ordered):
+    check(entry["path"] == item.path, "T22: the state carries " + repr(entry["path"]))
+    check(
+        entry["patch"] == item.patch,
+        "T22: " + item.path + " did not travel whole: " + repr(entry["patch"]),
+    )
+print("a diff that fits the budget travels whole, in path order, with its sizes and its hash")
+' "$atelier_fix"
+
+expect "atelier projection T23: the cut is per file, ordered and UTF-8 safe" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def spec_json(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def required(name):
+    value = getattr(decision, name, None)
+    check(value is not None, "T23: the module does not carry " + name)
+    return value
+
+
+DiffFile = required("DiffFile")
+ProjectionInput = required("ProjectionInput")
+project_state = required("project_state")
+fixtures = Path(sys.argv[1])
+
+saved = json.loads((fixtures / "projection-diff-two-files.json").read_text(encoding="utf-8"))
+files = tuple(DiffFile(entry["path"], entry["patch"]) for entry in saved["files"])
+ordered = tuple(sorted(files, key=lambda item: item.path))
+check(len(ordered) == 2, "T23: the fixture carries " + str(len(ordered)) + " file(s)")
+first, second = ordered
+check(first.path < second.path, "T23: the fixture order is " + repr([item.path for item in ordered]))
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+    "uncertain": "The evidence does not settle either label.",
+}
+instructions = "Decide whether the whole diff may travel."
+metadata = {"step": 4, "seam": "S4 decision-projection"}
+questions = {"q1": decision.DecisionQuestion(instructions=instructions, criteria=criteria)}
+input_value = ProjectionInput(metadata=metadata, questions=questions, diff=files)
+original_bytes = sum(len(item.patch.encode("utf-8")) for item in ordered)
+
+
+def expected_state(included, omitted):
+    return {
+        "metadata": metadata,
+        "questions": {
+            "q1": {
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": criteria,
+            }
+        },
+        "diff": {
+            "files": [{"path": item.path, "patch": item.patch} for item in included],
+            "omittedFiles": [item.path for item in omitted],
+            "truncated": bool(omitted),
+            "originalDiffBytes": original_bytes,
+            "includedDiffBytes": sum(
+                len(item.patch.encode("utf-8")) for item in included
+            ),
+        },
+    }
+
+
+exact_budget = len(spec_json(expected_state(ordered, ())).encode("utf-8"))
+
+# The exact budget holds both files: not one byte is wasted and nothing is left out.
+fits = project_state(input_value, exact_budget)
+check(isinstance(fits, decision.Pass), "T23: the exact budget was refused: " + repr(fits))
+check(
+    len(fits.value.state.encode("utf-8")) == exact_budget,
+    "T23: the exact budget produced " + str(len(fits.value.state.encode("utf-8"))) + " bytes",
+)
+check(
+    fits.value.state == spec_json(expected_state(ordered, ())),
+    "T23: the exact budget state is " + repr(fits.value.state),
+)
+check(fits.value.record.truncated is False, "T23: the exact budget truncated the state")
+check(fits.value.record.omittedFiles == (), "T23: the exact budget omitted " + repr(fits.value.record.omittedFiles))
+
+# One byte less: the second file cannot enter, and what remains is whole.
+short = project_state(input_value, exact_budget - 1)
+check(isinstance(short, decision.Pass), "T23: the short budget was refused: " + repr(short))
+state = short.value.state
+record = short.value.record
+check(record.truncated is True, "T23: a state over its budget was not cut")
+check(record.includedFiles == (first.path,), "T23: the cut includes " + repr(record.includedFiles))
+check(record.omittedFiles == (second.path,), "T23: the cut omits " + repr(record.omittedFiles))
+check(
+    record.originalDiffBytes == original_bytes,
+    "T23: the original size is " + repr(record.originalDiffBytes),
+)
+check(
+    record.includedDiffBytes == len(first.patch.encode("utf-8")),
+    "T23: the included size is " + repr(record.includedDiffBytes),
+)
+check(
+    record.includedDiffBytes != len(first.patch),
+    "T23: the sizes count characters, not UTF-8 bytes",
+)
+check(
+    len(state.encode("utf-8")) <= exact_budget - 1,
+    "T23: the cut state is "
+    + str(len(state.encode("utf-8")))
+    + " bytes against a budget of "
+    + str(exact_budget - 1),
+)
+check(
+    state == spec_json(expected_state((first,), (second,))),
+    "T23: the cut state is " + repr(state),
+)
+check(
+    record.sha256 == hashlib.sha256(state.encode("utf-8")).hexdigest(),
+    "T23: the recorded hash is " + repr(record.sha256),
+)
+
+# No sequence is parted: the file that travelled is the whole file, and the file
+# left out appears by name only.
+carried = json.loads(state)["diff"]["files"]
+check(len(carried) == 1, "T23: the cut state carries " + str(len(carried)) + " file(s)")
+check(
+    carried[0]["patch"] == first.patch,
+    "T23: the file was cut: " + repr(carried[0]["patch"]),
+)
+check(second.patch not in state, "T23: the omitted file travelled anyway")
+check(second.path in state, "T23: the omitted file is not named")
+check("señal ✓" in state, "T23: the non-ASCII content arrived escaped: " + repr(state))
+check("\ufffd" not in state, "T23: the state carries a replacement character")
+
+# The same input under the same budget spends the same bytes.
+again = project_state(input_value, exact_budget - 1)
+check(isinstance(again, decision.Pass), "T23: the repeated cut was refused: " + repr(again))
+check(again.value.state == state, "T23: the repeated cut gave another state")
+print("the cut is per file, in path order, measured in UTF-8 bytes and never inside a sequence")
+' "$atelier_fix"
+
+expect "atelier projection T24: over-budget metadata stops before transport and each pass has its own budget" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+import sys
+from pathlib import Path
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def spec_json(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def required(name):
+    value = getattr(decision, name, None)
+    check(value is not None, "T24: the module does not carry " + name)
+    return value
+
+
+DiffFile = required("DiffFile")
+ProjectionInput = required("ProjectionInput")
+decide_projected = required("decide_projected")
+state_budget = required("state_budget")
+check(
+    decision.STATE_BYTES_VARIABLE == "ATELIER_DECISION_STATE_BYTES",
+    "T24: the first budget variable is " + repr(decision.STATE_BYTES_VARIABLE),
+)
+check(
+    decision.STATE_BYTES_SECOND_VARIABLE == "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "T24: the second budget variable is " + repr(decision.STATE_BYTES_SECOND_VARIABLE),
+)
+fixtures = Path(sys.argv[1])
+
+saved = json.loads((fixtures / "projection-diff-two-files.json").read_text(encoding="utf-8"))
+files = tuple(DiffFile(entry["path"], entry["patch"]) for entry in saved["files"])
+ordered = tuple(sorted(files, key=lambda item: item.path))
+check(len(ordered) == 2, "T24: the fixture carries " + str(len(ordered)) + " file(s)")
+first, second = ordered
+original_bytes = sum(len(item.patch.encode("utf-8")) for item in ordered)
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+    "uncertain": "The evidence does not settle either label.",
+}
+instructions = "Decide whether the whole diff may travel."
+metadata = {"step": 4, "seam": "S4 decision-projection"}
+questions = {"q1": decision.DecisionQuestion(instructions=instructions, criteria=criteria)}
+input_value = ProjectionInput(metadata=metadata, questions=questions, diff=files)
+
+
+def expected_state(included, omitted):
+    return {
+        "metadata": metadata,
+        "questions": {
+            "q1": {
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": criteria,
+            }
+        },
+        "diff": {
+            "files": [{"path": item.path, "patch": item.patch} for item in included],
+            "omittedFiles": [item.path for item in omitted],
+            "truncated": bool(omitted),
+            "originalDiffBytes": original_bytes,
+            "includedDiffBytes": sum(
+                len(item.patch.encode("utf-8")) for item in included
+            ),
+        },
+    }
+
+
+one_file_budget = len(spec_json(expected_state((first,), (second,))).encode("utf-8"))
+two_file_budget = len(spec_json(expected_state(ordered, ())).encode("utf-8"))
+check(
+    one_file_budget < two_file_budget,
+    "T24: the two budgets are " + repr((one_file_budget, two_file_budget)),
+)
+
+# Each pass reads its own variable: neither one is taken from the other, and
+# neither one has a default.
+first_only = {"ATELIER_DECISION_STATE_BYTES": str(one_file_budget)}
+budget = state_budget(first_only, 1)
+check(isinstance(budget, decision.Pass), "T24: the first budget was refused: " + repr(budget))
+check(budget.value == one_file_budget, "T24: the first budget is " + repr(budget.value))
+stolen = state_budget(first_only, 2)
+check(
+    isinstance(stolen, decision.Failure) and stolen.code == "DECISION_INVALID",
+    "T24: the second pass took the first budget: " + repr(stolen),
+)
+second_only = {"ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget)}
+budget = state_budget(second_only, 2)
+check(isinstance(budget, decision.Pass), "T24: the second budget was refused: " + repr(budget))
+check(budget.value == two_file_budget, "T24: the second budget is " + repr(budget.value))
+stolen = state_budget(second_only, 1)
+check(
+    isinstance(stolen, decision.Failure) and stolen.code == "DECISION_INVALID",
+    "T24: the first pass took the second budget: " + repr(stolen),
+)
+missing = state_budget({}, 1)
+check(
+    isinstance(missing, decision.Failure) and missing.code == "DECISION_INVALID",
+    "T24: a pass without a budget was accepted: " + repr(missing),
+)
+
+
+class CountedTransport:
+    source = "response-file"
+
+    def __init__(self, path):
+        self.path = path
+        self.calls = 0
+
+    def fetch(self, request):
+        self.calls += 1
+        return decision.ResponseFileTransport(self.path).fetch(request)
+
+
+config = decision.config_from_environment(
+    {"ATELIER_DECISION_THRESHOLD": "0.80"}, use_response_file=True
+)
+check(isinstance(config, decision.Pass), "T24: the config was refused: " + repr(config))
+response = str(fixtures / "projection-response-two-questions.json")
+
+# A minimal first budget: the fixed metadata and the questions alone cannot fit,
+# so no byte of diff enters and no call is paid.
+minimal = {
+    "ATELIER_DECISION_STATE_BYTES": "1",
+    "ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget),
+}
+unpaid = CountedTransport(response)
+stopped = decide_projected(config.value, 1, minimal, input_value, unpaid)
+check(
+    isinstance(stopped, decision.Failure),
+    "T24: over-budget metadata was projected anyway: " + repr(stopped),
+)
+check(stopped.code == "EVIDENCE_TOO_LARGE", "T24: the rejection is " + repr(stopped.code))
+check(
+    unpaid.calls == 0,
+    "T24: the transport was called " + str(unpaid.calls) + " time(s) before the budget stopped the pass",
+)
+
+# The second pass declares a bigger budget, and its projection is bigger: more
+# files and more diff bytes, out of the same state.
+growing = {
+    "ATELIER_DECISION_STATE_BYTES": str(one_file_budget),
+    "ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget),
+}
+paid = CountedTransport(response)
+early = decide_projected(config.value, 1, growing, input_value, paid)
+check(isinstance(early, decision.Pass), "T24: the first pass was refused: " + repr(early))
+later = decide_projected(config.value, 2, growing, input_value, paid)
+check(isinstance(later, decision.Pass), "T24: the second pass was refused: " + repr(later))
+check(paid.calls == 2, "T24: the transport was called " + str(paid.calls) + " time(s)")
+
+first_projection = early.value.projection
+second_projection = later.value.projection
+check(
+    first_projection.record.includedFiles == (first.path,),
+    "T24: the first pass included " + repr(first_projection.record.includedFiles),
+)
+check(
+    second_projection.record.includedFiles == tuple(item.path for item in ordered),
+    "T24: the second pass included " + repr(second_projection.record.includedFiles),
+)
+check(
+    len(second_projection.record.includedFiles) > len(first_projection.record.includedFiles),
+    "T24: the second pass included no more files than the first",
+)
+check(
+    second_projection.record.includedDiffBytes > first_projection.record.includedDiffBytes,
+    "T24: the second pass carried no more diff than the first",
+)
+check(
+    len(second_projection.state.encode("utf-8"))
+    > len(first_projection.state.encode("utf-8")),
+    "T24: the second projection is no bigger than the first",
+)
+check(first_projection.record.truncated is True, "T24: the first pass was not truncated")
+check(second_projection.record.truncated is False, "T24: the second pass was truncated")
+check(
+    early.value.evidence.passNumber == 1 and later.value.evidence.passNumber == 2,
+    "T24: the passes are " + repr((early.value.evidence.passNumber, later.value.evidence.passNumber)),
+)
+earlier_document = early.value.evidence.as_document()
+check(
+    earlier_document["pass"] == 1 and later.value.evidence.as_document()["pass"] == 2,
+    "T24: the evidence passes are "
+    + repr((earlier_document["pass"], later.value.evidence.as_document()["pass"])),
+)
+print("an over-budget fixed part stops before the call, and each pass grows on its own budget")
+' "$atelier_fix"
+
+# pablo-atelier S5 run-document: one closed document per run, atomic under a lock.
+# Each case drives the machine as the skill does, through its command line, and
+# reads back the document it left on disk.
+expect "atelier state T25: init seals the approved plan and emits the first full receipt" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t25-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T25: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    document_keys = (
+        "schemaVersion",
+        "runId",
+        "repo",
+        "request",
+        "requestSha256",
+        "approvedPlanText",
+        "approvedPlanSha256",
+        "approval",
+        "workspace",
+        "state",
+        "revision",
+        "receipts",
+        "attempts",
+        "planDecision",
+        "attempt",
+        "review",
+        "pendingOperation",
+        "verdict",
+    )
+    check(
+        sorted(document) == sorted(document_keys),
+        "T25: the document carries " + repr(sorted(document)),
+    )
+    check(document["schemaVersion"] == 1, "T25: schemaVersion is " + repr(document["schemaVersion"]))
+    check(document["runId"] == "run-fixture", "T25: runId is " + repr(document["runId"]))
+    check(document["state"] == "initialized", "T25: state is " + repr(document["state"]))
+    check(document["revision"] == 1, "T25: revision is " + repr(document["revision"]))
+    check(document["request"] == manifest, "T25: the sealed request is " + repr(document["request"]))
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    check(
+        document["requestSha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "T25: requestSha256 is " + repr(document["requestSha256"]),
+    )
+    check(
+        document["approvedPlanText"] == plan_bytes.decode("utf-8"),
+        "T25: the sealed plan text differs from the approved plan",
+    )
+    check(
+        document["approvedPlanSha256"] == hashlib.sha256(plan_bytes).hexdigest(),
+        "T25: approvedPlanSha256 is " + repr(document["approvedPlanSha256"]),
+    )
+    check(
+        document["approval"] == {"approval": "approved", "approvedAt": "2026-01-01T00:00:00Z"},
+        "T25: approval is " + repr(document["approval"]),
+    )
+    check(
+        document["workspace"] == {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "T25: workspace is " + repr(document["workspace"]),
+    )
+    check(
+        document["repo"]["name"] == "repo"
+        and document["repo"]["branch"] == "run-branch"
+        and document["repo"]["head"] == head,
+        "T25: the measured repository is " + repr(document["repo"]),
+    )
+    check(
+        document["attempts"] == {"implementation": 0, "repair": 0, "review": 0, "decision": 0},
+        "T25: attempts are " + repr(document["attempts"]),
+    )
+    for key in ("planDecision", "attempt", "review", "pendingOperation", "verdict"):
+        check(document[key] is None, "T25: " + key + " is " + repr(document[key]))
+    check(
+        len(document["receipts"]) == 1,
+        "T25: the run starts with " + repr(len(document["receipts"])) + " receipts",
+    )
+    receipt = document["receipts"][0]
+    receipt_keys = (
+        "requestId",
+        "payloadSha256",
+        "revision",
+        "from",
+        "requested",
+        "outcome",
+        "code",
+        "guard",
+        "reason",
+        "paths",
+        "attemptRef",
+        "artifactSha256",
+        "createdAt",
+        "decision",
+        "operation",
+    )
+    check(
+        sorted(receipt) == sorted(receipt_keys),
+        "T25: the receipt carries " + repr(sorted(receipt)),
+    )
+    check(receipt["requestId"] == "R-1", "T25: requestId is " + repr(receipt["requestId"]))
+    check(receipt["revision"] == 1, "T25: the receipt revision is " + repr(receipt["revision"]))
+    check(
+        receipt["from"] is None and receipt["requested"] == "init",
+        "T25: the receipt asks " + repr(receipt["requested"]) + " from " + repr(receipt["from"]),
+    )
+    check(
+        receipt["outcome"] == "advanced",
+        "T25: the receipt outcome is " + repr(receipt["outcome"]),
+    )
+    check(receipt["paths"] == [], "T25: the receipt paths are " + repr(receipt["paths"]))
+    check(
+        receipt["attemptRef"] is None and receipt["operation"] is None,
+        "T25: the receipt refers to "
+        + repr(receipt["attemptRef"])
+        + " and "
+        + repr(receipt["operation"]),
+    )
+    for key in ("code", "guard", "decision"):
+        check(
+            key in receipt and receipt[key] is None,
+            "T25: the failure field " + key + " is " + repr(receipt.get(key, "absent")),
+        )
+    for key in ("payloadSha256", "artifactSha256"):
+        check(
+            isinstance(receipt[key], str) and len(receipt[key]) == 64,
+            "T25: " + key + " is " + repr(receipt[key]),
+        )
+    check(
+        isinstance(receipt["createdAt"], str) and receipt["createdAt"].endswith("Z"),
+        "T25: createdAt is " + repr(receipt["createdAt"]),
+    )
+    check(
+        json.loads(output) == receipt,
+        "T25: the machine printed " + repr(output) + " beside the receipt " + repr(receipt),
+    )
+    print("init sealed the plan and emitted the first full receipt")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T26: an identical replay is idempotent byte for byte" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t26-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    init_arguments = (
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+    first_status, first_output, first_error = machine_run(run_dir, *init_arguments)
+    check(
+        first_status == 0,
+        "T26: the first init exited "
+        + str(first_status)
+        + " printing "
+        + repr(first_output)
+        + " and "
+        + repr(first_error),
+    )
+    document_path = os.path.join(run_dir, "run.json")
+    with open(document_path, "rb") as handle:
+        before_bytes = handle.read()
+    before_stat = os.stat(document_path)
+    before_document = json.loads(before_bytes.decode("utf-8"))
+
+    second_status, second_output, second_error = machine_run(run_dir, *init_arguments)
+    check(
+        second_status == 0,
+        "T26: the replay exited "
+        + str(second_status)
+        + " printing "
+        + repr(second_output)
+        + " and "
+        + repr(second_error),
+    )
+    with open(document_path, "rb") as handle:
+        after_bytes = handle.read()
+    after_stat = os.stat(document_path)
+    check(after_bytes == before_bytes, "T26: the replay rewrote the document")
+    check(
+        (after_stat.st_ino, after_stat.st_mtime_ns) == (before_stat.st_ino, before_stat.st_mtime_ns),
+        "T26: the replay replaced the document, inode "
+        + str(before_stat.st_ino)
+        + " became "
+        + str(after_stat.st_ino),
+    )
+    check(
+        second_output == first_output,
+        "T26: the replay printed " + repr(second_output) + " beside " + repr(first_output),
+    )
+    after_document = json.loads(after_bytes.decode("utf-8"))
+    check(after_document == before_document, "T26: the replay changed the document")
+    check(after_document["revision"] == 1, "T26: the replay left revision " + repr(after_document["revision"]))
+    check(
+        len(after_document["receipts"]) == 1,
+        "T26: the replay left " + repr(len(after_document["receipts"])) + " receipts",
+    )
+    check(
+        after_document["attempts"]
+        == before_document["attempts"]
+        == {"implementation": 0, "repair": 0, "review": 0, "decision": 0},
+        "T26: the replay moved the attempt counters to " + repr(after_document["attempts"]),
+    )
+    check(
+        json.loads(second_output) == before_document["receipts"][0],
+        "T26: the replay returned " + repr(second_output) + " instead of the original receipt",
+    )
+    print("the identical replay returned the original receipt and wrote nothing")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T27: an id conflict and a stale revision mutate nothing" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def manifest_for(plan_bytes, head):
+    return {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+
+
+def refusal_code(output):
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t27-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        approved_bytes = handle.read()
+    other_bytes = b"# Another approved plan\n\nA second plan that was approved later.\n"
+    approved_plan = os.path.join(base, "plan.txt")
+    other_plan = os.path.join(base, "plan-other.txt")
+    for path, content in ((approved_plan, approved_bytes), (other_plan, other_bytes)):
+        with open(path, "wb") as handle:
+            handle.write(content)
+    approved_request = os.path.join(base, "request.json")
+    other_request = os.path.join(base, "request-other.json")
+    write_json(approved_request, manifest_for(approved_bytes, head))
+    write_json(other_request, manifest_for(other_bytes, head))
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    first_status, first_output, first_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        approved_request,
+        "--plan",
+        approved_plan,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        first_status == 0,
+        "T27: the first init exited "
+        + str(first_status)
+        + " printing "
+        + repr(first_output)
+        + " and "
+        + repr(first_error),
+    )
+    with open(document_path, "rb") as handle:
+        committed_bytes = handle.read()
+    committed = json.loads(committed_bytes.decode("utf-8"))
+
+    conflict_status, conflict_output, conflict_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        other_request,
+        "--plan",
+        other_plan,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "1",
+    )
+    check(
+        conflict_status == 2,
+        "T27: the reused id exited "
+        + str(conflict_status)
+        + " printing "
+        + repr(conflict_output)
+        + " and "
+        + repr(conflict_error),
+    )
+    check(
+        refusal_code(conflict_output) == "REQUEST_ID_CONFLICT",
+        "T27: the reused id reported " + repr(conflict_output),
+    )
+    with open(document_path, "rb") as handle:
+        after_conflict = handle.read()
+    check(after_conflict == committed_bytes, "T27: the reused id mutated the document")
+
+    stale_status, stale_output, stale_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        approved_request,
+        "--plan",
+        approved_plan,
+        "--request-id",
+        "R-2",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        stale_status == 2,
+        "T27: the stale revision exited "
+        + str(stale_status)
+        + " printing "
+        + repr(stale_output)
+        + " and "
+        + repr(stale_error),
+    )
+    check(
+        refusal_code(stale_output) == "REVISION_CONFLICT",
+        "T27: the stale revision reported " + repr(stale_output),
+    )
+    with open(document_path, "rb") as handle:
+        after_stale = handle.read()
+    check(after_stale == committed_bytes, "T27: the stale revision mutated the document")
+    check(
+        json.loads(after_stale.decode("utf-8"))["requestSha256"] == committed["requestSha256"]
+        and json.loads(after_stale.decode("utf-8"))["approvedPlanSha256"]
+        == committed["approvedPlanSha256"],
+        "T27: a refused request changed the sealed hashes",
+    )
+    check(
+        json.loads(after_stale.decode("utf-8"))["revision"] == 1
+        and len(json.loads(after_stale.decode("utf-8"))["receipts"]) == 1,
+        "T27: the refused requests moved the revision",
+    )
+    print("a reused id and a stale revision were refused without touching the document")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T28: a second writer is refused while the lock is taken" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def refusal_code(output):
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t28-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    init_arguments = (
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+    lock_path = os.path.join(run_dir, "run.lock")
+    with open(lock_path, "w", encoding="utf-8") as handle:
+        handle.write("another writer\n")
+    busy_status, busy_output, busy_error = machine_run(run_dir, *init_arguments)
+    check(
+        busy_status == 2,
+        "T28: the second writer exited "
+        + str(busy_status)
+        + " printing "
+        + repr(busy_output)
+        + " and "
+        + repr(busy_error),
+    )
+    check(
+        refusal_code(busy_output) == "RUN_BUSY",
+        "T28: the second writer reported " + repr(busy_output),
+    )
+    check(
+        not os.path.exists(os.path.join(run_dir, "run.json")),
+        "T28: the second writer committed a document while the lock was taken",
+    )
+    check(
+        os.path.exists(lock_path),
+        "T28: the second writer removed a lock it never took",
+    )
+    check(
+        sorted(os.listdir(run_dir)) == ["run.lock"],
+        "T28: the run directory holds " + repr(sorted(os.listdir(run_dir))),
+    )
+
+    os.unlink(lock_path)
+    free_status, free_output, free_error = machine_run(run_dir, *init_arguments)
+    check(
+        free_status == 0,
+        "T28: the same mutation with the lock free exited "
+        + str(free_status)
+        + " printing "
+        + repr(free_output)
+        + " and "
+        + repr(free_error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(document["revision"] == 1, "T28: the released lock left revision " + repr(document["revision"]))
+    check(
+        sorted(os.listdir(run_dir)) == ["run.json"],
+        "T28: the released lock left " + repr(sorted(os.listdir(run_dir))),
+    )
+    print("the taken lock refused the writer, and the free lock let the same mutation through")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T29: a corrupt state is refused and never repaired" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def refusal_code(output):
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t29-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    init_status, init_output, init_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        init_status == 0,
+        "T29: init exited "
+        + str(init_status)
+        + " printing "
+        + repr(init_output)
+        + " and "
+        + repr(init_error),
+    )
+    with open(document_path, "rb") as handle:
+        healthy_bytes = handle.read()
+    healthy = json.loads(healthy_bytes.decode("utf-8"))
+
+    status, status_output, status_error = machine_run(run_dir, "status", "--json")
+    check(
+        status == 0,
+        "T29: status of the healthy document exited "
+        + str(status)
+        + " printing "
+        + repr(status_output)
+        + " and "
+        + repr(status_error),
+    )
+    check(
+        json.loads(status_output) == healthy,
+        "T29: status printed " + repr(status_output) + " for the healthy document",
+    )
+    summary_status, summary_output, summary_error = machine_run(run_dir, "status")
+    check(
+        summary_status == 0 and summary_output.strip() != "",
+        "T29: the plain status exited "
+        + str(summary_status)
+        + " printing "
+        + repr(summary_output)
+        + " and "
+        + repr(summary_error),
+    )
+
+    first_receipt = healthy["receipts"][0]
+    unmonotonic = dict(healthy)
+    unmonotonic["receipts"] = [
+        first_receipt,
+        dict(first_receipt, revision=3, requestId="R-2"),
+        dict(first_receipt, revision=2, requestId="R-3"),
+    ]
+    unmonotonic["revision"] = 2
+    corruptions = (
+        ("malformed JSON", b"{ this is not json\n"),
+        ("unknown key", (json.dumps(dict(healthy, supervisor="nobody"), indent=2) + "\n").encode("utf-8")),
+        ("bad request hash", (json.dumps(dict(healthy, requestSha256="0" * 64), indent=2) + "\n").encode("utf-8")),
+        ("non-monotonic receipts", (json.dumps(unmonotonic, indent=2) + "\n").encode("utf-8")),
+    )
+    for label, corrupt in corruptions:
+        with open(document_path, "wb") as handle:
+            handle.write(corrupt)
+        status, output, error = machine_run(run_dir, "status", "--json")
+        check(
+            status == 2,
+            "T29: "
+            + label
+            + " exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+            + " and "
+            + repr(error),
+        )
+        check(
+            refusal_code(output) == "STORE_INCONSISTENT",
+            "T29: " + label + " reported " + repr(output),
+        )
+        with open(document_path, "rb") as handle:
+            after = handle.read()
+        check(
+            after == corrupt,
+            "T29: " + label + " was rewritten instead of refused",
+        )
+        check(
+            sorted(os.listdir(run_dir)) == ["run.json"],
+            "T29: " + label + " left " + repr(sorted(os.listdir(run_dir))),
+        )
+    print("four corrupt documents were refused and left byte for byte as they were found")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T30: a domain rejection registers a receipt and keeps the phase" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+red_check = {"argv": ["python3", "-c", "raise SystemExit(1)"], "cwd": ".", "timeoutMs": 30000}
+
+base = tempfile.mkdtemp(prefix="atelier-state-t30-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": red_check,
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": red_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    init_status, init_output, init_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        init_status == 0,
+        "T30: init exited "
+        + str(init_status)
+        + " printing "
+        + repr(init_output)
+        + " and "
+        + repr(init_error),
+    )
+
+    baseline_status, baseline_output, baseline_error = machine_run(
+        run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "1"
+    )
+    check(
+        baseline_status == 1,
+        "T30: the red baseline exited "
+        + str(baseline_status)
+        + " printing "
+        + repr(baseline_output)
+        + " and "
+        + repr(baseline_error),
+    )
+    receipt = json.loads(baseline_output)
+    check(
+        receipt["code"] == "BASELINE_FAILED",
+        "T30: the rejection carries " + repr(receipt["code"]),
+    )
+    check(
+        receipt["outcome"] == "rejected",
+        "T30: the rejection outcome is " + repr(receipt["outcome"]),
+    )
+    check(
+        receipt["guard"] is not None and receipt["guard"]["status"] == "failed",
+        "T30: the rejection guard is " + repr(receipt["guard"]),
+    )
+
+    with open(document_path, "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(document["revision"] == 2, "T30: the rejection left revision " + repr(document["revision"]))
+    check(document["state"] == "initialized", "T30: the rejection left state " + repr(document["state"]))
+    check(
+        len(document["receipts"]) == 2,
+        "T30: the document holds " + repr(len(document["receipts"])) + " receipts",
+    )
+    check(
+        document["receipts"][-1] == receipt,
+        "T30: the committed receipt is " + repr(document["receipts"][-1]) + " beside " + repr(receipt),
+    )
+    check(
+        document["receipts"][-1]["from"] == "initialized",
+        "T30: the rejection came from " + repr(document["receipts"][-1]["from"]),
+    )
+    check(
+        document["attempts"] == {"implementation": 0, "repair": 0, "review": 0, "decision": 0},
+        "T30: the rejection moved the counters to " + repr(document["attempts"]),
+    )
+    check(document["verdict"] is None, "T30: the rejection set the verdict " + repr(document["verdict"]))
+    check(
+        sorted(os.listdir(run_dir)) == ["run.json"],
+        "T30: the rejection left " + repr(sorted(os.listdir(run_dir))),
+    )
+    print("the red baseline committed a rejection receipt and stayed in the phase")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S6 workflow-transitions: the pure transitions of one run.
+# Each case drives the machine as the skill does, through its command line, and
+# reads back the document and the receipts it left on disk. The prelude below is
+# shared by the seven cases: one run at a time, its repository under a temporary
+# directory the case removes when it ends.
+atelier_workflow_python='
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout.strip()
+
+
+def git_raw(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def read_json(path):
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def document_of(run):
+    return read_json(os.path.join(run, "run.json"))
+
+
+def revision_of(run):
+    return document_of(run)["revision"]
+
+
+def call(run, *args):
+    completed = subprocess.run((sys.executable, machine, run) + tuple(args), capture_output=True, text=True)
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def change(run, command, *args, request_id):
+    return call(run, command, *args, "--request-id", request_id, "--expected-revision", str(revision_of(run)))
+
+
+def commit(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def request_document(plan_sha256, head, check_argv, allowed, area, questions, dispatch, seam, run_id):
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": plan_sha256,
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": list(area),
+            "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "workflow transitions",
+                "objective": "close the workflow transitions",
+                "testIntent": "a red guard stops the review",
+                "allowedPaths": list(allowed),
+                "contextPaths": [],
+                "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": dispatch,
+            "seam": seam,
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": list(questions),
+        "operations": [],
+    }
+
+
+def open_run(base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), questions=()):
+    """A repository on its run branch, its approved request and revision 1."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(os.path.join(fixtures, "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    manifest = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        head,
+        check_argv,
+        allowed,
+        area,
+        questions,
+        "mode: tdd",
+        "S6 workflow-transitions",
+        "run-workflow",
+    )
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run = os.path.join(base, "run")
+    os.makedirs(run)
+    status, output, error = call(
+        run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error),
+    )
+    return {
+        "base": base,
+        "repo": repo,
+        "run": run,
+        "head": head,
+        "request": manifest,
+        "plan": plan_path,
+        "dispatch": manifest["step"]["dispatch"],
+    }
+
+
+def baseline_of(ctx, request_id="B-1"):
+    return change(ctx["run"], "baseline", request_id=request_id)
+
+
+def implementation(ctx, report="workflow-report-done.md"):
+    """Open and seal the approved step, record its report, pass the guards and commit it."""
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "implement-record", "--report", os.path.join(fixtures, report), request_id="I-2"
+    )
+    check(status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    check(status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    return commit(ctx["repo"], "implement the step")
+
+
+def review_work(ctx, round_number, items, head=None, base=None):
+    """The work dir one code-review round leaves, from the real diff and one items fixture."""
+    head = head or git(ctx["repo"], "rev-parse", "HEAD")
+    base = base or ctx["head"]
+    slug = "repo-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repo"], "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base + ".." + head
+    )
+    with open(os.path.join(work, "diff.patch"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(patch)
+    write_json(os.path.join(work, "items.json"), read_json(os.path.join(fixtures, items)))
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": "repo"},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
+def review_ready(base, items="workflow-items-clean.json"):
+    """A run whose first review is open at the committed implementation."""
+    ctx = open_run(base)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    ctx["commit"] = implementation(ctx)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-1")
+    check(status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    ctx["items"] = items
+    return ctx
+
+
+def repair_manifest(ctx, path, plan_fixture="workflow-repair-plan.md", allowed=("src",), check_argv=("python3", "-V"), dispatch="mode: tdd", number=1):
+    """A repair manifest of the shape the run request has, based on the head the repair starts from."""
+    plan = read_bytes(os.path.join(fixtures, plan_fixture))
+    document = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        git(ctx["repo"], "rev-parse", "HEAD"),
+        check_argv,
+        allowed,
+        ("src",),
+        (),
+        dispatch,
+        "S6 workflow-transitions",
+        "run-workflow",
+    )
+    document["step"]["number"] = number
+    write_json(path, document)
+    return path
+
+
+def repair_reports(base, count=1, name="workflow-report-done.md"):
+    """A reports dir holding exactly `count` copies of one S7 report."""
+    directory = os.path.join(base, "reports-" + str(count))
+    os.makedirs(directory, exist_ok=True)
+    for index in range(count):
+        shutil.copyfile(
+            os.path.join(fixtures, name), os.path.join(directory, "report-" + str(index) + ".md")
+        )
+    return directory
+
+
+def repair_cycle(ctx, base, round_number, block=True):
+    """One repair cycle: open, seal the plan, record the report, pass the guards and commit."""
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-" + str(round_number))
+    check(status == 0, "repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    manifest = repair_manifest(ctx, os.path.join(base, "repair-manifest-" + str(round_number) + ".json"))
+    status, output, error = change(
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        os.path.join(fixtures, "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-" + str(round_number),
+    )
+    check(status == 0, "repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "repair-record", "--reports", repair_reports(base), request_id="X-" + str(round_number)
+    )
+    check(status == 0, "repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return " + str(10 + round_number) + "\n")
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="H-" + str(round_number))
+    check(status == 0, "the repair guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    return commit(ctx["repo"], "repair the step " + str(round_number))
+'
+
+expect "atelier workflow T31: the implementation is dispatched after its opening transition and a closed report replays" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t31-")
+try:
+    ctx = open_run(base)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "T31: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "baselined", "T31: the green baseline left " + repr(document["state"]))
+    check(
+        document["receipts"][-1]["outcome"] == "advanced" and document["receipts"][-1]["code"] is None,
+        "T31: the green baseline receipt is " + repr(document["receipts"][-1]),
+    )
+
+    # An initialization alone dispatches nothing: the opening transition comes first.
+    alone = open_run(os.path.join(base, "alone"))
+    status, output, error = change(alone["run"], "implement-start", request_id="I-1")
+    check(status == 1, "T31: the dispatch before its transition exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "INVALID_TRANSITION",
+        "T31: the early dispatch carries " + repr(json.loads(output)["code"]),
+    )
+    alone_document = document_of(alone["run"])
+    check(
+        alone_document["state"] == "initialized" and alone_document["attempts"]["implementation"] == 0,
+        "T31: the early dispatch left " + repr(alone_document["state"]) + " and " + repr(alone_document["attempts"]),
+    )
+    check(alone_document["attempt"] is None, "T31: the early dispatch sealed " + repr(alone_document["attempt"]))
+
+    # The opening transition prints the approved dispatch and seals its hash.
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "T31: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(output == ctx["dispatch"], "T31: implement-start printed " + repr(output))
+    document = document_of(ctx["run"])
+    check(document["state"] == "implementation-open", "T31: the opening left " + repr(document["state"]))
+    check(
+        document["attempts"] == {"implementation": 1, "repair": 0, "review": 0, "decision": 0},
+        "T31: the opening moved the counters to " + repr(document["attempts"]),
+    )
+    attempt = document["attempt"]
+    check(attempt["kind"] == "implementation" and attempt["number"] == 1, "T31: the attempt is " + repr(attempt))
+    check(attempt["baseHead"] == ctx["head"], "T31: the attempt base is " + repr(attempt["baseHead"]))
+    check(
+        attempt["dispatchSha256"] == hashlib.sha256(ctx["dispatch"].encode("utf-8")).hexdigest(),
+        "T31: the sealed dispatch hash is " + repr(attempt["dispatchSha256"]),
+    )
+    check(attempt["seam"] == "S6 workflow-transitions", "T31: the sealed seam is " + repr(attempt["seam"]))
+    check(attempt["reportSha256s"] == [], "T31: the opening sealed " + repr(attempt["reportSha256s"]))
+    check(attempt["commitReceipt"] is None, "T31: the opening registered " + repr(attempt["commitReceipt"]))
+    check(
+        document["receipts"][-1]["attemptRef"] == {"kind": "implementation", "attempt": 1},
+        "T31: the opening receipt refers to " + repr(document["receipts"][-1]["attemptRef"]),
+    )
+
+    # A report without its four sections seals nothing.
+    status, output, error = change(
+        ctx["run"],
+        "implement-record",
+        "--report",
+        os.path.join(fixtures, "workflow-report-partial.md"),
+        request_id="I-2",
+    )
+    check(status == 1, "T31: the partial report exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "TICKET_INVALID",
+        "T31: the partial report carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "implementation-open", "T31: the partial report left " + repr(document["state"]))
+    check(document["attempt"]["reportSha256s"] == [], "T31: the partial report sealed " + repr(document["attempt"]))
+
+    # A closed report is sealed once, with the hash of its bytes.
+    report_path = os.path.join(fixtures, "workflow-report-done.md")
+    status, output, error = change(ctx["run"], "implement-record", "--report", report_path, request_id="I-3")
+    check(status == 0, "T31: implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "implementation-recorded", "T31: the record left " + repr(document["state"]))
+    check(
+        document["attempt"]["reportSha256s"] == [hashlib.sha256(read_bytes(report_path)).hexdigest()],
+        "T31: the sealed reports are " + repr(document["attempt"]["reportSha256s"]),
+    )
+    sealed_receipt = json.loads(output)
+    check(
+        document["receipts"][-1] == sealed_receipt,
+        "T31: the committed receipt is " + repr(document["receipts"][-1]) + " beside " + repr(sealed_receipt),
+    )
+    sealed_document = read_bytes(os.path.join(ctx["run"], "run.json"))
+
+    # The replay returns what was sealed and leaves the document byte for byte.
+    status, output, error = call(
+        ctx["run"], "implement-record", "--report", report_path, "--request-id", "I-3", "--expected-revision", "3"
+    )
+    check(status == 0, "T31: the record replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output) == sealed_receipt, "T31: the record replay printed " + repr(output))
+    check(
+        read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_document,
+        "T31: the record replay changed the document",
+    )
+    status, output, error = call(ctx["run"], "implement-start", "--request-id", "I-1", "--expected-revision", "2")
+    check(status == 0, "T31: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(output == ctx["dispatch"], "T31: the opening replay printed " + repr(output))
+    check(
+        read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_document,
+        "T31: the opening replay changed the document",
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["attempts"]["implementation"] == 1 and document["revision"] == 5,
+        "T31: the replays left " + repr(document["attempts"]) + " at revision " + repr(document["revision"]),
+    )
+    print("the opening sealed the dispatch, the closed report was sealed once and both replays reproduced the document")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T32: a failed implementation guard stops the review and no stored allow overrides it" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t32-")
+try:
+    check_argv = ("python3", "-c", "import os, sys; sys.exit(1 if os.path.exists(\"src/red.txt\") else 0)")
+    ctx = open_run(base, check_argv=check_argv)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "T32: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "T32: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "implement-record", "--report", os.path.join(fixtures, "workflow-report-done.md"), request_id="I-2"
+    )
+    check(status == 0, "T32: implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+
+    # A decision that allowed the operation is stored before the guard measures the attempt.
+    stored_allow = {
+        "kind": "commit",
+        "status": "allowed",
+        "decision": {"source": "response-file", "pass": 1, "labels": {"commit": "allow"}},
+    }
+    document = document_of(ctx["run"])
+    document["pendingOperation"] = stored_allow
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    # A path outside the approved step wins, whatever the stored allow says.
+    with open(os.path.join(ctx["repo"], "docs-outside.md"), "w", encoding="utf-8") as handle:
+        handle.write("outside the approved step\n")
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    check(status == 1, "T32: the out-of-scope guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["code"] == "DIFF_OUTSIDE_PATHS", "T32: the out-of-scope guard carries " + repr(receipt["code"]))
+    check(
+        receipt["paths"] == ["docs-outside.md"],
+        "T32: the out-of-scope guard blames " + repr(receipt["paths"]),
+    )
+    check(
+        receipt["guard"]["status"] == "failed",
+        "T32: the out-of-scope guard is " + repr(receipt["guard"]),
+    )
+    check(
+        any("docs-outside.md" in entry["detail"] for entry in receipt["guard"]["checks"]),
+        "T32: the guard receipt names no file: " + repr(receipt["guard"]),
+    )
+    check(receipt["operation"] is None, "T32: the guard receipt carries " + repr(receipt["operation"]))
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "implementation-recorded",
+        "T32: the failed guard left " + repr(document["state"]),
+    )
+    check(document["review"] is None, "T32: the failed guard sealed a review: " + repr(document["review"]))
+    check(
+        document["pendingOperation"] == stored_allow,
+        "T32: the failed guard changed the stored decision to " + repr(document["pendingOperation"]),
+    )
+    check(
+        git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"],
+        "T32: the failed guard moved HEAD to " + repr(git(ctx["repo"], "rev-parse", "HEAD")),
+    )
+
+    # The review cannot open over a failed guard.
+    status, output, error = change(ctx["run"], "review-start", request_id="V-1")
+    check(status == 1, "T32: the review over a failed guard exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "INVALID_TRANSITION",
+        "T32: the review over a failed guard carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "implementation-recorded" and document["review"] is None,
+        "T32: the review over a failed guard left " + repr(document["state"]) + " and " + repr(document["review"]),
+    )
+    check(
+        document["attempts"] == {"implementation": 1, "repair": 0, "review": 0, "decision": 0},
+        "T32: the review over a failed guard moved the counters to " + repr(document["attempts"]),
+    )
+
+    # A red check wins the same way, with the stored allow still in place.
+    os.unlink(os.path.join(ctx["repo"], "docs-outside.md"))
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "red.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the approved check is red over this file\n")
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    check(status == 1, "T32: the red check guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["code"] == "CHECK_FAILED", "T32: the red check guard carries " + repr(receipt["code"]))
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "implementation-recorded",
+        "T32: the red check guard left " + repr(document["state"]),
+    )
+    check(
+        document["pendingOperation"] == stored_allow and document["review"] is None,
+        "T32: the red check guard changed " + repr(document["pendingOperation"]) + " or " + repr(document["review"]),
+    )
+    check(
+        git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"] and os.path.exists(os.path.join(ctx["repo"], "notes.txt")),
+        "T32: the red check guard ran an operation: HEAD is " + repr(git(ctx["repo"], "rev-parse", "HEAD")),
+    )
+    print("a failed guard names its code, keeps the phase and no stored allow opens the review")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T33: a fresh PASS review without a blocking severity leaves the review clean" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t33-")
+try:
+    ctx = review_ready(base)
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T33: the opening left " + repr(document["state"]))
+    review = document["review"]
+    check(review["head"] == ctx["commit"], "T33: the sealed head is " + repr(review["head"]))
+    check(
+        review["objective"] == ctx["head"] + ".." + ctx["commit"],
+        "T33: the sealed objective is " + repr(review["objective"]),
+    )
+    check(review["round"] == 1, "T33: the sealed round is " + repr(review["round"]))
+    check(
+        review["outDir"] == os.path.join(os.path.realpath(ctx["run"]), "review"),
+        "T33: the sealed output directory is " + repr(review["outDir"]),
+    )
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T33: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(
+        receipt["outcome"] == "advanced" and receipt["code"] is None,
+        "T33: the clean review receipt is " + repr(receipt),
+    )
+    check(
+        receipt["guard"]["name"] == "review-gate" and receipt["guard"]["status"] == "passed",
+        "T33: the clean review guard is " + repr(receipt["guard"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-clean", "T33: the clean review left " + repr(document["state"]))
+    check(document["review"]["verdict"] == "PASS", "T33: the review verdict is " + repr(document["review"]["verdict"]))
+    check(document["review"]["gate"] == "clean", "T33: the review gate is " + repr(document["review"]["gate"]))
+    check(
+        document["review"]["workDir"] == os.path.realpath(work),
+        "T33: the sealed work dir is " + repr(document["review"]["workDir"]),
+    )
+    check(
+        document["review"]["itemsSha256"] == hashlib.sha256(read_bytes(os.path.join(work, "items.json"))).hexdigest(),
+        "T33: the sealed items hash is " + repr(document["review"]["itemsSha256"]),
+    )
+    check(
+        document["review"]["counts"] == {name: 0 for name in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI")},
+        "T33: the review counts are " + repr(document["review"]["counts"]),
+    )
+    check(
+        document["attempts"] == {"implementation": 1, "repair": 0, "review": 1, "decision": 0},
+        "T33: the clean review moved the counters to " + repr(document["attempts"]),
+    )
+    check(document["verdict"] is None, "T33: the clean review closed the run as " + repr(document["verdict"]))
+    print("a fresh PASS review with no blocking severity closed clean and sealed its items")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T34: a MEDIUM item blocks even though the review verdict is PASS" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t34-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T34: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["code"] is None, "T34: the blocking review receipt carries " + repr(receipt["code"]))
+    check(
+        receipt["guard"]["status"] == "failed" and receipt["guard"]["name"] == "review-gate",
+        "T34: the gate guard is " + repr(receipt["guard"]),
+    )
+    check(
+        any(entry["name"] == "medium-count" and entry["status"] == "failed" for entry in receipt["guard"]["checks"]),
+        "T34: the gate names no MEDIUM count: " + repr(receipt["guard"]),
+    )
+    check(
+        any(entry["name"] == "verdict" and entry["status"] == "passed" for entry in receipt["guard"]["checks"]),
+        "T34: the gate did not read the PASS verdict: " + repr(receipt["guard"]),
+    )
+    check(receipt["paths"] == ["src/example.py"], "T34: the blocking review blames " + repr(receipt["paths"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-recorded", "T34: the blocking review left " + repr(document["state"]))
+    check(document["review"]["verdict"] == "PASS", "T34: the recorded verdict is " + repr(document["review"]["verdict"]))
+    check(document["review"]["gate"] == "blocked", "T34: the recorded gate is " + repr(document["review"]["gate"]))
+    check(
+        document["review"]["counts"]["MEDIUM"] == 1,
+        "T34: the recorded counts are " + repr(document["review"]["counts"]),
+    )
+    check(
+        document["attempts"]["repair"] == 0,
+        "T34: the blocking review moved the repair counter to " + repr(document["attempts"]["repair"]),
+    )
+    print("a MEDIUM item blocked a PASS review and the repair is required")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T35: BLOCK, HIGH and a gating agent verdict block, and a stale head or round is refused" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t35-")
+try:
+    for name in ("workflow-items-block.json", "workflow-items-high.json", "workflow-items-agent-gated.json"):
+        ctx = review_ready(os.path.join(base, name), items=name)
+        work = review_work(ctx, 1, name)
+        status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+        check(
+            status == 0,
+            "T35: " + name + " exited " + str(status) + ": " + repr(output) + " " + repr(error),
+        )
+        document = document_of(ctx["run"])
+        check(
+            document["state"] == "review-recorded",
+            "T35: " + name + " left " + repr(document["state"]),
+        )
+        check(
+            document["review"]["gate"] == "blocked",
+            "T35: " + name + " recorded the gate " + repr(document["review"]["gate"]),
+        )
+
+    gated = document_of(os.path.join(base, "workflow-items-agent-gated.json", "run"))
+    check(
+        gated["review"]["verdict"] == "PASS" and gated["review"]["gate"] == "blocked",
+        "T35: the gating agent left " + repr(gated["review"]) ,
+    )
+    check(
+        gated["receipts"][-1]["guard"]["status"] == "failed"
+        and any(
+            entry["name"] == "agent-verdicts" and entry["status"] == "failed"
+            for entry in gated["receipts"][-1]["guard"]["checks"]
+        ),
+        "T35: the gating agent receipt is " + repr(gated["receipts"][-1]["guard"]),
+    )
+
+    # A manifest of another head is never clean.
+    stale = review_ready(os.path.join(base, "stale-head"))
+    work = review_work(stale, 1, stale["items"], head=stale["head"])
+    status, output, error = change(stale["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 1, "T35: the stale head exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "REVIEW_BLOCKED",
+        "T35: the stale head carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(stale["run"])
+    check(
+        document["state"] == "review-open" and document["review"]["verdict"] is None,
+        "T35: the stale head left " + repr(document["state"]) + " and " + repr(document["review"]),
+    )
+    check(
+        document["review"]["gate"] is None,
+        "T35: the stale head recorded the gate " + repr(document["review"]["gate"]),
+    )
+
+    # A manifest of another round is not the sealed review either.
+    foreign = review_ready(os.path.join(base, "stale-round"))
+    work = review_work(foreign, 2, foreign["items"])
+    status, output, error = change(foreign["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 1, "T35: the foreign round exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "REVIEW_BLOCKED",
+        "T35: the foreign round carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(foreign["run"])
+    check(
+        document["state"] == "review-open" and document["review"]["gate"] is None,
+        "T35: the foreign round left " + repr(document["state"]) + " and " + repr(document["review"]),
+    )
+
+    # A fresh round whose real diff is the diff of the sealed range, and only the head it
+    # names is another one: the head comparison alone has to refuse it.
+    oldhead = review_ready(os.path.join(base, "old-head"), items="workflow-items-clean.json")
+    work = review_work(oldhead, 1, oldhead["items"])
+    sealed = document_of(oldhead["run"])["review"]
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    check(
+        manifest["round"] == sealed["round"] and manifest["head_sha"] == sealed["head"],
+        "T35: the old head fixture sealed " + repr(manifest["round"]) + " and " + repr(manifest["head_sha"]),
+    )
+    manifest["head_sha"] = oldhead["head"]
+    check(manifest["head_sha"] != sealed["head"], "T35: the old head names the sealed head")
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(oldhead["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 1, "T35: the old head alone exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(
+        json.loads(output)["code"] == "REVIEW_BLOCKED",
+        "T35: the old head alone carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(oldhead["run"])
+    check(
+        document["state"] == "review-open" and document["review"]["gate"] is None,
+        "T35: the old head alone left " + repr(document["state"]) + " and " + repr(document["review"]),
+    )
+    check(
+        document["review"]["verdict"] is None and document["attempts"]["review"] == 1,
+        "T35: the old head alone recorded " + repr(document["review"]["verdict"]) + " and " + repr(document["attempts"]),
+    )
+    print("every blocking severity, a gating agent verdict, a stale head, a foreign round and a review of another head were refused or blocked")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T36: two repairs get a new verdict each and a third cycle never opens" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t36-")
+try:
+    ctx = open_run(base)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "T36: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    commits = [implementation(ctx)]
+    status, output, error = change(ctx["run"], "review-start", request_id="V-1")
+    check(status == 0, "T36: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+
+    for cycle in range(3):
+        round_number = cycle + 1
+        document = document_of(ctx["run"])
+        check(document["state"] == "review-open", "T36: round " + str(round_number) + " opened from " + repr(document["state"]))
+        check(
+            document["review"]["round"] == round_number,
+            "T36: the sealed round is " + repr(document["review"]["round"]),
+        )
+        check(
+            document["review"]["head"] == git(ctx["repo"], "rev-parse", "HEAD"),
+            "T36: the sealed head is " + repr(document["review"]["head"]),
+        )
+        work = review_work(ctx, round_number, "workflow-items-block.json")
+        status, output, error = change(
+            ctx["run"], "review-record", "--work", work, request_id="W-" + str(round_number)
+        )
+        if cycle < 2:
+            check(
+                status == 0,
+                "T36: round " + str(round_number) + " exited " + str(status) + ": " + repr(output) + " " + repr(error),
+            )
+            document = document_of(ctx["run"])
+            check(
+                document["state"] == "review-recorded",
+                "T36: round " + str(round_number) + " left " + repr(document["state"]),
+            )
+            check(
+                document["review"]["gate"] == "blocked",
+                "T36: round " + str(round_number) + " recorded the gate " + repr(document["review"]["gate"]),
+            )
+            commits.append(repair_cycle(ctx, base, round_number))
+            document = document_of(ctx["run"])
+            check(
+                document["attempts"]["repair"] == round_number,
+                "T36: the repair counter is " + repr(document["attempts"]["repair"]),
+            )
+            check(
+                document["attempt"]["kind"] == "repair" and document["attempt"]["number"] == round_number,
+                "T36: the repair attempt is " + repr(document["attempt"]),
+            )
+            status, output, error = change(
+                ctx["run"], "review-start", request_id="V-" + str(round_number + 1)
+            )
+            check(
+                status == 0,
+                "T36: the review after repair " + str(round_number) + " exited " + str(status) + ": " + repr(output),
+            )
+        else:
+            check(
+                status == 1,
+                "T36: the third blocking review exited " + str(status) + ": " + repr(output),
+            )
+            receipt = json.loads(output)
+            check(
+                receipt["code"] == "ATTEMPT_BUDGET_EXHAUSTED",
+                "T36: the third blocking review carries " + repr(receipt["code"]),
+            )
+            check(receipt["outcome"] == "rejected", "T36: the third blocking review is " + repr(receipt["outcome"]))
+            document = document_of(ctx["run"])
+            check(document["state"] == "failed", "T36: the budget closed the run as " + repr(document["state"]))
+            check(document["verdict"] == "failed", "T36: the budget left the verdict " + repr(document["verdict"]))
+            check(
+                document["attempts"] == {"implementation": 1, "repair": 2, "review": 3, "decision": 0},
+                "T36: the budget left the counters at " + repr(document["attempts"]),
+            )
+            check(document["review"]["round"] == 3, "T36: the closed run holds round " + repr(document["review"]["round"]))
+
+            # No fourth round opens, and the terminal state refuses every mutation.
+            status, output, error = change(ctx["run"], "review-start", request_id="V-9")
+            check(status == 1, "T36: the fourth review exited " + str(status) + ": " + repr(output))
+            check(
+                json.loads(output)["code"] == "RUN_COMPLETED",
+                "T36: the fourth review carries " + repr(json.loads(output)["code"]),
+            )
+            closed = document_of(ctx["run"])
+            check(closed["state"] == "failed", "T36: the refused fourth review left " + repr(closed["state"]))
+            check(
+                closed["attempts"]["review"] == 3 and closed["review"]["round"] == 3,
+                "T36: the refused fourth review opened r" + repr(closed["review"]["round"]),
+            )
+            check(
+                os.path.exists(os.path.join(ctx["run"], "review")) is False
+                or not any(name.endswith("-r4.work") for name in os.listdir(os.path.join(ctx["run"], "review"))),
+                "T36: a fourth review work dir exists",
+            )
+
+    check(len(commits) == 3, "T36: the run made " + repr(len(commits)) + " commits")
+    check(
+        git(ctx["repo"], "rev-list", "--count", "HEAD") == "4",
+        "T36: the branch holds " + repr(git(ctx["repo"], "rev-list", "--count", "HEAD")) + " commits",
+    )
+    print("two repairs received a fresh verdict each and the third blocking review closed the run without r4")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T37: a repair plan cannot widen the approved step" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t37-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T37: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T37: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    plan = os.path.join(fixtures, "workflow-repair-plan.md")
+    sealed_implementation = document_of(ctx["run"])["attempt"]
+
+    # A path outside the approved step is refused before anything is dispatched.
+    outside = repair_manifest(ctx, os.path.join(base, "outside.json"), allowed=("src", "docs/notes.md"))
+    status, output, error = change(
+        ctx["run"], "repair-start", "--plan", plan, "--manifest", outside, request_id="Q-1"
+    )
+    check(status == 1, "T37: the widening path exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["code"] == "TICKET_OUTSIDE_GOAL", "T37: the widening path carries " + repr(receipt["code"]))
+    check(receipt["paths"] == ["docs/notes.md"], "T37: the widening path blames " + repr(receipt["paths"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-open", "T37: the widening path left " + repr(document["state"]))
+    check(
+        document["attempt"] == sealed_implementation,
+        "T37: the widening path sealed the attempt " + repr(document["attempt"]),
+    )
+
+    # Another check than the approved one is refused the same way.
+    changed = repair_manifest(
+        ctx,
+        os.path.join(base, "check.json"),
+        check_argv=("python3", "-c", "import sys; sys.exit(0)"),
+    )
+    status, output, error = change(
+        ctx["run"], "repair-start", "--plan", plan, "--manifest", changed, request_id="Q-2"
+    )
+    check(status == 1, "T37: the changed check exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "TICKET_OUTSIDE_GOAL",
+        "T37: the changed check carries " + repr(json.loads(output)["code"]),
+    )
+    check(
+        document_of(ctx["run"])["state"] == "repair-open",
+        "T37: the changed check left " + repr(document_of(ctx["run"])["state"]),
+    )
+
+    # A repair is never a refactor lane.
+    refactor = repair_manifest(ctx, os.path.join(base, "refactor.json"), dispatch="mode: refactor")
+    status, output, error = change(
+        ctx["run"], "repair-start", "--plan", plan, "--manifest", refactor, request_id="Q-3"
+    )
+    check(status == 1, "T37: the refactor dispatch exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "TICKET_INVALID",
+        "T37: the refactor dispatch carries " + repr(json.loads(output)["code"]),
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "repair-open" and document["attempt"] == sealed_implementation,
+        "T37: the refactor dispatch left " + repr(document["state"]) + " and " + repr(document["attempt"]),
+    )
+
+    # A contained TDD plan is sealed before its step is dispatched.
+    contained = repair_manifest(ctx, os.path.join(base, "contained.json"))
+    status, output, error = change(
+        ctx["run"], "repair-start", "--plan", plan, "--manifest", contained, request_id="Q-4"
+    )
+    check(status == 0, "T37: the contained plan exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-dispatched", "T37: the contained plan left " + repr(document["state"]))
+    attempt = document["attempt"]
+    check(attempt["kind"] == "repair" and attempt["number"] == 1, "T37: the repair attempt is " + repr(attempt))
+    check(
+        attempt["planSha256"] == hashlib.sha256(read_bytes(plan)).hexdigest(),
+        "T37: the sealed plan hash is " + repr(attempt["planSha256"]),
+    )
+    check(len(attempt["steps"]) == 1, "T37: the sealed steps are " + repr(attempt["steps"]))
+
+    # Exactly one closed report per sealed step: none and two are both refused.
+    empty = os.path.join(base, "reports-empty")
+    os.makedirs(empty)
+    status, output, error = change(ctx["run"], "repair-record", "--reports", empty, request_id="X-1")
+    check(status == 1, "T37: the missing report exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "TICKET_INVALID",
+        "T37: the missing report carries " + repr(json.loads(output)["code"]),
+    )
+    check(
+        document_of(ctx["run"])["state"] == "repair-dispatched",
+        "T37: the missing report left " + repr(document_of(ctx["run"])["state"]),
+    )
+    status, output, error = change(
+        ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-2"
+    )
+    check(status == 1, "T37: the extra report exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "TICKET_INVALID",
+        "T37: the extra report carries " + repr(json.loads(output)["code"]),
+    )
+    status, output, error = change(
+        ctx["run"], "repair-record", "--reports", repair_reports(base, 1), request_id="X-3"
+    )
+    check(status == 0, "T37: the exact report exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-recorded", "T37: the exact report left " + repr(document["state"]))
+    check(
+        document["attempt"]["reportSha256s"]
+        == [hashlib.sha256(read_bytes(os.path.join(repair_reports(base, 1), "report-0.md"))).hexdigest()],
+        "T37: the sealed repair reports are " + repr(document["attempt"]["reportSha256s"]),
+    )
+    print("a widening path, another check and a refactor dispatch were refused, and the coverage of reports was exact")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S7 guarded-operations: the guarded operations of a run.
+# Each case drives the machine as the skill does and reads back the document, the
+# receipts and the repository the operation left behind. The prelude below is
+# shared by the nine cases.
+atelier_operation_python='
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
+os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
+for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+    os.environ.pop(name, None)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout.strip()
+
+
+def git_raw(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def read_json(path):
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def document_of(run):
+    return read_json(os.path.join(run, "run.json"))
+
+
+def revision_of(run):
+    return document_of(run)["revision"]
+
+
+def call(run, *args):
+    completed = subprocess.run((sys.executable, machine, run) + tuple(args), capture_output=True, text=True)
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def change(run, command, *args, request_id):
+    return call(run, command, *args, "--request-id", request_id, "--expected-revision", str(revision_of(run)))
+
+
+def commit(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def request_document(plan_sha256, head, check_argv, allowed, area, dispatch, seam, run_id, operations=(), context=()):
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": plan_sha256,
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": list(area),
+            "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "guarded operations",
+                "objective": "close the guarded operations",
+                "testIntent": "a red guard stops the operation",
+                "allowedPaths": list(allowed),
+                "contextPaths": list(context),
+                "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": dispatch,
+            "seam": seam,
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [dict(operation) for operation in operations],
+    }
+
+
+def open_run(base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), operations=(), context=(), files=None):
+    """A repository on its run branch, its approved request and revision 1."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    for name, content in (files or {}).items():
+        target = os.path.join(repo, name)
+        if os.path.dirname(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(os.path.join(fixtures, "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    manifest = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        head,
+        check_argv,
+        allowed,
+        area,
+        "mode: tdd",
+        "S7 guarded-operations",
+        "run-operation",
+        operations,
+        context,
+    )
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run = os.path.join(base, "run")
+    os.makedirs(run)
+    status, output, error = call(
+        run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error),
+    )
+    return {"base": base, "repo": repo, "run": run, "head": head, "request": manifest, "plan": plan_path}
+
+
+def response_file(base, name, probabilities):
+    path = os.path.join(base, name)
+    write_json(path, {"answers": probabilities})
+    return path
+
+
+def answer(*labels):
+    """The probabilities of one answer, written here so the seat is not needed."""
+    return {"probabilities": dict(labels), "choice": "uncertain", "confidence": 0.5, "joint": 0.5}
+
+
+def allowing(base, name="allow.json", operation_id="O-1"):
+    return response_file(base, name, {operation_id: answer(("allow", 0.9), ("deny", 0.05), ("uncertain", 0.05))})
+
+
+def guarded_run(base, check_argv=("python3", "-V"), allowed=("src",), operations=(), context=()):
+    """A run whose attempt passed its guards, ready for the mandatory commit."""
+    ctx = open_run(base, check_argv=check_argv, allowed=allowed, operations=operations, context=context)
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "implement-record", "--report", os.path.join(fixtures, "workflow-report-done.md"), request_id="I-2"
+    )
+    check(status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    check(status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(document_of(ctx["run"])["state"] == "guarded", "the guarded run holds " + repr(document_of(ctx["run"])["state"]))
+    return ctx
+
+
+def open_commit(ctx, request_id="O-1"):
+    return change(ctx["run"], "operation-open", "--kind", "commit", request_id=request_id)
+
+
+def decide(ctx, operation_id, path, pass_number="1", request_id="O-2"):
+    return change(
+        ctx["run"], "operation-decide", "--pass", pass_number, "--response-file", path, request_id=request_id
+    )
+
+
+def execute(ctx, request_id="O-3"):
+    return change(ctx["run"], "operation-execute", request_id=request_id)
+
+
+def bare_remote(base, name="remote.git"):
+    """A bare repository the run pushes to, under the temporary directory of the case."""
+    path = os.path.join(base, name)
+    subprocess.run(("git", "init", "--bare", "-q", path), check=True, capture_output=True, text=True)
+    return path
+
+
+def verified_run(base, name, operations, remote=None, check_argv=("python3", "-V")):
+    """A run the machine committed and whose document stands verified, ready to publish."""
+    ctx = guarded_run(os.path.join(base, name), operations=operations, check_argv=check_argv)
+    if remote is not None:
+        git(ctx["repo"], "remote", "add", "origin", remote)
+    status, output, error = open_commit(ctx, request_id="C-1")
+    check(status == 0, "the verified fixture could not open its commit: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(
+        ctx, "C-1", allowing(base, "allow-" + name + ".json", operation_id="C-1"), request_id="C-2"
+    )
+    check(status == 0, "the verified fixture could not decide its commit: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(ctx, request_id="C-3")
+    check(status == 0, "the verified fixture could not commit: " + str(status) + " " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "guarded", "the verified fixture is " + repr(document["state"]))
+    document["state"] = "verified"
+    document["verdict"] = "verified"
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    ctx["verifiedHead"] = document["repo"]["head"]
+    return ctx
+
+
+def open_document_operation(ctx, document, name, request_id="O-1"):
+    path = os.path.join(ctx["base"], name)
+    write_json(path, document)
+    return change(ctx["run"], "operation-open", "--operation", path, request_id=request_id)
+
+
+def gh_shim(base):
+    """A gh stand-in under the temporary directory: it records its argv and never reaches the net."""
+    directory = os.path.join(base, "gh-bin")
+    state = os.path.join(base, "gh-state")
+    os.makedirs(directory, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
+    script = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "state=" + state,
+            "printf \"%s\\n\" \"$*\" >> \"$state/calls.log\"",
+            "if [ \"$1 $2\" = \"pr list\" ]; then",
+            "  shift 2",
+            "  head=\"\"",
+            "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; *) shift;; esac; done",
+            "  if [ -e \"$state/pr-$head.json\" ]; then cat \"$state/pr-$head.json\"; else printf \"[]\\n\"; fi",
+            "  exit 0",
+            "fi",
+            "if [ \"$1 $2\" = \"pr create\" ]; then",
+            "  shift 2",
+            "  head=\"\"",
+            "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; --base|--title|--body-file) shift 2;; --draft) shift;; *) shift;; esac; done",
+            "  cat > \"$state/pr-$head.json\" <<JSON",
+            "[{\"number\": 7, \"url\": \"https://example.invalid/repo/pull/7\", \"baseRefName\": \"main\"}]",
+            "JSON",
+            "  printf \"https://example.invalid/repo/pull/7\\n\"",
+            "  exit 0",
+            "fi",
+            "printf \"the gh stand-in does not support: %s\\n\" \"$*\" >&2",
+            "exit 2",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "gh")
+    with open(shim, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(script)
+    os.chmod(shim, 0o755)
+    os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
+    return state
+
+
+def npm_shim(base):
+    """An npm stand-in under the temporary directory: it installs a marker and never reaches the net."""
+    directory = os.path.join(base, "npm-bin")
+    state = os.path.join(base, "npm-state")
+    os.makedirs(directory, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
+    script = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "state=" + state,
+            "printf \"%s\\n\" \"$*\" >> \"$state/calls.log\"",
+            "if [ \"$1\" = \"install\" ]; then",
+            "  : > \"$state/installed\"",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = \"ls\" ]; then",
+            "  if [ -e \"$state/installed\" ]; then exit 0; else exit 1; fi",
+            "fi",
+            "printf \"the npm stand-in does not support: %s\\n\" \"$*\" >&2",
+            "exit 2",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "npm")
+    with open(shim, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(script)
+    os.chmod(shim, 0o755)
+    os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
+    return state
+
+
+def published_run(base, name, operations, check_argv=("python3", "-V")):
+    """A verified run whose approved push already published the run branch."""
+    remote = bare_remote(base, name + ".git")
+    ctx = verified_run(base, name, operations, remote=remote, check_argv=check_argv)
+    git(ctx["repo"], "branch", "main", ctx["head"])
+    status, output, error = open_document_operation(ctx, operations[0], name + "-push.json", request_id="O-P")
+    check(status == 0, "the published fixture could not open its push: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(ctx, "O-P", allowing(base, "allow-" + name + "-push.json", operation_id="O-P"), request_id="O-Q")
+    check(status == 0, "the published fixture could not decide its push: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(ctx, request_id="O-R2")
+    check(status == 0, "the published fixture could not push: " + str(status) + " " + repr(output) + " " + repr(error))
+    return ctx
+
+
+def code_of(output):
+    try:
+        return json.loads(output).get("code")
+    except ValueError:
+        return None
+'
+
+expect "atelier operation T38: an allowed commit moves the registered head exactly once" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t38-")
+try:
+    ctx = guarded_run(base)
+    status, output, error = open_commit(ctx)
+    check(status == 0, "T38: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["operation"]["kind"] == "commit", "T38: the opening names " + repr(receipt["operation"]))
+    check(receipt["operation"]["operationId"] == "O-1", "T38: the opening is " + repr(receipt["operation"]))
+    check(receipt["outcome"] == "advanced", "T38: the opening carries " + repr(receipt["outcome"]))
+    document = document_of(ctx["run"])
+    pending = document["pendingOperation"]
+    check(pending is not None, "T38: the opening registered no pending operation")
+    check(pending["state"] == "guarded", "T38: the pending operation carries " + repr(pending["state"]))
+    check(pending["guard"]["status"] == "passed", "T38: the frozen guard is " + repr(pending["guard"]))
+    check(pending["request"]["operationId"] == "O-1", "T38: the frozen request is " + repr(pending["request"]))
+    check(len(pending["projection"]["sha256"]) == 64, "T38: the projection is " + repr(pending["projection"]))
+    check(pending["projection"]["includedFiles"] == ["src/example.py"], "T38: the projection carries " + repr(pending["projection"]))
+    check(pending["decisions"] == [], "T38: the opening decided " + repr(pending["decisions"]))
+    check(pending["intent"] is None and pending["result"] is None, "T38: the opening wrote " + repr(pending))
+
+    path = allowing(base)
+    status, output, error = decide(ctx, "O-1", path)
+    check(status == 0, "T38: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    evidence = receipt["decision"]
+    check(evidence["labels"]["O-1"] == "allow", "T38: the label is " + repr(evidence["labels"]))
+    check(evidence["threshold"] == 0.7, "T38: the threshold is " + repr(evidence["threshold"]))
+    check(evidence["source"] == "response-file" and evidence["model"] is None, "T38: the source is " + repr(evidence))
+    check(evidence["pass"] == 1, "T38: the pass is " + repr(evidence["pass"]))
+    check(evidence["projection"]["sha256"] == pending["projection"]["sha256"], "T38: the decision sent another projection")
+    document = document_of(ctx["run"])
+    pending = document["pendingOperation"]
+    check(len(pending["decisions"]) == 1, "T38: the run holds " + repr(pending["decisions"]))
+    check(pending["intent"] is not None, "T38: the allow registered no execution intent")
+    check(pending["intent"]["operationId"] == "O-1", "T38: the intent is " + repr(pending["intent"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T38: the decision moved HEAD")
+
+    status, output, error = execute(ctx)
+    check(status == 0, "T38: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    check(head != ctx["head"], "T38: the commit left HEAD at " + head)
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T38: the operation made more than one commit")
+    check(git(ctx["repo"], "rev-parse", "HEAD^") == ctx["head"], "T38: the commit is not the child of the sealed base")
+    check(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", "T38: the tree is not clean")
+    check("O-1" in git(ctx["repo"], "log", "-1", "--format=%B"), "T38: the commit message does not carry the operation id")
+    document = document_of(ctx["run"])
+    check(document["state"] == "guarded", "T38: the commit left the run in " + repr(document["state"]))
+    check(document["repo"]["head"] == head, "T38: the registered head is " + repr(document["repo"]["head"]))
+    check(document["attempt"]["commitReceipt"] == "O-3", "T38: the attempt registered " + repr(document["attempt"]["commitReceipt"]))
+    pending = document["pendingOperation"]
+    check(pending["result"]["status"] == "executed", "T38: the result is " + repr(pending["result"]))
+    check(pending["result"]["probe"] == "present", "T38: the post-state is " + repr(pending["result"]))
+    sealed_receipt = json.loads(output)
+    check(sealed_receipt["operation"]["status"] == "executed", "T38: the receipt names " + repr(sealed_receipt["operation"]))
+    check(sealed_receipt["operation"]["postStateSha256"] == pending["result"]["postStateSha256"], "T38: the receipt post-state is not the recorded one")
+    sealed_bytes = read_bytes(os.path.join(ctx["run"], "run.json"))
+    sealed_revision = str(document["revision"])
+
+    status, output, error = call(
+        ctx["run"], "operation-execute", "--request-id", "O-3", "--expected-revision", sealed_revision
+    )
+    check(status == 0, "T38: the replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output) == sealed_receipt, "T38: the replay printed " + repr(output))
+    check(read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_bytes, "T38: the replay changed the document")
+    check(git(ctx["repo"], "rev-parse", "HEAD") == head, "T38: the replay moved HEAD")
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T38: the replay made a second commit")
+    print("the allowed commit moved the registered head once and its replay reproduced the document")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T39: an allow does not execute against changed or failed evidence" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t39-")
+try:
+    # The head moved after the seat allowed the commit: nothing is committed on top of it.
+    moved = guarded_run(os.path.join(base, "moved"))
+    status, output, error = open_commit(moved)
+    check(status == 0, "T39: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = decide(moved, "O-1", allowing(base, "allow-moved.json"))
+    check(status == 0, "T39: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    outside = commit(moved["repo"], "someone else moved the head")
+    status, output, error = execute(moved)
+    check(status == 1, "T39: the execute over a moved head exited " + str(status) + ": " + repr(output))
+    check(
+        code_of(output) in ("WORKSPACE_MISMATCH", "INVALID_TRANSITION"),
+        "T39: the moved head carries " + repr(code_of(output)),
+    )
+    check(git(moved["repo"], "rev-parse", "HEAD") == outside, "T39: the machine committed over the moved head")
+    check(
+        git(moved["repo"], "rev-list", "--count", moved["head"] + "..HEAD") == "1",
+        "T39: the machine made a commit of its own",
+    )
+    check(git(moved["repo"], "log", "-1", "--format=%s") == "someone else moved the head", "T39: the head is not the outside commit")
+    document = document_of(moved["run"])
+    check(document["state"] == "guarded", "T39: the refused execute left " + repr(document["state"]))
+    check(document["pendingOperation"]["result"] is None, "T39: the refused execute recorded " + repr(document["pendingOperation"]["result"]))
+
+    # The approved check turned red after the allow: the guard code of the check comes back.
+    red = guarded_run(
+        os.path.join(base, "red"),
+        check_argv=("python3", "-c", "import os, sys; sys.exit(1 if os.path.exists(\"src/red.txt\") else 0)"),
+    )
+    status, output, error = open_commit(red)
+    check(status == 0, "T39: the red fixture could not open its operation: " + repr(output) + " " + repr(error))
+    status, output, error = decide(red, "O-1", allowing(base, "allow-red.json"))
+    check(status == 0, "T39: the red fixture could not decide: " + repr(output) + " " + repr(error))
+    with open(os.path.join(red["repo"], "src", "red.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the check now fails\n")
+    status, output, error = execute(red)
+    check(status == 1, "T39: the execute over a red check exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "CHECK_FAILED", "T39: the red check carries " + repr(code_of(output)))
+    check(git(red["repo"], "rev-parse", "HEAD") == red["head"], "T39: the machine committed with a red check")
+    check(document_of(red["run"])["pendingOperation"]["result"] is None, "T39: the red check recorded a result")
+
+    # The measured diff changed after the allow: the evidence the seat saw is not the evidence now.
+    changed = guarded_run(os.path.join(base, "changed"))
+    status, output, error = open_commit(changed)
+    check(status == 0, "T39: the changed fixture could not open its operation: " + repr(output) + " " + repr(error))
+    status, output, error = decide(changed, "O-1", allowing(base, "allow-changed.json"))
+    check(status == 0, "T39: the changed fixture could not decide: " + repr(output) + " " + repr(error))
+    frozen_sha256 = document_of(changed["run"])["pendingOperation"]["frozenSha256"]
+    with open(os.path.join(changed["repo"], "src", "example.py"), "a", encoding="utf-8") as handle:
+        handle.write("\n# a line the seat never saw\n")
+    status, output, error = execute(changed)
+    check(status == 1, "T39: the execute over changed evidence exited " + str(status) + ": " + repr(output))
+    check(
+        code_of(output) in ("WORKSPACE_MISMATCH", "DIFF_INVALID", "CHECK_FAILED"),
+        "T39: the changed evidence carries " + repr(code_of(output)),
+    )
+    check(git(changed["repo"], "rev-parse", "HEAD") == changed["head"], "T39: the machine committed changed evidence")
+    document = document_of(changed["run"])
+    check(document["pendingOperation"]["result"] is None, "T39: the changed evidence recorded a result")
+    check(document["pendingOperation"]["frozenSha256"] == frozen_sha256, "T39: the frozen evidence moved")
+    check(document["state"] == "guarded", "T39: the changed evidence left " + repr(document["state"]))
+    print("an allow never ran against a moved head, a red check or changed evidence")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T40: a decisive denial stops the mandatory commit and closes in failure" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t40-")
+try:
+    ctx = guarded_run(base)
+    status, output, error = open_commit(ctx)
+    check(status == 0, "T40: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    denial = response_file(base, "deny.json", {"O-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))})
+    status, output, error = decide(ctx, "O-1", denial)
+    check(status == 1, "T40: the denial exited " + str(status) + ": " + repr(output))
+    receipt = json.loads(output)
+    check(receipt["code"] == "CONFIRMATION_DENIED", "T40: the denial carries " + repr(receipt["code"]))
+    check(receipt["outcome"] == "rejected", "T40: the denial outcome is " + repr(receipt["outcome"]))
+    check(receipt["decision"]["labels"]["O-1"] == "deny", "T40: the denial label is " + repr(receipt["decision"]["labels"]))
+    check(receipt["operation"]["status"] == "denied", "T40: the denial operation is " + repr(receipt["operation"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "failed", "T40: the denial left " + repr(document["state"]))
+    check(document["verdict"] == "failed", "T40: the denial left the verdict " + repr(document["verdict"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T40: the denial committed anyway")
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "0", "T40: the denial left commits behind")
+    pending = document["pendingOperation"]
+    check(len(pending["decisions"]) == 1, "T40: the denial recorded " + repr(pending["decisions"]))
+    check(pending["intent"] is None, "T40: the denial recorded an intent: " + repr(pending["intent"]))
+    check(pending["result"] is None, "T40: the denial recorded " + repr(pending["result"]))
+    sealed_revision = str(document["revision"])
+
+    status, output, error = execute(ctx, request_id="O-4")
+    check(status == 1, "T40: the execute after the denial exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "RUN_COMPLETED", "T40: the execute after the denial carries " + repr(code_of(output)))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T40: the execute after the denial committed")
+    document = document_of(ctx["run"])
+    check(document["state"] == "failed" and document["verdict"] == "failed", "T40: the terminal state moved")
+    check(document["revision"] == int(sealed_revision) + 1, "T40: the refused execute left revision " + repr(document["revision"]))
+    check(document["pendingOperation"]["result"] is None, "T40: the refused execute recorded a result")
+    print("a decisive denial closed the run in failure and the mandatory commit never ran")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T41: the delete guard runs before the model and removes exactly those files" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t41-")
+try:
+    def delete_fixture(name, paths, context=("ctx.txt",)):
+        """A baselined run whose request approved one delete of exactly those paths."""
+        operation = {"kind": "delete", "operationId": "O-1", "paths": list(paths)}
+        ctx = open_run(
+            os.path.join(base, name),
+            allowed=("src", "notes.txt"),
+            operations=(operation,),
+            context=context,
+            files={"outside/data.txt": "outside the scope\n", "ctx.txt": "the context of the step\n", "src/keep.py": "def keep():\n    return 1\n"},
+        )
+        status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+        check(status == 0, "T41: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+        return ctx, operation
+
+    def open_delete(ctx, operation, name):
+        path = os.path.join(ctx["base"], name)
+        write_json(path, operation)
+        return change(ctx["run"], "operation-open", "--operation", path, request_id="O-1")
+
+    # A path outside the approved scope is refused before any answer is read.
+    outside, outside_operation = delete_fixture("outside", ("outside/data.txt",))
+    status, output, error = open_delete(outside, outside_operation, "outside.json")
+    check(status == 1, "T41: the outside path exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DIFF_OUTSIDE_PATHS", "T41: the outside path carries " + repr(code_of(output)))
+    check(document_of(outside["run"])["pendingOperation"] is None, "T41: the outside path opened an operation")
+    check(os.path.exists(os.path.join(outside["repo"], "outside", "data.txt")), "T41: the outside path was removed by the refusal")
+
+    # A path the step declares as context is never a path the operation may remove.
+    inside_context, context_operation = delete_fixture("context", ("ctx.txt",))
+    status, output, error = open_delete(inside_context, context_operation, "context.json")
+    check(status == 1, "T41: the context path exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DIFF_OUTSIDE_PATHS", "T41: the context path carries " + repr(code_of(output)))
+    check(document_of(inside_context["run"])["pendingOperation"] is None, "T41: the context path opened an operation")
+    check(os.path.exists(os.path.join(inside_context["repo"], "ctx.txt")), "T41: the context path was removed by the refusal")
+
+    # A file that is not clean in HEAD is refused, and the model is never asked.
+    dirty, dirty_operation = delete_fixture("dirty", ("notes.txt",))
+    with open(os.path.join(dirty["repo"], "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("a change the run did not register\n")
+    status, output, error = open_delete(dirty, dirty_operation, "dirty.json")
+    check(status == 1, "T41: the dirty file exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T41: the dirty file carries " + repr(code_of(output)))
+    check(document_of(dirty["run"])["pendingOperation"] is None, "T41: the dirty file opened an operation")
+    check(os.path.exists(os.path.join(dirty["repo"], "notes.txt")), "T41: the dirty file was removed by the refusal")
+
+    # A clean allowed delete with an allow removes exactly the named files.
+    valid, valid_operation = delete_fixture("valid", ("notes.txt",))
+    status, output, error = open_delete(valid, valid_operation, "valid.json")
+    check(status == 0, "T41: the valid delete could not open: " + str(status) + " " + repr(output) + " " + repr(error))
+    check(json.loads(output)["operation"]["kind"] == "delete", "T41: the valid opening is " + repr(output))
+    status, output, error = decide(valid, "O-1", allowing(base, "allow-delete.json"))
+    check(status == 0, "T41: the valid delete could not decide: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(valid)
+    check(status == 0, "T41: the valid delete exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(not os.path.exists(os.path.join(valid["repo"], "notes.txt")), "T41: the named file is still on disk")
+    check(os.path.exists(os.path.join(valid["repo"], "src", "keep.py")), "T41: the delete removed a file nobody named")
+    check(os.path.exists(os.path.join(valid["repo"], "outside", "data.txt")), "T41: the delete removed an outside file")
+    status_lines = git(valid["repo"], "status", "--porcelain", "--untracked-files=all").splitlines()
+    check("D  notes.txt" in status_lines, "T41: the index holds " + repr(status_lines))
+    check(len(status_lines) == 1, "T41: the delete left " + repr(status_lines))
+    document = document_of(valid["run"])
+    check(document["state"] == "baselined", "T41: the delete left the run in " + repr(document["state"]))
+    check(
+        document["pendingOperation"]["result"]["status"] == "executed",
+        "T41: the delete recorded " + repr(document["pendingOperation"]["result"]),
+    )
+    check(
+        document["pendingOperation"]["result"]["command"] == ["git", "rm", "--", "notes.txt"],
+        "T41: the delete ran " + repr(document["pendingOperation"]["result"]["command"]),
+    )
+    print("the delete guard refused scope, context and dirty files before any model, and removed exactly the approved files")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T42: the push accepts only the registered run branch and an unforced refspec" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t42-")
+try:
+    push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+
+    # Another branch is not the branch the run registered.
+    other = verified_run(base, "branch", (push,), remote=bare_remote(base, "branch.git"))
+    git(other["repo"], "checkout", "-q", "-b", "another-branch")
+    status, output, error = open_document_operation(other, push, "branch.json")
+    check(status == 1, "T42: another branch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T42: another branch carries " + repr(code_of(output)))
+
+    # A forced push is not a form the contract holds.
+    forced = verified_run(base, "force", (push,), remote=bare_remote(base, "force.git"))
+    status, output, error = open_document_operation(
+        forced, {"kind": "push", "operationId": "O-1", "remote": "origin", "force": True}, "force.json"
+    )
+    check(status == 1, "T42: the forced push exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T42: the forced push carries " + repr(code_of(output)))
+
+    # A refspec of the caller is not a form the contract holds either.
+    refspec = verified_run(base, "refspec", (push,), remote=bare_remote(base, "refspec.git"))
+    status, output, error = open_document_operation(
+        refspec,
+        {"kind": "push", "operationId": "O-1", "remote": "origin", "refspec": "main:main"},
+        "refspec.json",
+    )
+    check(status == 1, "T42: the refspec exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T42: the refspec carries " + repr(code_of(output)))
+
+    # Another remote is not the remote the run approved.
+    elsewhere = {"kind": "push", "operationId": "O-1", "remote": "backup"}
+    backup = verified_run(base, "remote", (elsewhere,), remote=bare_remote(base, "remote.git"))
+    git(backup["repo"], "remote", "add", "backup", os.path.join(base, "remote.git"))
+    status, output, error = open_document_operation(backup, elsewhere, "remote.json")
+    check(status == 1, "T42: another remote exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T42: another remote carries " + repr(code_of(output)))
+
+    # The approved push publishes the run branch with exactly one refspec, and nothing else.
+    valid = verified_run(base, "valid", (push,), remote=bare_remote(base, "valid.git"))
+    status, output, error = open_document_operation(valid, push, "valid.json")
+    check(status == 0, "T42: the valid push could not open: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(valid, "O-1", allowing(base, "allow-push.json"))
+    check(status == 0, "T42: the valid push could not decide: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(valid)
+    check(status == 0, "T42: the valid push exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    remote_head = git(os.path.join(base, "valid.git"), "rev-parse", "refs/heads/run-branch")
+    check(remote_head == valid["verifiedHead"], "T42: the remote branch is at " + remote_head)
+    document = document_of(valid["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "executed", "T42: the push recorded " + repr(result))
+    check(
+        result["command"] == ["git", "push", "origin", "run-branch:run-branch"],
+        "T42: the push ran " + repr(result["command"]),
+    )
+    check(result["probe"] == "present", "T42: the push post-state is " + repr(result))
+    check(document["state"] == "verified", "T42: the push left the run in " + repr(document["state"]))
+    print("the push accepted only the registered branch, remote and unforced refspec, and published once")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T43: the rebase invalidates the review without resetting its repair budget" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t43-")
+try:
+    def advance_base(ctx):
+        """A base branch at the sealed base commit, advanced by one commit of its own."""
+        git(ctx["repo"], "branch", "main", ctx["head"])
+        git(ctx["repo"], "checkout", "-q", "main")
+        with open(os.path.join(ctx["repo"], "main.txt"), "w", encoding="utf-8") as handle:
+            handle.write("the base moved\n")
+        git(ctx["repo"], "add", "-A")
+        git(ctx["repo"], "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "advance the base")
+        tip = git(ctx["repo"], "rev-parse", "main")
+        git(ctx["repo"], "checkout", "-q", "run-branch")
+        return tip
+
+    rebase = {"kind": "rebase", "operationId": "O-1", "baseRef": "main"}
+
+    # Another base is not one the run approved.
+    elsewhere = verified_run(base, "base", (rebase,))
+    advance_base(elsewhere)
+    status, output, error = open_document_operation(
+        elsewhere, {"kind": "rebase", "operationId": "O-1", "baseRef": "side"}, "base.json"
+    )
+    check(status == 1, "T43: another base exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T43: another base carries " + repr(code_of(output)))
+
+    # An approved base the run branch does not come from is refused by the guard.
+    unrelated = verified_run(base, "unrelated", ({"kind": "rebase", "operationId": "O-1", "baseRef": "side"},))
+    git(unrelated["repo"], "checkout", "-q", "--orphan", "side")
+    with open(os.path.join(unrelated["repo"], "side.txt"), "w", encoding="utf-8") as handle:
+        handle.write("a history of its own\n")
+    git(unrelated["repo"], "add", "side.txt")
+    git(unrelated["repo"], "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "side")
+    git(unrelated["repo"], "checkout", "-q", "run-branch")
+    status, output, error = open_document_operation(
+        unrelated, {"kind": "rebase", "operationId": "O-1", "baseRef": "side"}, "unrelated.json"
+    )
+    check(status == 1, "T43: the unrelated base exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T43: the unrelated base carries " + repr(code_of(output)))
+
+    # Another branch is not the branch the run registered.
+    other = verified_run(base, "branch", (rebase,))
+    advance_base(other)
+    git(other["repo"], "checkout", "-q", "-b", "another-branch")
+    status, output, error = open_document_operation(other, rebase, "branch.json")
+    check(status == 1, "T43: another branch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T43: another branch carries " + repr(code_of(output)))
+
+    # The approved rebase turns the verified run back to guarded and keeps its repair budget.
+    valid = verified_run(base, "valid", (rebase,))
+    tip = advance_base(valid)
+    document = document_of(valid["run"])
+    before = dict(document["attempts"])
+    revision_before = document["revision"]
+    status, output, error = open_document_operation(valid, rebase, "valid.json")
+    check(status == 0, "T43: the valid rebase could not open: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(valid, "O-1", allowing(base, "allow-rebase.json"))
+    check(status == 0, "T43: the valid rebase could not decide: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(valid)
+    check(status == 0, "T43: the valid rebase exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    head = git(valid["repo"], "rev-parse", "HEAD")
+    check(head != valid["verifiedHead"], "T43: the rebase did not move HEAD")
+    check(git(valid["repo"], "rev-parse", "HEAD^") == tip, "T43: the rebased head is not the child of the new base")
+    document = document_of(valid["run"])
+    check(document["state"] == "guarded", "T43: the rebase left the run in " + repr(document["state"]))
+    check(document["review"] is None, "T43: the rebase kept the review " + repr(document["review"]))
+    check(document["verdict"] is None, "T43: the rebase kept the verdict " + repr(document["verdict"]))
+    check(document["attempts"]["repair"] == before["repair"], "T43: the rebase reset the repair count to " + repr(document["attempts"]))
+    check(
+        {key: document["attempts"][key] for key in ("implementation", "repair", "review")}
+        == {key: before[key] for key in ("implementation", "repair", "review")},
+        "T43: the rebase moved the counters to " + repr(document["attempts"]),
+    )
+    check(document["repo"]["head"] == head, "T43: the registered head is " + repr(document["repo"]["head"]))
+    check(document["revision"] == revision_before + 3, "T43: the rebase left revision " + repr(document["revision"]))
+    check(
+        document["pendingOperation"]["result"]["command"] == ["git", "rebase", "main"],
+        "T43: the rebase ran " + repr(document["pendingOperation"]["result"]["command"]),
+    )
+    print("the rebase accepted only the registered branch and the approved base, and invalidated the old review")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T44: the pull request is a draft of the registered branch against the registered base" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_machine
+
+base = tempfile.mkdtemp(prefix="atelier-operation-t44-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    body = os.path.join(base, "body.md")
+    with open(body, "w", encoding="utf-8") as handle:
+        handle.write("the body of the draft pull request\n")
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": body}
+    state = gh_shim(base)
+
+    # Not a single merge variant exists in the closed contract.
+    check("merge" not in atelier_machine.OPERATION_KINDS, "T44: the contract carries " + repr(atelier_machine.OPERATION_KINDS))
+    check(
+        sorted(atelier_machine.OPERATION_KINDS) == ["commit", "delete", "global-install", "open-pr", "push", "rebase"],
+        "T44: the kinds are " + repr(atelier_machine.OPERATION_KINDS),
+    )
+    refused_merge = atelier_machine.parse_operation({"kind": "merge", "operationId": "O-1", "ref": "main"})
+    check(isinstance(refused_merge, atelier_machine.Failure), "T44: the contract parsed a merge")
+    check(refused_merge.code == "TOOL_REFUSED", "T44: the merge carries " + repr(refused_merge.code))
+
+    # A pull request that already exists for the branch is not opened twice.
+    existing = published_run(base, "existing", (push, pull))
+    with open(os.path.join(state, "pr-run-branch.json"), "w", encoding="utf-8") as handle:
+        handle.write("[{\"number\": 3, \"url\": \"https://example.invalid/repo/pull/3\", \"baseRefName\": \"main\"}]\n")
+    status, output, error = open_document_operation(existing, pull, "existing.json")
+    check(status == 1, "T44: the existing pull request exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T44: the existing pull request carries " + repr(code_of(output)) + " " + repr(output))
+    os.remove(os.path.join(state, "pr-run-branch.json"))
+
+    # A base of its own is not a form the contract holds.
+    another_base = published_run(base, "another", (push, pull))
+    status, output, error = open_document_operation(
+        another_base, {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": body, "base": "develop"}, "another.json"
+    )
+    check(status == 1, "T44: another base exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T44: another base carries " + repr(code_of(output)))
+
+    # A dirty tree, a red check and a run that is not verified are refused before the tool.
+    dirty = published_run(base, "dirty", (push, pull))
+    with open(os.path.join(dirty["repo"], "src", "dirty.txt"), "w", encoding="utf-8") as handle:
+        handle.write("not committed\n")
+    status, output, error = open_document_operation(dirty, pull, "dirty.json")
+    check(status == 1, "T44: the dirty tree exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T44: the dirty tree carries " + repr(code_of(output)))
+    os.remove(os.path.join(dirty["repo"], "src", "dirty.txt"))
+
+    red = published_run(
+        base,
+        "red",
+        (push, pull),
+        check_argv=(
+            "python3",
+            "-c",
+            "import subprocess, sys; sys.exit(subprocess.run([\"git\", \"config\", \"--get\", \"atelier.red\"]).returncode == 0)",
+        ),
+    )
+    git(red["repo"], "config", "atelier.red", "1")
+    status, output, error = open_document_operation(red, pull, "red.json")
+    check(status == 1, "T44: the red check exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "CHECK_FAILED", "T44: the red check carries " + repr(code_of(output)) + " " + repr(error))
+
+    guarded = guarded_run(os.path.join(base, "guarded"), operations=(pull,))
+    status, output, error = open_document_operation(guarded, pull, "guarded.json")
+    check(status == 1, "T44: the unverified run exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T44: the unverified run carries " + repr(code_of(output)))
+
+    # The verified run with its push registered opens one draft against the registered base.
+    valid = published_run(base, "valid", (push, pull))
+    status, output, error = open_document_operation(valid, pull, "valid.json")
+    check(status == 0, "T44: the valid pull request could not open: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(valid, "O-1", allowing(base, "allow-pr.json"))
+    check(status == 0, "T44: the valid pull request could not decide: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(valid)
+    check(status == 0, "T44: the valid pull request exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    creates = [line for line in calls if line.startswith("pr create")]
+    check(len(creates) == 1, "T44: the tool was called " + repr(creates))
+    check(
+        creates[0] == "pr create --draft --head run-branch --base main --title the run --body-file " + body,
+        "T44: the tool was called with " + repr(creates[0]),
+    )
+    document = document_of(valid["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "executed", "T44: the pull request recorded " + repr(result))
+    check(result["pr"]["number"] == 7, "T44: the pull request recorded " + repr(result))
+    check(result["pr"]["url"] == "https://example.invalid/repo/pull/7", "T44: the pull request recorded " + repr(result))
+    check(result["pr"]["base"] == "main", "T44: the pull request recorded " + repr(result))
+    check(document["state"] == "completed", "T44: the pull request left the run in " + repr(document["state"]))
+    check(document["verdict"] == "verified", "T44: the pull request left the verdict " + repr(document["verdict"]))
+    print("the draft pull request went out of the registered branch against the registered base, and no merge exists")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T45: the global install is pinned and the uninstall never reaches the model" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t45-")
+try:
+    def install_operation(argv, verify=None):
+        return {
+            "kind": "global-install",
+            "operationId": "O-1",
+            "argv": list(argv),
+            "verifyArgv": list(
+                verify or ("npm", "ls", "--global", "example-tool@1.2.3", "--depth=0")
+            ),
+        }
+
+    pinned = install_operation(("npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"))
+
+    def initialized(name, operation):
+        ctx = open_run(os.path.join(base, name), operations=(operation,))
+        check(document_of(ctx["run"])["state"] == "initialized", "T45: the fixture is not initialized")
+        return ctx
+
+    def open_install(ctx, operation, name, request_id="O-1"):
+        path = os.path.join(ctx["base"], name)
+        write_json(path, operation)
+        return change(ctx["run"], "operation-open", "--operation", path, request_id=request_id)
+
+    state = npm_shim(base)
+
+    # An argument vector the run did not approve never reaches the tool or the model.
+    denying = initialized("argv", pinned)
+    status, output, error = open_install(
+        denying, install_operation(("npm", "install", "--global", "other-tool@1.2.3", "--ignore-scripts")), "argv.json"
+    )
+    check(status == 1, "T45: the unapproved argv exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T45: the unapproved argv carries " + repr(code_of(output)) + " " + repr(error))
+
+    # A range instead of an exact version is not a pinned install.
+    floating = initialized("floating", install_operation(("npm", "install", "--global", "example-tool@latest", "--ignore-scripts")))
+    status, output, error = open_install(
+        floating, install_operation(("npm", "install", "--global", "example-tool@latest", "--ignore-scripts")), "floating.json"
+    )
+    check(status == 1, "T45: the floating version exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T45: the floating version carries " + repr(code_of(output)))
+
+    # Lifecycle scripts are not approved by this contract.
+    scripts = initialized("scripts", install_operation(("npm", "install", "--global", "example-tool@1.2.3")))
+    status, output, error = open_install(
+        scripts, install_operation(("npm", "install", "--global", "example-tool@1.2.3")), "scripts.json"
+    )
+    check(status == 1, "T45: the lifecycle scripts exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T45: the lifecycle scripts carry " + repr(code_of(output)))
+
+    # A global uninstall is handled by a person and is refused before any model.
+    removal = install_operation(("npm", "uninstall", "--global", "example-tool@1.2.3"))
+    uninstall = initialized("uninstall", removal)
+    status, output, error = open_install(uninstall, removal, "uninstall.json")
+    check(status == 1, "T45: the uninstall exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T45: the uninstall carries " + repr(code_of(output)))
+    status, output, error = open_install(
+        uninstall,
+        {"kind": "global-uninstall", "operationId": "O-1", "argv": ["npm", "uninstall", "--global", "example-tool@1.2.3"]},
+        "kind.json",
+        request_id="O-2",
+    )
+    check(status == 1, "T45: the uninstall kind exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TOOL_REFUSED", "T45: the uninstall kind carries " + repr(code_of(output)))
+    for fixture in (denying, floating, scripts, uninstall):
+        check(document_of(fixture["run"])["pendingOperation"] is None, "T45: a refusal opened an operation")
+        check(document_of(fixture["run"])["state"] == "initialized", "T45: a refusal moved the run")
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8") if os.path.exists(os.path.join(state, "calls.log")) else ""
+    check(calls == "", "T45: the tool ran for a refused install: " + repr(calls))
+
+    # The approved pinned install runs once and its own probe turns green.
+    valid = initialized("valid", pinned)
+    status, output, error = open_install(valid, pinned, "valid.json")
+    check(status == 0, "T45: the pinned install could not open: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = decide(valid, "O-1", allowing(base, "allow-install.json"))
+    check(status == 0, "T45: the pinned install could not decide: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = execute(valid)
+    check(status == 0, "T45: the pinned install exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    installs = [line for line in calls if line.startswith("install")]
+    check(len(installs) == 1, "T45: the tool installed " + repr(installs))
+    check(
+        installs[0] == "install --global example-tool@1.2.3 --ignore-scripts",
+        "T45: the tool ran " + repr(installs[0]),
+    )
+    checks = [line for line in calls if line.startswith("ls")]
+    check(len(checks) == 4, "T45: the verify probe ran " + repr(checks))
+    check(
+        all(line == "ls --global example-tool@1.2.3 --depth=0" for line in checks),
+        "T45: the verify probe ran " + repr(checks),
+    )
+    document = document_of(valid["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "executed", "T45: the install recorded " + repr(result))
+    check(result["probe"] == "present", "T45: the install post-state is " + repr(result))
+    check(result["command"] == ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"], "T45: the install ran " + repr(result["command"]))
+    check(document["state"] == "initialized", "T45: the install left the run in " + repr(document["state"]))
+    print("the pinned install ran once and its probe turned green, and no uninstall reached the tool or the model")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T46: an execution intent is reconciled without repeating its effect" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t46-")
+try:
+    # The commit happened while the document still carried only the intent.
+    crashed_commit = guarded_run(os.path.join(base, "commit"))
+    status, output, error = open_commit(crashed_commit)
+    check(status == 0, "T46: the commit fixture could not open: " + repr(output) + " " + repr(error))
+    status, output, error = decide(crashed_commit, "O-1", allowing(base, "allow-commit.json"))
+    check(status == 0, "T46: the commit fixture could not decide: " + repr(output) + " " + repr(error))
+    pending = document_of(crashed_commit["run"])["pendingOperation"]
+    check(pending["intent"] is not None and pending["result"] is None, "T46: the intent is " + repr(pending))
+    git(crashed_commit["repo"], "add", "-A")
+    git(
+        crashed_commit["repo"],
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        pending["request"]["message"],
+    )
+    crashed_head = git(crashed_commit["repo"], "rev-parse", "HEAD")
+    status, output, error = execute(crashed_commit, request_id="O-9")
+    check(status == 0, "T46: the commit reconciliation exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["operation"]["status"] == "reconciled", "T46: the commit records " + repr(receipt["operation"]))
+    document = document_of(crashed_commit["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "reconciled", "T46: the commit result is " + repr(result))
+    check(result["command"] == [], "T46: the reconciliation ran " + repr(result["command"]))
+    check(git(crashed_commit["repo"], "rev-parse", "HEAD") == crashed_head, "T46: the reconciliation committed again")
+    check(
+        git(crashed_commit["repo"], "rev-list", "--count", crashed_commit["head"] + "..HEAD") == "1",
+        "T46: the reconciliation left a second commit",
+    )
+    check(document["repo"]["head"] == crashed_head, "T46: the registered head is " + repr(document["repo"]["head"]))
+    check(document["state"] == "guarded", "T46: the reconciliation left " + repr(document["state"]))
+
+    # The push happened while the document still carried only the intent.
+    push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    crashed_push = verified_run(os.path.join(base, "push"), "push", (push,), remote=bare_remote(base, "push.git"))
+    status, output, error = open_document_operation(crashed_push, push, "push.json")
+    check(status == 0, "T46: the push fixture could not open: " + repr(output) + " " + repr(error))
+    status, output, error = decide(crashed_push, "O-1", allowing(base, "allow-push.json"))
+    check(status == 0, "T46: the push fixture could not decide: " + repr(output) + " " + repr(error))
+    git(crashed_push["repo"], "push", "origin", "run-branch:run-branch")
+    status, output, error = execute(crashed_push, request_id="O-9")
+    check(status == 0, "T46: the push reconciliation exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(crashed_push["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "reconciled", "T46: the push result is " + repr(result))
+    check(result["command"] == [], "T46: the reconciliation pushed again: " + repr(result["command"]))
+    check(result["probe"] == "present", "T46: the push post-state is " + repr(result))
+    check(
+        git(os.path.join(base, "push.git"), "rev-parse", "refs/heads/run-branch") == crashed_push["verifiedHead"],
+        "T46: the remote branch moved",
+    )
+
+    # The delete happened while the document still carried only the intent.
+    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    crashed_delete = open_run(os.path.join(base, "delete"), allowed=("src", "notes.txt"), operations=(removal,))
+    status, output, error = change(crashed_delete["run"], "baseline", request_id="B-1")
+    check(status == 0, "T46: the delete fixture could not baseline: " + repr(output) + " " + repr(error))
+    status, output, error = open_document_operation(crashed_delete, removal, "delete.json")
+    check(status == 0, "T46: the delete fixture could not open: " + repr(output) + " " + repr(error))
+    status, output, error = decide(crashed_delete, "O-1", allowing(base, "allow-delete.json"))
+    check(status == 0, "T46: the delete fixture could not decide: " + repr(output) + " " + repr(error))
+    git(crashed_delete["repo"], "rm", "--", "notes.txt")
+    status, output, error = execute(crashed_delete, request_id="O-9")
+    check(status == 0, "T46: the delete reconciliation exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(crashed_delete["run"])
+    result = document["pendingOperation"]["result"]
+    check(result["status"] == "reconciled", "T46: the delete result is " + repr(result))
+    check(result["command"] == [], "T46: the reconciliation removed again: " + repr(result["command"]))
+    check(not os.path.exists(os.path.join(crashed_delete["repo"], "notes.txt")), "T46: the deleted file came back")
+
+    # A rebase whose post-state cannot be established stops for a person instead of repeating.
+    rebase = {"kind": "rebase", "operationId": "O-1", "baseRef": "main"}
+    crashed_rebase = verified_run(os.path.join(base, "rebase"), "rebase", (rebase,))
+    git(crashed_rebase["repo"], "branch", "main", crashed_rebase["head"])
+    git(crashed_rebase["repo"], "checkout", "-q", "main")
+    with open(os.path.join(crashed_rebase["repo"], "main.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base moved\n")
+    git(crashed_rebase["repo"], "add", "-A")
+    git(crashed_rebase["repo"], "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "advance the base")
+    git(crashed_rebase["repo"], "checkout", "-q", "run-branch")
+    status, output, error = open_document_operation(crashed_rebase, rebase, "rebase.json")
+    check(status == 0, "T46: the rebase fixture could not open: " + repr(output) + " " + repr(error))
+    status, output, error = decide(crashed_rebase, "O-1", allowing(base, "allow-rebase.json"))
+    check(status == 0, "T46: the rebase fixture could not decide: " + repr(output) + " " + repr(error))
+    git(crashed_rebase["repo"], "rebase", "main")
+    rebased_head = git(crashed_rebase["repo"], "rev-parse", "HEAD")
+    git(crashed_rebase["repo"], "checkout", "-q", "main")
+    with open(os.path.join(crashed_rebase["repo"], "main-again.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base moved twice\n")
+    git(crashed_rebase["repo"], "add", "-A")
+    git(crashed_rebase["repo"], "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "advance the base again")
+    git(crashed_rebase["repo"], "checkout", "-q", "run-branch")
+    status, output, error = execute(crashed_rebase, request_id="O-9")
+    check(status == 1, "T46: the unknown rebase exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "HUMAN_APPROVAL_REQUIRED", "T46: the unknown rebase carries " + repr(code_of(output)))
+    check(git(crashed_rebase["repo"], "rev-parse", "HEAD") == rebased_head, "T46: the unknown rebase ran again")
+    document = document_of(crashed_rebase["run"])
+    check(document["pendingOperation"]["result"] is None, "T46: the unknown rebase recorded " + repr(document["pendingOperation"]["result"]))
+    check(document["state"] == "verified", "T46: the unknown rebase left " + repr(document["state"]))
+    print("each recorded intent was reconciled from its post-state, and the unknown rebase stopped for a person")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+# pablo-atelier S8 decision-escalation: two passes of one seat over growing evidence,
+# the recommendation of the analyst, the degradation of an unverified row, the
+# terminal condition a person resolves, and the single batch of plan questions.
+# Each case drives the machine as the skill does, from a run whose decision seat is
+# a saved response, and reads back the document, the receipts and the repository.
+atelier_escalation_python='
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+os.environ["ATELIER_DECISION_TIMEOUT_SECONDS"] = "30"
+for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+    os.environ.pop(name, None)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout.strip()
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def read_json(path):
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def document_of(run):
+    return read_json(os.path.join(run, "run.json"))
+
+
+def revision_of(run):
+    return document_of(run)["revision"]
+
+
+def call(run, *args):
+    completed = subprocess.run((sys.executable, machine, run) + tuple(args), capture_output=True, text=True)
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def change(run, command, *args, request_id):
+    return call(run, command, *args, "--request-id", request_id, "--expected-revision", str(revision_of(run)))
+
+
+def code_of(output):
+    try:
+        return json.loads(output).get("code")
+    except ValueError:
+        return None
+
+
+def reason_of(output):
+    try:
+        return json.loads(output).get("reason")
+    except ValueError:
+        return None
+
+
+def fixture(name):
+    return os.path.join(fixtures, name)
+
+
+def body(marker):
+    """A text long enough that one whole section of it spends more than a small budget."""
+    lines = ["def " + marker + "():"] + ["    return " + str(index) + "  # " + marker for index in range(1, 120)]
+    return "\n".join(lines) + "\n"
+
+
+def request_document(plan_sha256, head, allowed, area, context, questions, run_id):
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": plan_sha256,
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": list(area),
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "decision escalation",
+                "objective": "close the escalation of one question",
+                "testIntent": "an unverified row never authorizes",
+                "allowedPaths": list(allowed),
+                "contextPaths": list(context),
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S8 decision-escalation",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": list(questions),
+        "operations": [],
+    }
+
+
+def open_run(base, name, first_bytes=4096, second_bytes=200000, files=None, allowed=("src",), area=("src",), context=(), questions=()):
+    """A repository on its run branch, its approved request and revision 1, with its budgets frozen."""
+    os.environ["ATELIER_DECISION_STATE_BYTES"] = str(first_bytes)
+    os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = str(second_bytes)
+    directory = os.path.join(base, name)
+    os.makedirs(directory)
+    repo = os.path.join(directory, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    for path, content in (files or {}).items():
+        target = os.path.join(repo, path)
+        if os.path.dirname(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(fixture("plan.txt"))
+    plan_path = os.path.join(directory, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    request_path = os.path.join(directory, "request.json")
+    write_json(
+        request_path,
+        request_document(
+            hashlib.sha256(plan).hexdigest(), head, allowed, area, context, questions, "run-escalation"
+        ),
+    )
+    run = os.path.join(directory, "run")
+    os.makedirs(run)
+    status, output, error = call(
+        run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error),
+    )
+    return {"base": directory, "repo": repo, "run": run, "head": head, "plan": plan_path}
+
+
+def escalated_run(base, name, edits=None, first_bytes=4096, second_bytes=200000, example=None):
+    """A run whose attempt passed its guards, with two files the passes can cut apart."""
+    files = {"src/alpha.py": body("alpha"), "src/beta.py": body("beta")}
+    files.update(edits or {})
+    ctx = open_run(base, name, first_bytes, second_bytes, files=files)
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "implement-record", "--report", fixture("workflow-report-done.md"), request_id="I-2"
+    )
+    check(status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write(body("example") if example is None else example)
+    status, output, error = change(ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    check(status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(document_of(ctx["run"])["state"] == "guarded", "the guarded run holds " + repr(document_of(ctx["run"])["state"]))
+    return ctx
+
+
+def open_commit(ctx, request_id="O-1"):
+    status, output, error = change(ctx["run"], "operation-open", "--kind", "commit", request_id=request_id)
+    check(status == 0, "operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    return ctx
+
+
+def decide(ctx, name, pass_number, request_id):
+    return change(
+        ctx["run"],
+        "operation-decide",
+        "--pass",
+        pass_number,
+        "--response-file",
+        name if os.path.isabs(name) else fixture(name),
+        request_id=request_id,
+    )
+
+
+def recommendation(ctx, scope, name, request_id):
+    return change(
+        ctx["run"], "decision-analyst", "--scope", scope, "--recommendation", fixture(name), request_id=request_id
+    )
+
+
+def approval_file(ctx, name):
+    """The approval a person writes, naming the request and the payload the run waits on."""
+    needs = document_of(ctx["run"])["pendingOperation"]["escalation"]["needsHuman"]
+    path = os.path.join(ctx["base"], name)
+    write_json(path, {"requestId": needs["requestId"], "payloadSha256": needs["payloadSha256"]})
+    return path
+
+
+def human(ctx, scope, approval, plan=None, request_id="H-1"):
+    args = ["--scope", scope, "--approval", approval]
+    if plan is not None:
+        args += ["--plan", plan]
+    return change(ctx["run"], "decision-human", *args, request_id=request_id)
+
+
+def escalate_to_analyst(ctx):
+    """The two passes of the seat, both uncertain, over a projection that grew."""
+    status, output, error = decide(ctx, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "the uncertain first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "the uncertain first pass carries " + repr(code_of(output)))
+    status, output, error = decide(ctx, "escalation-pass-uncertain.json", "2", "D-2")
+    check(status == 1, "the uncertain second pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "the uncertain second pass carries " + repr(code_of(output)))
+    pending = document_of(ctx["run"])["pendingOperation"]
+    check(pending["escalation"]["stage"] == "analyst", "the escalation is at " + repr(pending["escalation"]["stage"]))
+    return pending
+
+
+def escalation_of(document):
+    return document["pendingOperation"]["escalation"]
+
+
+def questions_of(projection):
+    return json.loads(projection["state"])["questions"]
+
+
+def patches_of(projection):
+    return {item["path"]: item["patch"] for item in json.loads(projection["state"])["diff"]["files"]}
+'
+
+expect "atelier escalation T47: only an unresolved first pass opens the second, and the second carries more evidence" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t47-")
+try:
+    # A decisive answer closes the case in one pass: a second one is never asked.
+    allowed = escalated_run(base, "allowed")
+    open_commit(allowed)
+    status, output, error = decide(allowed, "escalation-pass-allowed.json", "1", "D-1")
+    check(status == 0, "T47: the allowed first pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["decision"]["pass"] == 1, "T47: the allowed pass is " + repr(receipt["decision"]["pass"]))
+    check(
+        receipt["decision"]["labels"] == {"O-1": "allow"},
+        "T47: the allowed labels are " + repr(receipt["decision"]["labels"]),
+    )
+    document = document_of(allowed["run"])
+    check(document["attempts"]["decision"] == 1, "T47: the allowed first pass spent " + repr(document["attempts"]["decision"]))
+    check(escalation_of(document)["stage"] == "authorized", "T47: the allowed escalation is " + repr(escalation_of(document)["stage"]))
+    check(len(escalation_of(document)["projections"]) == 1, "T47: the allowed escalation collected " + repr(escalation_of(document)["projections"]))
+    status, output, error = decide(allowed, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T47: the second pass after an allow exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T47: the second pass after an allow carries " + repr(code_of(output)))
+    check(document_of(allowed["run"])["attempts"]["decision"] == 1, "T47: the refused second pass spent a call")
+
+    # A decisive denial closes it with one call as well.
+    denied = escalated_run(base, "denied")
+    open_commit(denied)
+    status, output, error = decide(denied, "escalation-pass-denied.json", "1", "D-1")
+    check(status == 1, "T47: the denied first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "CONFIRMATION_DENIED", "T47: the denied first pass carries " + repr(code_of(output)))
+    check(document_of(denied["run"])["attempts"]["decision"] == 1, "T47: the denial spent a second call")
+
+    # Only a first pass that left the question open opens the second one.
+    uncertain = escalated_run(base, "uncertain")
+    open_commit(uncertain)
+    status, output, error = decide(uncertain, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T47: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T47: the uncertain first pass carries " + repr(code_of(output)))
+    document = document_of(uncertain["run"])
+    check(escalation_of(document)["stage"] == "pass-2", "T47: the uncertain escalation is " + repr(escalation_of(document)["stage"]))
+    first = escalation_of(document)["projections"][0]
+    check(first["omittedFiles"] != [], "T47: the first pass left nothing out: " + repr(first))
+    status, output, error = decide(uncertain, "escalation-pass-allowed.json", "2", "D-2")
+    check(status == 0, "T47: the second pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output)["decision"]["pass"] == 2, "T47: the second pass is " + repr(json.loads(output)["decision"]["pass"]))
+    document = document_of(uncertain["run"])
+    escalation = escalation_of(document)
+    check(len(escalation["projections"]) == 2, "T47: the escalation collected " + repr(escalation["projections"]))
+    second = escalation["projections"][1]
+    check(
+        second["includedDiffBytes"] > first["includedDiffBytes"]
+        or len(second["includedFiles"]) > len(first["includedFiles"]),
+        "T47: the second projection did not grow: " + repr((first["includedDiffBytes"], second["includedDiffBytes"])),
+    )
+    check(
+        second["originalDiffBytes"] == first["originalDiffBytes"],
+        "T47: the two passes measured different evidence: "
+        + repr((first["originalDiffBytes"], second["originalDiffBytes"])),
+    )
+    questions = questions_of(second)
+    check(sorted(questions) == ["O-1"], "T47: the second pass asked " + repr(sorted(questions)))
+    criteria = questions["O-1"]["criteria"]
+    check(sorted(criteria) == ["allow", "deny", "uncertain"], "T47: the second pass carries " + repr(sorted(criteria)))
+    check(
+        sorted(questions_of(first)["O-1"]["criteria"]) == sorted(criteria),
+        "T47: the second pass changed the closed vocabulary",
+    )
+    instructions = questions["O-1"]["instructions"]
+    patches = patches_of(second)
+    for path in first["omittedFiles"]:
+        check(path in instructions, "T47: the second question does not name " + path)
+        check(patches[path] in instructions, "T47: the second question does not carry " + path + " complete")
+    for label in ("allow", "deny", "uncertain"):
+        check(
+            label + ": " in instructions,
+            "T47: the second question does not state the " + label + " criterion on its own",
+        )
+    check(len(patches) > len(first["includedFiles"]), "T47: the second state carries " + repr(sorted(patches)))
+    check(document["attempts"]["decision"] == 2, "T47: the two passes spent " + repr(document["attempts"]["decision"]))
+    check(escalation["stage"] == "authorized", "T47: the escalation of an allowed second pass is " + repr(escalation["stage"]))
+    check(document["pendingOperation"]["intent"] is not None, "T47: the allowed second pass recorded no intent")
+    print("only an unresolved first pass opened the second, and the second carried more evidence")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T48: a denial of the analyst closes without executing" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t48-")
+try:
+    ctx = escalated_run(base, "denied")
+    open_commit(ctx)
+    pending = escalate_to_analyst(ctx)
+    check(len(pending["decisions"]) == 2, "T48: the run decided " + repr(pending["decisions"]))
+    check(pending["result"] is None, "T48: the escalation executed " + repr(pending["result"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T48: the escalation moved HEAD")
+    status, output, error = recommendation(ctx, "operation", "escalation-analyst-deny.json", "A-1")
+    check(status == 1, "T48: the denial exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "CONFIRMATION_DENIED", "T48: the denial carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(document["state"] == "failed", "T48: the denial left the run in " + repr(document["state"]))
+    check(document["verdict"] == "failed", "T48: the denial left the verdict " + repr(document["verdict"]))
+    check(document["pendingOperation"]["result"] is None, "T48: the denial executed " + repr(document["pendingOperation"]["result"]))
+    check(document["pendingOperation"]["intent"] is None, "T48: the denial recorded an intent")
+    check(escalation_of(document)["analyst"]["labels"] == {"O-1": "deny"}, "T48: the row reads " + repr(escalation_of(document)["analyst"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T48: the denial moved HEAD")
+    check(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") != "", "T48: the denial left the workspace clean")
+    status, output, error = change(ctx["run"], "operation-execute", request_id="X-1")
+    check(status == 1, "T48: the execute after a denial exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "RUN_COMPLETED", "T48: the execute after a denial carries " + repr(code_of(output)))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T48: the execute after a denial moved HEAD")
+    print("the analyst denied the operation and no effect of the operation ever ran")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T49: an allow of the analyst executes only with non-empty evidence and never beats a guard" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t49-")
+try:
+    # Verified evidence authorizes, and the operation runs under every guard again.
+    verified = escalated_run(base, "verified")
+    open_commit(verified)
+    escalate_to_analyst(verified)
+    status, output, error = recommendation(verified, "operation", "escalation-analyst-allow-verified.json", "A-1")
+    check(status == 0, "T49: the verified allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(verified["run"])
+    check(document["pendingOperation"]["intent"] is not None, "T49: the verified allow recorded no intent")
+    check(escalation_of(document)["analyst"]["labels"] == {"O-1": "allow"}, "T49: the verified row is " + repr(escalation_of(document)["analyst"]))
+    status, output, error = change(verified["run"], "operation-execute", request_id="X-1")
+    check(status == 0, "T49: the verified execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(git(verified["repo"], "rev-list", "--count", verified["head"] + "..HEAD") == "1", "T49: the verified allow made other commits")
+
+    # Inferred evidence authorizes too.
+    inferred = escalated_run(base, "inferred")
+    open_commit(inferred)
+    escalate_to_analyst(inferred)
+    status, output, error = recommendation(inferred, "operation", "escalation-analyst-allow-inferred.json", "A-1")
+    check(status == 0, "T49: the inferred allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(inferred["run"], "operation-execute", request_id="X-1")
+    check(status == 0, "T49: the inferred execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(git(inferred["repo"], "rev-list", "--count", inferred["head"] + "..HEAD") == "1", "T49: the inferred allow made other commits")
+
+    # An unverified row is degraded by code, and the run stops for a person.
+    unverified = escalated_run(base, "unverified")
+    open_commit(unverified)
+    escalate_to_analyst(unverified)
+    status, output, error = recommendation(unverified, "operation", "escalation-analyst-allow-unverified.json", "A-1")
+    check(status == 1, "T49: the unverified allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T49: the unverified allow carries " + repr(code_of(output)))
+    document = document_of(unverified["run"])
+    needs = escalation_of(document)["needsHuman"]
+    check(needs is not None, "T49: the unverified allow recorded no human condition")
+    check(needs["state"] == "NEEDS_HUMAN", "T49: the human condition is " + repr(needs["state"]))
+    check(
+        escalation_of(document)["analyst"]["labels"] == {"O-1": "uncertain"},
+        "T49: the unverified row was not degraded: " + repr(escalation_of(document)["analyst"]),
+    )
+    check("decision-human" in needs["resumeCommand"], "T49: the human condition names no resume command: " + repr(needs))
+    check(document["pendingOperation"]["intent"] is None, "T49: the degraded allow recorded an intent")
+    status, output, error = change(unverified["run"], "operation-execute", request_id="X-1")
+    check(status == 1, "T49: the execute after a degraded allow exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "CONFIRMATION_DENIED", "T49: the execute after a degraded allow carries " + repr(code_of(output)))
+    check(git(unverified["repo"], "rev-parse", "HEAD") == unverified["head"], "T49: the degraded allow moved HEAD")
+
+    # A person may approve it, and the guard still decides: a changed workspace never runs.
+    approval = approval_file(unverified, "approval.json")
+    status, output, error = human(unverified, "operation", approval, request_id="H-1")
+    check(status == 0, "T49: the human approval exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(document_of(unverified["run"])["pendingOperation"]["intent"] is not None, "T49: the approval recorded no intent")
+    with open(os.path.join(unverified["repo"], "src", "example.py"), "a", encoding="utf-8") as handle:
+        handle.write("# a line the seat never saw\n")
+    status, output, error = change(unverified["run"], "operation-execute", request_id="X-2")
+    check(status == 1, "T49: the changed guard exited " + str(status) + ": " + repr(output))
+    check(
+        code_of(output) in ("WORKSPACE_MISMATCH", "DIFF_INVALID", "CHECK_FAILED"),
+        "T49: the changed guard carries " + repr(code_of(output)),
+    )
+    check(git(unverified["repo"], "rev-parse", "HEAD") == unverified["head"], "T49: the approval beat the changed guard")
+    check(
+        document_of(unverified["run"])["pendingOperation"]["result"] is None,
+        "T49: the changed guard recorded a result",
+    )
+    print("an allow of the analyst ran only with non-empty evidence, and no approval beat a guard")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T50: a malformed output is auditable through the escalation" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t50-")
+try:
+    # A malformed first pass opens the second one and leaves its own receipt.
+    ctx = escalated_run(base, "recovered")
+    open_commit(ctx)
+    status, output, error = decide(ctx, "escalation-response-invalid.json", "1", "D-1")
+    check(status == 1, "T50: the malformed first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "MODEL_OUTPUT_INVALID", "T50: the malformed first pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "pass-2", "T50: the malformed escalation is " + repr(escalation_of(document)["stage"]))
+    check(document["receipts"][-1]["code"] == "MODEL_OUTPUT_INVALID", "T50: the receipt reads " + repr(document["receipts"][-1]["code"]))
+    status, output, error = decide(ctx, "escalation-pass-allowed.json", "2", "D-2")
+    check(status == 0, "T50: the second pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    codes = [receipt["code"] for receipt in document["receipts"]]
+    check("MODEL_OUTPUT_INVALID" in codes, "T50: the run forgot the malformed pass: " + repr(codes))
+    last = document["receipts"][-1]
+    check(last["decision"]["pass"] == 2, "T50: the recovered receipt carries " + repr(last["decision"]["pass"]))
+    check(last["decision"]["labels"] == {"O-1": "allow"}, "T50: the recovered labels are " + repr(last["decision"]["labels"]))
+    check(last["decision"]["projection"]["sha256"] == escalation_of(document)["projections"][1]["sha256"], "T50: the recovered receipt carries another projection")
+    check(escalation_of(document)["stage"] == "authorized", "T50: the recovered escalation is " + repr(escalation_of(document)["stage"]))
+    check(document["pendingOperation"]["intent"] is not None, "T50: the recovered allow recorded no intent")
+
+    # Two malformed passes leave the question to the analyst.
+    lost = escalated_run(base, "lost")
+    open_commit(lost)
+    status, output, error = decide(lost, "escalation-response-invalid.json", "1", "D-1")
+    check(status == 1, "T50: the first malformed pass exited " + str(status) + ": " + repr(output))
+    status, output, error = decide(lost, "escalation-response-invalid.json", "2", "D-2")
+    check(status == 1, "T50: the second malformed pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "MODEL_OUTPUT_INVALID", "T50: the second malformed pass carries " + repr(code_of(output)))
+    document = document_of(lost["run"])
+    check(escalation_of(document)["stage"] == "analyst", "T50: the two malformed passes leave " + repr(escalation_of(document)["stage"]))
+    check(len(escalation_of(document)["projections"]) == 2, "T50: the two malformed passes collected " + repr(escalation_of(document)["projections"]))
+    check(document["attempts"]["decision"] == 2, "T50: the two malformed passes spent " + repr(document["attempts"]["decision"]))
+    check(document["pendingOperation"]["intent"] is None, "T50: the malformed passes recorded an intent")
+    check(document["state"] == "guarded", "T50: the malformed passes left " + repr(document["state"]))
+    print("a malformed pass stayed auditable and the run escalated over it")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T51: the plan questions form one batch before implementing and a wider plan is declared first" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t51-")
+try:
+    plan_files = {"src/alpha.py": body("alpha"), "src/beta.py": body("beta")}
+    ctx = open_run(base, "batch", 4096, 200000, files=plan_files, questions=("Q-1", "Q-2"))
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T51: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-0")
+    check(status == 1, "T51: implement-start before the batch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T51: implement-start before the batch carries " + repr(code_of(output)))
+
+    # Several questions travel in one single first request.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-first.json"), request_id="P-1"
+    )
+    check(status == 1, "T51: the first batch pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T51: the first batch pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(document["attempts"]["decision"] == 1, "T51: the first batch spent " + repr(document["attempts"]["decision"]))
+    decision = document["planDecision"]
+    check(decision["closed"] is False, "T51: the open batch reads " + repr(decision["closed"]))
+    check(decision["labels"] == {"Q-1": "allow"}, "T51: the open batch settled " + repr(decision["labels"]))
+    check(len(decision["escalation"]["projections"]) == 1, "T51: the first pass collected " + repr(decision["escalation"]["projections"]))
+    first = decision["escalation"]["projections"][0]
+    check(sorted(questions_of(first)) == ["Q-1", "Q-2"], "T51: the first request asked " + repr(sorted(questions_of(first))))
+    check(first["omittedFiles"] != [], "T51: the first pass left nothing out: " + repr(first))
+
+    # The subset the first pass left open travels in one single second request.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "2", "--response-file", fixture("escalation-plan-second.json"), request_id="P-2"
+    )
+    check(status == 0, "T51: the second batch pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["attempts"]["decision"] == 2, "T51: the second batch spent " + repr(document["attempts"]["decision"]))
+    decision = document["planDecision"]
+    check(decision["closed"] is True, "T51: the closed batch reads " + repr(decision["closed"]))
+    check(decision["labels"] == {"Q-1": "allow", "Q-2": "allow"}, "T51: the closed batch settled " + repr(decision["labels"]))
+    second = decision["escalation"]["projections"][1]
+    check(sorted(questions_of(second)) == ["Q-2"], "T51: the second request asked " + repr(sorted(questions_of(second))))
+    check(
+        second["includedDiffBytes"] > first["includedDiffBytes"] or len(second["includedFiles"]) > len(first["includedFiles"]),
+        "T51: the second plan projection did not grow",
+    )
+
+    # A second batch is refused, and a batch after implementing is refused too.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-first.json"), request_id="P-3"
+    )
+    check(status == 1, "T51: the second batch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T51: the second batch carries " + repr(code_of(output)))
+    check(document_of(ctx["run"])["attempts"]["decision"] == 2, "T51: the second batch spent a call")
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "T51: implement-start after the batch exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-first.json"), request_id="P-4"
+    )
+    check(status == 1, "T51: the later batch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T51: the later batch carries " + repr(code_of(output)))
+    check(document_of(ctx["run"])["attempts"]["decision"] == 2, "T51: the later batch spent a call")
+
+    # A wider plan may never choose a context path.
+    outside = open_run(
+        base,
+        "outside",
+        4096,
+        200000,
+        files={"src/secret/locked.py": body("locked")},
+        allowed=("src/secret",),
+        area=("src",),
+        context=("src/secret",),
+        questions=("Q-1",),
+    )
+    status, output, error = change(outside["run"], "baseline", request_id="B-1")
+    check(status == 0, "T51: the outside baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        outside["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-first.json"), request_id="P-1"
+    )
+    check(status == 1, "T51: the context path batch exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "TICKET_OUTSIDE_GOAL", "T51: the context path batch carries " + repr(code_of(output)))
+    check(document_of(outside["run"])["attempts"]["decision"] == 0, "T51: the context path batch spent a call")
+
+    # The analyst covers the questions the two passes left open, and a person closes them
+    # with a raw approved plan whose hash replaces the approval the run had.
+    widened = open_run(base, "widened", 4096, 200000, files=plan_files, questions=("Q-1", "Q-2"))
+    status, output, error = change(widened["run"], "baseline", request_id="B-1")
+    check(status == 0, "T51: the widened baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        widened["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-unresolved.json"), request_id="P-1"
+    )
+    check(status == 1, "T51: the unresolved batch exited " + str(status) + ": " + repr(output))
+    status, output, error = change(
+        widened["run"], "plan-decide", "--pass", "2", "--response-file", fixture("escalation-plan-still-uncertain.json"), request_id="P-2"
+    )
+    check(status == 1, "T51: the still uncertain batch exited " + str(status) + ": " + repr(output))
+    status, output, error = recommendation(widened, "plan", "escalation-analyst-plan-unverified.json", "A-1")
+    check(status == 1, "T51: the unverified plan row exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T51: the unverified plan row carries " + repr(code_of(output)))
+    document = document_of(widened["run"])
+    needs = document["planDecision"]["escalation"]["needsHuman"]
+    check(needs is not None, "T51: the plan batch recorded no human condition")
+    check(needs["state"] == "NEEDS_HUMAN", "T51: the plan human condition is " + repr(needs["state"]))
+    check(document["planDecision"]["closed"] is False, "T51: the degraded row closed the batch")
+    approval = os.path.join(base, "plan-approval.json")
+    write_json(approval, {"requestId": needs["requestId"], "payloadSha256": needs["payloadSha256"]})
+    status, output, error = human(widened, "plan", approval, plan=fixture("escalation-plan-widened.md"), request_id="H-1")
+    check(status == 0, "T51: the human plan exit " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(widened["run"])
+    check(document["planDecision"]["closed"] is True, "T51: the human plan did not close the batch")
+    widened_plan = read_bytes(fixture("escalation-plan-widened.md"))
+    check(document["approvedPlanSha256"] == hashlib.sha256(widened_plan).hexdigest(), "T51: the approval did not replace the plan")
+    check(document["approvedPlanText"] == widened_plan.decode("utf-8"), "T51: the approved plan text is " + repr(document["approvedPlanText"][:40]))
+    status, output, error = change(widened["run"], "implement-start", request_id="I-1")
+    check(status == 0, "T51: implement-start after the human plan exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    print("the plan questions closed as one batch and a wider plan arrived only through a person")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T52: a second pass that adds no evidence is refused without spending the call" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t52-")
+try:
+    ctx = escalated_run(
+        base,
+        "identical",
+        edits={"src/alpha.py": "def alpha():\n    return 1\n", "src/beta.py": "def beta():\n    return 2\n"},
+        example="def example():\n    return 3\n",
+    )
+    open_commit(ctx)
+    status, output, error = decide(ctx, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T52: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "pass-2", "T52: the escalation is " + repr(escalation_of(document)["stage"]))
+    check(document["attempts"]["decision"] == 1, "T52: the first pass spent " + repr(document["attempts"]["decision"]))
+    revision = document["revision"]
+    first = escalation_of(document)["projections"][0]
+    check(first["truncated"] is False, "T52: the first pass cut " + repr(first["truncated"]))
+    # The answer file does not exist: a call would have said so, so the code never made one.
+    status, output, error = decide(ctx, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T52: the second pass without growth exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T52: the second pass without growth carries " + repr(code_of(output)))
+    check("adds no evidence" in reason_of(output), "T52: the rejection reads " + repr(reason_of(output)))
+    document = document_of(ctx["run"])
+    check(document["revision"] == revision + 1, "T52: the rejection left revision " + repr(document["revision"]))
+    check(document["state"] == "guarded", "T52: the rejection left the run in " + repr(document["state"]))
+    check(document["attempts"]["decision"] == 1, "T52: the refused second pass spent " + repr(document["attempts"]["decision"]))
+    check(len(document["pendingOperation"]["decisions"]) == 1, "T52: the refused second pass decided " + repr(document["pendingOperation"]["decisions"]))
+    check(len(escalation_of(document)["projections"]) == 1, "T52: the refused second pass projected " + repr(escalation_of(document)["projections"]))
+    check(document["pendingOperation"]["intent"] is None, "T52: the refused second pass recorded an intent")
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T52: the refused second pass moved HEAD")
+    print("a second pass over the same evidence was refused without spending the call")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S9 offline-run: one run from its approved plan to its closed verdict.
+# Each case drives the machine as the skill does, through its command line, over a
+# repository, a decision response file and a review work dir the case writes itself.
+# Nothing reaches the net. The prelude below is shared by the four cases.
+atelier_run_python='
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+
+os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
+os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
+for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+    os.environ.pop(name, None)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout.strip()
+
+
+def git_raw(directory, *args):
+    completed = subprocess.run(("git",) + args, cwd=directory, capture_output=True, text=True, check=True)
+    return completed.stdout
+
+
+def write_json(path, document):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def read_json(path):
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def document_of(run):
+    return read_json(os.path.join(run, "run.json"))
+
+
+def revision_of(run):
+    return document_of(run)["revision"]
+
+
+def call(run, *args):
+    completed = subprocess.run((sys.executable, machine, run) + tuple(args), capture_output=True, text=True)
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def change(run, command, *args, request_id):
+    return call(run, command, *args, "--request-id", request_id, "--expected-revision", str(revision_of(run)))
+
+
+def code_of(output):
+    try:
+        return json.loads(output).get("code")
+    except ValueError:
+        return None
+
+
+def commit(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def request_document(plan_sha256, head, check_argv, allowed, area, dispatch, seam, run_id):
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": plan_sha256,
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": list(area),
+            "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "offline run",
+                "objective": "close one run from its plan to its verdict",
+                "testIntent": "a full run emits every receipt and closes verified",
+                "allowedPaths": list(allowed),
+                "contextPaths": [],
+                "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": dispatch,
+            "seam": seam,
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+
+
+def open_run(base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), run_id="run-offline"):
+    """A repository on its run branch, its approved request and revision 1."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    write_text(os.path.join(repo, "notes.txt"), "the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(os.path.join(fixtures, "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    manifest = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        head,
+        check_argv,
+        allowed,
+        area,
+        "mode: tdd",
+        "S9 offline-run",
+        run_id,
+    )
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run = os.path.join(base, "run")
+    os.makedirs(run)
+    status, output, error = call(
+        run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error),
+    )
+    return {
+        "base": base,
+        "repo": repo,
+        "run": run,
+        "head": head,
+        "planSha256": hashlib.sha256(plan).hexdigest(),
+        "dispatch": manifest["step"]["dispatch"],
+    }
+
+
+def baseline_of(ctx):
+    return change(ctx["run"], "baseline", request_id="B-1")
+
+
+def dispatched(ctx):
+    """Open the approved step and seal its closed report, without any production change."""
+    status, output, error = change(ctx["run"], "implement-start", request_id="I-1")
+    check(status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "implement-record", "--report", os.path.join(fixtures, "workflow-report-done.md"), request_id="I-2"
+    )
+    check(status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+
+
+def write_step(ctx):
+    """The file the approved step adds, inside its allowed path."""
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    write_text(os.path.join(ctx["repo"], "src", "example.py"), "def example():\n    return 1\n")
+
+
+def write_outside(ctx):
+    """A file the run never approved: it sits outside its allowed paths."""
+    os.makedirs(os.path.join(ctx["repo"], "outside"), exist_ok=True)
+    write_text(os.path.join(ctx["repo"], "outside", "data.txt"), "outside the approved paths\n")
+
+
+def guard_attempt(ctx, request_id="G-1"):
+    return change(ctx["run"], "guard", "--scope", "attempt", request_id=request_id)
+
+
+def answer(*labels):
+    """The probabilities of one answer, written here so no seat is needed."""
+    return {"probabilities": dict(labels), "choice": "uncertain", "confidence": 0.5, "joint": 0.5}
+
+
+def allowed_response(ctx, name, operation_id):
+    path = os.path.join(ctx["base"], name)
+    write_json(path, {"answers": {operation_id: answer(("allow", 0.9), ("deny", 0.05), ("uncertain", 0.05))}})
+    return path
+
+
+def open_commit(ctx, request_id="C-1"):
+    return change(ctx["run"], "operation-open", "--kind", "commit", request_id=request_id)
+
+
+def decide_commit(ctx, response, request_id="C-2"):
+    return change(
+        ctx["run"], "operation-decide", "--pass", "1", "--response-file", response, request_id=request_id
+    )
+
+
+def execute_commit(ctx, request_id="C-3"):
+    return change(ctx["run"], "operation-execute", request_id=request_id)
+
+
+def commit_step(ctx, name="allow.json"):
+    """The mandatory commit of the guarded attempt, allowed by a response file."""
+    status, output, error = open_commit(ctx)
+    check(status == 0, "operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = decide_commit(ctx, allowed_response(ctx, name, "C-1"))
+    check(status == 0, "operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = execute_commit(ctx)
+    check(status == 0, "operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    return git(ctx["repo"], "rev-parse", "HEAD")
+
+
+def review_work(ctx, round_number, items="workflow-items-clean.json"):
+    """The work dir one review round leaves, from the real diff and one items fixture."""
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    base = ctx["head"]
+    slug = "repo-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repo"], "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base + ".." + head
+    )
+    write_text(os.path.join(work, "diff.patch"), patch)
+    write_json(os.path.join(work, "items.json"), read_json(os.path.join(fixtures, items)))
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": "repo"},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
+def review_clean(ctx, round_number=1):
+    """Seal one review and record its fresh clean gate."""
+    status, output, error = change(ctx["run"], "review-start", request_id="V-1")
+    check(status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "review-record", "--work", review_work(ctx, round_number), request_id="V-2"
+    )
+    check(status == 0, "review-record exited " + str(status) + ": " + repr(output) + " " + repr(error))
+
+
+def walked_run(base, name="run", check_argv=("python3", "-V")):
+    """A run that walked from its approved plan to the clean review of its commit."""
+    ctx = open_run(base, check_argv=check_argv)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    dispatched(ctx)
+    write_step(ctx)
+    status, output, error = guard_attempt(ctx)
+    check(status == 0, "the guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    ctx["commitHead"] = commit_step(ctx, name + "-allow.json")
+    review_clean(ctx)
+    return ctx
+
+
+def completed_run(base, name="run"):
+    """A run that walked to its verdict and closed on its branch."""
+    ctx = walked_run(base, name)
+    status, output, error = change(ctx["run"], "verify", request_id="W-1")
+    check(status == 0, "verify exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "complete", request_id="W-2")
+    check(status == 0, "complete exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    return ctx
+'
+
+expect "atelier run T53: a full offline run emits every receipt and a deterministic verified verdict" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_run_python"'
+base = tempfile.mkdtemp(prefix="atelier-run-t53-")
+try:
+    ctx = walked_run(base, "first")
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-clean", "T53: the walked run is " + repr(document["state"]))
+    check("verdict" in document, "T53: the document dropped the verdict key")
+    check(document["verdict"] is None, "T53: the open run carries the verdict " + repr(document["verdict"]))
+    requested = [receipt["requested"] for receipt in document["receipts"]]
+    check(
+        requested
+        == [
+            "init",
+            "baseline",
+            "implement-start",
+            "implement-record",
+            "guard",
+            "operation-open",
+            "operation-decide",
+            "operation-execute",
+            "review-start",
+            "review-record",
+        ],
+        "T53: the receipts are " + repr(requested),
+    )
+    revisions = [receipt["revision"] for receipt in document["receipts"]]
+    check(revisions == list(range(1, len(revisions) + 1)), "T53: the revisions are " + repr(revisions))
+    approved = document["receipts"][0]
+    check(
+        approved["requested"] == "init" and approved["code"] is None and approved["outcome"] == "advanced",
+        "T53: the approved plan receipt is " + repr(approved),
+    )
+    check(
+        document["approvedPlanSha256"] == ctx["planSha256"],
+        "T53: the run bound the plan " + repr(document["approvedPlanSha256"]),
+    )
+    executed = document["receipts"][7]
+    check(executed["operation"]["kind"] == "commit", "T53: the commit receipt is " + repr(executed["operation"]))
+    check(executed["operation"]["status"] == "executed", "T53: the commit status is " + repr(executed["operation"]["status"]))
+    check(
+        document["receipts"][6]["decision"]["labels"] == {"C-1": "allow"},
+        "T53: the commit label is " + repr(document["receipts"][6]["decision"]["labels"]),
+    )
+    check(
+        executed["paths"] == ["src/example.py"],
+        "T53: the committed paths are " + repr(executed["paths"]),
+    )
+    check(
+        "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"),
+        "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s")),
+    )
+    gate = document["receipts"][9]["guard"]
+    check(gate["name"] == "review-gate" and gate["status"] == "passed", "T53: the review gate is " + repr(gate))
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+
+    status, output, error = change(ctx["run"], "verify", request_id="W-1")
+    check(status == 0, "T53: verify exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    verified = json.loads(output)
+    check(verified["requested"] == "verify", "T53: the verification receipt is " + repr(verified["requested"]))
+    check(verified["outcome"] == "advanced" and verified["code"] is None, "T53: the verification is " + repr(verified))
+    check(verified["decision"] is None, "T53: the final verification read a decision " + repr(verified["decision"]))
+    check(verified["guard"]["status"] == "passed", "T53: the verification guard is " + repr(verified["guard"]))
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    check("ticket-check" in entries, "T53: the verification guard names " + repr(entries))
+    check(entries["ticket-check"]["status"] == "passed", "T53: the fresh check is " + repr(entries["ticket-check"]))
+    check(
+        "python3 -V" in entries["ticket-check"]["detail"],
+        "T53: the fresh check reads " + repr(entries["ticket-check"]["detail"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "verified", "T53: the verification left " + repr(document["state"]))
+    check(document["verdict"] == "verified", "T53: the verification left the verdict " + repr(document["verdict"]))
+
+    # The verdict is deterministic: a second run over the same fixture measures the same thing.
+    twin = walked_run(os.path.join(base, "second"), "second")
+    status, output, error = change(twin["run"], "verify", request_id="W-1")
+    check(status == 0, "T53: the twin verify exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    repeated = json.loads(output)
+    fields = ("outcome", "code", "guard", "reason")
+    check(
+        {key: repeated[key] for key in fields} == {key: verified[key] for key in fields},
+        "T53: the twin verification is " + repr({key: repeated[key] for key in fields}),
+    )
+
+    status, output, error = change(ctx["run"], "complete", request_id="W-2")
+    check(status == 0, "T53: complete exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    closing = json.loads(output)
+    check(closing["requested"] == "complete", "T53: the closing receipt is " + repr(closing["requested"]))
+    check(closing["outcome"] == "completed", "T53: the closing outcome is " + repr(closing["outcome"]))
+    check(closing["code"] is None, "T53: the closing carries " + repr(closing["code"]))
+    check(closing["revision"] == verified["revision"] + 1, "T53: the closing revision is " + repr(closing["revision"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "completed", "T53: the closed run is " + repr(document["state"]))
+    check(document["verdict"] == "verified", "T53: the closed run carries the verdict " + repr(document["verdict"]))
+    check(
+        git(ctx["repo"], "rev-parse", "--abbrev-ref", "HEAD") == "run-branch",
+        "T53: the run branch is " + repr(git(ctx["repo"], "rev-parse", "--abbrev-ref", "HEAD")),
+    )
+    check(git(ctx["repo"], "rev-parse", "HEAD") == head, "T53: the closed run moved HEAD")
+    check(document["repo"]["head"] == head, "T53: the registered head is " + repr(document["repo"]["head"]))
+    check(
+        git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "",
+        "T53: the run branch holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all")),
+    )
+    print("a full offline run emitted plan, implementation, commit, review and verdict and closed verified")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier run T54: a resumed run never repeats a closed implementation or a closed commit" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_run_python"'
+base = tempfile.mkdtemp(prefix="atelier-run-t54-")
+try:
+    ctx = open_run(base)
+
+    def sealed(name):
+        """The observable a resume must leave untouched."""
+        document = document_of(ctx["run"])
+        return {
+            "state": document["state"],
+            "revision": document["revision"],
+            "attempts": document["attempts"],
+            "receipts": len(document["receipts"]),
+            "reports": document["attempt"]["reportSha256s"] if document["attempt"] else None,
+            "head": git(ctx["repo"], "rev-parse", "HEAD"),
+            "bytes": read_bytes(os.path.join(ctx["run"], "run.json")),
+        }
+
+    def resumed(before, label):
+        after = sealed(label)
+        check(after["state"] == before["state"], label + ": the state moved to " + repr(after["state"]))
+        check(after["revision"] == before["revision"], label + ": the revision moved to " + repr(after["revision"]))
+        check(after["attempts"] == before["attempts"], label + ": the counters moved to " + repr(after["attempts"]))
+        check(after["receipts"] == before["receipts"], label + ": the receipts are now " + repr(after["receipts"]))
+        check(after["reports"] == before["reports"], label + ": the sealed reports are now " + repr(after["reports"]))
+        check(after["head"] == before["head"], label + ": HEAD moved to " + repr(after["head"]))
+        check(after["bytes"] == before["bytes"], label + ": the run document was written again")
+
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "T54: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    dispatched(ctx)
+
+    # The first interruption: the step is recorded and nothing after it was run.
+    recorded = sealed("implement-record")
+    check(recorded["state"] == "implementation-recorded", "T54: the recorded run is " + repr(recorded["state"]))
+    status, output, error = call(ctx["run"], "status")
+    check(status == 0, "T54: status exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check("state=implementation-recorded" in output, "T54: status printed " + repr(output))
+    status, output, error = call(ctx["run"], "status", "--json")
+    check(status == 0, "T54: status --json exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output) == document_of(ctx["run"]), "T54: status --json printed another document")
+    resumed(recorded, "T54: the status read")
+    status, output, error = call(
+        ctx["run"], "implement-start", "--request-id", "I-1", "--expected-revision", str(recorded["revision"])
+    )
+    check(status == 0, "T54: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(output == ctx["dispatch"], "T54: the opening replay printed " + repr(output))
+    resumed(recorded, "T54: the opening replay")
+    stored = document_of(ctx["run"])["receipts"][-1]
+    status, output, error = call(
+        ctx["run"],
+        "implement-record",
+        "--report",
+        os.path.join(fixtures, "workflow-report-done.md"),
+        "--request-id",
+        "I-2",
+        "--expected-revision",
+        str(recorded["revision"]),
+    )
+    check(status == 0, "T54: the record replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output) == stored, "T54: the record replay printed " + repr(output))
+    resumed(recorded, "T54: the record replay")
+
+    # The run continues from where it stopped, and the second interruption follows the commit.
+    write_step(ctx)
+    status, output, error = guard_attempt(ctx)
+    check(status == 0, "T54: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    commit_step(ctx, "t54-allow.json")
+    committed = sealed("commit")
+    check(committed["state"] == "guarded", "T54: the committed run is " + repr(committed["state"]))
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T54: the run made " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits")
+    status, output, error = call(ctx["run"], "status", "--json")
+    check(status == 0, "T54: the second status exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output)["state"] == "guarded", "T54: the second status is " + repr(json.loads(output)["state"]))
+    resumed(committed, "T54: the second status read")
+    for command, arguments, request_id in (
+        ("guard", ("--scope", "attempt"), "G-1"),
+        ("operation-open", ("--kind", "commit"), "C-1"),
+        ("operation-decide", ("--pass", "1", "--response-file", allowed_response(ctx, "t54-allow.json", "C-1")), "C-2"),
+        ("operation-execute", (), "C-3"),
+    ):
+        status, output, error = call(
+            ctx["run"], command, *arguments, "--request-id", request_id, "--expected-revision", str(committed["revision"])
+        )
+        check(status == 0, "T54: the replay of " + command + " exited " + str(status) + ": " + repr(output) + " " + repr(error))
+        check(json.loads(output)["requestId"] == request_id, "T54: the replay of " + command + " printed " + repr(output))
+        resumed(committed, "T54: the replay of " + command)
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T54: the replays left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits")
+    document = document_of(ctx["run"])
+    check(
+        [receipt["requested"] for receipt in document["receipts"]].count("implement-start") == 1,
+        "T54: the run sealed " + repr([receipt["requested"] for receipt in document["receipts"]]),
+    )
+    check(document["attempts"]["implementation"] == 1, "T54: the implementation counter is " + repr(document["attempts"]["implementation"]))
+    check(document["attempts"]["review"] == 0, "T54: the review counter is " + repr(document["attempts"]["review"]))
+
+    # A third interruption: the run is closed, and the resume of the closure repeats nothing.
+    review_clean(ctx)
+    status, output, error = change(ctx["run"], "verify", request_id="W-1")
+    check(status == 0, "T54: verify exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "complete", request_id="W-2")
+    check(status == 0, "T54: complete exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    closed = sealed("complete")
+    check(closed["state"] == "completed", "T54: the closed run is " + repr(closed["state"]))
+    status, output, error = call(ctx["run"], "status", "--json")
+    check(status == 0, "T54: the closing status exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(json.loads(output)["verdict"] == "verified", "T54: the closing status carries " + repr(json.loads(output)["verdict"]))
+    resumed(closed, "T54: the closing status read")
+    stored_closing = document_of(ctx["run"])["receipts"][-1]
+    for command, request_id in (("complete", "W-2"), ("verify", "W-1")):
+        status, output, error = call(
+            ctx["run"], command, "--request-id", request_id, "--expected-revision", str(closed["revision"])
+        )
+        check(status == 0, "T54: the replay of " + command + " exited " + str(status) + ": " + repr(output) + " " + repr(error))
+        check(json.loads(output)["requestId"] == request_id, "T54: the replay of " + command + " printed " + repr(output))
+        resumed(closed, "T54: the replay of " + command)
+    check(
+        json.loads(call(ctx["run"], "complete", "--request-id", "W-2", "--expected-revision", str(closed["revision"]))[1])
+        == stored_closing,
+        "T54: the replay of the closure printed another receipt",
+    )
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T54: the closure left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits")
+    print("the three interruptions resumed without repeating the recorded step, the commit or the closure")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier run T55: a change outside the approved paths never reaches a successful final state" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_run_python"'
+base = tempfile.mkdtemp(prefix="atelier-run-t55-")
+try:
+    ctx = open_run(base)
+    status, output, error = baseline_of(ctx)
+    check(status == 0, "T55: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    dispatched(ctx)
+    write_step(ctx)
+    write_outside(ctx)
+    outside = os.path.join(ctx["repo"], "outside", "data.txt")
+
+    # The attempt carries a path the run never approved: the guard names it and nothing is committed.
+    status, output, error = guard_attempt(ctx)
+    check(status == 1, "T55: the guard over the offender exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the offender carries " + repr(code_of(output)))
+    rejected = json.loads(output)
+    check(rejected["paths"] == ["outside/data.txt"], "T55: the offender paths are " + repr(rejected["paths"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "implementation-recorded", "T55: the refused guard left " + repr(document["state"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the refused guard committed anyway")
+    check(document["attempts"]["review"] == 0, "T55: the refused guard reviewed " + repr(document["attempts"]["review"]))
+
+    # The offender goes, the attempt passes its guards and the seat allows the mandatory commit.
+    os.remove(outside)
+    status, output, error = guard_attempt(ctx, "G-2")
+    check(status == 0, "T55: the clean guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = open_commit(ctx)
+    check(status == 0, "T55: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = decide_commit(ctx, allowed_response(ctx, "t55-allow.json", "C-1"))
+    check(status == 0, "T55: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+
+    # The offender comes back: the stored allow never commits it.
+    write_outside(ctx)
+    status, output, error = execute_commit(ctx)
+    check(status == 1, "T55: the execute over the offender exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the allowed commit carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(document["state"] == "guarded", "T55: the allowed commit left " + repr(document["state"]))
+    check(document["pendingOperation"]["result"] is None, "T55: the allowed commit recorded " + repr(document["pendingOperation"]["result"]))
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the allowed commit ran anyway")
+
+    # With the offender gone the same approved commit runs once.
+    os.remove(outside)
+    status, output, error = execute_commit(ctx, "C-4")
+    check(status == 0, "T55: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    committed = git(ctx["repo"], "rev-parse", "HEAD")
+    check(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", "T55: the run left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits")
+    review_clean(ctx)
+
+    # A path the run never approved reaches the committed range: the verification refuses it.
+    write_outside(ctx)
+    commit(ctx["repo"], "a path the run never measured")
+    status, output, error = change(ctx["run"], "verify", request_id="W-1")
+    check(status == 1, "T55: the verification over the stray commit exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the stray commit carries " + repr(code_of(output)))
+    check(json.loads(output)["paths"] == ["outside/data.txt"], "T55: the verification names " + repr(json.loads(output)["paths"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-clean", "T55: the refused verification left " + repr(document["state"]))
+    check(document["verdict"] is None, "T55: the refused verification left the verdict " + repr(document["verdict"]))
+    status, output, error = change(ctx["run"], "complete", request_id="W-2")
+    check(status == 1, "T55: the close of an unverified run exited " + str(status) + ": " + repr(output))
+    check(document_of(ctx["run"])["state"] == "review-clean", "T55: the refused close left " + repr(document_of(ctx["run"])["state"]))
+
+    # The offender leaves and the valid run closes: no path outside the scope survives.
+    git(ctx["repo"], "reset", "--hard", committed)
+    check(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", "T55: the repository holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all")))
+    status, output, error = change(ctx["run"], "verify", request_id="W-3")
+    check(status == 0, "T55: the valid verification exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    verified = json.loads(output)
+    check(verified["paths"] == ["src/example.py"], "T55: the verified paths are " + repr(verified["paths"]))
+    status, output, error = change(ctx["run"], "complete", request_id="W-4")
+    check(status == 0, "T55: the valid close exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "completed", "T55: the valid run closed in " + repr(document["state"]))
+    check(document["verdict"] == "verified", "T55: the valid run carries the verdict " + repr(document["verdict"]))
+    check(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", "T55: the closed run holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all")))
+    changed = git(ctx["repo"], "diff", "--name-only", ctx["head"] + "..HEAD").split("\n")
+    check(changed == ["src/example.py"], "T55: the closed range names " + repr(changed))
+    check(not any(path.startswith("outside/") for path in changed), "T55: the closed range holds " + repr(changed))
+    print("a path outside the approved paths was refused by the guard and again by the final verification")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier run T56: a terminal run refuses every later mutation with RUN_COMPLETED" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_run_python"'
+base = tempfile.mkdtemp(prefix="atelier-run-t56-")
+try:
+    ctx = completed_run(base, "closed")
+    document = document_of(ctx["run"])
+    check(document["state"] == "completed", "T56: the closed run is " + repr(document["state"]))
+    check(document["verdict"] == "verified", "T56: the closed run carries " + repr(document["verdict"]))
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+
+    # Every mutation after the successful closure is refused, and it still leaves its receipt.
+    for command, arguments, request_id in (
+        ("guard", ("--scope", "attempt"), "T-1"),
+        ("verify", (), "T-2"),
+        ("complete", (), "T-3"),
+        ("operation-open", ("--kind", "commit"), "T-4"),
+    ):
+        before = document_of(ctx["run"])
+        status, output, error = change(ctx["run"], command, *arguments, request_id=request_id)
+        check(status == 1, "T56: " + command + " after the closure exited " + str(status) + ": " + repr(output))
+        receipt = json.loads(output)
+        check(receipt["code"] == "RUN_COMPLETED", "T56: " + command + " after the closure carries " + repr(receipt["code"]))
+        check(receipt["outcome"] == "rejected", "T56: " + command + " after the closure is " + repr(receipt["outcome"]))
+        check(receipt["requestId"] == request_id, "T56: the receipt names " + repr(receipt["requestId"]))
+        after = document_of(ctx["run"])
+        check(after["state"] == "completed", "T56: " + command + " left the run in " + repr(after["state"]))
+        check(after["verdict"] == "verified", "T56: " + command + " left the verdict " + repr(after["verdict"]))
+        check(after["revision"] == before["revision"] + 1, "T56: " + command + " left revision " + repr(after["revision"]))
+        check(receipt["revision"] == before["revision"] + 1, "T56: the receipt of " + command + " is " + repr(receipt["revision"]))
+        check(len(after["receipts"]) == len(before["receipts"]) + 1, "T56: " + command + " left " + repr(len(after["receipts"])) + " receipts")
+        check(git(ctx["repo"], "rev-parse", "HEAD") == head, "T56: " + command + " moved HEAD")
+        check(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", "T56: " + command + " left " + repr(git(ctx["repo"], "status", "--untracked-files=all")))
+
+    # A run that closed in failure refuses the same mutations, with its own verdict untouched.
+    failed = open_run(os.path.join(base, "failed"), run_id="run-failed")
+    status, output, error = baseline_of(failed)
+    check(status == 0, "T56: the failed fixture baseline exited " + str(status) + ": " + repr(output))
+    dispatched(failed)
+    write_step(failed)
+    status, output, error = guard_attempt(failed)
+    check(status == 0, "T56: the failed fixture guard exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = open_commit(failed)
+    check(status == 0, "T56: the failed fixture open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    denial = os.path.join(failed["base"], "deny.json")
+    write_json(denial, {"answers": {"C-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))}})
+    status, output, error = decide_commit(failed, denial)
+    check(status == 1, "T56: the denial exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(failed["run"])
+    check(document["state"] == "failed", "T56: the denial left " + repr(document["state"]))
+    check(document["verdict"] == "failed", "T56: the denial left the verdict " + repr(document["verdict"]))
+    for command, request_id in (("verify", "T-5"), ("complete", "T-6")):
+        before = document_of(failed["run"])
+        status, output, error = change(failed["run"], command, request_id=request_id)
+        check(status == 1, "T56: " + command + " after the failure exited " + str(status) + ": " + repr(output))
+        receipt = json.loads(output)
+        check(receipt["code"] == "RUN_COMPLETED", "T56: " + command + " after the failure carries " + repr(receipt["code"]))
+        after = document_of(failed["run"])
+        check(after["state"] == "failed", "T56: " + command + " left the failed run in " + repr(after["state"]))
+        check(after["verdict"] == "failed", "T56: " + command + " left the failed verdict " + repr(after["verdict"]))
+        check(after["revision"] == before["revision"] + 1, "T56: " + command + " left revision " + repr(after["revision"]))
+        check(len(after["receipts"]) == len(before["receipts"]) + 1, "T56: " + command + " left " + repr(len(after["receipts"])) + " receipts")
+    check(git(failed["repo"], "rev-parse", "HEAD") == failed["head"], "T56: the failed run committed after its denial")
+    print("a completed run and a failed run both refused every later mutation with RUN_COMPLETED")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S10 published-artifact: the skill is published as one artifact, with its
+# dependencies declared, its index row, its dated changelog entry and no configured identity.
+expect "atelier artifact T57: the skill declares its dependencies and its contracts without another runtime" 0 \
+  python3 -c '
+import glob
+import os
+import sys
+
+root, scripts, fixtures = sys.argv[1], sys.argv[2], sys.argv[3]
+skill = os.path.join(root, "skills", "coding", "pablo-atelier")
+sys.path.insert(0, os.path.join(root, "scripts"))
+from check_repo import SKILL_REF_RE, parse_frontmatter
+
+problems = []
+
+
+def check(ok, message):
+    if not ok:
+        problems.append(message)
+
+
+def text_of(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+skill_text = text_of(os.path.join(skill, "SKILL.md"))
+fields, error = parse_frontmatter(skill_text)
+check(error is None, "T57: the frontmatter does not parse: " + str(error))
+fields = fields if isinstance(fields, dict) else {}
+check(fields.get("name") == "pablo-atelier", "T57: the name is " + repr(fields.get("name")))
+summary = fields.get("summary", "")
+check(0 < len(summary) <= 100, "T57: the summary is " + repr(summary) + " with " + str(len(summary)) + " characters")
+check(fields.get("model") is None, "T57: the frontmatter carries the harness field model: " + repr(fields.get("model")))
+description = fields.get("description", "")
+check(len(description) >= 20, "T57: the description is shorter than a routing line")
+
+published = {}
+for path in glob.glob(os.path.join(root, "skills", "*", "*", "SKILL.md")):
+    parsed, broken = parse_frontmatter(text_of(path))
+    if broken is None and isinstance(parsed, dict):
+        published[parsed.get("name")] = path
+dependencies = set(SKILL_REF_RE.findall(skill_text))
+check(
+    dependencies == {"pablo-code-review", "find-pi-session"},
+    "T57: the declared dependencies are " + repr(sorted(dependencies)),
+)
+for dependency in sorted(dependencies):
+    check(dependency in published, "T57: the dependency skill:" + dependency + " is not published")
+    check("skill:" + dependency in description, "T57: the description does not name skill:" + dependency)
+
+required = (
+    "## Harness prerequisite",
+    "## Dependencies",
+    "## The sequence",
+    "## Configuration",
+    "## How a label is decided",
+    "## Escalation",
+    "## Operations",
+    "## Fail closed",
+    "## Never",
+    "HUMAN_APPROVAL_REQUIRED",
+    "**Approved run:**",
+    "**Corrida aprobada:**",
+    "**Irreversible operations in a run:**",
+    "**Operaciones irreversibles en corrida:**",
+    "code-implementer",
+    "mode: tdd",
+    "seam confirmed:",
+    "code-planner",
+    "analyst",
+    "code-review",
+    "status --json",
+    "init",
+    "baseline",
+    "plan-decide",
+    "implement-start",
+    "implement-record",
+    "guard --scope attempt",
+    "review-start",
+    "review-record",
+    "repair-open",
+    "repair-start",
+    "repair-record",
+    "verify",
+    "complete",
+    "operation-open",
+    "operation-decide",
+    "operation-execute",
+    "decision-analyst",
+    "decision-human",
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+    "config.json",
+    "DECISION_PENDING",
+    "CONFIRMATION_DENIED",
+    "MODEL_UNAVAILABLE",
+    "MODEL_OUTPUT_INVALID",
+    "ATTEMPT_BUDGET_EXHAUSTED",
+    "RUN_COMPLETED",
+    "REVIEW_BLOCKED",
+    "INVALID_TRANSITION",
+    "needsHuman",
+)
+for needle in required:
+    check(needle in skill_text, "T57: the skill does not carry " + repr(needle))
+
+found = set()
+for directory, subdirectories, names in os.walk(skill):
+    subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
+    for name in names:
+        if name.endswith(".pyc"):
+            continue
+        found.add(os.path.relpath(os.path.join(directory, name), skill))
+expected = {
+    "SKILL.md",
+    "scripts/atelier_decision.py",
+    "scripts/atelier_kernel.py",
+    "scripts/atelier_machine.py",
+}
+check(found == expected, "T57: the artifact holds " + repr(sorted(found)))
+for name in ("atelier_decision.py", "atelier_kernel.py", "atelier_machine.py"):
+    check(
+        os.path.isfile(os.path.join(scripts, name)),
+        "T57: the skill runs no script named " + name,
+    )
+for name in ("pyproject.toml", "setup.py", "setup.cfg", "package.json", "__init__.py", "__main__.py"):
+    check(
+        not glob.glob(os.path.join(skill, "**", name), recursive=True),
+        "T57: the artifact carries a runtime entry point: " + name,
+    )
+
+runner = text_of(os.path.join(root, "tests", "run_tests.sh"))
+fixture_names = sorted(os.path.basename(path) for path in glob.glob(os.path.join(fixtures, "*")))
+orphans = [name for name in fixture_names if name not in runner]
+check(not orphans, "T57: no case of the runner names the fixtures " + repr(orphans))
+
+if problems:
+    for problem in problems:
+        print(problem)
+    sys.exit(1)
+print(
+    str(len(found))
+    + " files, "
+    + str(len(dependencies))
+    + " dependencies, "
+    + str(len(required))
+    + " required strings and "
+    + str(len(fixture_names))
+    + " named fixtures checked"
+)
+' "$ROOT" "$atelier_scripts" "$atelier_fix"
+
+expect "atelier artifact T58: the generated catalog and the dated changelog describe the artifact" 0 \
+  python3 -c '
+import os
+import re
+import sys
+
+root = sys.argv[1]
+with open(os.path.join(root, "skills", "README.md"), encoding="utf-8") as handle:
+    index_text = handle.read()
+with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as handle:
+    changelog_text = handle.read()
+
+ROW = "[`pablo-atelier`](./coding/pablo-atelier/SKILL.md)"
+DATED = "## 2026-12-14"
+ARTIFACT = "`skills/coding/pablo-atelier/"
+ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
+
+
+def dated_block(text):
+    lines = text.split("\n")
+    if DATED not in lines:
+        return None
+    start = lines.index(DATED)
+    block = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        block.append(line)
+    return block
+
+
+def without_block(text, heading):
+    lines = text.split("\n")
+    if heading not in lines:
+        return text
+    start = lines.index(heading)
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("## "):
+        end += 1
+    return "\n".join(lines[:start] + lines[end:])
+
+
+def scan(index, changelog):
+    problems = []
+    if ROW not in index:
+        problems.append("T58: the generated index does not list pablo-atelier with its path")
+    headings = [line for line in changelog.split("\n") if line.startswith("## ")]
+    if not headings or headings[0] != DATED:
+        problems.append("T58: the newest changelog block is " + repr(headings[0] if headings else None))
+    block = dated_block(changelog)
+    if block is None:
+        problems.append("T58: the changelog carries no " + DATED + " block")
+        return problems
+    entries = [line for line in block if ENTRY.match(line)]
+    if not entries:
+        problems.append("T58: the " + DATED + " block holds no entry whose first element is a path")
+    if not any(ARTIFACT in line for line in entries):
+        problems.append("T58: no entry of the block names " + ARTIFACT)
+    return problems
+
+
+problems = scan(index_text, changelog_text)
+if not scan(index_text.replace(ROW, ""), changelog_text):
+    problems.append("T58: the case stays green without the index row")
+if not scan(index_text, without_block(changelog_text, DATED)):
+    problems.append("T58: the case stays green without the dated block")
+
+if problems:
+    for problem in problems:
+        print(problem)
+    sys.exit(1)
+print("the index row and the dated changelog block both describe pablo-atelier, and each one alone turns the case red")
+' "$ROOT"
+
+expect "atelier artifact T59: no configured provider or model identity enters a versioned file" 0 \
+  python3 -c '
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+MODEL_VALUE = "atelier-synthetic-primary-model-value"
+SECOND_VALUE = "atelier-synthetic-second-pass-budget"
+MODEL_LINE = "model: synthetic-identity"
+RUNNER = "tests/run_tests.sh"
+
+
+def read(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def value_hits(paths):
+    hits = []
+    for path in paths:
+        try:
+            data = read(path)
+        except OSError:
+            continue
+        for value in (MODEL_VALUE, SECOND_VALUE):
+            if value.encode("utf-8") in data:
+                hits.append(path + " carries " + value)
+    return hits
+
+
+def frontmatter_model(path):
+    try:
+        text = read(path).decode("utf-8", "replace")
+    except OSError:
+        return False
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return False
+        if line.startswith("model:"):
+            return True
+    return False
+
+
+listed = subprocess.run(
+    ["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard"],
+    capture_output=True,
+    text=True,
+)
+if listed.returncode != 0:
+    print("T59: git ls-files exited " + str(listed.returncode) + ": " + listed.stderr.strip())
+    sys.exit(1)
+scanned = [os.path.join(root, rel) for rel in listed.stdout.split("\n") if rel]
+# The runner defines the two synthetic values this case searches for, so the scan
+# leaves it out, the way the portability check leaves out its own patterns.
+scanned = [path for path in scanned if os.path.relpath(path, root) != RUNNER]
+problems = value_hits(scanned)
+for path in scanned:
+    if os.path.basename(path) == "SKILL.md" and frontmatter_model(path):
+        problems.append(os.path.relpath(path, root) + " carries model: in its frontmatter")
+
+# Control positive: a temporary copy of the published skill, with either value in it,
+# is reported by the same two readers, so the scan above can go red.
+base = tempfile.mkdtemp(prefix="atelier-artifact-t59-")
+try:
+    source = os.path.join(root, "skills", "coding", "pablo-atelier", "SKILL.md")
+    first = os.path.join(base, "first.md")
+    shutil.copyfile(source, first)
+    with open(first, "a", encoding="utf-8") as handle:
+        handle.write("\n" + MODEL_VALUE + "\n")
+    if not value_hits([first]):
+        problems.append("T59: the value scan does not report a copy that carries " + MODEL_VALUE)
+    second = os.path.join(base, "second.md")
+    with open(second, "w", encoding="utf-8") as handle:
+        handle.write("budget: " + SECOND_VALUE + "\n")
+    if not value_hits([second]):
+        problems.append("T59: the value scan does not report a copy that carries " + SECOND_VALUE)
+    overridden = os.path.join(base, "overridden", "SKILL.md")
+    os.makedirs(os.path.dirname(overridden))
+    lines = open(source, encoding="utf-8").read().split("\n")
+    with open(overridden, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines[:1] + [MODEL_LINE] + lines[1:]))
+    if not frontmatter_model(overridden):
+        problems.append("T59: the frontmatter reader does not report model: in a temporary copy")
+    if value_hits([overridden]):
+        problems.append("T59: the frontmatter control carries a configured value and confuses the two readers")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+
+if problems:
+    for problem in problems:
+        print(problem)
+    sys.exit(1)
+print(str(len(scanned)) + " versioned files carry neither synthetic value and no skill frontmatter declares a model")
+' "$ROOT"
+
 # --- summary ---
 if [ -s "$nf_log" ]; then
   while IFS= read -r name; do

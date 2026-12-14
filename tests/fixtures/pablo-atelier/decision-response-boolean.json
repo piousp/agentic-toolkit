@@ -1,0 +1,11 @@
+{
+  "answers": {
+    "q1": {
+      "probabilities": {
+        "allow": true,
+        "deny": 0.1,
+        "uncertain": 0.1
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "pablo-code-review/items/v1",
+  "agents": {
+    "code-qa": {
+      "status": "reviewed",
+      "verdict": "SOUND"
+    },
+    "code-reviewer": {
+      "status": "reviewed",
+      "verdict": "SOUND"
+    },
+    "tests-reviewer": {
+      "status": "reviewed",
+      "verdict": "SOUND"
+    }
+  },
+  "verdict": "BLOCK",
+  "counts": {
+    "BLOCK": 1,
+    "HIGH": 0,
+    "MEDIUM": 0,
+    "LOW": 0,
+    "NIT": 0,
+    "GAP": 0,
+    "QUESTION": 0,
+    "FYI": 0
+  },
+  "nodes": [],
+  "items": [
+    {
+      "id": "B1",
+      "severity": "BLOCK",
+      "title": "the fixture finding",
+      "location": {
+        "path": "src/example.py",
+        "start": 1,
+        "end": 2
+      },
+      "locations": [
+        {
+          "path": "src/example.py",
+          "start": 1,
+          "end": 2
+        }
+      ],
+      "sources": [
+        "code-reviewer"
+      ],
+      "members": [],
+      "merge_reason": null
+    }
+  ]
+}

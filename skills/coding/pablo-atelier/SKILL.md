@@ -1,0 +1,407 @@
+---
+name: pablo-atelier
+description: >-
+  Drive one approved plan step through a closed run: seal its run document, run
+  the approved check, dispatch the existing agents, review the committed range,
+  repair what the review blocks, and close the run on its own branch behind
+  objective guards. Use when a plan is approved and its step has to be
+  implemented, resumed, reviewed or verified, or when a run stopped at a
+  decision nobody settled. Needs `skill:pablo-code-review` for the review round
+  and `skill:find-pi-session` to resolve the session artifact directory, so
+  install both. [DO NOT] use to plan, to derive a ticket, to choose a phase, to
+  refactor, or with no approved plan.
+summary: "Executes one approved plan step in pi and closes it behind objective guards."
+---
+
+# pablo-atelier
+
+Drive one run: one approved plan, one step of it, one branch, one state document. The skill reads the
+state before every action, performs the pi actions a run needs, and hands every irreversible effect to
+the closed operation contract its scripts enforce. It plans nothing and reviews nothing: the plan is
+the one a person approved, the review is `skill:pablo-code-review`.
+
+Three sibling scripts do the blocking work, all of them Python 3.9 or later, standard library only:
+
+| Script | What it holds |
+|---|---|
+| `scripts/atelier_kernel.py` | the closed rejection vocabulary, the request and ticket shapes, path and containment rules, the objective guards, the check runner, the review gate |
+| `scripts/atelier_decision.py` | the decision request and response, the probability rule, the deterministic state projection and its per-file diff cut |
+| `scripts/atelier_machine.py` | the run document, its transitions, the guarded operations and the command line the skill drives |
+
+There is no package, no entry point of its own and no second test runner. A run never advances with
+the pi session closed.
+
+## Harness prerequisite
+
+A run edits existing files without confirming each one. That authority comes from the harness
+exemption and is a prerequisite of the run, never something this skill grants.
+
+Before the first command, read both harness prompt mirrors at the repository root,
+`harness/PROMPT.md` and `harness/PROMPT.es.md`, and check that each carries its two labeled bullets:
+
+- the approved-run bullet, labeled `**Approved run:**` in the English mirror and
+  `**Corrida aprobada:**` in the Spanish one: an approved plan whose `allowedPaths` are recorded
+  authorizes the edits its steps make inside those paths;
+- the irreversible-operations bullet, labeled `**Irreversible operations in a run:**` and
+  `**Operaciones irreversibles en corrida:**`: push, merge, rebase, deleting files and installing
+  global packages are authorized by the decision seat under the run's guards and only for the exact
+  operation a receipt names, and a global uninstall always needs explicit human authorization.
+
+When one of the two bullets is missing from one of the two mirrors, stop before any other command:
+report `HUMAN_APPROVAL_REQUIRED` and edit nothing, because without the exemption a run may not change
+an existing file unattended. Never edit the two prompts: they are the harness's, and a run does not
+widen its own authority.
+
+This contract carries no merge. A run ends at a pull request in draft, and the merge waits for an
+independent code review and a person.
+
+## Dependencies
+
+- `skill:find-pi-session` resolves the artifact directory once per invocation. Run its script with
+  `--create` and use the path it prints literally; an exit `2` means the session is unknown, so report
+  it and stop.
+- `skill:pablo-code-review` runs the review round of the run in mode `code-review`. This skill never
+  reviews a diff itself and never restates that round.
+- The agents this skill dispatches, unmodified: `code-implementer` for one sealed step in `mode: tdd`,
+  `code-planner` for a contained repair plan, and `analyst` for the questions the two decision passes
+  left open.
+- Nothing else. `git` is read and written through the script. `gh` and `npm` are run only by an
+  approved operation that names them.
+
+## Run directory
+
+Resolve `<artifacts-dir>` at the start of every invocation with `skill:find-pi-session`, then work in
+`<run-dir>`, which is `<artifacts-dir>/atelier/<runId>/`. The run directory sits beside the session
+and never inside the repository the run edits. Create it before `init`; `init` refuses a directory
+that does not exist.
+
+| Path | What it is |
+|---|---|
+| `<run-dir>/run.json` | the run document, the only source of the run's state |
+| `<run-dir>/config.json` | the decision configuration `init` froze; a sibling of `run.json` |
+| `<run-dir>/review/` | the directory the review rounds write into |
+| `<run-dir>/run.lock` | the lock one writer holds |
+
+Below, `M` stands for `python3 scripts/atelier_machine.py <run-dir>`. Every command that mutates also
+carries `--request-id ID --expected-revision N`, where `N` is the `revision` the last read printed;
+`init` starts from `0`. The request id is the run's idempotency key: a repeated id with the same
+payload returns the receipt it already has and writes nothing.
+
+## Reading and resuming
+
+Run `M status` or `M status --json` at the start of every invocation and resume at the state the
+document records. `status` prints one line, `runId=... state=... revision=...`; `--json` prints the
+whole validated document, which is where the sealed dispatch, the sealed review and the pending
+operation come back from.
+
+Exit codes of every command:
+
+- `0`: the transition was accepted, or the request is a replay of one already committed, whose receipt
+  it returns; a read prints the snapshot.
+- `1`: a domain rejection, with the receipt committed. A refused guard, a denial, an unavailable or
+  malformed model answer, an exhausted budget and an open decision all land here.
+- `2`: the invocation, the input, the lock or the store is wrong: invalid arguments, an unreadable
+  file, a missing directory, a lock taken, a revision or request conflict, an unsupported schema or a
+  corrupt document. Nothing is mutated.
+
+A domain rejection increments the revision and keeps the state, unless its transition fails the run.
+When `status` reports a corrupt store, report it and stop: the script never resets, repairs or archives
+the document.
+
+## Commands
+
+| Command | What it asks for |
+|---|---|
+| `M status [--json]` | read the state or the whole document; never writes |
+| `M init --repo DIR --request FILE --plan FILE` | create revision 1 from the approved plan and the run manifest |
+| `M baseline` | run the approved check on the clean base and record its receipt |
+| `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
+| `M implement-start` | seal the approved step and print its dispatch verbatim |
+| `M implement-record --report FILE` | seal a closed implementation report for the open step |
+| `M guard --scope attempt` | measure the current attempt against the guards of its ticket |
+| `M review-start` | seal the round, the head and the objective `<baseCommit>..<head>` of the next review |
+| `M review-record --work DIR` | validate freshness and record the gate of that review |
+| `M repair-open` | open one of the two repair cycles |
+| `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan before any of its steps is dispatched |
+| `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
+| `M verify` | take the objective verification again and produce `verified` |
+| `M complete` | close the run on its branch, from `verified` with a clean tree |
+| `M operation-open --kind commit` / `--operation FILE` | validate one approved operation and freeze what the seat will see |
+| `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
+| `M decision-analyst --scope plan\|operation --recommendation FILE` | record the analyst rows the passes left open |
+| `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | record the escape a person signs |
+| `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
+
+## The sequence
+
+### 1. Preconditions
+
+Check the harness prerequisite above, then: a regular pi session, the raw approved plan plus its run
+manifest, a run branch of its own, the two dependent skills and the three agents installed, and the
+decision configuration set when the run declares plan questions or operations.
+
+The manifest is the request the run was approved with. It carries `schemaVersion` exactly `1`, the
+`runId`, the approved plan with its SHA-256, approval mark and instant, its `areaScope` and its exact
+`check`, one `step` with its number, ticket, dispatch and seam, the `workspace` repository, branch and
+base commit, the predeclared `planQuestions` and the approved `operations`. The plan file handed to
+`init` must hash to the SHA-256 the manifest declares, and the branch must be the one the repository
+is on. Never derive the plan, the step or its dispatch: transcribe what the approval recorded.
+
+### 2. init
+
+```bash
+python3 scripts/atelier_machine.py <run-dir> init --repo DIR --request FILE --plan FILE \
+  --request-id ID --expected-revision 0
+```
+
+`init` measures the repository, seals revision 1 and, when the environment carries the decision
+configuration, freezes it in `<run-dir>/config.json`.
+
+### 3. baseline
+
+`M baseline` runs the approved check on the sealed base. A red baseline stops the run before any
+implementation: report the code, correct the environment, and run it again. Do not implement on a red
+base.
+
+### 4. The batch of plan questions
+
+When the manifest declares `planQuestions`, close the single batch before `implement-start`:
+`M plan-decide --pass 1`. One call carries every question; `--response-file FILE` reads a saved answer
+instead of calling the endpoint. A plan answer may only choose paths inside the approved
+`areaScope` that the step does not declare as `contextPaths`, and it never widens the check.
+
+Pass 2 runs only when pass 1 left a question open, and only with strictly more evidence: more
+included diff bytes or more included files. Its question is written by code, with the complete diff of
+the files the first pass left out, the criterion of each label on its own and the guard evidence the
+first pass did not carry. When the projection did not grow, the script refuses pass 2 with
+`INVALID_TRANSITION` and pays no call. `implement-start` refuses a run whose batch is still open with
+`DECISION_PENDING`.
+
+### 5. Implementation
+
+`M implement-start` seals the approved step and prints its dispatch bytes. Hand that dispatch to
+`code-implementer` verbatim, with `mode: tdd` and one line confirming the seam as `seam confirmed:
+<seam>`; the seam comes from the manifest, and a step without a confirmed seam is not dispatched.
+Dispatch one step per dispatch and pass no other override. Keep the report verbatim and seal it with
+`M implement-record --report FILE`. A closed report carries the sections `State and evidence`,
+`Changed files`, `Flags and open questions` and `Not verified`, in that order, and one line stating
+the state it reached, `- Reached: DONE`. The script seals the report and never runs the agent again.
+
+### 6. Guards
+
+`M guard --scope attempt` measures the attempt: the diff, the paths it touches and the approved check.
+An empty attempt, a binary or damaged diff, a path outside `allowedPaths`, a touched `contextPaths`
+entry, a moved workspace identity or a failed check stops the run there. Ask no model to overturn it.
+Correct the tree and take the guard again.
+
+### 7. The mandatory commit
+
+Every review reads a committed range, so the run commits before every review, through the operation
+contract:
+
+```bash
+python3 scripts/atelier_machine.py <run-dir> operation-open --kind commit --request-id C-1 --expected-revision N
+python3 scripts/atelier_machine.py <run-dir> operation-decide --pass 1 --request-id C-2 --expected-revision N
+python3 scripts/atelier_machine.py <run-dir> operation-execute --request-id C-3 --expected-revision N
+```
+
+`--kind commit` builds the message from the step and carries the operation id, which is what the
+recovery probe looks for. `operation-open` refuses a red guard before any question is asked. Each of
+the three commands takes the revision the previous receipt printed, never the one it started with.
+
+### 8. Review
+
+`M review-start` seals the round, the committed head and the objective `<baseCommit>..<head>`, and
+registers the sealed output directory `<run-dir>/review/`. Read them back with `M status --json` from
+`review.outDir`,
+`review.objective` and `review.round`, then run `skill:pablo-code-review` in mode `code-review`
+exactly: its `prepare` with `--out-dir <review.outDir>` and the sealed objective as the target, the
+three dispatch files it writes in one turn, the validated drafts, `collect`, the merge it needs and
+`finalize`, then `findings`. Add no instruction to a dispatch the round wrote.
+
+`M review-record --work <work>` seals the gate over a fresh round: the work directory must sit inside
+the sealed output directory, its manifest must name the sealed round and head, its diff must be the
+diff of the sealed range as the repository holds it now, and its `items.json` must be readable. A
+missing, stale or mismatched gate is `REVIEW_BLOCKED`, never clean. A clean gate moves the run to
+`review-clean`.
+
+### 9. Repair
+
+A gate carrying a `BLOCK`, `HIGH` or `MEDIUM` item, or a verdict other than `PASS`, blocks. Then, in
+this order:
+
+1. `M repair-open` opens one cycle and counts it. At most two cycles exist; a third is refused with
+   `ATTEMPT_BUDGET_EXHAUSTED`.
+2. Dispatch `code-planner` with the mechanical findings report of the round and the frozen scope, and
+   let it write one repair plan.
+3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
+   of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
+   dispatch and keeps every path inside the approved area. A widened repair is refused there.
+4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
+5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
+6. Take the guards, the confirmed commit and a fresh review again.
+
+After two repair cycles a gate that still blocks fails the run with `ATTEMPT_BUDGET_EXHAUSTED`. Do not
+open a third cycle, a second plan or a refactor lane.
+
+### 10. Verify and close
+
+`M verify` repeats the containment of the complete committed range and the objective check, and
+produces the `verified` verdict. `M complete` then closes the run on its branch, from `verified` with
+a clean tree, with `code: null`. A run that publishes nothing ends here.
+
+### 11. Publication
+
+The approved operations that publish are `push` and `open-pr`, each opened, decided and executed
+through the operation contract, the push before the pull request that needs it. Push publishes the run
+branch and nothing else; the draft pull request opens from that branch against the single local branch
+that carries the registered base commit. The run closes `completed` with the `verified` verdict when
+the pull request is recorded. A run whose manifest approved neither operation closes with `complete`.
+
+## Configuration
+
+The decision seat is configured by environment, and the whole configuration is documented here so a
+run needs no other document:
+
+```text
+ATELIER_DECISION_BASE_URL           the endpoint base the request posts to
+ATELIER_DECISION_API_KEY            the bearer token of that endpoint
+ATELIER_DECISION_MODEL              the classifier the operator mapped for this seat
+ATELIER_DECISION_THRESHOLD          mandatory, no default: a number between 0 and 1
+ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass
+ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger
+ATELIER_DECISION_TIMEOUT_SECONDS    positive seconds; 120 when it is absent
+```
+
+`init` freezes the threshold, both budgets and the timeout in `<run-dir>/config.json`, and every later
+decision reads those four values from there and never from the environment at the moment of the
+action: the run cannot change its threshold halfway. The base URL, the key and the model are resolved
+when a call is made, and a call with `--response-file` needs none of them, because the file is the
+whole boundary. A run that declares a plan question or an operation cannot be read without its frozen
+configuration.
+
+The configuration is the operator's. No step of a run writes a provider or model identity, a key, a
+user, a host or an absolute path into a versioned file: the receipt records the model the request
+named, or `null` when a saved response answered, the probabilities, the threshold, the label code
+chose and the projection hashes, and the key never leaves the process.
+
+## How a label is decided
+
+The label of every question is computed by code from `probabilities`, never from the `choice`, the
+`confidence` or the `joint` the seat returns. The three labels are ranked by probability; an exact tie
+at the top is `uncertain`, a maximum below the frozen threshold is `uncertain`, and a probability
+equal to the threshold decides. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as
+opaque evidence.
+
+## Escalation
+
+One question travels through three stages, and the script drives none of them: the skill makes each
+call.
+
+1. **Pass 1** asks the classifier with the projection the operation or the plan batch was frozen with.
+   `allow` and `deny` close the case.
+2. **Pass 2** of the same seat opens when pass 1 returned `uncertain`, the transport was unavailable or
+   the answer could not be read. It is admitted only with a projection strictly larger than the first
+   one; otherwise it is refused with `INVALID_TRANSITION` and no call is paid. A second `allow`
+   authorizes exactly like a first one, bound to the hash of its own payload and recorded as `pass: 2`;
+   a second `uncertain` opens the analyst, never a third pass.
+3. **The analyst** is one read-only dispatch with a self-contained task: the run id and the exact
+   questions, the repository and the relevant paths, both projections and both receipts, the guard and
+   check evidence, where the truncated diffs are, and the statement that it authorizes or denies but
+   writes nothing. It answers one row per question with the six fields `questionId`,
+   `recommendation`, `verification`, `evidence`, `rationale` and `notCovered`. Transcribe those fields
+   only, into `{"rows": [...]}`, and record them with `M decision-analyst`. The code degrades every row
+   whose `verification` is `Unverified` to `uncertain`, whatever its recommendation says.
+
+For an operation, `allow` from any stage records the execution intent and `operation-execute` runs it
+under a re-measured guard. `deny` ends the run in `failed` with `CONFIRMATION_DENIED`, and the effect
+never runs. `uncertain` neither runs nor asks: the receipt carries `DECISION_PENDING`, the run keeps
+its state, and `pendingOperation.escalation.needsHuman` holds `state: NEEDS_HUMAN`, the scope, the open
+question ids, the request id, the payload hash, the evidence and the command that resumes it. That
+block is what a person signs.
+
+For a plan question, `deny` closes the batch without widening the step, and that is a finished answer,
+not a failure.
+
+`M decision-human --scope operation --approval FILE` is the escape, and it exists only after the
+analyst left the case open: the approval file is a JSON object with `requestId` and `payloadSha256`,
+both matching the recorded block, and the run then re-measures every guard before the effect runs. For
+a wider plan, the same command with `--plan FILE` takes a newly approved raw plan whose hash replaces
+the previous approval; the run does not widen itself.
+
+## Operations
+
+The vocabulary is closed: `commit`, `delete`, `push`, `rebase`, `global-install` and `open-pr`, each
+parsed by a table that refuses one kind it does not carry and one field the kind does not carry. An
+operation handed as a file must also be an operation the manifest approved, field by field; the
+mandatory commit comes from `--kind commit` instead. Every operation passes its deterministic guard
+before the first question and again immediately before executing, and when the evidence the seat saw
+is no longer the evidence of the workspace, the authorization is invalidated with
+`WORKSPACE_MISMATCH`.
+
+- **commit**, from `guarded`: the run branch and head equal the attempt base, the index holds no path
+  the attempt did not measure, the attempt diff is non-empty, textual, inside its limits and inside
+  `allowedPaths`, `contextPaths` untouched, the approved check green. It stages exactly the measured
+  paths, verifies the names staged are those, and commits once on the run branch with the operation id
+  in the message.
+- **delete**, from `baselined` or `repair-open`: exact tracked files of the approved operation, each
+  inside `allowedPaths` and none inside `contextPaths`, no glob and no directory expansion, clean at
+  HEAD, same workspace identity. It runs `git rm` over those exact paths and nothing else.
+- **push**, from `verified`: current branch and head equal the registered ones, clean tree, final check
+  green, the approved remote, the refspec `<runBranch>:<runBranch>` and a dry run proving the update is
+  not forced. It pushes that one refspec, never forced.
+- **open-pr**, from `verified` with the push registered: the remote branch equals the registered local
+  head, clean tree, green check, a readable non-empty approved body, no base other than the registered
+  one, and no pull request yet for that branch. It opens one draft pull request from the run branch
+  against that base and records its number and URL.
+- **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved
+  base. It rebases, updates base and head, invalidates the review, returns the run to `guarded` and
+  keeps the repair count.
+- **global-install**, from `initialized` and before the baseline: an exact argument vector with a
+  pinned version, no shell, no version range, no lifecycle script and no removal, plus the verify
+  vector, and the package absent from the global tree. It runs that vector once and then the baseline.
+- **a global uninstall** is not an operation of this contract. An operation whose kind or whose
+  argument vector names a removal is refused with `TOOL_REFUSED` by the closed parser, before any guard
+  and before any model. A person handles it outside the run.
+
+An `allow` never executes by itself: `operation-execute` re-measures the guard, compares the frozen
+evidence hash, then probes the post-state before doing anything. A post-state that is already there is
+recorded as reconciled and its effect is not repeated. A post-state that cannot be established
+objectively stops with `HUMAN_APPROVAL_REQUIRED` for a person to reconcile. There is no second
+execution without a post-state that says the first one did not happen.
+
+## Fail closed
+
+| Condition | What the run does |
+|---|---|
+| a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
+| the fixed metadata alone exceeds the byte budget | `EVIDENCE_TOO_LARGE` before a request is built, so no call is paid |
+| the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
+| the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
+| the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |
+| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle or a still blocking gate after two |
+| a question is unresolved | `DECISION_PENDING` with the `needsHuman` block; the run never blocks waiting for a person, and never authorizes itself |
+| the gate of a review is absent or stale | `REVIEW_BLOCKED`, never clean |
+| the run already closed | `RUN_COMPLETED` on every later mutation, with the state and the verdict unchanged |
+| the harness exemption is missing | stop before any command with `HUMAN_APPROVAL_REQUIRED` and edit nothing |
+
+## Never
+
+- Never derive the plan, the step, its dispatch or its ticket, and never choose a phase, open a round
+  or rewrite a verdict. The run executes what a person approved.
+- Never dispatch an agent before the transition that opens its run is registered, and never dispatch
+  with an override of model, tools, timeout, thinking, skills or turns. Never run a loop of subagents
+  inside a script.
+- Never edit a file a script wrote: the run document, the frozen configuration, a sealed dispatch, a
+  validated draft, a report, `items.json`, a manifest or a receipt. The scripts are their only writers.
+- Never add instructions to a review dispatch the review round wrote, and never review the diff here.
+- Never accept a step whose seam is not confirmed as TDD.
+- Never let a model, a file or an agent overturn a failed guard: a guard is measured by code, and a
+  green answer over a red guard is not an answer.
+- Never run git or a destructive operation outside the operation contract, and never push another
+  branch, another ref, a force or a merge.
+- Never write a run artifact inside the repository a run edits: the run directory lives beside the
+  session.
+- Never persist a provider or model identity, a key, a credential, a user, a host or an absolute path
+  in a versioned file.
+- Never repeat a closed dispatch, review, decision, commit or step: resume from the recorded state.

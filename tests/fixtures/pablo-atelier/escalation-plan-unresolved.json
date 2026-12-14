@@ -1,0 +1,24 @@
+{
+  "answers": {
+    "Q-1": {
+      "probabilities": {
+        "allow": 0.3,
+        "deny": 0.1,
+        "uncertain": 0.6
+      },
+      "choice": "uncertain",
+      "confidence": 0.5,
+      "joint": 0.5
+    },
+    "Q-2": {
+      "probabilities": {
+        "allow": 0.9,
+        "deny": 0.05,
+        "uncertain": 0.05
+      },
+      "choice": "uncertain",
+      "confidence": 0.5,
+      "joint": 0.5
+    }
+  }
+}
