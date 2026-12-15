@@ -20,6 +20,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Fixed
 
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: the review gate names the sealed objective instead of the sealed round, so the round 1 work directory of a repaired range is recorded against the sealed review.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` always freezes the four decision values, so a run that declares a question or an operation is never born without its configuration, and the cases pin the empty environment, each account operand alone, the split baseline and the two families of `check_changelog` problems in one invocation.
 
 ## 2026-12-13
 

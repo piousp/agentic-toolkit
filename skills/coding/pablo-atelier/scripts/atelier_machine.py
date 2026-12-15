@@ -33,10 +33,7 @@ from typing import (
 )
 
 from atelier_decision import (
-    API_KEY_VARIABLE,
-    BASE_URL_VARIABLE,
     LABELS,
-    MODEL_VARIABLE,
     STATE_BYTES_SECOND_VARIABLE,
     STATE_BYTES_VARIABLE,
     THRESHOLD_VARIABLE,
@@ -449,13 +446,13 @@ def commit_document(
 
 
 def init_payload(
-    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Optional[Mapping[str, Any]]
+    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Mapping[str, Any]
 ) -> Mapping[str, Any]:
     """Return what an init request means: the plan, the request, the measured repository and the frozen values."""
     return {
         "command": "init",
         "approvedPlanSha256": document["approvedPlanSha256"],
-        "config": None if frozen is None else dict(frozen),
+        "config": dict(frozen),
         "requestSha256": document["requestSha256"],
         "repo": measured.name,
         "branch": measured.branch,
@@ -478,28 +475,10 @@ def decisions_required(document: Mapping[str, Any]) -> bool:
     return bool(request.get("planQuestions")) or bool(request.get("operations"))
 
 
-def configured(environ: Mapping[str, str]) -> bool:
-    """Return whether the environment configures the decision seat at all, the account names included."""
-    return any(
-        environ.get(name)
-        for name in (
-            API_KEY_VARIABLE,
-            BASE_URL_VARIABLE,
-            MODEL_VARIABLE,
-            STATE_BYTES_SECOND_VARIABLE,
-            STATE_BYTES_VARIABLE,
-            THRESHOLD_VARIABLE,
-            TIMEOUT_VARIABLE,
-        )
-    )
-
-
 def decision_configuration(
     environ: Mapping[str, str]
-) -> Union[Pass[Optional[Dict[str, Any]]], Failure]:
-    """Return the configuration a run freezes, or None when the environment configures none."""
-    if not configured(environ):
-        return Pass(None)
+) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the configuration a run freezes, the code defaults included when the environment names none."""
     return frozen_configuration(environ)
 
 
@@ -970,7 +949,6 @@ def command_init(
     document = initial_document(
         parsed.value, json.loads(request_text.value), plan_text.value, measured.value
     )
-    frozen: Optional[Dict[str, Any]] = None
     resolved_config = decision_configuration(os.environ)
     if isinstance(resolved_config, Failure):
         return refuse(resolved_config.code, resolved_config.detail)
@@ -990,7 +968,7 @@ def initialize(
     run_dir: str,
     document: Dict[str, Any],
     measured: MeasuredRepository,
-    frozen: Optional[Mapping[str, Any]],
+    frozen: Mapping[str, Any],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -1011,8 +989,7 @@ def initialize(
             "revision 1 of this run is already committed in "
             + os.path.join(run_dir, DOCUMENT_FILE),
         )
-    if frozen is not None:
-        write_config(run_dir, sealed_config(document, measured, frozen))
+    write_config(run_dir, sealed_config(document, measured, frozen))
     receipt = build_receipt(
         request_id,
         payload_sha256,
