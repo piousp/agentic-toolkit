@@ -220,7 +220,7 @@ three dispatch files it writes in one turn, the validated drafts, `collect`, the
 `finalize`, then `findings`. Add no instruction to a dispatch the round wrote.
 
 `M review-record --work <work>` seals the gate over a fresh round: the work directory must sit inside
-the sealed output directory, its manifest must name the sealed round and head, its diff must be the
+the sealed output directory, its manifest must name the sealed objective and head, its diff must be the
 diff of the sealed range as the repository holds it now, and its `items.json` must be readable. A
 missing, stale or mismatched gate is `REVIEW_BLOCKED`, never clean. A clean gate moves the run to
 `review-clean`.

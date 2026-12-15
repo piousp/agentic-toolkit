@@ -2079,7 +2079,7 @@ def review_evidence(
     """Return the gate of the review in a work dir, or the rejection that keeps it from counting.
 
     Freshness is objective: the work dir sits inside the sealed output directory, the
-    manifest names the sealed round and head, and the diff it carries is the diff of
+    manifest names the sealed objective and head, and the diff it carries is the diff of
     the sealed range as the repository holds it now.
     """
     sealed = document.get("review")
@@ -2105,14 +2105,7 @@ def review_evidence(
     for key in REVIEW_MANIFEST_KEYS:
         if key not in record:
             return Failure("REVIEW_BLOCKED", "the review manifest is missing the field: " + key)
-    if record["round"] != sealed.get("round"):
-        return Failure(
-            "REVIEW_BLOCKED",
-            "the review manifest is round "
-            + repr(record["round"])
-            + ", the sealed round is "
-            + repr(sealed.get("round")),
-        )
+    objective = str(sealed.get("objective", ""))
     if record["head_sha"] != sealed.get("head"):
         return Failure(
             "REVIEW_BLOCKED",
@@ -2121,12 +2114,23 @@ def review_evidence(
             + ", the sealed head is "
             + repr(sealed.get("head")),
         )
+    target = record["target"]
+    if not _is_record(target):
+        return Failure("REVIEW_BLOCKED", "the review manifest target is not a JSON object")
+    text = target.get("text")
+    if not isinstance(text, str) or text != objective:
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the review manifest reviews the target "
+            + repr(text)
+            + ", the sealed objective is "
+            + repr(objective),
+        )
     if not isinstance(record["diff"], str) or record["diff"] == "":
         return Failure("REVIEW_BLOCKED", "the review manifest names no diff")
     patch = read_text(os.path.join(resolved, record["diff"]), "the review diff")
     if isinstance(patch, Refusal):
         return Failure("REVIEW_BLOCKED", patch.detail)
-    objective = str(sealed.get("objective", ""))
     fresh = git.run(("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", objective))
     if fresh.status != 0:
         return Failure(

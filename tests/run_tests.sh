@@ -8950,7 +8950,7 @@ finally:
 # pablo-atelier S6 workflow-transitions: the pure transitions of one run.
 # Each case drives the machine as the skill does, through its command line, and
 # reads back the document and the receipts it left on disk. The prelude below is
-# shared by the seven cases: one run at a time, its repository under a temporary
+# shared by the nine cases: one run at a time, its repository under a temporary
 # directory the case removes when it ends.
 atelier_workflow_python='
 import hashlib
@@ -9543,7 +9543,7 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
-expect "atelier workflow T35: BLOCK, HIGH and a gating agent verdict block, and a stale head or round is refused" 0 \
+expect "atelier workflow T35: BLOCK, HIGH and a gating agent verdict block, and a stale head or target is refused" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
 base = tempfile.mkdtemp(prefix="atelier-workflow-t35-")
 try:
@@ -9598,19 +9598,50 @@ try:
         "T35: the stale head recorded the gate " + repr(document["review"]["gate"]),
     )
 
-    # A manifest of another round is not the sealed review either.
-    foreign = review_ready(os.path.join(base, "stale-round"))
-    work = review_work(foreign, 2, foreign["items"])
+    # A manifest of the sealed head and the sealed diff over another target is not the
+    # sealed review either.
+    foreign = review_ready(os.path.join(base, "stale-target"))
+    work = review_work(foreign, 1, foreign["items"])
+    sealed = document_of(foreign["run"])["review"]
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    check(
+        manifest["head_sha"] == sealed["head"],
+        "T35: the stale target fixture sealed the head " + repr(manifest["head_sha"]),
+    )
+    check(
+        manifest["target"]["text"] == sealed["objective"],
+        "T35: the stale target fixture sealed " + repr(manifest["target"]["text"]),
+    )
+    manifest["target"]["text"] = "another-range.." + manifest["head_sha"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
     status, output, error = change(foreign["run"], "review-record", "--work", work, request_id="W-1")
-    check(status == 1, "T35: the foreign round exited " + str(status) + ": " + repr(output))
+    check(status == 1, "T35: the stale target exited " + str(status) + ": " + repr(output))
     check(
         json.loads(output)["code"] == "REVIEW_BLOCKED",
-        "T35: the foreign round carries " + repr(json.loads(output)["code"]),
+        "T35: the stale target carries " + repr(json.loads(output)["code"]),
     )
     document = document_of(foreign["run"])
     check(
         document["state"] == "review-open" and document["review"]["gate"] is None,
-        "T35: the foreign round left " + repr(document["state"]) + " and " + repr(document["review"]),
+        "T35: the stale target left " + repr(document["state"]) + " and " + repr(document["review"]),
+    )
+
+    # A manifest whose target is not a record is refused, not read.
+    malformed = review_ready(os.path.join(base, "malformed-target"))
+    work = review_work(malformed, 1, malformed["items"])
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    manifest["target"] = manifest["target"]["text"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(malformed["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 1, "T35: the malformed target exited " + str(status) + ": " + repr(output))
+    check(
+        json.loads(output)["code"] == "REVIEW_BLOCKED",
+        "T35: the malformed target carries " + repr(json.loads(output)["code"]),
+    )
+    check("Traceback" not in error, "T35: the malformed target raised " + repr(error))
+    check(
+        document_of(malformed["run"])["state"] == "review-open",
+        "T35: the malformed target left " + repr(document_of(malformed["run"])["state"]),
     )
 
     # A fresh round whose real diff is the diff of the sealed range, and only the head it
@@ -9620,8 +9651,8 @@ try:
     sealed = document_of(oldhead["run"])["review"]
     manifest = read_json(os.path.join(work, "manifest.json"))
     check(
-        manifest["round"] == sealed["round"] and manifest["head_sha"] == sealed["head"],
-        "T35: the old head fixture sealed " + repr(manifest["round"]) + " and " + repr(manifest["head_sha"]),
+        manifest["head_sha"] == sealed["head"],
+        "T35: the old head fixture sealed the head " + repr(manifest["head_sha"]),
     )
     manifest["head_sha"] = oldhead["head"]
     check(manifest["head_sha"] != sealed["head"], "T35: the old head names the sealed head")
@@ -9641,7 +9672,7 @@ try:
         document["review"]["verdict"] is None and document["attempts"]["review"] == 1,
         "T35: the old head alone recorded " + repr(document["review"]["verdict"]) + " and " + repr(document["attempts"]),
     )
-    print("every blocking severity, a gating agent verdict, a stale head, a foreign round and a review of another head were refused or blocked")
+    print("every blocking severity, a gating agent verdict, a stale head, a stale target, a malformed target and a review of another head were refused or blocked")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
@@ -9866,6 +9897,135 @@ try:
         "T37: the sealed repair reports are " + repr(document["attempt"]["reportSha256s"]),
     )
     print("a widening path, another check and a refactor dispatch were refused, and the coverage of reports was exact")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T108: a repaired review whose manifest names another head is refused" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t108-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T108: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    repaired = repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T108: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    sealed = document_of(ctx["run"])["review"]
+    check(
+        sealed["round"] == 2 and sealed["head"] == repaired,
+        "T108: the sealed review is " + repr(sealed),
+    )
+
+    # The work dir the review skill leaves after the repair, with the head it names moved
+    # back to the pre-repair commit.
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    check(
+        manifest["head_sha"] == sealed["head"] and manifest["target"]["text"] == sealed["objective"],
+        "T108: the repaired work dir carries "
+        + repr(manifest["head_sha"])
+        + " and "
+        + repr(manifest["target"]["text"]),
+    )
+    manifest["head_sha"] = ctx["commit"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 1,
+        "T108: the stale head of the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(
+        receipt["code"] == "REVIEW_BLOCKED",
+        "T108: the stale head of the repair carries " + repr(receipt["code"]),
+    )
+    check(
+        ctx["commit"] in receipt["reason"] and sealed["head"] in receipt["reason"],
+        "T108: the stale head of the repair reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T108: the stale head of the repair left " + repr(document["state"]))
+    check(
+        document["review"]["verdict"] is None
+        and document["review"]["gate"] is None
+        and document["review"]["workDir"] is None,
+        "T108: the stale head of the repair sealed " + repr(document["review"]),
+    )
+    print("the repaired review refused a work dir whose manifest named the pre-repair head")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T109: a repaired review whose manifest names another round is recorded" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t109-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T109: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    repaired = repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T109: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    sealed = document_of(ctx["run"])["review"]
+    check(
+        sealed["round"] == 2 and sealed["head"] == repaired,
+        "T109: the sealed review is " + repr(sealed),
+    )
+
+    # The review skill numbers its rounds per target slug, so the fresh review of the
+    # repaired range opens at round 1 over the sealed objective and the sealed head.
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    check(manifest["round"] == 1, "T109: the repaired work dir is round " + repr(manifest["round"]))
+    check(
+        manifest["head_sha"] == sealed["head"] and manifest["target"]["text"] == sealed["objective"],
+        "T109: the repaired work dir names "
+        + repr(manifest["head_sha"])
+        + " over "
+        + repr(manifest["target"]["text"]),
+    )
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(status == 0, "T109: the repaired review exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(
+        receipt["outcome"] == "advanced" and receipt["code"] is None,
+        "T109: the repaired review receipt is " + repr(receipt),
+    )
+    check(
+        receipt["reason"] == "the fresh review of round 2 at " + repaired + " carries no blocking finding",
+        "T109: the repaired review reason is " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-clean", "T109: the repaired review left " + repr(document["state"]))
+    check(
+        document["review"]["verdict"] == "PASS" and document["review"]["gate"] == "clean",
+        "T109: the repaired review sealed "
+        + repr(document["review"]["verdict"])
+        + " and "
+        + repr(document["review"]["gate"]),
+    )
+    check(
+        document["review"]["round"] == 2,
+        "T109: the recorded review is round " + repr(document["review"]["round"]),
+    )
+    check(
+        document["review"]["workDir"] == os.path.realpath(work),
+        "T109: the sealed work dir is " + repr(document["review"]["workDir"]),
+    )
+    check(
+        document["review"]["itemsSha256"] == hashlib.sha256(read_bytes(os.path.join(work, "items.json"))).hexdigest(),
+        "T109: the sealed items hash is " + repr(document["review"]["itemsSha256"]),
+    )
+    print("the repaired review recorded the round 1 work dir against the sealed round 2")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
