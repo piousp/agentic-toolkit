@@ -177,10 +177,12 @@ instead of calling the endpoint. A plan answer may only choose paths inside the 
 Pass 2 runs only when pass 1 left a question open, and only with strictly more evidence: more
 included diff bytes or more included files. Its question is written by code, with the complete diff of
 the files the first pass left out, the criterion of each label on its own and the guard evidence the
-first pass did not carry. When the projection did not grow, the script refuses pass 2 with
-`INVALID_TRANSITION`, pays no call, and moves the batch to the analyst, which answers with the evidence
-pass 1 sent: the refusal is not terminal. `implement-start` refuses a run whose batch is still open with
-`DECISION_PENDING`.
+first pass did not carry. The script refuses pass 2 and moves the batch to the analyst, which answers
+with the evidence pass 1 sent, in both causes: the projection that did not grow, refused with
+`INVALID_TRANSITION`, and the projection that could not be built at all under the frozen second budget,
+refused with the code that projection carries, `EVIDENCE_TOO_LARGE` when the metadata and the diff do
+not fit together. Either cause pays no call, and the refusal is not terminal. `implement-start` refuses
+a run whose batch is still open with `DECISION_PENDING`.
 
 ### 5. Implementation
 

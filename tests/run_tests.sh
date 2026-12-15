@@ -11936,6 +11936,111 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+expect "atelier escalation T125: a second pass whose projection exceeds the frozen budget hands the operation to the analyst" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t125-")
+try:
+    # The second budget is frozen above the first one and below what the metadata and the omitted
+    # diff weigh together, so pass 2 can never be built: the question must not stay wedged at pass-2.
+    ctx = escalated_run(base, "second-budget", first_bytes=2000, second_bytes=2500)
+    open_commit(ctx)
+    status, output, error = decide(ctx, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T125: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T125: the uncertain first pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "pass-2", "T125: the escalation is " + repr(escalation_of(document)["stage"]))
+    check(document["attempts"]["decision"] == 1, "T125: the first pass spent " + repr(document["attempts"]["decision"]))
+    revision = document["revision"]
+    # The answer file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = decide(ctx, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T125: the second pass that cannot be projected exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T125: the second pass that cannot be projected carries " + repr(code_of(output)))
+    check("analyst" in reason_of(output), "T125: the refusal names no consequence: " + repr(reason_of(output)))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "analyst", "T125: the refused second pass leaves the escalation at " + repr(escalation_of(document)["stage"]))
+    check(document["revision"] == revision + 1, "T125: the refusal left revision " + repr(document["revision"]))
+    check(document["state"] == "guarded", "T125: the refusal left the run in " + repr(document["state"]))
+    check(document["attempts"]["decision"] == 1, "T125: the refused second pass spent " + repr(document["attempts"]["decision"]))
+    check(len(escalation_of(document)["projections"]) == 1, "T125: the refused second pass projected " + repr(len(escalation_of(document)["projections"])))
+    check(len(document["pendingOperation"]["decisions"]) == 1, "T125: the refused second pass recorded a decision")
+    check(document["pendingOperation"]["intent"] is None, "T125: the refusal recorded an intent")
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T125: the refusal moved HEAD")
+    # The analyst answers with the evidence the first pass paid for, and the operation runs once.
+    status, output, error = recommendation(ctx, "operation", "escalation-analyst-allow-verified.json", "A-1")
+    check(status == 0, "T125: the verified allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["analyst"]["labels"] == {"O-1": "allow"}, "T125: the analyst row is " + repr(escalation_of(document)["analyst"]))
+    check(document["pendingOperation"]["intent"] is not None, "T125: the verified allow recorded no intent")
+    status, output, error = change(ctx["run"], "operation-execute", request_id="X-1")
+    check(status == 0, "T125: the execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(document_of(ctx["run"])["pendingOperation"]["result"] is not None, "T125: the execute recorded no result")
+    commits = git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")
+    check(commits == "1", "T125: the execution made " + repr(commits) + " commits")
+    print("a second pass whose projection exceeded the frozen budget handed the operation to the analyst")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T126: a plan question whose second pass cannot be projected is answered by the analyst" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t126-")
+try:
+    # The second budget is frozen above the first one and below what the metadata and the omitted
+    # diff weigh together, so the second pass of the batch can never be built.
+    ctx = open_run(
+        base,
+        "second-budget",
+        2000,
+        2500,
+        files={"src/alpha.py": body("alpha"), "src/beta.py": body("beta")},
+        questions=("Q-1", "Q-2"),
+    )
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T126: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-unresolved.json"), request_id="P-1"
+    )
+    check(status == 1, "T126: the first batch pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T126: the first batch pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    check(decision["escalation"]["stage"] == "pass-2", "T126: the batch is at " + repr(decision["escalation"]["stage"]))
+    check(decision["labels"] == {"Q-2": "allow"}, "T126: the first batch pass settled " + repr(decision["labels"]))
+    revision = document["revision"]
+    # The answer file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "2", "--response-file", os.path.join(base, "no-such-answer.json"), request_id="P-2"
+    )
+    check(status == 1, "T126: the second batch pass that cannot be projected exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T126: the second batch pass that cannot be projected carries " + repr(code_of(output)))
+    check("analyst" in reason_of(output), "T126: the refusal names no consequence: " + repr(reason_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    check(document["revision"] == revision + 1, "T126: the refusal left revision " + repr(document["revision"]))
+    check(decision["escalation"]["stage"] == "analyst", "T126: the refused batch leaves the escalation at " + repr(decision["escalation"]["stage"]))
+    check(decision["closed"] is False, "T126: the refusal closed the batch")
+    check(decision["labels"] == {"Q-2": "allow"}, "T126: the refusal changed the settled labels to " + repr(decision["labels"]))
+    check(document["attempts"]["decision"] == 1, "T126: the refused batch spent " + repr(document["attempts"]["decision"]))
+    check(len(decision["escalation"]["projections"]) == 1, "T126: the refused batch projected " + repr(len(decision["escalation"]["projections"])))
+    check(document["state"] == "baselined", "T126: the refusal left the run in " + repr(document["state"]))
+    # The analyst is accepted: its Unverified row reaches the block a person signs.
+    status, output, error = recommendation(ctx, "plan", "escalation-analyst-plan-unverified.json", "A-1")
+    check(status == 1, "T126: the unverified plan row exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T126: the unverified plan row carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    escalation = decision["escalation"]
+    check(escalation["analyst"]["labels"] == {"Q-1": "uncertain"}, "T126: the unverified row was not degraded: " + repr(escalation["analyst"]))
+    needs = escalation["needsHuman"]
+    check(needs is not None, "T126: the analyst recorded no human condition")
+    check(needs["scope"] == "plan", "T126: the human condition covers " + repr(needs["scope"]))
+    check(needs["questions"] == ["Q-1"], "T126: the human condition covers " + repr(needs["questions"]))
+    check(document["state"] == "baselined", "T126: the analyst left the run in " + repr(document["state"]))
+    print("a plan question whose second pass could not be projected reached the analyst and stopped for a person")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # pablo-atelier S9 offline-run: one run from its approved plan to its closed verdict.
 # Each case drives the machine as the skill does, through its command line, over a
 # repository, a decision response file and a review work dir the case writes itself.
