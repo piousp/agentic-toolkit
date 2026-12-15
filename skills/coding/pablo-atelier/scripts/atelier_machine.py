@@ -33,7 +33,10 @@ from typing import (
 )
 
 from atelier_decision import (
+    API_KEY_VARIABLE,
+    BASE_URL_VARIABLE,
     LABELS,
+    MODEL_VARIABLE,
     STATE_BYTES_SECOND_VARIABLE,
     STATE_BYTES_VARIABLE,
     THRESHOLD_VARIABLE,
@@ -476,13 +479,16 @@ def decisions_required(document: Mapping[str, Any]) -> bool:
 
 
 def configured(environ: Mapping[str, str]) -> bool:
-    """Return whether the environment configures the decision seat at all."""
+    """Return whether the environment configures the decision seat at all, the account names included."""
     return any(
         environ.get(name)
         for name in (
-            THRESHOLD_VARIABLE,
-            STATE_BYTES_VARIABLE,
+            API_KEY_VARIABLE,
+            BASE_URL_VARIABLE,
+            MODEL_VARIABLE,
             STATE_BYTES_SECOND_VARIABLE,
+            STATE_BYTES_VARIABLE,
+            THRESHOLD_VARIABLE,
             TIMEOUT_VARIABLE,
         )
     )

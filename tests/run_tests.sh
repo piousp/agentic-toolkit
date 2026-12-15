@@ -101,6 +101,113 @@ for case in "$FIX"/changelog/invalid/*/; do
 done
 expect "check_changelog accepts this repository" 0 python3 scripts/check_changelog.py
 
+# --base compares the range with the entries the range itself adds: a changed path
+# that no added entry names is a failure, and the failure names the path.
+expect "check_changelog fails when a changed path has no entry in the range" 0 \
+  python3 -c '
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+checker = os.path.join(root, "scripts", "check_changelog.py")
+CHANGELOG = (
+    "# Changelog\n"
+    "\n"
+    "Notable changes, newest first, one block per date.\n"
+    "\n"
+    "## 2026-12-14\n"
+    "\n"
+    "### Added\n"
+    "\n"
+    "- `docs/base.md`: the base of the range.\n"
+)
+ENTRY = "- `notes/today.md`: the note the range adds.\n"
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(path, text, append=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a" if append else "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def commit(directory, message):
+    git(directory, "add", "-A")
+    git(
+        directory,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+
+
+def run(directory, *extra):
+    completed = subprocess.run(
+        (sys.executable, checker, "--root", directory) + tuple(extra),
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="changelog-range-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    write(os.path.join(repo, "CHANGELOG.md"), CHANGELOG)
+    write(os.path.join(repo, "docs", "base.md"), "the base of the range\n")
+    commit(repo, "base")
+    base_ref = git(repo, "rev-parse", "HEAD")
+
+    write(os.path.join(repo, "notes", "today.md"), "the note of the range\n")
+    commit(repo, "a change with no entry")
+    status, output = run(repo)
+    check(
+        status == 0,
+        "range: the check without a base exited " + str(status) + ": " + repr(output),
+    )
+    status, output = run(repo, "--base", base_ref)
+    check(
+        "notes/today.md" in output,
+        "range: the failure names no changed path: " + repr(output),
+    )
+    check(
+        status == 1,
+        "range: the change with no entry exited " + str(status) + ": " + repr(output),
+    )
+
+    write(os.path.join(repo, "CHANGELOG.md"), ENTRY, append=True)
+    commit(repo, "record the change")
+    status, output = run(repo, "--base", base_ref)
+    check(
+        status == 0,
+        "range: the recorded change exited " + str(status) + ": " + repr(output),
+    )
+    print("the range refuses the path no added entry names and accepts it once the entry is added")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT"
+
 expect "check_links accepts resolvable links" 0 python3 scripts/check_links.py --root "$FIX/links/valid"
 expect "check_links rejects a dangling link" 1 python3 scripts/check_links.py --root "$FIX/links/invalid"
 expect "check_links accepts this repository" 0 python3 scripts/check_links.py
@@ -12330,6 +12437,158 @@ print(
     + " of 2 mutations detected"
 )
 ' "$ROOT"
+
+expect "atelier state T106: init freezes the default configuration when only the account variables are set" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+ACCOUNT = (
+    ("ATELIER_DECISION_BASE_URL", "https://example.test/v1/systemone"),
+    ("ATELIER_DECISION_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("ATELIER_DECISION_MODEL", "fixture-account-model"),
+)
+NUMBERS = (
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+DEFAULTS = {
+    "stateBytes": 65536,
+    "stateBytesSecond": 131072,
+    "threshold": 0.7,
+    "timeoutSeconds": 120.0,
+}
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+for name in NUMBERS:
+    os.environ.pop(name, None)
+for name, value in ACCOUNT:
+    os.environ[name] = value
+
+base = tempfile.mkdtemp(prefix="atelier-state-t106-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-default-config",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-106",
+                "title": "default configuration",
+                "objective": "freeze the four defaults at init",
+                "testIntent": "only the account variables are set",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T106: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    check(
+        os.path.isfile(config_path),
+        "T106: init wrote no config.json and printed " + repr(output) + " and " + repr(error),
+    )
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    check(
+        sealed.get("config") == DEFAULTS,
+        "T106: the frozen configuration is " + repr(sealed.get("config")),
+    )
+
+    status, output, error = machine_run(
+        run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    check(
+        status == 0,
+        "T106: the baseline exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(document["state"] == "baselined", "T106: the baseline left " + repr(document["state"]))
+    print("the four defaults were frozen under the account variables alone and the baseline advanced")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then
