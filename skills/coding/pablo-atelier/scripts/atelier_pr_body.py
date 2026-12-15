@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+"""The pull request body of a verified run: a bounded projection of its ledger.
+
+The module is pure: no clock, no file system, no network and no environment. A
+caller hands in the run document and the bytes of the artifacts it links, and
+reads a closed result: the body it rendered, or one code of the vocabulary. The
+projection is a white list: the approved plan text, the repository directory, the
+review directories, the raw diffs and the raw responses never enter it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+from atelier_kernel import Failure, Pass, byte_size, sha256_hex
+
+PR_BODY_MAX_BYTES = 49152
+
+PR_STREAM_MAX_BYTES = 3072
+
+ELIDED_STREAM = "…[elided]…"
+
+ELIDED_ROWS = "…[{count} item(s) elided]…"
+
+SECTION_BUDGETS: Dict[str, int] = {
+    "header": 1024,
+    "baseline": 1024,
+    "guards": 8192,
+    "check": 8192,
+    "reviews": 6144,
+    "repairs": 4096,
+    "decisions": 12288,
+    "final": 4096,
+    "verdict": 1024,
+}
+
+SEVERITIES: Tuple[str, ...] = (
+    "BLOCK",
+    "HIGH",
+    "MEDIUM",
+    "LOW",
+    "NIT",
+    "GAP",
+    "QUESTION",
+    "FYI",
+)
+
+LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
+
+MARKDOWN_SPECIALS: Tuple[str, ...] = ("\\", "`", "*", "_", "[", "]", "<", ">")
+
+CREDENTIAL_TOKENS: Tuple[re.Pattern, ...] = (
+    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(
+        r"(?i)\b(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*[\"']?[A-Za-z0-9._-]{6,}"
+    ),
+    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+)
+
+ABSOLUTE_PATH_TOKENS: Tuple[re.Pattern, ...] = (
+    re.compile(
+        r"(?<![\w:/.])/(?:home|Users|root|tmp|var|usr|etc|opt|srv|mnt|media|private|run)"
+        r"(?:/[\w.+-]+)*"
+    ),
+    re.compile(r"(?<![\w:/.])/(?:[\w.+-]+/)+[\w.+-]*"),
+    re.compile(r"[A-Za-z]:[\\/][^\s\"']*"),
+)
+
+RESIDUE_TOKENS: Tuple[re.Pattern, ...] = ABSOLUTE_PATH_TOKENS + (
+    re.compile(r"sk-[A-Za-z0-9_-]{4,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{4,}"),
+    re.compile(r"AKIA[0-9A-Z]{4,}"),
+    re.compile(r"PRIVATE KEY-----"),
+    re.compile(r"(?i)bearer\s+\S{4,}"),
+)
+
+BACKTICK_RUN = re.compile(r"`+")
+
+
+@dataclass(frozen=True)
+class EvidenceBundle:
+    """The run document of a verified run, next to the bytes of the artifacts it links."""
+
+    document: Mapping[str, Any]
+
+    artifactsBySha256: Mapping[str, bytes]
+
+
+@dataclass(frozen=True)
+class PrBody:
+    """The rendered body, the sha256 of its bytes and the hash of the projection it came from."""
+
+    text: str
+
+    sha256: str
+
+    evidenceSha256: str
+
+
+def sanitize(text: str) -> str:
+    """Return a text with every credential form and every absolute path it carries replaced."""
+    for token in CREDENTIAL_TOKENS:
+        text = token.sub("[redacted:credential]", text)
+    for token in ABSOLUTE_PATH_TOKENS:
+        text = token.sub("[redacted:absolute-path]", text)
+    return text
+
+
+def residue_of(text: str) -> Optional[str]:
+    """Return the first residue the final body still carries, or None when it carries none."""
+    for token in RESIDUE_TOKENS:
+        found = token.search(text)
+        if found is not None:
+            return found.group(0)
+    return None
+
+
+def escape_markdown(text: str) -> str:
+    """Return a text whose Markdown specials cannot open a fence, an emphasis or a link."""
+    for character in MARKDOWN_SPECIALS:
+        text = text.replace(character, "\\" + character)
+    if text[:1] in ("#", "-", "+", ">"):
+        text = "\\" + text
+    return text
+
+
+def fence_of(text: str) -> str:
+    """Return a code fence longer than every backtick run the content carries."""
+    longest = max((len(run.group(0)) for run in BACKTICK_RUN.finditer(text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def inline(value: Any) -> str:
+    """Return one sanitized value on one escaped Markdown line, cut at the stream limit."""
+    text = sanitize(str(value)).replace("\n", " ")
+    return cut_stream(escape_markdown(text))
+
+
+def fenced(text: str) -> str:
+    """Return a text inside a fence its own backtick runs cannot close."""
+    fence = fence_of(text)
+    return fence + "\n" + text + "\n" + fence
+
+
+def detail_row(label: str, detail: Any) -> str:
+    """Return a labelled value, sanitized before any cut and fenced when it spans lines."""
+    text = sanitize(str(detail))
+    if "\n" in text:
+        return label + ":\n" + fenced(cut_stream(text))
+    return label + ": " + inline(text)
+
+
+def cut_stream(text: str, limit: int = PR_STREAM_MAX_BYTES) -> str:
+    """Return a text cut at a byte limit, keeping its head and its tail and a valid UTF-8 mark."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    room = limit - byte_size(ELIDED_STREAM)
+    if room < 2:
+        return ELIDED_STREAM
+    head = raw[: room // 2].decode("utf-8", "ignore")
+    tail_room = room - byte_size(head)
+    tail_raw = raw[len(raw) - tail_room :] if tail_room > 0 else b""
+    index = 0
+    while index < len(tail_raw) and (tail_raw[index] & 0xC0) == 0x80:
+        index += 1
+    tail = tail_raw[index:].decode("utf-8", "ignore")
+    return head + ELIDED_STREAM + tail
+
+
+@dataclass(frozen=True)
+class Section:
+    """One mandatory section of the body: its name, its title and its whole items."""
+
+    name: str
+
+    title: str
+
+    items: Tuple[str, ...]
+
+
+def render_section(section: Section) -> str:
+    """Return the whole text of a section, before any cut."""
+    if not section.items:
+        return section.title
+    return section.title + "\n\n" + "\n".join(section.items)
+
+
+def cut_section(section: Section, budget: int) -> str:
+    """Return a section inside its budget, keeping whole initial and final items.
+
+    An elided section keeps the count it had and the hash of the whole text it was,
+    so the projection the body names is still reachable from the cut it carries.
+    """
+    complete = render_section(section)
+    if byte_size(complete) <= budget:
+        return complete
+    digest = sha256_hex(complete)
+    total = len(section.items)
+    head: List[str] = []
+    tail: List[str] = []
+    remaining = list(section.items)
+
+    def assemble(kept_head: Sequence[str], kept_tail: Sequence[str], elided: int) -> str:
+        kept = (
+            list(kept_head)
+            + [ELIDED_ROWS.format(count=elided)]
+            + list(kept_tail)
+            + ["items=" + str(total), "sectionSha256=" + digest]
+        )
+        return section.title + "\n\n" + "\n".join(kept)
+
+    while len(remaining) > 1:
+        elided = len(remaining) - 1
+        if byte_size(assemble(head + [remaining[0]], tail, elided)) <= budget:
+            head = head + [remaining[0]]
+            remaining = remaining[1:]
+            continue
+        if byte_size(assemble(head, [remaining[-1]] + tail, elided)) <= budget:
+            tail = [remaining[-1]] + tail
+            remaining = remaining[:-1]
+            continue
+        break
+    return assemble(head, tail, len(remaining))
+
+
+def _is_record(value: Any) -> bool:
+    """Return whether a JSON value is a document."""
+    return isinstance(value, dict)
+
+
+def _text(value: Any) -> str:
+    """Return a JSON value as the text the body shows for it."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _guard_of(receipt: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """Return the guard one receipt carries, or None when it carries none."""
+    guard = receipt.get("guard")
+    return guard if _is_record(guard) else None
+
+
+def _checks_of(guard: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
+    """Return the check entries of one guard."""
+    checks = guard.get("checks")
+    if not isinstance(checks, list):
+        return ()
+    return tuple(entry for entry in checks if _is_record(entry))
+
+
+def _receipts_of(document: Mapping[str, Any], *requested: str) -> Tuple[Mapping[str, Any], ...]:
+    """Return the receipts of the run document, in the order it records them."""
+    receipts = document.get("receipts")
+    if not isinstance(receipts, list):
+        return ()
+    kept = tuple(entry for entry in receipts if _is_record(entry))
+    if not requested:
+        return kept
+    return tuple(entry for entry in kept if entry.get("requested") in requested)
+
+
+def _first_named(
+    document: Mapping[str, Any], requested: str, occurrence: int = 1
+) -> Optional[Mapping[str, Any]]:
+    """Return one receipt by its requested command and its 1-based occurrence."""
+    found = _receipts_of(document, requested)
+    if len(found) < occurrence:
+        return None
+    return found[occurrence - 1]
+
+
+def _check_entries(receipt: Mapping[str, Any], name: str) -> Tuple[Mapping[str, Any], ...]:
+    """Return the check entries of one receipt's guard that carry a name."""
+    guard = _guard_of(receipt)
+    if guard is None:
+        return ()
+    return tuple(entry for entry in _checks_of(guard) if entry.get("name") == name)
+
+
+def _header(document: Mapping[str, Any]) -> Section:
+    """Return the section that names the run, the approved plan and the sealed step."""
+    request = document["request"]
+    plan = request.get("approvedPlan") if _is_record(request.get("approvedPlan")) else {}
+    step = request.get("step") if _is_record(request.get("step")) else {}
+    ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
+    approval = document.get("approval") if _is_record(document.get("approval")) else {}
+    area = plan.get("areaScope")
+    allowed = ticket.get("allowedPaths")
+    context = ticket.get("contextPaths")
+    items = [
+        "plan approval: " + inline(approval.get("approval")),
+        "plan approved at: " + inline(approval.get("approvedAt")),
+        "plan sha256: " + inline(document.get("approvedPlanSha256")),
+        "plan area scope: " + inline(", ".join(area) if isinstance(area, list) else "none"),
+        "step: " + inline(step.get("number")),
+        "ticket: " + inline(ticket.get("id")),
+        "ticket title: " + inline(ticket.get("title")),
+        "ticket objective: " + inline(ticket.get("objective")),
+        "ticket allowed paths: " + inline(", ".join(allowed) if isinstance(allowed, list) else "none"),
+        "ticket context paths: "
+        + inline(", ".join(context) if isinstance(context, list) and context else "none"),
+        "seam: " + inline(step.get("seam")),
+    ]
+    return Section(
+        "header",
+        "# atelier run " + inline(document["runId"]),
+        tuple(items),
+    )
+
+
+def _check_rows(entries: Sequence[Mapping[str, Any]]) -> List[str]:
+    """Return one labelled row per check entry of a guard."""
+    return [
+        detail_row(
+            "- " + inline(entry.get("name")) + "/" + inline(entry.get("status")),
+            _text(entry.get("detail")),
+        )
+        for entry in entries
+    ]
+
+
+def _baseline_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of the baseline check that ran on the clean base."""
+    receipt = _first_named(document, "baseline")
+    guard = _guard_of(receipt) if receipt is not None else None
+    items = [
+        "base commit: " + inline(document["workspace"]["baseCommit"]),
+        "baseline receipt: "
+        + _text(receipt.get("revision") if receipt else None)
+        + ", outcome: "
+        + inline(_text(receipt.get("outcome")) if receipt else "none")
+        + ", code: "
+        + inline(_text(receipt.get("code")) if receipt else "none"),
+    ]
+    if guard is not None:
+        items.append(
+            "baseline guard: "
+            + inline(guard.get("status"))
+            + " ("
+            + inline(guard.get("name"))
+            + ")"
+        )
+        items.extend(_check_rows(_checks_of(guard)))
+    return Section("baseline", "## baseline", tuple(items))
+
+
+def _guards_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of every guard the ledger records, with the code of its receipt."""
+    items: List[str] = []
+    for receipt in _receipts_of(document):
+        guard = _guard_of(receipt)
+        requested = receipt.get("requested")
+        if guard is None or requested in ("baseline", "verify"):
+            continue
+        items.append(
+            "receipt "
+            + _text(receipt.get("revision"))
+            + ": "
+            + inline(requested)
+            + " "
+            + inline(guard.get("name"))
+            + " "
+            + inline(guard.get("status"))
+            + ", outcome "
+            + inline(_text(receipt.get("outcome")))
+            + ", code "
+            + inline(_text(receipt.get("code")))
+        )
+        items.extend(_check_rows(_checks_of(guard)))
+    return Section("guards", "## guards", tuple(items))
+
+
+def _check_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of the objective check: its command, its limit, its outcome and streams."""
+    step = document["request"]["step"]
+    ticket = step["ticket"] if _is_record(step.get("ticket")) else {}
+    check = ticket.get("check") if _is_record(ticket.get("check")) else {}
+    argv = check.get("argv") if isinstance(check.get("argv"), list) else []
+    items = [
+        "argv: " + inline(" ".join(str(entry) for entry in argv)),
+        "cwd: " + inline(check.get("cwd")),
+        "timeoutMs: " + inline(check.get("timeoutMs")),
+    ]
+    guards = _receipts_of(document, "guard")
+    guard = guards[-1] if guards else None
+    entries = _check_entries(guard, "ticket-check") if guard is not None else ()
+    if entries:
+        entry = entries[-1]
+        items.append("outcome: " + inline(entry.get("status")))
+        items.append(detail_row("recorded output", _text(entry.get("detail"))))
+    return Section("check", "## objective check", tuple(items))
+
+
+def _reviews_section(document: Mapping[str, Any], items_bytes: int) -> Section:
+    """Return the section of the sealed review, its gate, its hash and every severity count."""
+    review = document["review"]
+    counts = review["counts"]
+    items = [
+        "rounds sealed: " + inline(document["attempts"].get("review")),
+        "sealed review: round " + inline(review.get("round")),
+        "verdict: " + inline(review.get("verdict")),
+        "gate: " + inline(review.get("gate")),
+        "head: " + inline(review.get("head")),
+        "objective: " + inline(review.get("objective")),
+        "items.json sha256: " + inline(review.get("itemsSha256")),
+        "items.json bytes: " + inline(items_bytes),
+        "counts: "
+        + ", ".join(name + "=" + _text(counts.get(name)) for name in SEVERITIES),
+    ]
+    return Section("reviews", "## review rounds", tuple(items))
+
+
+def _repairs_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of the two repair cycles, each one or `none (0)`."""
+    attempt = document["attempt"]
+    items: List[str] = []
+    for cycle in (1, 2):
+        opened = _first_named(document, "repair-open", cycle)
+        if opened is None:
+            items.append("repair " + str(cycle) + ": none (0)")
+            continue
+        for requested, label in (
+            ("repair-open", "opened"),
+            ("repair-start", "started"),
+            ("repair-record", "recorded"),
+        ):
+            found = _first_named(document, requested, cycle)
+            items.append(
+                "repair "
+                + str(cycle)
+                + " "
+                + label
+                + ": "
+                + (
+                    "revision " + _text(found.get("revision"))
+                    if found is not None
+                    else "not recorded"
+                )
+            )
+        if attempt.get("kind") == "repair" and attempt.get("number") == cycle:
+            reports = attempt.get("reportSha256s")
+            paths = attempt.get("paths")
+            items.append(
+                "repair " + str(cycle) + " plan sha256: " + inline(attempt.get("planSha256"))
+            )
+            items.append(
+                "repair "
+                + str(cycle)
+                + " manifest sha256: "
+                + inline(attempt.get("manifestSha256"))
+            )
+            items.append(
+                "repair "
+                + str(cycle)
+                + " reports: "
+                + inline(", ".join(reports) if isinstance(reports, list) and reports else "none")
+            )
+            items.append(
+                "repair "
+                + str(cycle)
+                + " paths: "
+                + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
+            )
+        else:
+            items.append("repair " + str(cycle) + " evidence: not recorded")
+    return Section("repairs", "## repairs", tuple(items))
+
+
+def _model_line(decision: Mapping[str, Any]) -> str:
+    """Return the model a decision shows: the real one only for the endpoint source."""
+    source = decision.get("source")
+    if source == "endpoint":
+        model = decision.get("model")
+        if isinstance(model, str) and model != "":
+            return "model: " + inline(model)
+        return "model: not recorded (endpoint)"
+    return "model: not recorded (response-file)"
+
+
+def _decision_item(index: int, receipt: Mapping[str, Any]) -> str:
+    """Return one decision as one item of the section, the fields the white list keeps."""
+    decision = receipt["decision"]
+    lines = [
+        "decision "
+        + str(index)
+        + " ("
+        + inline(receipt.get("requested"))
+        + ", revision "
+        + _text(receipt.get("revision"))
+        + "):",
+        "  source: " + inline(decision.get("source")),
+        "  " + _model_line(decision),
+        "  pass: " + inline(decision.get("pass")),
+        "  threshold: " + inline(decision.get("threshold")),
+    ]
+    probabilities = decision.get("probabilities") if _is_record(decision.get("probabilities")) else {}
+    labels = decision.get("labels") if _is_record(decision.get("labels")) else {}
+    for question in sorted(labels):
+        values = probabilities.get(question) if _is_record(probabilities.get(question)) else {}
+        lines.append(
+            "  question "
+            + inline(question)
+            + ": label "
+            + inline(labels.get(question))
+            + ", probabilities "
+            + " ".join(name + "=" + inline(values.get(name, 0)) for name in LABELS)
+        )
+    lines.append("  requestSha256: " + inline(decision.get("requestSha256")))
+    lines.append("  responseSha256: " + inline(decision.get("responseSha256")))
+    if not labels:
+        lines.append("  question ids: none")
+    return "\n".join(lines)
+
+
+def _decisions_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of the decision seat, without the decisions of the open-pr operation."""
+    items: List[str] = []
+    index = 0
+    for receipt in _receipts_of(document):
+        decision = receipt.get("decision")
+        if not _is_record(decision):
+            continue
+        operation = receipt.get("operation")
+        if _is_record(operation) and operation.get("kind") == "open-pr":
+            continue
+        index += 1
+        items.append(_decision_item(index, receipt))
+    return Section("decisions", "## decisions", tuple(items))
+
+
+def _final_section(document: Mapping[str, Any]) -> Section:
+    """Return the section of the final verification receipt and its guard."""
+    receipt = _first_named(document, "verify")
+    guard = _guard_of(receipt) if receipt is not None else None
+    items = [
+        "verification receipt: "
+        + _text(receipt.get("revision") if receipt else None)
+        + ", outcome: "
+        + inline(_text(receipt.get("outcome")) if receipt else "none")
+        + ", code: "
+        + inline(_text(receipt.get("code")) if receipt else "none")
+    ]
+    if guard is not None:
+        items.append(
+            "verification guard: "
+            + inline(guard.get("status"))
+            + " ("
+            + inline(guard.get("name"))
+            + ")"
+        )
+        items.extend(_check_rows(_checks_of(guard)))
+    return Section("final", "## final verification", tuple(items))
+
+
+def _verdict_section(document: Mapping[str, Any]) -> Section:
+    """Return the section that states the verdict the run closed with."""
+    items = [
+        "verdict: " + inline(document.get("verdict")),
+        "state: " + inline(document.get("state")),
+    ]
+    return Section("verdict", "## verdict", tuple(items))
+
+
+def _sections(document: Mapping[str, Any], items_bytes: int) -> Tuple[Section, ...]:
+    """Return the nine mandatory sections of the body, in their fixed order."""
+    return (
+        _header(document),
+        _baseline_section(document),
+        _guards_section(document),
+        _check_section(document),
+        _reviews_section(document, items_bytes),
+        _repairs_section(document),
+        _decisions_section(document),
+        _final_section(document),
+        _verdict_section(document),
+    )
+
+
+def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
+    """Return the refusal of a document that is not the ledger of a verified run."""
+    if not _is_record(document):
+        return Failure("STORE_INCONSISTENT", "the run document is not a JSON object")
+    if document.get("state") != "verified":
+        return Failure(
+            "INVALID_TRANSITION",
+            "the body is projected from verified, the run is " + _text(document.get("state")),
+        )
+    if document.get("verdict") != "verified":
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the run is verified with the verdict " + _text(document.get("verdict")),
+        )
+    for key in ("repo", "workspace", "request", "attempts", "attempt", "review"):
+        if not _is_record(document.get(key)):
+            return Failure("STORE_INCONSISTENT", "the run document carries no " + key)
+    if not isinstance(document.get("runId"), str) or document.get("runId") == "":
+        return Failure("STORE_INCONSISTENT", "the run document carries no runId")
+    repo = document["repo"]
+    workspace = document["workspace"]
+    if not isinstance(repo.get("head"), str) or repo.get("head") == "":
+        return Failure("STORE_INCONSISTENT", "the run document carries no registered head")
+    if not isinstance(workspace.get("baseCommit"), str) or workspace.get("baseCommit") == "":
+        return Failure("STORE_INCONSISTENT", "the run document carries no base commit")
+    if _first_named(document, "baseline") is None:
+        return Failure("STORE_INCONSISTENT", "the run document carries no baseline receipt")
+    if _first_named(document, "verify") is None:
+        return Failure("STORE_INCONSISTENT", "the run document carries no final verification")
+    if _first_named(document, "guard") is None:
+        return Failure("STORE_INCONSISTENT", "the run document carries no guard receipt")
+    review = document["review"]
+    if review.get("head") != repo.get("head"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review read the head "
+            + _text(review.get("head"))
+            + " and the run registered "
+            + str(repo.get("head")),
+        )
+    if review.get("base") != workspace.get("baseCommit"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review read the base "
+            + _text(review.get("base"))
+            + " and the run was approved on "
+            + str(workspace.get("baseCommit")),
+        )
+    if review.get("objective") != str(review.get("base")) + ".." + str(review.get("head")):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review names the objective " + _text(review.get("objective")),
+        )
+    if not isinstance(review.get("itemsSha256"), str) or review.get("itemsSha256") == "":
+        return Failure("STORE_INCONSISTENT", "the sealed review links no items.json hash")
+    if review.get("verdict") not in ("PASS", "NEEDS WORK", "BLOCK"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review carries the verdict " + _text(review.get("verdict")),
+        )
+    if review.get("gate") not in ("clean", "blocked"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review carries the gate " + _text(review.get("gate")),
+        )
+    counts = review.get("counts")
+    if not _is_record(counts):
+        return Failure("STORE_INCONSISTENT", "the sealed review carries no severity counts")
+    missing = [name for name in SEVERITIES if not isinstance(counts.get(name), int)]
+    if missing:
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed review counts no " + ", ".join(missing)
+        )
+    return None
+
+
+def _require_artifacts(evidence: EvidenceBundle) -> Optional[Failure]:
+    """Return the refusal of a bundle whose linked artifact bytes are not the hashes it names."""
+    for declared, raw in evidence.artifactsBySha256.items():
+        if not isinstance(raw, (bytes, bytearray)):
+            return Failure(
+                "STORE_INCONSISTENT", "the artifact " + str(declared) + " carries no bytes"
+            )
+        if sha256_hex(bytes(raw).decode("utf-8", "replace")) != declared:
+            return Failure(
+                "STORE_INCONSISTENT",
+                "the artifact " + str(declared) + " does not hash to the hash it is linked by",
+            )
+    linked = str(evidence.document["review"].get("itemsSha256"))
+    if linked not in evidence.artifactsBySha256:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the bundle does not carry the items.json the review links at " + linked,
+        )
+    return None
+
+
+def build_pr_body(evidence: EvidenceBundle) -> Union[Pass[PrBody], Failure]:
+    """Return the body of a verified ledger, or the rejection that refuses to write one."""
+    refused = _require_ledger(evidence.document)
+    if refused is not None:
+        return refused
+    refused = _require_artifacts(evidence)
+    if refused is not None:
+        return refused
+    document = evidence.document
+    items_bytes = len(evidence.artifactsBySha256[document["review"]["itemsSha256"]])
+    sections = _sections(document, items_bytes)
+    complete = "\n\n".join(render_section(section) for section in sections)
+    evidence_sha256 = sha256_hex(complete)
+    rendered = [
+        cut_section(section, SECTION_BUDGETS.get(section.name, PR_BODY_MAX_BYTES))
+        for section in sections
+    ]
+    binding = "## binding\n\nevidenceSha256: " + evidence_sha256
+    body = "\n\n".join(rendered) + "\n\n" + binding + "\n"
+    if byte_size(body) > PR_BODY_MAX_BYTES:
+        return Failure(
+            "EVIDENCE_TOO_LARGE",
+            "the body is "
+            + str(byte_size(body))
+            + " bytes, the limit is "
+            + str(PR_BODY_MAX_BYTES),
+        )
+    residue = residue_of(body)
+    if residue is not None:
+        return Failure("TOOL_REFUSED", "the body still carries a residue: " + residue)
+    return Pass(PrBody(body, sha256_hex(body), evidence_sha256))
+
+
+def verify_pr_body(evidence: EvidenceBundle, body: bytes) -> Union[Pass[PrBody], Failure]:
+    """Return the projection a body proves it is, or the rejection of bytes that are not one."""
+    built = build_pr_body(evidence)
+    if isinstance(built, Failure):
+        return built
+    if not isinstance(body, (bytes, bytearray)):
+        return Failure("TICKET_INVALID", "the body is not bytes")
+    if bytes(body) != built.value.text.encode("utf-8"):
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the body bytes are not the projection of the verified ledger",
+        )
+    return built

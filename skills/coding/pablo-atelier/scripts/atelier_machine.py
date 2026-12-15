@@ -84,6 +84,11 @@ from atelier_kernel import (
     run_check,
     sha256_hex,
 )
+from atelier_pr_body import (
+    EvidenceBundle,
+    build_pr_body,
+    verify_pr_body,
+)
 
 DOCUMENT_FILE = "run.json"
 
@@ -6510,6 +6515,91 @@ def complete_locked(
     )
 
 
+def linked_artifacts(document: Mapping[str, Any]) -> Union[Pass[Dict[str, bytes]], Failure]:
+    """Return the bytes of every artifact the run document links, by the hash it declares."""
+    review = document.get("review")
+    if not _is_record(review):
+        return Failure("STORE_INCONSISTENT", "the run carries no sealed review")
+    declared = review.get("itemsSha256")
+    work = review.get("workDir")
+    if not _is_sha256(declared) or not isinstance(work, str) or work == "":
+        return Failure("STORE_INCONSISTENT", "the sealed review links no items.json to read")
+    text = read_text(os.path.join(work, "items.json"), "the linked items.json")
+    if isinstance(text, Refusal):
+        return Failure("STORE_INCONSISTENT", "the linked items.json: " + text.detail)
+    if sha256_hex(text.value) != declared:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the linked items.json does not hash to the sha256 the review sealed",
+        )
+    return Pass({declared: text.value.encode("utf-8")})
+
+
+def command_pr_body(run_dir: str, body_name: str) -> Outcome:
+    """Project the verified ledger into the body of its pull request and write it beside the run."""
+    if not os.path.isdir(run_dir):
+        return refuse(None, "the run directory does not exist: " + run_dir)
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    if current.value is None:
+        return refuse(None, "there is no run document in " + run_dir)
+    document = current.value
+    if not is_safe_repository_path(body_name):
+        return refuse(
+            "TICKET_INVALID",
+            "the body file stays inside the run directory: " + repr(body_name),
+        )
+    if document["state"] != "verified":
+        return refuse(
+            "INVALID_TRANSITION",
+            "the body is projected from verified, the run is " + document["state"],
+        )
+    if not push_registered(document):
+        return refuse("INVALID_TRANSITION", "the run has not executed the registered push")
+    published = [
+        entry
+        for entry in (document["request"].get("operations") or ())
+        if _is_record(entry) and entry.get("kind") == "open-pr"
+    ]
+    if len(published) != 1:
+        return refuse(
+            "INVALID_TRANSITION",
+            "the sealed request approved "
+            + str(len(published))
+            + " open-pr operation(s), and exactly one is required",
+        )
+    artifacts = linked_artifacts(document)
+    if isinstance(artifacts, Failure):
+        return refuse(artifacts.code, artifacts.detail)
+    bundle = EvidenceBundle(document, artifacts.value)
+    built = build_pr_body(bundle)
+    if isinstance(built, Failure):
+        return refuse(built.code, built.detail)
+    target = os.path.join(run_dir, body_name)
+    if os.path.exists(target):
+        existing = read_bytes(target)
+        if isinstance(existing, Refusal):
+            return refuse("STORE_INCONSISTENT", existing.detail)
+        checked = verify_pr_body(bundle, existing.value)
+        if isinstance(checked, Failure):
+            return refuse(checked.code, checked.detail)
+    else:
+        parent = os.path.dirname(target)
+        if parent != "":
+            os.makedirs(parent, exist_ok=True)
+        write_text_atomic(run_dir, body_name, built.value.text)
+    return Outcome(
+        0,
+        {
+            "bodyFile": os.path.abspath(target),
+            "bodySha256": built.value.sha256,
+            "evidenceSha256": built.value.evidenceSha256,
+            "bodyBytes": len(built.value.text.encode("utf-8")),
+        },
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the command line the skill drives."""
     parser = argparse.ArgumentParser(
@@ -6570,6 +6660,10 @@ def build_parser() -> argparse.ArgumentParser:
     decision_human.add_argument("--scope", required=True, dest="scope")
     decision_human.add_argument("--approval", required=True, dest="approval")
     decision_human.add_argument("--plan", required=False, dest="plan")
+    pr_body = commands.add_parser(
+        "pr-body", help="project the verified ledger into the body of its pull request"
+    )
+    pr_body.add_argument("--body-file", required=True, dest="body_file")
     operation_execute = commands.add_parser(
         "operation-execute", help="execute one allowed operation once and record its post-state"
     )
@@ -6700,6 +6794,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
+        elif arguments.command == "pr-body":
+            outcome = command_pr_body(arguments.run_dir, arguments.body_file)
         elif arguments.command == "operation-open":
             outcome = command_operation_open(
                 arguments.run_dir,

@@ -20,13 +20,14 @@ state before every action, performs the pi actions a run needs, and hands every 
 the closed operation contract its scripts enforce. It plans nothing and reviews nothing: the plan is
 the one a person approved, the review is `skill:pablo-code-review`.
 
-Three sibling scripts do the blocking work, all of them Python 3.9 or later, standard library only:
+Four sibling scripts do the blocking work, all of them Python 3.9 or later, standard library only:
 
 | Script | What it holds |
 |---|---|
 | `scripts/atelier_kernel.py` | the closed rejection vocabulary, the request and ticket shapes, path and containment rules, the objective guards, the check runner, the review gate |
 | `scripts/atelier_decision.py` | the decision request and response, the probability rule, the deterministic state projection and its per-file diff cut |
 | `scripts/atelier_machine.py` | the run document, its transitions, the guarded operations and the command line the skill drives |
+| `scripts/atelier_pr_body.py` | the pull request body: a white-listed projection of a verified ledger, bounded per section, sanitized before any cut |
 
 There is no package, no entry point of its own and no second test runner. A run never advances with
 the pi session closed.
@@ -131,6 +132,7 @@ the document.
 | `M decision-analyst --scope plan\|operation --recommendation FILE` | record the analyst rows the passes left open |
 | `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | record the escape a person signs |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
+| `M pr-body --body-file PATH` | project the verified ledger into the pull request body and write it beside the run |
 
 ## The sequence
 
@@ -264,6 +266,34 @@ through the operation contract, the push before the pull request that needs it. 
 branch and nothing else; the draft pull request opens from that branch against the single local branch
 that carries the registered base commit. The run closes `completed` with the `verified` verdict when
 the pull request is recorded. A run whose manifest approved neither operation closes with `complete`.
+
+Before the pull request is opened, `M pr-body --body-file PATH` writes the body that operation will
+publish: a projection of the verified ledger, never prose written by a model. It requires the
+`verified` state, a registered `push` and exactly one approved `open-pr` in the sealed request, and
+`PATH` stays inside the run directory: an absolute path, a `..` segment and `.git` are refused with
+`TICKET_INVALID`. The command adds no receipt and changes no revision, and two runs over the same
+ledger produce identical bytes. The body carries nine mandatory sections in a fixed order — the plan
+and the step, the baseline, every guard with the code of its receipt, the objective check with its
+`argv`, `cwd`, `timeoutMs`, outcome and the recorded tail of both streams, the sealed review with its
+verdict, its gate, the `items.json` hash and every severity count, the two repair cycles or `none (0)`,
+the decision-seat decisions with their source, model, pass, probabilities, threshold, computed label
+and the request and response hashes, the final verification and the verdict — and it closes with the
+binding that names `evidenceSha256`, the hash of the complete projection before any cut. The bundle is
+a white list: the approved plan text, the repository directory, the review directories, raw diffs, raw
+responses, keys, headers, `usage`, `cost`, `energy`, `confidence` and `joint` never enter, and the
+decisions of the `open-pr` operation are left out, so the body that authorized the pull request does
+not invalidate itself. A decision shows its model only when its source is `endpoint`; a saved response
+prints `not recorded (response-file)`. Every stream is cut at 3072 bytes of valid UTF-8 with the mark
+`…[elided]…` around its head and its tail, a list keeps whole initial and final rows around
+`…[N item(s) elided]…` and every elided section keeps `items=N` and its `sectionSha256`, and each
+section holds its own budget: plan and step 1 KiB, baseline 1 KiB, guards 8 KiB, check 8 KiB, reviews
+6 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, header and verdict 1 KiB. A body
+over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut. Sanitization runs before cutting: the
+absolute paths and the credential forms of the selected fields become `[redacted:absolute-path]` and
+`[redacted:credential]`, Markdown is escaped and every fence is longer than any backtick run it holds;
+a residue that survives stops with `TOOL_REFUSED` and writes no body. `STORE_INCONSISTENT` refuses a
+ledger whose review is not the registered head, whose `items.json` does not hash to the hash the
+review sealed, and `WORKSPACE_MISMATCH` a body file whose bytes are not the projection.
 
 ## Configuration
 

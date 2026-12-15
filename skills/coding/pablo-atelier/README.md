@@ -3,7 +3,7 @@
 The driver of one approved plan step, from inside a regular pi session. It reads the plan a person
 approved and the manifest that describes the step, seals what it is about to do, dispatches the
 existing agents, and closes the step only when the objective guards and the final check agree. It is
-a skill plus three scripts and a state document: no runtime, no package, no second harness.
+a skill plus four scripts and a state document: no runtime, no package, no second harness.
 
 The work is done by agents this repository already publishes: `code-implementer` for the step,
 `code-planner` for a repair plan, `pablo-code-review` for the review, `analyst` for the last
@@ -110,6 +110,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M decision-analyst --scope plan\|operation --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. |
 | `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
+| `M pr-body --body-file PATH` | Projects the verified ledger into the body of the pull request inside the run directory, without a receipt and without moving the revision. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read or an exact replay; `1`
 for a domain rejection, which commits a receipt; `2` for an invalid invocation, an unreadable input,
@@ -206,9 +207,10 @@ skills/coding/pablo-atelier/
     atelier_kernel.py      codes, shapes, parsers, hashes, limits, objective guards
     atelier_decision.py    decision contract, projection and truncation, label by probability
     atelier_machine.py     run document, transitions, operations, escalation, closure
+    atelier_pr_body.py     white-listed projection of the verified ledger, budgets, elision, sanitization
 ```
 
-The three scripts are siblings and import each other as siblings: the skill is portable as one
+The four scripts are siblings and import each other as siblings: the skill is portable as one
 directory, with no package and no third dependency. The tests live in the repository's own runner,
 `tests/run_tests.sh`, and select their cases with the `atelier ` prefix of the label; their fixtures
 are under `tests/fixtures/pablo-atelier/`. Nothing in them reaches the network: the endpoint is

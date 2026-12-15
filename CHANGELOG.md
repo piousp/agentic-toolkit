@@ -2,6 +2,15 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-15
+
+### Added
+
+- `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`: a pure module projects a verified run's ledger into the body of its pull request behind a white list, with per-section byte budgets, explicit elision and sanitization before any cut.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`: the `pr-body` subcommand validates the document and the artifacts it links, refuses a stale or incomplete ledger, and writes the projected body inside the run directory without adding a receipt.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`: the runbook and the guide document the `pr-body` command, its sections, its budgets and the code of each refusal.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-atelier/pr-body/`: seven cases pin the golden body, its repeatability without environment, its refusals, the model policy, the cuts, the elided lists and the redaction.
+
 ## 2026-12-14
 
 ### Added

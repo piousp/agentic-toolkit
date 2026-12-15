@@ -12900,9 +12900,10 @@ expected = {
     "scripts/atelier_decision.py",
     "scripts/atelier_kernel.py",
     "scripts/atelier_machine.py",
+    "scripts/atelier_pr_body.py",
 }
 check(found == expected, "T57: the artifact holds " + repr(sorted(found)))
-for name in ("atelier_decision.py", "atelier_kernel.py", "atelier_machine.py"):
+for name in ("atelier_decision.py", "atelier_kernel.py", "atelier_machine.py", "atelier_pr_body.py"):
     check(
         os.path.isfile(os.path.join(scripts, name)),
         "T57: the skill runs no script named " + name,
@@ -12947,7 +12948,7 @@ with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as handle:
     changelog_text = handle.read()
 
 ROW = "[`pablo-atelier`](./coding/pablo-atelier/SKILL.md)"
-DATED = "## 2026-12-14"
+DATED = "## 2026-12-15"
 ARTIFACT = "`skills/coding/pablo-atelier/"
 ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
 
@@ -15369,6 +15370,513 @@ try:
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S12 pr-body: the verified ledger becomes the body of its pull request,
+# projected behind a white list, bounded per section and sanitized before cutting.
+atelier_pr_body_python='
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+fixtures = sys.argv[1]
+root = sys.argv[2]
+scripts = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts")
+sys.path.insert(0, scripts)
+import atelier_decision as decision
+import atelier_pr_body as pr_body
+
+machine = os.path.join(scripts, "atelier_machine.py")
+FIXTURE = os.path.join(fixtures, "pr-body")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def ledger():
+    with open(os.path.join(FIXTURE, "ledger.json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def copy_document(document):
+    return json.loads(json.dumps(document))
+
+
+def open_run(document, base=None, items=None):
+    """A run directory holding the ledger, its frozen configuration and the items.json it links."""
+    run = base or tempfile.mkdtemp(prefix="atelier-pr-body-")
+    shutil.copyfile(os.path.join(FIXTURE, "config.json"), os.path.join(run, "config.json"))
+    work = os.path.join(run, "review", "round-2")
+    os.makedirs(work, exist_ok=True)
+    source = items if items is not None else read_bytes(os.path.join(FIXTURE, "items.json"))
+    with open(os.path.join(work, "items.json"), "wb") as handle:
+        handle.write(source)
+    document = copy_document(document)
+    document["review"]["workDir"] = work
+    with open(os.path.join(run, "run.json"), "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return run
+
+
+def bundle(run):
+    with open(os.path.join(run, "run.json"), encoding="utf-8") as handle:
+        document = json.load(handle)
+    linked = document["review"]["itemsSha256"]
+    work = document["review"]["workDir"]
+    return pr_body.EvidenceBundle(document, {linked: read_bytes(os.path.join(work, "items.json"))})
+
+
+def code_of(output):
+    try:
+        data = json.loads(output)
+    except ValueError:
+        return None
+    return data.get("error", {}).get("code") if isinstance(data, dict) else None
+
+
+def section_of(text, title):
+    start = text.index("## " + title)
+    end = text.find("\n\n## ", start)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def call(run, *args, environ=None):
+    env = dict(os.environ)
+    for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+        env.pop(name, None)
+    env.update(environ or {})
+    done = subprocess.run(
+        (sys.executable, machine, run) + tuple(args), capture_output=True, text=True, env=env
+    )
+    return done.returncode, done.stdout, done.stderr
+'
+
+expect "atelier pr body T61: the body enumerates every piece of evidence without omitting a guard" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t61-")
+run = open_run(ledger(), base)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T61: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+written = read_bytes(os.path.join(run, "pr-body.md"))
+golden = read_bytes(os.path.join(FIXTURE, "body.md"))
+check(written == golden, "T61: the body is not the golden: " + repr(written[:600]))
+text = written.decode("utf-8")
+for needle in (
+    "# atelier run PR-1",
+    "## baseline",
+    "baseline guard: passed (baseline)",
+    "## guards",
+    "receipt 5: guard attempt passed",
+    "receipt 10: review-record review-gate failed",
+    "receipt 14: guard attempt passed",
+    "receipt 19: review-record review-gate passed",
+    "## objective check",
+    "argv: tests/run\\_tests.sh",
+    "timeoutMs: 420000",
+    "stdout:",
+    "stderr:",
+    "## review rounds",
+    "counts: BLOCK=0, HIGH=0, MEDIUM=0, LOW=1, NIT=2, GAP=0, QUESTION=1, FYI=0",
+    "items.json sha256: ",
+    "## repairs",
+    "repair 1 opened: revision 11",
+    "repair 2: none (0)",
+    "## decisions",
+    "requestSha256:",
+    "responseSha256:",
+    "## final verification",
+    "verification guard: passed (verification)",
+    "## verdict",
+    "verdict: verified",
+    "## binding",
+    "evidenceSha256: ",
+):
+    check(needle in text, "T61: the body omits " + repr(needle))
+for hidden in (
+    "O-1",
+    "request-O-1",
+    "/run/atelier/PR-1",
+    "the approved plan of the pr body",
+    "input_tokens",
+    "energy_joules",
+    "confidence",
+    "joint",
+    "atelier/workflow/review",
+):
+    check(hidden not in text, "T61: the body carries " + repr(hidden))
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T62: the same ledger produces the same body with no network and no environment" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+run = open_run(ledger())
+before = read_bytes(os.path.join(run, "run.json"))
+one = pr_body.build_pr_body(bundle(run))
+two = pr_body.build_pr_body(bundle(run))
+check(isinstance(one, pr_body.Pass), "T62: the first build was refused: " + repr(one))
+check(isinstance(two, pr_body.Pass), "T62: the second build was refused: " + repr(two))
+check(one.value.text == two.value.text, "T62: the two builds differ")
+check(one.value.sha256 == two.value.sha256, "T62: the body hash moved between builds")
+check(one.value.evidenceSha256 == two.value.evidenceSha256, "T62: the evidence hash moved between builds")
+verified = pr_body.verify_pr_body(bundle(run), one.value.text.encode("utf-8"))
+check(isinstance(verified, pr_body.Pass), "T62: the projection was refused by its own check: " + repr(verified))
+check(verified.value.sha256 == one.value.sha256, "T62: the verified hash is " + repr(verified))
+check(verified.value.evidenceSha256 == one.value.evidenceSha256, "T62: the verified evidence hash is " + repr(verified))
+other = pr_body.verify_pr_body(bundle(run), one.value.text.encode("utf-8") + b"model wrote this\n")
+check(isinstance(other, pr_body.Failure), "T62: bytes that are not the projection were accepted")
+check(other.code == "WORKSPACE_MISMATCH", "T62: bytes that are not the projection report " + repr(other))
+source = read_bytes(os.path.join(scripts, "atelier_pr_body.py")).decode("utf-8")
+imports = [
+    line.split()[1].split(".")[0]
+    for line in source.split("\n")
+    if line.startswith("import ") or line.startswith("from ")
+]
+check(
+    all(name in ("__future__", "re", "dataclasses", "typing", "atelier_kernel") for name in imports),
+    "T62: the module imports " + repr(sorted(set(imports))),
+)
+for forbidden in ("os.environ", "open(", "subprocess", "socket", "urllib", "datetime"):
+    check(forbidden not in source, "T62: the module carries " + forbidden)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T62: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+first = read_bytes(os.path.join(run, "pr-body.md"))
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T62: the replay exited " + str(status) + ": " + repr(output) + " " + repr(error))
+second = read_bytes(os.path.join(run, "pr-body.md"))
+check(first == second, "T62: a second run wrote other bytes")
+check(read_bytes(os.path.join(run, "run.json")) == before, "T62: pr-body mutated run.json")
+payload = json.loads(output)
+check(
+    sorted(payload) == ["bodyBytes", "bodyFile", "bodySha256", "evidenceSha256"],
+    "T62: the payload names " + repr(sorted(payload)),
+)
+check(payload["bodySha256"] == hashlib.sha256(first).hexdigest(), "T62: bodySha256 is " + repr(payload))
+check(payload["bodyBytes"] == len(first), "T62: bodyBytes is " + repr(payload))
+check(payload["evidenceSha256"] == one.value.evidenceSha256, "T62: evidenceSha256 is " + repr(payload))
+poisoned = call(
+    run,
+    "pr-body",
+    "--body-file",
+    "poisoned.md",
+    environ={"ATELIER_DECISION_THRESHOLD": "not-a-number", "ATELIER_DECISION_MODEL": "atelier-synthetic-poison"},
+)
+check(poisoned[0] == 0, "T62: the poisoned environment exited " + str(poisoned[0]) + ": " + repr(poisoned[1]))
+check(
+    read_bytes(os.path.join(run, "poisoned.md")) == first,
+    "T62: the decision environment moved the body",
+)
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T63: incomplete or stale evidence never yields a reassuring body" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+stale = ledger()
+stale["review"]["head"] = "4" * 40
+run = open_run(stale)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T63: a stale review exited " + str(status) + ": " + repr(output))
+check(code_of(output) == "STORE_INCONSISTENT", "T63: a stale review reports " + repr(output))
+check(not os.path.exists(os.path.join(run, "pr-body.md")), "T63: a stale review wrote a bodyFile")
+open_state = ledger()
+open_state["state"] = "completed"
+run = open_run(open_state)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T63: another state exited " + str(status) + ": " + repr(output))
+check(code_of(output) == "INVALID_TRANSITION", "T63: another state reports " + repr(output))
+check(not os.path.exists(os.path.join(run, "pr-body.md")), "T63: another state wrote a bodyFile")
+run = open_run(ledger(), items=b"{\"schema\": \"pablo-code-review/items/v1\"}")
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T63: a wrong artifact exited " + str(status) + ": " + repr(output))
+check(code_of(output) == "STORE_INCONSISTENT", "T63: a wrong artifact reports " + repr(output))
+check(not os.path.exists(os.path.join(run, "pr-body.md")), "T63: a wrong artifact wrote a bodyFile")
+unpushed = ledger()
+unpushed["receipts"][22]["operation"]["status"] = "open"
+run = open_run(unpushed)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T63: an unpushed run exited " + str(status) + ": " + repr(output))
+check(code_of(output) == "INVALID_TRANSITION", "T63: an unpushed run reports " + repr(output))
+run = open_run(ledger())
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T63: the sound ledger exited " + str(status) + ": " + repr(output))
+check(
+    code_of(call(run, "pr-body", "--body-file", "/tmp/outside.md")[1]) == "TICKET_INVALID",
+    "T63: an absolute body path is not refused",
+)
+check(
+    code_of(call(run, "pr-body", "--body-file", "../outside.md")[1]) == "TICKET_INVALID",
+    "T63: an escaping body path is not refused",
+)
+check(
+    code_of(call(run, "pr-body", "--body-file", ".git/body.md")[1]) == "TICKET_INVALID",
+    "T63: a body path inside .git is not refused",
+)
+with open(os.path.join(run, "pr-body.md"), "a", encoding="utf-8") as handle:
+    handle.write("the body of a model wrote this\n")
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T63: a body that is not the projection exited " + str(status))
+check(
+    code_of(output) == "WORKSPACE_MISMATCH",
+    "T63: a body that is not the projection reports " + repr(output),
+)
+check(
+    pr_body.verify_pr_body(bundle(run), b"other bytes").code == "WORKSPACE_MISMATCH",
+    "T63: verify_pr_body accepts bytes that are not the projection",
+)
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T64: the real model shows in the external body and never in a versioned golden" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+MARKER = "atelier-synthetic-endpoint-model-marker"
+host = ".".join(["127", "0", "0", "1"])
+
+
+class Seat(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(length)
+        answer = json.dumps(
+            {
+                "answers": {
+                    "C-2": {
+                        "probabilities": {"allow": 0.9, "deny": 0.05, "uncertain": 0.05},
+                        "choice": "allow",
+                        "confidence": 0.9,
+                        "joint": None,
+                    }
+                }
+            }
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.HTTPServer((host, 0), Seat)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+try:
+    config = decision.DecisionConfig(
+        source="endpoint",
+        threshold=0.7,
+        timeout_seconds=10.0,
+        base_url="http://" + host + ":" + str(server.server_address[1]),
+        api_key="synthetic-seat-key",
+        model=MARKER,
+    )
+    question = decision.DecisionQuestion(
+        "answer the frozen operation",
+        {"allow": "the guard passed", "deny": "the guard failed", "uncertain": "the evidence is short"},
+    )
+    built = decision.build_request(
+        config.source, config.model, json.dumps({"state": "verified"}), {"C-2": question}, 1
+    )
+    check(isinstance(built, decision.Pass), "T64: the request was refused: " + repr(built))
+    decided = decision.decide(
+        built.value, config.threshold, decision.EndpointTransport(config.base_url, config.api_key, 10.0)
+    )
+    check(isinstance(decided, decision.Pass), "T64: the temporary endpoint was refused: " + repr(decided))
+finally:
+    server.shutdown()
+    server.server_close()
+document = ledger()
+document["receipts"][15]["decision"] = json.loads(json.dumps(decided.value.as_document()))
+run = open_run(document)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T64: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+text = read_bytes(os.path.join(run, "pr-body.md")).decode("utf-8")
+check("model: " + MARKER in text, "T64: the endpoint model is not in the body")
+check(
+    text.count("model: not recorded (response-file)") == 2,
+    "T64: the saved responses report " + repr(text.count("model: not recorded (response-file)")),
+)
+golden = read_bytes(os.path.join(FIXTURE, "body.md")).decode("utf-8")
+check(MARKER not in golden, "T64: the versioned golden carries the endpoint model")
+check(
+    "model: not recorded (response-file)" in golden,
+    "T64: the golden carries no saved response model",
+)
+versioned = read_bytes(os.path.join(FIXTURE, "ledger.json")).decode("utf-8")
+check("\"model\": null" in versioned, "T64: the versioned ledger does not carry model: null")
+check(MARKER not in versioned, "T64: the versioned ledger carries an endpoint model")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T65: every cut respects its budget and marks the elision" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+whole = "\u00f1" * 1536
+check(
+    len(whole.encode("utf-8")) == pr_body.PR_STREAM_MAX_BYTES,
+    "T65: the whole stream is " + str(len(whole.encode("utf-8"))),
+)
+check(pr_body.cut_stream(whole) == whole, "T65: a stream inside the limit was cut")
+over = whole + "a"
+check(
+    len(over.encode("utf-8")) == pr_body.PR_STREAM_MAX_BYTES + 1,
+    "T65: the over stream is " + str(len(over.encode("utf-8"))),
+)
+cut = pr_body.cut_stream(over)
+check(
+    len(cut.encode("utf-8")) <= pr_body.PR_STREAM_MAX_BYTES,
+    "T65: the cut is " + str(len(cut.encode("utf-8"))),
+)
+check(cut.encode("utf-8").decode("utf-8") == cut, "T65: the cut is not valid UTF-8")
+check(pr_body.ELIDED_STREAM in cut, "T65: the cut carries no elision mark")
+check(cut.startswith("\u00f1\u00f1\u00f1"), "T65: the cut lost its head")
+check(cut.endswith("\u00f1") or cut.endswith("a"), "T65: the cut lost its tail")
+plain = "a" * (pr_body.PR_STREAM_MAX_BYTES + 1)
+cut_plain = pr_body.cut_stream(plain)
+check(
+    len(cut_plain.encode("utf-8")) == pr_body.PR_STREAM_MAX_BYTES,
+    "T65: the plain cut is " + str(len(cut_plain.encode("utf-8"))),
+)
+check(cut_plain.startswith("aaaa") and cut_plain.endswith("aaaa"), "T65: the cut lost its head or its tail")
+check(cut_plain.index(pr_body.ELIDED_STREAM) > 1000, "T65: the mark is not between the head and the tail")
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = "\u00f1" * 2048
+run = open_run(document)
+built = pr_body.build_pr_body(bundle(run))
+check(isinstance(built, pr_body.Pass), "T65: the over stream was refused: " + repr(built))
+text = built.value.text
+guards = section_of(text, "guards")
+check(pr_body.ELIDED_STREAM in guards, "T65: the stream inside the guards section is not marked")
+for title, name in (
+    ("baseline", "baseline"),
+    ("guards", "guards"),
+    ("objective check", "check"),
+    ("review rounds", "reviews"),
+    ("repairs", "repairs"),
+    ("decisions", "decisions"),
+    ("final verification", "final"),
+    ("verdict", "verdict"),
+):
+    block = section_of(text, title)
+    check(
+        len(block.encode("utf-8")) <= pr_body.SECTION_BUDGETS[name],
+        "T65: the " + name + " section is " + str(len(block.encode("utf-8"))),
+    )
+check(len(text.encode("utf-8")) <= pr_body.PR_BODY_MAX_BYTES, "T65: the body is " + str(len(text.encode("utf-8"))))
+check("verdict: verified" in text, "T65: the cut lost the verdict")
+saved = dict(pr_body.SECTION_BUDGETS)
+try:
+    huge = ledger()
+    huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][21]) for _ in range(120)]
+    run = open_run(huge)
+    pr_body.SECTION_BUDGETS.update({name: 10 ** 7 for name in saved})
+    refused = pr_body.build_pr_body(bundle(run))
+    check(isinstance(refused, pr_body.Failure), "T65: a body over 48 KiB was rendered")
+    check(refused.code == "EVIDENCE_TOO_LARGE", "T65: a body over 48 KiB reports " + repr(refused))
+finally:
+    pr_body.SECTION_BUDGETS.update(saved)
+rendered = pr_body.build_pr_body(bundle(run))
+check(isinstance(rendered, pr_body.Pass), "T65: the bound body was refused: " + repr(rendered))
+check(
+    len(rendered.value.text.encode("utf-8")) <= pr_body.PR_BODY_MAX_BYTES,
+    "T65: the bound body is " + str(len(rendered.value.text.encode("utf-8"))),
+)
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T66: a long list declares what it elides and keeps the full hash" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+document = ledger()
+document["receipts"] = document["receipts"] + [copy_document(document["receipts"][21]) for _ in range(40)]
+run = open_run(document)
+built = pr_body.build_pr_body(bundle(run))
+check(isinstance(built, pr_body.Pass), "T66: the long ledger was refused: " + repr(built))
+text = built.value.text
+block = section_of(text, "decisions")
+check(
+    len(block.encode("utf-8")) <= pr_body.SECTION_BUDGETS["decisions"],
+    "T66: the decisions section is " + str(len(block.encode("utf-8"))),
+)
+check(" item(s) elided]…" in block, "T66: the elided list names no count")
+check(" 1 item(s) elided]…" not in block, "T66: the elided list names a count of one")
+rows = [row for row in block.split("\n\n", 1)[1].split("\n") if row.startswith("decision ")]
+check(len(rows) >= 2, "T66: the elided list keeps " + str(len(rows)) + " row(s)")
+kept = len(rows)
+total = 3 + 40
+elided = [row for row in block.split("\n") if " item(s) elided]…" in row]
+check(elided == ["…[" + str(total - kept) + " item(s) elided]…"], "T66: the elision marker is " + repr(elided))
+check("items=" + str(total) in block, "T66: the section does not declare items=" + str(total))
+saved = pr_body.SECTION_BUDGETS["decisions"]
+try:
+    pr_body.SECTION_BUDGETS["decisions"] = 10 ** 7
+    complete = pr_body.build_pr_body(bundle(run))
+    whole = section_of(complete.value.text, "decisions")
+finally:
+    pr_body.SECTION_BUDGETS["decisions"] = saved
+digest = hashlib.sha256(whole.encode("utf-8")).hexdigest()
+check("sectionSha256=" + digest in block, "T66: the section hash is not the hash of the complete section")
+check(
+    built.value.evidenceSha256 == complete.value.evidenceSha256,
+    "T66: the elision moved the evidence hash",
+)
+small = pr_body.build_pr_body(bundle(open_run(ledger())))
+check(isinstance(small, pr_body.Pass), "T66: the small fixture was refused: " + repr(small))
+check(section_of(small.value.text, "guards").count("receipt ") == 4, "T66: the small fixture loses a guard")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T67: secrets and paths neither escape nor break Markdown, even in the elided part" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+key = "sk-" + "k" * 24
+posix = "/" + "home" + "/" + "operator" + "/notes.txt"
+windows = "C" + ":" + chr(92) + "Users" + chr(92) + "operator"
+backticks = "``` and `` and ` in one line"
+detail = (
+    "tests/run_tests.sh finished with exit 0\nstdout:\nthe credential at the end: "
+    + key
+    + "\n"
+    + posix
+    + "\n"
+    + windows
+    + "\n"
+    + backticks
+    + "\nstderr:\nnone"
+)
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = detail
+run = open_run(document)
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 0, "T67: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+text = read_bytes(os.path.join(run, "pr-body.md")).decode("utf-8")
+for escaped in (key, posix, windows, "operator"):
+    check(escaped not in text, "T67: the body carries " + repr(escaped))
+check("[redacted:credential]" in text, "T67: the credential is not redacted")
+check("[redacted:absolute-path]" in text, "T67: the absolute path is not redacted")
+check("````" in text, "T67: no fence grows past the three backticks of the content")
+check(pr_body.residue_of(text) is None, "T67: the body still carries a residue: " + repr(pr_body.residue_of(text)))
+long_stream = "\u00f1" * 2048 + "\n" + detail
+credential_late = ledger()
+credential_late["receipts"][13]["guard"]["checks"][2]["detail"] = long_stream
+late = pr_body.build_pr_body(bundle(open_run(credential_late)))
+check(isinstance(late, pr_body.Pass), "T67: the long stream was refused: " + repr(late))
+check(key not in late.value.text, "T67: the credential of the elided stream escaped")
+check("[redacted:credential]" in late.value.text, "T67: the credential of the elided stream was cut away")
+short = "ghp_" + "b" * 6
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = detail + "\n" + short
+run = open_run(document)
+built = pr_body.build_pr_body(bundle(run))
+check(isinstance(built, pr_body.Failure), "T67: a residue was published")
+check(built.code == "TOOL_REFUSED", "T67: a residue reports " + repr(built.code))
+status, output, error = call(run, "pr-body", "--body-file", "pr-body.md")
+check(status == 2, "T67: a residue exited " + str(status) + ": " + repr(output))
+check(code_of(output) == "TOOL_REFUSED", "T67: a residue reports " + repr(output))
+check(not os.path.exists(os.path.join(run, "pr-body.md")), "T67: a residue wrote a bodyFile")
+' "$atelier_fix" "$ROOT"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then
