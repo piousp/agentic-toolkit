@@ -137,9 +137,11 @@ the document.
 ### 1. Preconditions
 
 Check the harness prerequisite above, then: a regular pi session, the raw approved plan plus its run
-manifest, a run branch of its own, and the two dependent skills and the three agents installed. The
-decision configuration is optional: `init` freezes the code defaults when the environment names none,
-so only a run that wants other values than the defaults sets them before `init`.
+manifest, a run branch of its own, and the two dependent skills and the three agents installed. The four
+numeric decision values are optional: `init` freezes the code defaults when the environment names none,
+so only a run that wants other values than the defaults sets them before `init`. The three account names
+carry no default, so a run that declares plan questions or an operation still needs them before the
+decision command, and a saved response in `--response-file` needs none of them.
 
 The manifest is the request the run was approved with. It carries `schemaVersion` exactly `1`, the
 `runId`, the approved plan with its SHA-256, approval mark and instant, its `areaScope` and its exact
