@@ -10,6 +10,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/fixtures/pablo-atelier/`, `tests/run_tests.sh`: the fixtures and the cases of the ten seams of `pablo-atelier` prove the closed vocabulary, the objective guards, the projection, the replay, the escalation and the published artifact without network access.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` freezes the default decision configuration when the environment sets only the account variables, with the cases that prove the account-variable and model-only forms.
 - `scripts/check_changelog.py`, `tests/run_tests.sh`: `check_changelog.py --base` reads recorded paths only from entry path prefixes, lets a recorded directory cover changes beneath it, and proves the unresolvable-base refusal.
+- `docs/conventions.md`, `CHANGELOG.md`: the checks table carries a row for `check_changelog.py --base REF` and the pre-push paragraph states that the range mode is manual, since no hook and no CI job passes the flag.
 
 ### Changed
 
