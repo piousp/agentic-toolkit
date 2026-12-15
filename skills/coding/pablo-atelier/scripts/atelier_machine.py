@@ -4369,14 +4369,25 @@ def guard_evidence_text(guard: Mapping[str, Any]) -> str:
     return str(guard.get("status", "")) + " (" + named + ")"
 
 
+@dataclass(frozen=True)
+class SecondPassRefused:
+    """The refusal of a second pass that would carry no more evidence than the first."""
+
+    detail: str
+
+
+def second_pass_refused_reason(refused: SecondPassRefused, stage: str) -> str:
+    """Return the refusal of a second pass and what answers the question in its place."""
+    return refused.detail + ", so " + stage + " answers the question with the evidence it has"
+
+
 def second_pass_projection(
     previous: Mapping[str, Any], projected: Any
-) -> Union[Pass[Dict[str, Any]], Failure]:
-    """Return the projection of a second pass, or the rejection of one that adds no evidence."""
+) -> Union[Pass[Dict[str, Any]], SecondPassRefused]:
+    """Return the projection of a second pass, or the refusal of one that adds no evidence."""
     current = projection_document(projected)
     if not projection_grew(previous, current):
-        return Failure(
-            "INVALID_TRANSITION",
+        return SecondPassRefused(
             "the second pass adds no evidence: "
             + str(current["includedDiffBytes"])
             + " included bytes and "
@@ -4384,7 +4395,7 @@ def second_pass_projection(
             + " included file(s) against "
             + str(previous["includedDiffBytes"])
             + " and "
-            + str(len(previous["includedFiles"])),
+            + str(len(previous["includedFiles"]))
         )
     return Pass(current)
 
@@ -4436,13 +4447,14 @@ def operation_pass(
     escalation: Mapping[str, Any],
     pass_number: int,
     budget: int,
-) -> Union[Pass[Tuple[Dict[str, Any], DecisionQuestion]], Failure]:
+) -> Union[Pass[Tuple[Dict[str, Any], DecisionQuestion]], Failure, SecondPassRefused]:
     """Return the state and the question one pass of an operation sends.
 
     The first pass sends the projection the operation was opened with and the
     question of the operation. The second pass sends more evidence: the files the
     first one left out travel whole, and the question carries their complete diff,
-    the criterion of each label on its own and the guard of the operation.
+    the criterion of each label on its own and the guard of the operation. A second
+    pass that cannot grow is refused before any call, and the analyst answers it.
     """
     frozen = pending.get("frozen") or {}
     first = operation_question(operation, frozen)
@@ -4464,7 +4476,7 @@ def operation_pass(
     if isinstance(projected, Failure):
         return projected
     grown = second_pass_projection(previous, projected.value)
-    if isinstance(grown, Failure):
+    if isinstance(grown, SecondPassRefused):
         return grown
     return Pass((grown.value, question))
 
@@ -4717,6 +4729,29 @@ def operation_decide_locked(
             prepared.detail,
             created_at,
             guard=guard_doc,
+        )
+    if isinstance(prepared, SecondPassRefused):
+        stage = pass_two_stage(pass_number)
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "operation-decide",
+            document["state"],
+            "rejected",
+            "INVALID_TRANSITION",
+            guard_doc,
+            second_pass_refused_reason(prepared, stage),
+            (),
+            created_at,
+            updates={
+                "pendingOperation": {
+                    **dict(pending),
+                    "escalation": escalation_stage(escalation, stage, escalation["projections"]),
+                }
+            },
+            status=1,
         )
     projection, question = prepared.value
     built = build_request(
@@ -5155,9 +5190,27 @@ def plan_decide_locked(
     projection = projection_document(projected.value)
     if pass_number == 2:
         grown = second_pass_projection(previous, projected.value)
-        if isinstance(grown, Failure):
-            return reject_transition(
-                run_dir, document, request_id, payload_sha256, "plan-decide", grown.code, grown.detail, created_at
+        if isinstance(grown, SecondPassRefused):
+            stage = pass_two_stage(pass_number)
+            return commit_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "plan-decide",
+                document["state"],
+                "rejected",
+                "INVALID_TRANSITION",
+                None,
+                second_pass_refused_reason(grown, stage),
+                (),
+                created_at,
+                updates={
+                    "planDecision": plan_decision_document(
+                        ids, settled, False, escalation_stage(escalation, stage, escalation["projections"])
+                    )
+                },
+                status=1,
             )
         projection = grown.value
     built = build_request(

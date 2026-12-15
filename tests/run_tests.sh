@@ -11775,6 +11775,167 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+expect "atelier escalation T122: a second pass that cannot grow hands the operation to the analyst without paying the call" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t122-")
+try:
+    capped = {"src/alpha.py": "def alpha():\n    return 1\n", "src/beta.py": "def beta():\n    return 2\n"}
+    ctx = escalated_run(base, "capped", edits=capped, example="def example():\n    return 3\n")
+    open_commit(ctx)
+    status, output, error = decide(ctx, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T122: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T122: the uncertain first pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "pass-2", "T122: the escalation is " + repr(escalation_of(document)["stage"]))
+    check(escalation_of(document)["projections"][0]["truncated"] is False, "T122: the first pass cut its projection")
+    # The answer file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = decide(ctx, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T122: the second pass without growth exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T122: the second pass without growth carries " + repr(code_of(output)))
+    check("adds no evidence" in reason_of(output), "T122: the refusal reads " + repr(reason_of(output)))
+    check("analyst" in reason_of(output), "T122: the refusal names no consequence: " + repr(reason_of(output)))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["stage"] == "analyst", "T122: the refused second pass leaves the escalation at " + repr(escalation_of(document)["stage"]))
+    check(document["attempts"]["decision"] == 1, "T122: the refused second pass spent " + repr(document["attempts"]["decision"]))
+    check(len(escalation_of(document)["projections"]) == 1, "T122: the refused second pass projected " + repr(len(escalation_of(document)["projections"])))
+    check(len(document["pendingOperation"]["decisions"]) == 1, "T122: the refused second pass recorded a decision")
+    check(document["state"] == "guarded", "T122: the refusal left the run in " + repr(document["state"]))
+    check(document["pendingOperation"]["intent"] is None, "T122: the refusal recorded an intent")
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T122: the refusal moved HEAD")
+    # The analyst answers with the evidence the first pass paid for, and the operation runs once.
+    status, output, error = recommendation(ctx, "operation", "escalation-analyst-allow-verified.json", "A-1")
+    check(status == 0, "T122: the verified allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(escalation_of(document)["analyst"]["labels"] == {"O-1": "allow"}, "T122: the analyst row is " + repr(escalation_of(document)["analyst"]))
+    check(document["pendingOperation"]["intent"] is not None, "T122: the verified allow recorded no intent")
+    status, output, error = change(ctx["run"], "operation-execute", request_id="X-1")
+    check(status == 0, "T122: the execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(document_of(ctx["run"])["pendingOperation"]["result"] is not None, "T122: the execute recorded no result")
+    commits = git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")
+    check(commits == "1", "T122: the execution made " + repr(commits) + " commits")
+    print("a second pass that could not grow handed the operation to the analyst, which settled it")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T123: a plan question no second pass can enlarge is answered by the analyst" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t123-")
+try:
+    capped = {"src/alpha.py": "def alpha():\n    return 1\n", "src/beta.py": "def beta():\n    return 2\n"}
+    ctx = open_run(base, "capped-plan", 4096, 200000, files=capped, questions=("Q-1", "Q-2"))
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T123: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", fixture("escalation-plan-unresolved.json"), request_id="P-1"
+    )
+    check(status == 1, "T123: the first batch pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T123: the first batch pass carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    check(decision["escalation"]["stage"] == "pass-2", "T123: the batch is at " + repr(decision["escalation"]["stage"]))
+    check(decision["labels"] == {"Q-2": "allow"}, "T123: the first batch pass settled " + repr(decision["labels"]))
+    check(decision["escalation"]["projections"][0]["truncated"] is False, "T123: the first batch pass cut its projection")
+    revision = document["revision"]
+    # The answer file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "2", "--response-file", os.path.join(base, "no-such-answer.json"), request_id="P-2"
+    )
+    check(status == 1, "T123: the second batch pass without growth exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T123: the second batch pass without growth carries " + repr(code_of(output)))
+    check("adds no evidence" in reason_of(output), "T123: the refusal reads " + repr(reason_of(output)))
+    check("analyst" in reason_of(output), "T123: the refusal names no consequence: " + repr(reason_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    check(document["revision"] == revision + 1, "T123: the refusal left revision " + repr(document["revision"]))
+    check(decision["escalation"]["stage"] == "analyst", "T123: the refused batch leaves the escalation at " + repr(decision["escalation"]["stage"]))
+    check(decision["closed"] is False, "T123: the refusal closed the batch")
+    check(decision["labels"] == {"Q-2": "allow"}, "T123: the refusal changed the settled labels to " + repr(decision["labels"]))
+    check(document["attempts"]["decision"] == 1, "T123: the refused batch spent " + repr(document["attempts"]["decision"]))
+    check(len(decision["escalation"]["projections"]) == 1, "T123: the refused batch projected " + repr(len(decision["escalation"]["projections"])))
+    check(document["state"] == "baselined", "T123: the refusal left the run in " + repr(document["state"]))
+    # The analyst is accepted: an Unverified row reaches the block a person signs.
+    status, output, error = recommendation(ctx, "plan", "escalation-analyst-plan-unverified.json", "A-1")
+    check(status == 1, "T123: the unverified plan row exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T123: the unverified plan row carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    escalation = decision["escalation"]
+    needs = escalation["needsHuman"]
+    check(needs is not None, "T123: the analyst recorded no human condition")
+    check(needs["state"] == "NEEDS_HUMAN", "T123: the human condition is " + repr(needs["state"]))
+    check(needs["scope"] == "plan", "T123: the human condition covers " + repr(needs["scope"]))
+    check(needs["questions"] == ["Q-1"], "T123: the human condition covers " + repr(needs["questions"]))
+    check("decision-human" in needs["resumeCommand"], "T123: the human condition names no resume command: " + repr(needs))
+    check(escalation["analyst"]["labels"] == {"Q-1": "uncertain"}, "T123: the unverified row was not degraded: " + repr(escalation["analyst"]))
+    check(decision["closed"] is False, "T123: the degraded row closed the batch")
+    check(decision["labels"] == {"Q-2": "allow"}, "T123: the analyst changed the settled labels to " + repr(decision["labels"]))
+    check(document["state"] == "baselined", "T123: the analyst left the run in " + repr(document["state"]))
+    print("a plan question no second pass could enlarge reached the analyst and stopped for a person")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T124: the analyst decides with the evidence it has after a second pass it never paid" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t124-")
+try:
+    capped = {"src/alpha.py": "def alpha():\n    return 1\n", "src/beta.py": "def beta():\n    return 2\n"}
+    example = "def example():\n    return 3\n"
+
+    # A verified denial closes the run after the refusal, and the effect never runs.
+    denied = escalated_run(base, "refused-denied", edits=capped, example=example)
+    open_commit(denied)
+    status, output, error = decide(denied, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T124: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    status, output, error = decide(denied, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T124: the refused second pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T124: the refused second pass carries " + repr(code_of(output)))
+    check(escalation_of(document_of(denied["run"]))["stage"] == "analyst", "T124: the refusal leaves the escalation at " + repr(escalation_of(document_of(denied["run"]))["stage"]))
+    status, output, error = recommendation(denied, "operation", "escalation-analyst-deny.json", "A-1")
+    check(status == 1, "T124: the denial exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "CONFIRMATION_DENIED", "T124: the denial carries " + repr(code_of(output)))
+    document = document_of(denied["run"])
+    check(document["state"] == "failed", "T124: the denial left the run in " + repr(document["state"]))
+    check(document["verdict"] == "failed", "T124: the denial left the verdict " + repr(document["verdict"]))
+    check(document["pendingOperation"]["result"] is None, "T124: the denial executed the operation")
+    check(document["pendingOperation"]["intent"] is None, "T124: the denial recorded an intent")
+    check(git(denied["repo"], "rev-parse", "HEAD") == denied["head"], "T124: the denial moved HEAD")
+    status, output, error = change(denied["run"], "operation-execute", request_id="X-1")
+    check(status == 1, "T124: the execute after a denial exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "RUN_COMPLETED", "T124: the execute after a denial carries " + repr(code_of(output)))
+    check(git(denied["repo"], "rev-parse", "HEAD") == denied["head"], "T124: the execute after a denial moved HEAD")
+
+    # An Unverified allow is degraded by code after the refusal, and the run stops for a person.
+    unverified = escalated_run(base, "refused-unverified", edits=capped, example=example)
+    open_commit(unverified)
+    status, output, error = decide(unverified, "escalation-pass-uncertain.json", "1", "D-1")
+    check(status == 1, "T124: the uncertain first pass exited " + str(status) + ": " + repr(output))
+    status, output, error = decide(unverified, os.path.join(base, "no-such-answer.json"), "2", "D-2")
+    check(status == 1, "T124: the refused second pass exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "INVALID_TRANSITION", "T124: the refused second pass carries " + repr(code_of(output)))
+    status, output, error = recommendation(unverified, "operation", "escalation-analyst-allow-unverified.json", "A-1")
+    check(status == 1, "T124: the unverified allow exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T124: the unverified allow carries " + repr(code_of(output)))
+    document = document_of(unverified["run"])
+    needs = escalation_of(document)["needsHuman"]
+    check(needs is not None, "T124: the unverified allow recorded no human condition")
+    check(needs["state"] == "NEEDS_HUMAN", "T124: the human condition is " + repr(needs["state"]))
+    check(needs["scope"] == "operation", "T124: the human condition covers " + repr(needs["scope"]))
+    check("decision-human" in needs["resumeCommand"], "T124: the human condition names no resume command: " + repr(needs))
+    check(escalation_of(document)["analyst"]["labels"] == {"O-1": "uncertain"}, "T124: the unverified row was not degraded: " + repr(escalation_of(document)["analyst"]))
+    check(document["state"] == "guarded", "T124: the degraded allow left the run in " + repr(document["state"]))
+    check(document["pendingOperation"]["intent"] is None, "T124: the degraded allow recorded an intent")
+    check(document["pendingOperation"]["result"] is None, "T124: the degraded allow executed the operation")
+    status, output, error = change(unverified["run"], "operation-execute", request_id="X-1")
+    check(status == 1, "T124: the execute after a degraded allow exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "CONFIRMATION_DENIED", "T124: the execute after a degraded allow carries " + repr(code_of(output)))
+    check(git(unverified["repo"], "rev-parse", "HEAD") == unverified["head"], "T124: the degraded allow moved HEAD")
+    print("the analyst settled the operation with the evidence of the first pass the second one never paid")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # pablo-atelier S9 offline-run: one run from its approved plan to its closed verdict.
 # Each case drives the machine as the skill does, through its command line, over a
 # repository, a decision response file and a review work dir the case writes itself.

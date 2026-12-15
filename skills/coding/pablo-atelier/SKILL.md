@@ -178,7 +178,8 @@ Pass 2 runs only when pass 1 left a question open, and only with strictly more e
 included diff bytes or more included files. Its question is written by code, with the complete diff of
 the files the first pass left out, the criterion of each label on its own and the guard evidence the
 first pass did not carry. When the projection did not grow, the script refuses pass 2 with
-`INVALID_TRANSITION` and pays no call. `implement-start` refuses a run whose batch is still open with
+`INVALID_TRANSITION`, pays no call, and moves the batch to the analyst, which answers with the evidence
+pass 1 sent: the refusal is not terminal. `implement-start` refuses a run whose batch is still open with
 `DECISION_PENDING`.
 
 ### 5. Implementation
@@ -310,16 +311,18 @@ call.
    `allow` and `deny` close the case.
 2. **Pass 2** of the same seat opens when pass 1 returned `uncertain`, the transport was unavailable or
    the answer could not be read. It is admitted only with a projection strictly larger than the first
-   one; otherwise it is refused with `INVALID_TRANSITION` and no call is paid. A second `allow`
-   authorizes exactly like a first one, bound to the hash of its own payload and recorded as `pass: 2`;
-   a second `uncertain` opens the analyst, never a third pass.
+   one; otherwise it is refused with `INVALID_TRANSITION`, no call is paid, and the escalation moves to
+   the analyst, which answers with the evidence pass 1 sent. A second `allow` authorizes exactly like a
+   first one, bound to the hash of its own payload and recorded as `pass: 2`; a second `uncertain` opens
+   the analyst, never a third pass.
 3. **The analyst** is one read-only dispatch with a self-contained task: the run id and the exact
-   questions, the repository and the relevant paths, both projections and both receipts, the guard and
-   check evidence, where the truncated diffs are, and the statement that it authorizes or denies but
-   writes nothing. It answers one row per question with the six fields `questionId`,
-   `recommendation`, `verification`, `evidence`, `rationale` and `notCovered`. Transcribe those fields
-   only, into `{"rows": [...]}`, and record them with `M decision-analyst`. The code degrades every row
-   whose `verification` is `Unverified` to `uncertain`, whatever its recommendation says.
+   questions, the repository and the relevant paths, the projections and the receipts the question
+   collected, the guard and check evidence, where the truncated diffs are, and the statement that it
+   authorizes or denies but writes nothing. It answers one row per question with the six fields
+   `questionId`, `recommendation`, `verification`, `evidence`, `rationale` and `notCovered`. Transcribe
+   those fields only, into `{"rows": [...]}`, and record them with `M decision-analyst`. The code
+   degrades every row whose `verification` is `Unverified` to `uncertain`, whatever its recommendation
+   says.
 
 For an operation, `allow` from any stage records the execution intent and `operation-execute` runs it
 under a re-measured guard. `deny` ends the run in `failed` with `CONFIRMATION_DENIED`, and the effect
