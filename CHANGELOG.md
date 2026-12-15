@@ -23,6 +23,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` always freezes the four decision values, so a run that declares a question or an operation is never born without its configuration, and the cases pin the empty environment, each account operand alone, the split baseline and the two families of `check_changelog` problems in one invocation.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` stops with `DECISION_INVALID` when the threshold is present with a value it cannot read, empty or unparsable, instead of freezing the `0.70` default silently, and an empty timeout or byte budget keeps the refusal of the validator that owns it, with one case over the four numeric names and an unparsable threshold.
 - `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: the runbook states that `init` freezes the four numeric decision values with the code defaults when the environment names none and keeps the three account names required before a decision command, with a case per numeric name for a non-finite value and a case that pins the one variable an unreadable value is refused by.
+- `tests/run_tests.sh`: `atelier artifact T57` compares its required needles against the runbook with runs of whitespace collapsed on both sides, so a needle pins a phrase and a re-wrap of a sentence no longer reddens the case.
 
 ## 2026-12-13
 

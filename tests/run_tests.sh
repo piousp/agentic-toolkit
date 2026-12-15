@@ -12583,8 +12583,15 @@ required = (
     "INVALID_TRANSITION",
     "needsHuman",
 )
+# A needle is a phrase of the runbook, not a byte sequence of one of its lines: both sides are read
+# with their runs of whitespace collapsed, so a re-wrap of a sentence keeps the case green while a
+# reworded one still reddens it.
+flat_skill_text = " ".join(skill_text.split())
 for needle in required:
-    check(needle in skill_text, "T57: the skill does not carry " + repr(needle))
+    check(
+        " ".join(needle.split()) in flat_skill_text,
+        "T57: the skill does not carry " + repr(needle),
+    )
 
 found = set()
 for directory, subdirectories, names in os.walk(skill):
