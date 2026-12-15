@@ -3211,10 +3211,12 @@ pr_report "pablo-code-review render: the style layer dims the box of an item the
 pr_raised_tag_check='
 def check(style):
     found = re.search(r"[.]raised-tag\s*\{([^}]*)\}", style)
-    return 1 if found and "!important" not in style else 0
+    declarations = [one.strip() for one in found.group(1).split(";") if one.strip()] if found else []
+    nowrap = any(re.fullmatch(r"white-space\s*:\s*nowrap", one) for one in declarations)
+    return 1 if declarations and nowrap and "!important" not in style else 0
 '
-pr_report "pablo-code-review render: the style layer carries a rule for the raised tag, without !important" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_raised_tag_check")" "the sheet has no .raised-tag rule, or the layer reaches for !important"
+pr_report "pablo-code-review render: the style layer carries a rule for the raised tag with a body that keeps it on one line, without !important" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_raised_tag_check")" "the sheet has no .raised-tag rule, its body is empty or keeps the tag from staying on one line, or the layer reaches for !important"
 
 # The printed page: the sticky bar is noise on paper and every section goes out open.
 pr_print_check="$pr_css_analyzer"'
@@ -4736,7 +4738,9 @@ if (kind === "panel-ready") {
 // The posting flow, over the tree of a whole page: the address the page was opened from decides whether it can post, and
 // every case below ticks boxes of the findings table, presses the button of the bar and answers the fake fetch.
 if (kind.startsWith("post-")) {
-  locate(kind === "post-file" ? "file:" : "http:", kind === "post-file" ? "" : "?token=t");
+  const addresses = { "post-file": ["file:", ""], "post-notoken": ["http:", ""], "post-filetoken": ["file:", "?token=t"] };
+  const [protocol, search] = addresses[kind] || ["http:", "?token=t"];
+  locate(protocol, search);
   payloadPage();
   eval(pageSource(js));
   anchors();
@@ -4774,10 +4778,43 @@ if (kind.startsWith("post-")) {
       mark("B1");
       say(before && button.textContent === "Post checked" && button.disabled === false && fetchCalls.length === 0);
     }
-    if (kind === "post-file") {
+    if (kind === "post-file" || kind === "post-notoken" || kind === "post-filetoken") {
       mark("B1");
       say(button.disabled === true && status.textContent === "Posting needs this page opened by code_review.py serve."
         && fetchCalls.length === 0);
+    }
+    if (kind === "post-single") {
+      fakeFetch(halfAnswer());
+      mark("B1");
+      const shown = texts(pressed());
+      say(shown.includes("Post 1 comment to " + real.target + "?") && !shown.some((text) => text.startsWith("Post 1 comments")));
+    }
+    if (kind === "post-links") {
+      fakeFetch(answering(200, {
+        status: "posted",
+        posted: [
+          { id: "B1", location: "src/pay.ts:30-32", url: "javascript:alert(1)" },
+          { id: "G2", location: "general", url: "https://git.example.test/acme/widget/pull/12#issuecomment-7101" },
+        ],
+        failed: [],
+      }));
+      two();
+      choose(pressed(), "Post");
+      await wait();
+      const links = descendants(bar).filter((node) => node.tagName === "A");
+      const unsafe = links.find((node) => node.textContent.startsWith("B1"));
+      const safe = links.find((node) => node.textContent.startsWith("G2"));
+      say(links.length === 2 && !unsafe.href && !unsafe.target && !unsafe.rel
+        && safe.href === "https://git.example.test/acme/widget/pull/12#issuecomment-7101"
+        && safe.rel === "noopener noreferrer" && safe.target === "_blank");
+    }
+    if (kind === "post-403") {
+      fakeFetch(answering(403, { status: "forbidden" }));
+      two();
+      choose(pressed(), "Post");
+      await wait();
+      say(status.textContent === "The server refused the request (403)." && button.disabled === false
+        && descendants(bar).filter((node) => node.tagName === "LI").length === 0);
     }
     if (kind === "post-dialog") {
       fakeFetch(halfAnswer());
@@ -5785,6 +5822,14 @@ pr_report "pablo-code-review render: a page opened from disk keeps the button di
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-file)" = 1 ] && echo 1 || echo 0)" \
   "a page opened from disk enabled the button, left the status without the serve sentence, or sent something"
 
+pr_report "pablo-code-review render: a page opened from a served address with no token in it keeps the button disabled with the serve sentence" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-notoken)" = 1 ] && echo 1 || echo 0)" \
+  "a page with no token enabled the button, lost the serve sentence, or sent something"
+
+pr_report "pablo-code-review render: a page opened from disk with a token in its query still keeps the button disabled with the serve sentence" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-filetoken)" = 1 ] && echo 1 || echo 0)" \
+  "a file page with a token enabled the button, lost the serve sentence, or sent something"
+
 pr_report "pablo-code-review render: the press opens a dialog naming the count, the target and one row per id with its severity and location and no body, and Cancel sends nothing" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-dialog)" = 1 ] && echo 1 || echo 0)" \
   "the press sent a request, the dialog misses the count, the target, a row or a button, shows a draft body, or Cancel sent a request or left the dialog open"
@@ -5800,6 +5845,18 @@ pr_report "pablo-code-review render: a partial answer shows how many were posted
 pr_report "pablo-code-review render: a rejected selection shows Nothing was posted and each problem line, and leaves the button enabled" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-rejected)" = 1 ] && echo 1 || echo 0)" \
   "the status or the problem lines of a refusal are missing or changed, or the button stayed disabled"
+
+pr_report "pablo-code-review render: one ticked box asks Post 1 comment to the target, in the singular" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-single)" = 1 ] && echo 1 || echo 0)" \
+  "the dialog of one comment does not read Post 1 comment to <target>?"
+
+pr_report "pablo-code-review render: a posted url that is not http or https gets no href, and a safe one gets rel and target" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-links)" = 1 ] && echo 1 || echo 0)" \
+  "a javascript: url became a link target, or a safe link lacks noopener noreferrer or _blank"
+
+pr_report "pablo-code-review render: a 403 answer says the server refused the request with its status and leaves the button enabled" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-403)" = 1 ] && echo 1 || echo 0)" \
+  "a 403 left another status, listed rows, or kept the button disabled"
 
 pr_report "pablo-code-review render: a server that cannot be reached says the session ended after posting or after its timeout" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-down)" = 1 ] && echo 1 || echo 0)" \
@@ -6134,12 +6191,13 @@ cases = [
     ("two locations", pr, item(locations=two), entry()),
     ("location without a line", pr, item(locations=line_free), entry()),
     ("optional severity", pr, item(severity="LOW"), entry()),
+    ("FYI severity", pr, item(severity="FYI"), entry()),
 ]
 print("|".join(label + "=" + str(review_render.postit_eligible(doc, one, draft)) for label, doc, one, draft in cases))
 '
-pr_postit_py "the eligibility matrix: every judged non-FYI item of a pull request is postable, whether it carries a draft or a comment already raised, whatever its severity and the number of locations it cites" \
+pr_postit_py "the eligibility matrix: every judged non-FYI item of a pull request is postable, whether it carries a draft or a comment already raised, whatever its severity and the number of locations it cites, and an FYI item is not" \
   "$pr_postit_matrix" \
-  'eligible=True|range target=False|null draft=True|existing comment=True|no entry=False|no location=True|two locations=True|location without a line=True|optional severity=True'
+  'eligible=True|range target=False|null draft=True|existing comment=True|no entry=False|no location=True|two locations=True|location without a line=True|optional severity=True|FYI severity=False'
 
 # The selection is schema v2 and every comment declares whether the user wrote its body: the page gains an editable
 # draft, so the payload of the round opens with `edited: false` and the seven keys of a comment.
@@ -6699,6 +6757,35 @@ status, answer = code_review.submit_selection(work, body(["G2"], hostile_edit))
 sent = Path(input_log).read_bytes()
 result("hostile", status == 200 and sent == (json.dumps({"body": hostile}) + "\n---\n").encode()
        and not any("@notes.txt" in line for line in calls()), f"{answer} {sent!r} {calls()}")
+
+reset()
+status, answer = code_review.submit_selection(work, body(["B1"]))
+sent = [json.loads(chunk) for chunk in Path(input_log).read_text().split("\n---\n") if chunk.strip()]
+want_body = {"body": by_id["B1"]["draft"], "commit_id": manifest["head_sha"], "path": "src/pay.ts", "start_line": 30,
+             "start_side": "RIGHT", "line": 32, "side": "RIGHT"}
+result("inline body", status == 200 and sent == [want_body] and len(manifest["head_sha"]) == 40, f"{status} {sent}")
+
+reset()
+counter = spool / "count"
+liar = spool / "gh"
+liar.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\nn=$(cat "' + str(counter) + '" 2>/dev/null || echo 0)\n'
+                'n=$((n + 1)); echo $n > "' + str(counter) + '"\n'
+                'if [ "$n" = 1 ]; then cat > /dev/null; echo "{}"; exit 0; fi\n'
+                'if [ "$n" = 2 ]; then cat > /dev/null; echo "not json at all"; exit 0; fi\n'
+                'exec "' + real_gh + '" "$@"\n')
+liar.chmod(0o755)
+status, answer = code_review.submit_selection(work, body(["B1", "G2", "L2"]))
+errors = [f["error"] for f in answer.get("failed", [])]
+result("odd answers", status == 200 and answer["status"] == "partial" and [f["id"] for f in answer["failed"]] == ["B1", "G2"]
+       and all(isinstance(e, str) and e.strip() for e in errors) and [p["id"] for p in answer["posted"]] == ["L2"]
+       and len(calls()) == 3, f"{status} {answer} {calls()}")
+liar.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\nexec "' + real_gh + '" "$@"\n')
+
+reset()
+status, answer = code_review.submit_selection(work, b"\xff")
+problems = answer.get("problems", [])
+result("not utf8", status == 422 and answer.get("status") == "rejected" and len(problems) == 1
+       and "not UTF-8" in problems[0] and calls() == [], f"{status} {answer}")
 shutil.rmtree(spool)
 PY
 )"
@@ -6717,6 +6804,9 @@ pr_post_check "posts" "an accepted selection posts once per comment in order and
 pr_post_check "partial" "an inline failure is reported with gh's first stderr line while the other comment still posts"
 pr_post_check "failed" "a gh that fails every call is status failed with nothing posted"
 pr_post_check "unreadable" "a selection with a repeated key is a 422 with the parse line and gh is never called"
+pr_post_check "inline body" "an accepted inline comment reaches gh with the head of the manifest as commit_id, its path, start_line, line and side RIGHT"
+pr_post_check "odd answers" "a gh that answers {} or text that is not JSON gives a failed entry with an error text, and the next comment still posts"
+pr_post_check "not utf8" "a selection that is not UTF-8 is a 422 with one not-UTF-8 line and gh is never called"
 pr_post_check "hostile" "a body that looks like gh arguments reaches gh on stdin byte for byte and in no argument"
 
 # pablo-code-review serve: the loopback server behind `serve`. The guard is checked through its module, the rest through
@@ -6838,6 +6928,14 @@ result("post", [check("POST", "/post", good), check("POST", "/post", good, Host=
        [None, 403, 403, 403, 403, 415])
 result("limits", [check("POST", "/post", good, **{"Content-Length": str(review_server.MAX_BODY + 1)}), check("GET", "/x", {}),
                   check("PUT", "/post", good)], [413, 404, 405])
+result("length", [check("POST", "/post", good, **{"Content-Length": str(review_server.MAX_BODY)}),
+                  check("POST", "/post", good, **{"Content-Length": "\u00b2"}), check("POST", "/post", good, **{"Content-Length": "-1"}),
+                  check("POST", "/post", good, **{"Content-Length": "abc"}), check("POST", "/post", good, **{"Content-Length": None})],
+       [None, 413, 413, 413, None])
+result("type", [check("POST", "/post", good, **{"Content-Type": "application/json; charset=utf-8"}),
+                check("POST", "/post", good, **{"Content-Type": "Application/JSON"}),
+                check("POST", "/post", good, **{"Content-Type": None})], [None, None, 415])
+result("nohost", [check("POST", "/post", good, Host=None)], [403])
 PY
 )"
 pr_serve_guard() {
@@ -6848,6 +6946,70 @@ pr_serve_guard() {
 pr_serve_guard get "a page request needs the token of the session in its query: no token or another one is 403"
 pr_serve_guard post "a posting needs the Host and the Origin of the server, the token header and a JSON body, else 403 or 415"
 pr_serve_guard limits "a body over the limit is 413, another path 404 and another method 405"
+pr_serve_guard length "a Content-Length of exactly the limit or none is served, and a superscript digit, a negative or a word is 413"
+pr_serve_guard type "a JSON content type is accepted with a parameter or in any case, and an absent one is 415"
+pr_serve_guard nohost "a posting with no Host header is 403"
+
+# The life of the detached server, through run_session with a stand-in for review_server.run: what the result file says while
+# the server runs, after a timeout, after an answer, and after a crash. Nothing forks and nothing listens.
+pr_session_out="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import ast, json, os, sys, tempfile
+from pathlib import Path
+scripts = sys.argv[1]
+sys.path.insert(0, scripts)
+import code_review, review_server
+tmp = Path(tempfile.mkdtemp())
+held = {"schema": "pablo-code-review/posted/v1", "target": "acme/widget#12", "round": 1, "head_sha": "a" * 40,
+        "status": "serving", "posted": [], "failed": []}
+def session(fake_run):
+    path = code_review.reserve_result(tmp, held)
+    original = review_server.run
+    review_server.run = fake_run
+    try:
+        code = code_review.run_session(None, None, tmp, path, held, 1)
+    finally:
+        review_server.run = original
+    return code, json.loads(path.read_text()), path
+def result(name, ok, detail=""):
+    print(f"{name}\t{1 if ok else 0}\t{detail}")
+
+seen = {}
+def watching(server, session_, submit, timeout):
+    seen.update(json.loads(sorted(tmp.glob("posted-*.json"))[-1].read_text()))
+code, doc, _ = session(watching)
+result("serving pid", seen.get("pid") == os.getpid() and seen.get("status") == "serving" and seen.get("posted") == [], f"{seen}")
+result("expired", code in (None, 0) and doc["status"] == "expired" and doc["pid"] == os.getpid() and doc["posted"] == [] and "error" not in doc, f"{code} {doc}")
+
+answer = {"status": "partial", "posted": [{"id": "G2", "location": "general", "url": "https://x.example/1"}],
+          "failed": [{"id": "B1", "location": "src/a.ts:1", "error": "boom"}]}
+code, doc, _ = session(lambda *args: answer)
+result("answered", code in (None, 0) and doc == {**held, "pid": os.getpid(), **answer}, f"{code} {doc}")
+
+def crashing(*args):
+    raise RuntimeError("boom in the loop")
+try:
+    code, doc, _ = session(crashing)
+except Exception as error:
+    code, doc = None, {"raised": repr(error)}
+result("crash", code not in (None, 0) and doc["status"] == "failed" and doc["posted"] == [] and doc["failed"] == []
+       and doc["pid"] == os.getpid() and "RuntimeError" in doc.get("error", "") and "boom in the loop" in doc.get("error", "")
+       and set(doc) == set(held) | {"pid", "error"} and all(doc[key] == held[key] for key in ("schema", "target", "round", "head_sha")), f"{code} {doc}")
+
+tree = ast.parse(Path(scripts, "code_review.py").read_text())
+merges = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr)]
+result("merge operator", merges == [], f"lines {merges}")
+PY
+)"
+pr_session_check() {
+  pr_report "pablo-code-review serve: $2" \
+    "$([ "$(printf '%s\n' "$pr_session_out" | grep -F "$1$(printf '\t')" | head -1 | cut -f2)" = 1 ] && echo 1 || echo 0)" \
+    "driver output '$pr_session_out'"
+}
+pr_session_check "serving pid" "a session that is running has a result file at serving with the pid of the server in it"
+pr_session_check "expired" "a session nobody answers ends with the result expired, the pid of the server and no error"
+pr_session_check "answered" "a session answered with a posting ends with the result holding that outcome and the pid of the server"
+pr_session_check "crash" "a session that crashes ends with the result failed, empty lists, the error text and a nonzero code, never left at serving"
+pr_session_check "merge operator" "code_review.py merges dicts with update, never the |= operator that Python 3.8 lacks"
 
 # One live session through the first checks: the command returns, opens the page once with the token, serves it, refuses
 # what is forged or invalid and still accepts a valid selection, which it posts and then ends.
@@ -6860,6 +7022,20 @@ live_pid="$pr_s_pid"
 pr_report "pablo-code-review serve: the command returns exit 0 with the serving line and the pid of a live server" \
   "$([ "$pr_s_status" = 0 ] && [ "$pr_s_out" = "code-review: serving r1; pid $live_pid; result $work/posted-1.json; timeout 60s" ] && [ -n "$live_pid" ] && pr_serve_alive "$live_pid" && echo 1 || echo 0)" \
   "status '$pr_s_status', stdout '$pr_s_out', stderr '$pr_s_err'"
+pr_serving_pid="$(python3 - "$work/posted-1.json" <<'PY'
+import json, sys, time
+deadline = time.monotonic() + 5
+while True:
+    doc = json.load(open(sys.argv[1]))
+    if "pid" in doc or time.monotonic() > deadline:
+        break
+    time.sleep(0.05)
+print(doc.get("pid"), doc["status"])
+PY
+)"
+pr_report "pablo-code-review serve: while the session is serving the result file is serving with the pid of the server, never a placeholder" \
+  "$([ "$pr_serving_pid" = "$live_pid serving" ] && echo 1 || echo 0)" \
+  "pid and status read '$pr_serving_pid', server pid '$live_pid'"
 live_url="$(sed -n 1p "$dir/open.log")"
 live_rest="${live_url#"http://$pr_loop:"}"
 live_port="${live_rest%%/*}"
@@ -6884,6 +7060,16 @@ pr_report "pablo-code-review serve: a forged posting, with another Origin, anoth
   "statuses '$f1 $f2 $f3', gh calls '$(cat "$pr_postit_calls")'"
 
 pr_serve_post_headers=(--header "Origin=http://$pr_loop:$live_port" --header "X-Postit-Token=$live_token" --header "Content-Type=application/json")
+got="$(pr_serve_call "$live_port" POST /post --no-host "${pr_serve_post_headers[@]}" --body "$dir/good.json" | sed -n 1p)"
+pr_report "pablo-code-review serve: a posting with no Host header is 403, posts nothing and leaves the server running" \
+  "$([ "$got" = 403 ] && [ ! -s "$pr_postit_calls" ] && pr_serve_alive "$live_pid" && echo 1 || echo 0)" \
+  "status '$got', gh calls '$(cat "$pr_postit_calls")'"
+# As implemented, a page request is guarded by the token alone: its Host and Origin are not read, so a forged pair with the
+# right token is served. The token is what a page that is not ours cannot know; the posting is the request that checks the pair.
+got="$(pr_serve_call "$live_port" GET "/?token=$live_token" --header "Host=localhost:$live_port" --header "Origin=http://other.example" | sed -n 1p)"
+pr_report "pablo-code-review serve: a page request with the right token is served whatever its Host and Origin say, because the token alone guards the GET" \
+  "$([ "$got" = 200 ] && pr_serve_alive "$live_pid" && echo 1 || echo 0)" \
+  "status '$got'"
 got="$(pr_serve_call "$live_port" POST /post "${pr_serve_post_headers[@]}" --body "$dir/null.json" --out "$dir/422.json" | sed -n 1p)"
 pr_report "pablo-code-review serve: an invalid selection is 422 with the line of the rule, posts nothing and leaves the server running" \
   "$([ "$got" = 422 ] && python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(1 if doc == {"status": "rejected", "problems": ["selection: comments[0].draft: L1 has no draft: the body must be a non-empty string"]} else 0)' "$dir/422.json" | grep -qx 1 && [ ! -s "$pr_postit_calls" ] && pr_serve_alive "$live_pid" && echo 1 || echo 0)" \
@@ -6893,22 +7079,88 @@ got="$(pr_serve_call "$live_port" POST /post "${pr_serve_post_headers[@]}" --bod
 pr_serve_gone "$live_pid"
 gone=$?
 refused="$(pr_serve_call "$live_port" GET "/?token=$live_token" | sed -n 1p)"
-pr_report "pablo-code-review serve: a valid selection is 200 posted with two gh calls, the result file holds the ids, locations and urls and no body, the server ends within 5 seconds and refuses the next connection" \
-  "$([ "$got" = 200 ] && [ "$gone" = 0 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && [ "$refused" = 'error ConnectionRefusedError' ] && python3 - "$dir/200.json" "$work/posted-1.json" "$work" <<'PY' && echo 1 || echo 0
+pr_report "pablo-code-review serve: a valid selection is 200 posted with the ids in order and two gh calls" \
+  "$([ "$got" = 200 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && python3 -c 'import json, sys; answer = json.load(open(sys.argv[1])); print(1 if answer["status"] == "posted" and [p["id"] for p in answer["posted"]] == ["B1", "G2"] and answer["failed"] == [] else 0)' "$dir/200.json" | grep -qx 1 && echo 1 || echo 0)" \
+  "status '$got', gh calls '$(cat "$pr_postit_calls")', answer '$(cat "$dir/200.json" 2>/dev/null)'"
+pr_report "pablo-code-review serve: the result file holds the schema, the ids, locations and urls, the pid of the server and no body" \
+  "$(python3 - "$dir/200.json" "$work/posted-1.json" "$work" "$live_pid" <<'PY' && echo 1 || echo 0
 import json, sys
 answer, result, work = (json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3])
 manifest = json.load(open(work + "/manifest.json"))
-ok = answer["status"] == "posted" and [p["id"] for p in answer["posted"]] == ["B1", "G2"] and answer["failed"] == []
-ok = ok and result["schema"] == "pablo-code-review/posted/v1" and result["status"] == "posted"
+ok = result["schema"] == "pablo-code-review/posted/v1" and result["status"] == "posted"
 ok = ok and result["posted"] == answer["posted"] and result["failed"] == [] and result["target"] == manifest["target"]["text"]
-ok = ok and result["round"] == 1 and result["head_sha"] == manifest["head_sha"] and isinstance(result["pid"], int)
+ok = ok and result["round"] == 1 and result["head_sha"] == manifest["head_sha"] and result["pid"] == int(sys.argv[4])
 ok = ok and set(result) == {"schema", "target", "round", "head_sha", "pid", "status", "posted", "failed"}
 ok = ok and all(set(p) == {"id", "location", "url"} for p in result["posted"])
 sys.exit(0 if ok else 1)
 PY
 )" \
-  "status '$got', gone $gone, gh calls '$(cat "$pr_postit_calls")', next connect '$refused', result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+  "result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+pr_report "pablo-code-review serve: the server ends within 5 seconds of the posting" \
+  "$([ "$gone" = 0 ] && echo 1 || echo 0)" \
+  "the process $live_pid still ran after 5 seconds"
+pr_report "pablo-code-review serve: the connection after the posting is refused" \
+  "$([ "$refused" = 'error ConnectionRefusedError' ] && echo 1 || echo 0)" \
+  "next connect '$refused'"
 pr_serve_kill "$live_pid"
+
+# A client that leaves with a reset before it reads the answer: the posting happened, so the session still ends and says so.
+dir="$(pr_serve_fresh reset)"
+work="$dir/work"
+: > "$pr_postit_calls"
+pr_serve_run "$dir" "$work" --timeout 60
+reset_pid="$pr_s_pid"
+reset_url="$(sed -n 1p "$dir/open.log")"
+reset_rest="${reset_url#"http://$pr_loop:"}"
+reset_port="${reset_rest%%/*}"
+reset_token="${reset_url##*token=}"
+pr_serve_body "$work" "$dir/good.json" B1 G2
+got="$(pr_serve_call "$reset_port" POST /post --header "Origin=http://$pr_loop:$reset_port" --header "X-Postit-Token=$reset_token" --header "Content-Type=application/json" --body "$dir/good.json" --reset-after "$pr_postit_calls")"
+pr_serve_gone "$reset_pid"
+gone=$?
+refused="$(pr_serve_call "$reset_port" GET "/?token=$reset_token" | sed -n 1p)"
+pr_report "pablo-code-review serve: a client that resets before reading the answer does not keep the session open: the server ends within 5 seconds and refuses the next connection" \
+  "$([ "$got" = reset ] && [ "$gone" = 0 ] && [ "$refused" = 'error ConnectionRefusedError' ] && echo 1 || echo 0)" \
+  "client '$got', gone $gone, next connect '$refused', gh calls '$(cat "$pr_postit_calls")'"
+pr_report "pablo-code-review serve: the result of a session whose client reset is posted, with the pid of the server and the posted ids" \
+  "$(python3 - "$work/posted-1.json" "$reset_pid" <<'PY' && echo 1 || echo 0
+import json, sys
+doc = json.load(open(sys.argv[1]))
+ok = doc["status"] == "posted" and doc["pid"] == int(sys.argv[2]) and [p["id"] for p in doc["posted"]] == ["B1", "G2"] and doc["failed"] == []
+sys.exit(0 if ok else 1)
+PY
+)" \
+  "result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+pr_serve_kill "$reset_pid"
+
+# A gh that fails every call: the answer is 200 failed, and the result file keeps the failed entries with their errors.
+dir="$(pr_serve_fresh ghfail)"
+work="$dir/work"
+: > "$pr_postit_calls"
+pr_s_env="FAKE_GH_FAIL=1"
+pr_serve_run "$dir" "$work" --timeout 60
+pr_s_env=""
+fail_pid="$pr_s_pid"
+fail_url="$(sed -n 1p "$dir/open.log")"
+fail_rest="${fail_url#"http://$pr_loop:"}"
+fail_port="${fail_rest%%/*}"
+fail_token="${fail_url##*token=}"
+pr_serve_body "$work" "$dir/good.json" B1 G2
+got="$(pr_serve_call "$fail_port" POST /post --header "Origin=http://$pr_loop:$fail_port" --header "X-Postit-Token=$fail_token" --header "Content-Type=application/json" --body "$dir/good.json" --out "$dir/200.json" | sed -n 1p)"
+pr_serve_gone "$fail_pid"
+gone=$?
+pr_report "pablo-code-review serve: a gh that fails every call is answered 200 failed, the result file holds the failed entries with their errors, and the session ends" \
+  "$([ "$got" = 200 ] && [ "$gone" = 0 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && python3 - "$dir/200.json" "$work/posted-1.json" <<'PY' && echo 1 || echo 0
+import json, sys
+answer, result = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+ok = answer["status"] == "failed" and answer["posted"] == [] and result["status"] == "failed" and result["posted"] == []
+ok = ok and [f["id"] for f in result["failed"]] == ["B1", "G2"] and result["failed"] == answer["failed"]
+ok = ok and all(f["error"] == "fake gh: simulated failure" and set(f) == {"id", "location", "error"} for f in result["failed"])
+sys.exit(0 if ok else 1)
+PY
+)" \
+  "status '$got', gone $gone, answer '$(cat "$dir/200.json" 2>/dev/null)', result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+pr_serve_kill "$fail_pid"
 
 dir="$(pr_serve_fresh expire)"
 : > "$pr_postit_calls"
@@ -6956,6 +7208,15 @@ pr_report "pablo-code-review serve: a result file that exists is never overwritt
   "status '$pr_s_status', stdout '$pr_s_out'"
 pr_serve_kill "$pr_s_pid"
 
+dir="$(pr_serve_fresh renumbered)"
+printf 'keep one\n' > "$dir/work/posted-1.json"
+printf 'keep three\n' > "$dir/work/posted-3.json"
+pr_serve_run "$dir" "$dir/work" --timeout 60
+pr_report "pablo-code-review serve: with posted-1.json and posted-3.json in place the next result is posted-4.json and both old files stay as they were" \
+  "$([ "$pr_s_status" = 0 ] && [[ "$pr_s_out" == *"result $dir/work/posted-4.json; "* ]] && [ "$(cat "$dir/work/posted-1.json")" = 'keep one' ] && [ "$(cat "$dir/work/posted-3.json")" = 'keep three' ] && [ ! -e "$dir/work/posted-2.json" ] && echo 1 || echo 0)" \
+  "status '$pr_s_status', stdout '$pr_s_out', files '$(ls "$dir/work" | grep posted | tr '\n' ' ')'"
+pr_serve_kill "$pr_s_pid"
+
 dir="$(pr_serve_fresh broken)"
 python3 - "$dir/work/interpretation.json" <<'PY'
 import json, sys
@@ -6976,6 +7237,13 @@ pr_serve_run "$dir" "$dir/work" --timeout soon
 pr_report "pablo-code-review serve: a timeout that is not a positive number of seconds is exit 2 with the line of the rule" \
   "$([ "$bad_status" = 2 ] && [ "$bad_err" = 'code-review: --timeout must be a positive number of seconds' ] && [ "$pr_s_status" = 2 ] && [ "$pr_s_err" = "$bad_err" ] && [ ! -s "$dir/open.log" ] && echo 1 || echo 0)" \
   "status '$bad_status' '$pr_s_status', stderr '$bad_err' '$pr_s_err'"
+pr_serve_run "$dir" "$dir/work" --timeout inf
+inf_status="$pr_s_status"
+inf_err="$pr_s_err"
+pr_serve_run "$dir" "$dir/work" --timeout -5
+pr_report "pablo-code-review serve: an infinite or a negative timeout is exit 2 with the line of the rule and opens nothing" \
+  "$([ "$inf_status" = 2 ] && [ "$inf_err" = 'code-review: --timeout must be a positive number of seconds' ] && [ "$pr_s_status" = 2 ] && [ "$pr_s_err" = "$inf_err" ] && [ ! -s "$dir/open.log" ] && echo 1 || echo 0)" \
+  "status '$inf_status' '$pr_s_status', stderr '$inf_err' '$pr_s_err'"
 
 # pablo-code-review findings: the mechanical report of a round, built from items.json and manifest.json only.
 pr_findings_golden="$FIX/pablo-code-review/pipeline/expected-findings.md"

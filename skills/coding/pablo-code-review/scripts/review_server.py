@@ -99,9 +99,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, server.session.page.read_bytes(), "text/html; charset=utf-8")
         else:
             status, doc = server.submit(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-            self.reply_json(status, doc)
             if status == 200:
                 server.answer = doc
+            try:
+                self.reply_json(status, doc)
+            except OSError:
+                pass
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = handle_one
 

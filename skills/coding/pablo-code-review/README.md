@@ -242,9 +242,10 @@ prints a plan and writes nothing.
   removes either of them automatically, so they are deleted by hand when the space matters.
 - `<slug>-r<k>.work/posted-<n>.json` for each `serve` session: the target, the round, the head, the
   status (`serving`, `posted`, `partial`, `failed` or `expired`) and the ids, locations, links and
-  errors of what the posting did. It holds no body and no draft, it is reserved before the server
-  starts, and a later session takes the next number and never overwrites it. While the session runs its
-  `pid` is 0; the final file carries the server's.
+  errors of what the posting did, plus an `error` text only when the server crashed, which ends the
+  session as `failed`. It holds no body and no draft, it is reserved before the server starts, and a
+  later session takes the next number and never overwrites it. The server writes its own `pid` first,
+  so the file carries it while the session runs and after it ends.
 - The selection a person builds in the page is sent to the server and held by no file: the drafts
   edited in the page live no longer than that tab, so a reload drops them and the report keeps the
   draft it wrote.

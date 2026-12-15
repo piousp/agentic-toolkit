@@ -12,6 +12,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: render, page and postit make every item of a pull request target other than FYI postable with an empty field when it has no draft, tag rows already raised and replace the Copy button with `Post checked`.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/references/interpretation.md`: the docs name `serve`, the confirm click as the only authorization and `postit` as a dry run.
+- `skills/coding/pablo-code-review/scripts/review_server.py`: the session records the posting as soon as `submit` answers 200, before it writes the reply, so a client that resets the connection cannot keep the session open.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: the detached server writes its own pid first and a crash ends `posted-<n>.json` as `failed` with an `error` text and a nonzero exit instead of leaving it at `serving`.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `comment_request` builds the body with `update` instead of the `|=` operator, which Python 3.8 lacks.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the posted/v1 file has no interim pid 0 and carries `error` only on a crashed session.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/serve-client.py`: the serve, post and page checks cover a reset client, a crashed server, the pid while serving, the body limits, the odd gh answers and the page guards.
 
 ## 2026-12-12
 

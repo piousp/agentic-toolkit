@@ -775,11 +775,11 @@ def comment_request(target: dict, head_sha: str, comment: dict) -> tuple[list[st
     args = ["api", "--hostname", target["host"], "--method", "POST", endpoint, "--input", "-"]
     body: dict = {"body": comment["draft"]}
     if inline:
-        body |= {"commit_id": head_sha, "path": comment["path"], "side": "RIGHT"}
+        body.update({"commit_id": head_sha, "path": comment["path"], "side": "RIGHT"})
         if comment["end"] is None:
             body["line"] = comment["start"]
         else:
-            body |= {"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]}
+            body.update({"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]})
     return args, body
 
 
@@ -835,6 +835,21 @@ def reserve_result(work: Path, doc: dict) -> Path:
             number += 1
 
 
+def run_session(server, session, work: Path, result: Path, held: dict, seconds: float) -> int:
+    """The life of a detached server: the result carries its pid while it serves, then the outcome of the posting, the
+    timeout or a crash. Returns the exit status of the process."""
+    started = {**held, "pid": os.getpid()}
+    try:
+        write_json(result, started)
+        answer = review_server.run(server, session, lambda body: submit_selection(work, body), seconds)
+        write_json(result, {**started, **(answer or {"status": "expired", "posted": [], "failed": []})})
+        return 0
+    except Exception as error:
+        detail = " ".join(f"{type(error).__name__}: {error}".split())
+        write_json(result, {**started, "status": "failed", "posted": [], "failed": [], "error": detail})
+        return 1
+
+
 def serve(args: argparse.Namespace) -> int:
     """Open the page of a pull request round on a loopback server that outlives this call and posts what the page confirms."""
     try:
@@ -861,7 +876,6 @@ def serve(args: argparse.Namespace) -> int:
         "target": manifest["target"]["text"],
         "round": manifest["round"],
         "head_sha": manifest["head_sha"],
-        "pid": 0,
         "status": "serving",
         "posted": [],
         "failed": [],
@@ -869,12 +883,11 @@ def serve(args: argparse.Namespace) -> int:
     result = reserve_result(work, held)
     pid = review_server.detach()
     if pid == 0:
+        code = 1
         try:
-            answer = review_server.run(server, session, lambda body: submit_selection(work, body), seconds)
-            outcome = answer or {"status": "expired", "posted": [], "failed": []}
-            write_json(result, {**held, "pid": os.getpid(), **outcome})
+            code = run_session(server, session, work, result, held, seconds)
         finally:
-            os._exit(0)
+            os._exit(code)
     server.server_close()
     try:
         review_server.open_page(f"http://{review_server.LOOPBACK}:{session.port}/?token={session.token}")
