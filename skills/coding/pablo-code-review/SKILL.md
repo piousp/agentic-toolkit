@@ -7,8 +7,8 @@ description: >-
   ends at the mechanical findings report (ids, severities, locations, sources,
   details, prior items) and feeds code-planner. Mode pr-review adds judgment
   and writes the published report: verdict, flowchart, explained findings, a
-  suggested fix and draft comments. With no mode named, the published report
-  is the result. Use for "review this PR", "review <PR URL>", "review a..b",
+  suggested fix and draft comments. With no mode named, the html of the
+  published report is the result. Use for "review this PR", "review <PR URL>", "review a..b",
   "code review this diff" or a re-review. Needs the three agents installed,
   python3, and an authenticated gh for a PR URL. [DO NOT] use for one lens
   alone (dispatch that agent), to summarize a PR, to check its status, or to
@@ -25,7 +25,7 @@ Review one pull request or one git commit range. Three agents review the same di
 - code-review: the round ends at step 7 with `findings`, which writes the mechanical report `<out-dir>/<slug>-r<k>-findings.md`: the ids, the severities, the locations, the sources, the detail each agent reported and the prior items. No judgment file, no flowchart, no draft comment. It is a natural input for `code-planner`.
 - pr-review: steps 7-9 add the judgment and write the published report `<out-dir>/<slug>-r<k>.md`: the verdict as the first line, the flowchart of the changed files, the fragment of the diff each item cites, one explanation per item with its suggested fix and its draft comment where it has one. Two JSON files carry the judgment the scripts cannot make, and the scripts validate them.
 
-With no mode named in the request, the result is the published report. The two files coexist: one round can be read in both modes and neither file overwrites the other.
+With no mode named in the request, the result is the html of the published report. The two files coexist: one round can be read in both modes and neither file overwrites the other.
 
 `<skill-dir>` is the directory that holds this file. Where a round reads git depends on the target. A pull request needs no local clone: `prepare` builds a temporary clone of its repository at the PR head, and reuses that clone when a later round reviews the same PR. A range is read from the repository `--repo DIR` names, or, with no flag, from the toplevel of the working directory; without a repository for a range, `prepare` exits 2 and its line asks for `--repo`. [NEVER] invent the repository or degrade the review when neither is there.
 
@@ -82,20 +82,19 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
 
 ### Mode code-review
 
-7. `python3 <skill-dir>/scripts/code_review.py findings <work>`. Exit 0: stdout is `code-review: findings <path>; verdict: <verdict>`. Read the file at `<path>`, the mechanical report of the round, and make the final message that file's complete content, verbatim. No reference is read before this step. The round ends here; the file is a natural input for `code-planner`, and it is handed to that agent as it is.
+7. `python3 <skill-dir>/scripts/code_review.py findings <work>`. Exit 0: stdout is `code-review: findings <path>; verdict: <verdict>`. The findings file is consumed by another agent, so the final message is that single stdout line and nothing else: [NEVER] print or summarize the file's content. No reference is read before this step. The round ends here; the path is what is handed to `code-planner`.
 
 ### Mode pr-review
 
 7. PR targets only: `python3 <skill-dir>/scripts/code_review.py comments <work>`. A `comments not checked` line is not an error; matching is skipped and the report says so.
 8. Read `items.json`, `manifest.json`, `comments.json` when present, and `diff.patch`. Copy `interpretation.template.json` to `interpretation.json` and fill it: read [references/interpretation.md](references/interpretation.md) and [references/draft-comments.md](references/draft-comments.md) first.
-9. `python3 <skill-dir>/scripts/code_review.py render <work> [--show SEVERITIES]`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: read the report file at the path `render` printed, and make the final message that file's complete content, verbatim.
-   - The content, whole: front matter, the verdict heading and the list under it, Prior rounds, the Mermaid block, the Findings tables, one per report section, the FYI table, every explanation with its fragment, its suggested fix and its draft comment when it has one, and the closing Not shown list.
-   - Print nothing before or after it, no summary and no path line; [NEVER] shorten, reorder or re-explain it. Every part it does carry reaches the user without being asked for; the tiers it leaves out are the ones the Not shown list names, and asking for them is a new render, not a missing piece.
-   - `render` also prints the path of the `.html` companion: that line is for the user's terminal, never part of the message. The page is where the `Post it` boxes and their button live; what the report keeps is the draft, and ticking a box is none of these steps.
+9. `python3 <skill-dir>/scripts/code_review.py render <work> [--show SEVERITIES]`. Exit 1: correct `interpretation.json` per each stderr line and rerun. Exit 0: `render` prints the path of the report and of the `.html` companion. The final message is the path of the `.html` and the verdict line, and nothing else.
+   - [NEVER] print the content of the report, of the findings or of the explanations: the `.html` is the surface the user reads, and the `.md` stays on disk for `postit`, for the next round and for the page.
+   - The `.md` and the `.items.json` are still written. The page is where the `Post it` boxes and their button live; ticking a box is none of these steps.
 
    - The report shows one tier by default, the first the round holds: BLOCK, HIGH and GAP together, then MEDIUM alone, then LOW and NIT together. FYI is always listed apart; QUESTION is shown only when asked for. The tiers left out are named at the end under Not shown, with their ids and the phrase that brings them back.
 
-   - A request for a tier of a report already delivered is `render <work> --add <severities>`: it brings that tier into the same report file and writes `<slug>-r<k>-added.md` with only what it brought, the rows, the explanations and the updated Not shown list. Its rows carry the report sections of those tiers alone, and a section with no item of them is left out. Print that file alone, never the whole report again. `--show block,high,gap,medium,low,nit,question` adds the severities it names to the tier already shown and rewrites the report without a second file. The round document and the counts line always carry the whole round, so a re-review never loses a hidden item.
+   - A request for a tier of a report already delivered is `render <work> --add <severities>`: it brings that tier into the same report file and writes `<slug>-r<k>-added.md` with only what it brought, the rows, the explanations and the updated Not shown list. Its rows carry the report sections of those tiers alone, and a section with no item of them is left out. The final message is again the path of the `.html` and the verdict line; the page already carries the added tier. `--show block,high,gap,medium,low,nit,question` adds the severities it names to the tier already shown and rewrites the report without a second file. The round document and the counts line always carry the whole round, so a re-review never loses a hidden item.
 
 A round read in both modes runs the steps of both: the shared six, then `findings`, then the three above.
 

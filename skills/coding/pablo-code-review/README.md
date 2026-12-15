@@ -21,7 +21,7 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 | `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its four sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment where the item has one |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
-With no mode named in the request, the result is `pr-review`. The two files are siblings in the
+With no mode named in the request, the result is `pr-review`. The final message of `pr-review` is the path of the `.html` and the verdict; the final message of `code-review` is the one `findings` line with its path and verdict, because another agent consumes that file. The two files are siblings in the
 out-dir and neither overwrites the other, so one round can be read both ways.
 
 The published report shows one tier at a time: BLOCK, HIGH and GAP together, then MEDIUM alone, then
@@ -130,7 +130,7 @@ explains each item once, with the example that shows the failure and the comment
 - A re-review of the same target after the branch moved. In `pr-review`, round 2 opens with a Prior
   rounds table.
 - Name the mode when the file has to be mechanical: "code-review this range, findings only",
-  "give me the findings report for `a..b`". Without a name, you get the published report.
+  "give me the findings report for `a..b`". Without a name, you get the published report as its html.
 
 The target is never inferred. With no URL and no range in the request, the skill asks for one,
 because a review of a branch nobody named is a review of a guess.
