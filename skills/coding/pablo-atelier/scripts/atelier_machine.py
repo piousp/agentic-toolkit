@@ -480,22 +480,27 @@ def decision_configuration(
 ) -> Union[Pass[Dict[str, Any]], Failure]:
     """Return the configuration a run freezes, the code defaults included when the environment names none.
 
-    A decision name that is present with an empty value is not an absent name:
-    it is refused as invalid before any value is frozen.
+    A threshold that is present with a value the seat cannot read, an empty one
+    included, is not an absent name: the seat would replace it with its default,
+    so it is refused before any value is frozen. The timeout and the two budgets
+    refuse a present value they cannot read themselves, and the three account
+    names are resolved at call time.
     """
-    names = [
-        name
-        for name in (
-            THRESHOLD_VARIABLE,
-            TIMEOUT_VARIABLE,
-            STATE_BYTES_VARIABLE,
-            STATE_BYTES_SECOND_VARIABLE,
-        )
-        if environ.get(name) == ""
-    ]
-    if names:
-        return Failure("DECISION_INVALID", "empty environment variable(s): " + ", ".join(names))
-    return frozen_configuration(environ)
+    frozen = frozen_configuration(environ)
+    if isinstance(frozen, Failure):
+        return frozen
+    written = environ.get(THRESHOLD_VARIABLE)
+    if written is not None:
+        try:
+            threshold = float(written)
+        except ValueError:
+            threshold = None
+        if threshold != frozen.value["threshold"]:
+            return Failure(
+                "DECISION_INVALID",
+                THRESHOLD_VARIABLE + " must be a number between 0 and 1, got " + repr(written),
+            )
+    return frozen
 
 
 def frozen_configuration(

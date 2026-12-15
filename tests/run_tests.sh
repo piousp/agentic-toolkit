@@ -13622,9 +13622,10 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
-# A decision variable present with an empty value is not an absent name: init
-# refuses it with DECISION_INVALID before it freezes any value or writes a file.
-expect "atelier state T113: a decision variable present with an empty value refuses init with DECISION_INVALID" 0 \
+# A numeric decision value that init cannot read is not an absent one: the seat
+# would replace it with its default, so init refuses it with DECISION_INVALID
+# before any value is frozen, and a threshold that spells the number is accepted.
+expect "atelier state T113: an empty or unparsable numeric decision value refuses init with DECISION_INVALID" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c '
 import hashlib
 import json
@@ -13647,10 +13648,31 @@ CLEARED = (
     "ATELIER_DECISION_TIMEOUT_SECONDS",
 )
 OPERANDS = (
-    "ATELIER_DECISION_THRESHOLD",
-    "ATELIER_DECISION_TIMEOUT_SECONDS",
-    "ATELIER_DECISION_STATE_BYTES",
-    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    (
+        "ATELIER_DECISION_THRESHOLD",
+        "",
+        "ATELIER_DECISION_THRESHOLD must be a number between 0 and 1, got \x27\x27",
+    ),
+    (
+        "ATELIER_DECISION_TIMEOUT_SECONDS",
+        "",
+        "ATELIER_DECISION_TIMEOUT_SECONDS must be a positive number of seconds",
+    ),
+    (
+        "ATELIER_DECISION_STATE_BYTES",
+        "",
+        "ATELIER_DECISION_STATE_BYTES must be a positive number of bytes",
+    ),
+    (
+        "ATELIER_DECISION_STATE_BYTES_SECOND",
+        "",
+        "ATELIER_DECISION_STATE_BYTES_SECOND must be a positive number of bytes",
+    ),
+    (
+        "ATELIER_DECISION_THRESHOLD",
+        "80%",
+        "ATELIER_DECISION_THRESHOLD must be a number between 0 and 1, got \x2780%\x27",
+    ),
 )
 
 
@@ -13705,7 +13727,7 @@ try:
         handle.write(plan_bytes)
     manifest = {
         "schemaVersion": 1,
-        "runId": "run-empty-decision-value",
+        "runId": "run-unreadable-decision-value",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
             "approval": "approved",
@@ -13717,9 +13739,9 @@ try:
             "number": 1,
             "ticket": {
                 "id": "T-113",
-                "title": "empty decision value",
-                "objective": "refuse a decision name whose value is present and empty",
-                "testIntent": "each of the four numeric names carries an empty value",
+                "title": "unreadable decision value",
+                "objective": "refuse a numeric decision value that init cannot read",
+                "testIntent": "an empty numeric value and an unparsable threshold",
                 "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
                 "contextPaths": [],
                 "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
@@ -13736,11 +13758,11 @@ try:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
 
-    for name in OPERANDS:
+    for position, (name, value, expected) in enumerate(OPERANDS):
         for cleared in CLEARED:
             os.environ.pop(cleared, None)
-        os.environ[name] = ""
-        run_dir = os.path.join(base, "run-" + name)
+        os.environ[name] = value
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
         os.makedirs(run_dir)
         status, output, error = machine_run(
             run_dir,
@@ -13756,37 +13778,80 @@ try:
             "--expected-revision",
             "0",
         )
+        label = "T113: with " + name + " = " + repr(value)
         check(
             status == 2,
-            "T113: with an empty "
-            + name
-            + " init exited "
-            + str(status)
-            + " printing "
-            + repr(output)
-            + " and "
-            + repr(error),
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
         )
         check(
             refusal_code(output) == "DECISION_INVALID",
-            "T113: with an empty "
-            + name
-            + " init refused with "
-            + repr(refusal_code(output)),
+            label + " init refused with " + repr(refusal_code(output)),
         )
         check(
-            name in refusal_detail(output),
-            "T113: with an empty "
-            + name
-            + " the refusal detail is "
-            + repr(refusal_detail(output)),
+            refusal_detail(output) == expected,
+            label + " the refusal detail is " + repr(refusal_detail(output)),
         )
         for written in ("config.json", "run.json"):
             check(
                 not os.path.exists(os.path.join(run_dir, written)),
-                "T113: with an empty " + name + " init wrote " + written,
+                label + " init wrote " + written,
             )
-    print("each of the four numeric names refused init with DECISION_INVALID when it was empty")
+    print("each numeric value init cannot read refused init with DECISION_INVALID")
+
+    for cleared in CLEARED:
+        os.environ.pop(cleared, None)
+    os.environ["ATELIER_DECISION_THRESHOLD"] = "0.80"
+    run_dir = os.path.join(base, "run-accepted")
+    os.makedirs(run_dir)
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T113: with ATELIER_DECISION_THRESHOLD = "
+        + repr("0.80")
+        + " init exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    check(
+        os.path.isfile(config_path),
+        "T113: with ATELIER_DECISION_THRESHOLD = "
+        + repr("0.80")
+        + " init wrote no config.json and printed "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    check(
+        sealed["config"]["threshold"] == 0.8,
+        "T113: the frozen threshold is " + repr(sealed["config"]["threshold"]),
+    )
+    check(
+        os.path.isfile(os.path.join(run_dir, "run.json")),
+        "T113: with ATELIER_DECISION_THRESHOLD = " + repr("0.80") + " init wrote no run.json",
+    )
+    print(
+        "each numeric value init cannot read refused init with DECISION_INVALID, "
+        "and a named threshold was still frozen"
+    )
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"

@@ -21,7 +21,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: the review gate names the sealed objective instead of the sealed round, so the round 1 work directory of a repaired range is recorded against the sealed review.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` always freezes the four decision values, so a run that declares a question or an operation is never born without its configuration, and the cases pin the empty environment, each account operand alone, the split baseline and the two families of `check_changelog` problems in one invocation.
-- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` stops with `DECISION_INVALID` when a decision variable is present with an empty value, before any value is frozen, so an empty value is a refusal and never a silent default, with one case over the four numeric names.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` stops with `DECISION_INVALID` when the threshold is present with a value it cannot read, empty or unparsable, instead of freezing the `0.70` default silently, and an empty timeout or byte budget keeps the refusal of the validator that owns it, with one case over the four numeric names and an unparsable threshold.
 
 ## 2026-12-13
 
