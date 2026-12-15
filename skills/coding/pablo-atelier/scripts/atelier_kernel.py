@@ -589,13 +589,14 @@ CHECK_TAIL_MAX_CHARS: int = 400
 
 
 def _check_tail(receipt: CheckReceipt) -> str:
-    """Return the last lines a check printed, at most CHECK_TAIL_LINES of them and CHECK_TAIL_MAX_CHARS characters."""
-    lines = [
-        line.strip()
-        for line in (receipt.stdout + "\n" + receipt.stderr).splitlines()
-        if line.strip()
-    ]
-    return "\n".join(lines[-CHECK_TAIL_LINES:])[-CHECK_TAIL_MAX_CHARS:]
+    """Return the labelled tail of each stream a check printed, bounded per stream."""
+    blocks = []
+    for label, text in (("stdout", receipt.stdout), ("stderr", receipt.stderr)):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        content = "\n".join(lines[-CHECK_TAIL_LINES:])[-CHECK_TAIL_MAX_CHARS:]
+        if content != "":
+            blocks.append(label + ":\n" + content)
+    return "\n".join(blocks)
 
 
 def _detail_with_tail(detail: str, tail: str) -> str:

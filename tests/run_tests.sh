@@ -14468,12 +14468,610 @@ try:
     )
     detail = entries[0]["detail"]
     check("exited 3" in detail, "T117: the detail records " + repr(detail))
-    tail = detail.splitlines()[-3:]
+    tail = detail.splitlines()[1:]
     check(
-        tail == ["fourth line", "fifth line", TAIL_LINE],
-        "T117: the detail ends with the lines " + repr(tail) + " in " + repr(detail),
+        tail == ["stdout:", "third line", "fourth line", "fifth line", "stderr:", TAIL_LINE],
+        "T117: the detail holds the labelled tails " + repr(tail) + " in " + repr(detail),
     )
     print("a failing check left its exit code and the last lines it printed in the guard receipt")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# The recorded tail is per stream and labelled, so the last line of either stream
+# survives whichever stream printed last: the four cases below drive the two bounds
+# of that bound, the blank-line filter and the empty tail.
+expect "atelier state T118: the recorded tail keeps the last three lines of each stream and the last 400 characters of a long line" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+EARLY = ("one", "two", "three", "four", "five", "six")
+PROGRESS = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta")
+LONG = "atelier long line " + "x" * 900 + " end of the long line"
+CHECK = [
+    "python3",
+    "-c",
+    "; ".join(
+        ["import sys"]
+        + ["print(" + repr(line) + ")" for line in EARLY]
+        + ["print(" + repr(line) + ", file=sys.stderr)" for line in PROGRESS]
+        + ["print(" + repr(LONG) + ", file=sys.stderr)"]
+    ),
+]
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t118-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    approved_check = {"argv": CHECK, "cwd": ".", "timeoutMs": 30000}
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-check-tail-bounds",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": approved_check,
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-118",
+                "title": "bounded per-stream tail",
+                "objective": "record the last lines of each stream and the last characters of a long line",
+                "testIntent": "a passing check that prints six lines on each stream and one long line",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": approved_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 baseline",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T118: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    status, output, error = machine_run(
+        run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    check(
+        status == 0,
+        "T118: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(
+        document["state"] == "baselined",
+        "T118: the baseline left " + repr(document["state"]),
+    )
+    entries = document["receipts"][-1]["guard"]["checks"]
+    check(
+        len(entries) == 1 and entries[0]["name"] == "ticket-check",
+        "T118: the guard records " + repr(entries),
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    check(
+        lines[0] == " ".join(CHECK) + " finished with exit 0",
+        "T118: the detail starts with " + repr(lines[0]),
+    )
+    check(
+        lines[1:] == ["stdout:", "four", "five", "six", "stderr:", LONG[-400:]],
+        "T118: the detail records the tails " + repr(lines[1:]) + " in " + repr(detail),
+    )
+    print("the recorded tail keeps the last three lines of each stream and the last 400 characters of a long line")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T119: a verdict printed on stdout after the progress lines on stderr survives in the guard detail" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+PROGRESS = ("progress one", "progress two", "progress three", "progress four")
+VERDICT = "FAILED test_parse"
+CHECK = [
+    "python3",
+    "-c",
+    "; ".join(
+        ["import sys"]
+        + ["print(" + repr(line) + ", file=sys.stderr)" for line in PROGRESS]
+        + ["print(" + repr(VERDICT) + ")", "raise SystemExit(3)"]
+    ),
+]
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t119-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    approved_check = {"argv": CHECK, "cwd": ".", "timeoutMs": 30000}
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-stdout-verdict-tail",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": approved_check,
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-119",
+                "title": "stdout verdict tail",
+                "objective": "keep the verdict a failing check prints on stdout",
+                "testIntent": "a failing check that writes progress to stderr and its verdict to stdout",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": approved_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 baseline",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T119: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    status, output, error = machine_run(
+        run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    check(
+        status == 1,
+        "T119: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    receipt = document["receipts"][-1]
+    check(
+        receipt["code"] == "BASELINE_FAILED",
+        "T119: the baseline refused with " + repr(receipt["code"]),
+    )
+    entries = receipt["guard"]["checks"]
+    check(
+        len(entries) == 1 and entries[0]["name"] == "ticket-check",
+        "T119: the guard records " + repr(entries),
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    check(
+        VERDICT in lines,
+        "T119: the detail records " + repr(lines) + " in " + repr(detail),
+    )
+    check(
+        lines[1:]
+        == [
+            "stdout:",
+            VERDICT,
+            "stderr:",
+            "progress two",
+            "progress three",
+            "progress four",
+        ],
+        "T119: the detail records the tails " + repr(lines[1:]) + " in " + repr(detail),
+    )
+    print("the verdict a check printed on stdout after its progress lines survives in the guard detail")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T120: a blank line a check prints leaves no empty line in the guard detail" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+PRINTED = ("alpha", "", "beta")
+CHECK = ["python3", "-c", "; ".join("print(" + repr(line) + ")" for line in PRINTED)]
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t120-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    approved_check = {"argv": CHECK, "cwd": ".", "timeoutMs": 30000}
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-blank-line-tail",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": approved_check,
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-120",
+                "title": "blank line tail",
+                "objective": "keep the guard detail free of the blank lines a check prints",
+                "testIntent": "a passing check that prints a blank line between two lines",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": approved_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 baseline",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T120: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    status, output, error = machine_run(
+        run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    check(
+        status == 0,
+        "T120: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(
+        document["state"] == "baselined",
+        "T120: the baseline left " + repr(document["state"]),
+    )
+    entries = document["receipts"][-1]["guard"]["checks"]
+    check(
+        len(entries) == 1 and entries[0]["name"] == "ticket-check",
+        "T120: the guard records " + repr(entries),
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    check(
+        lines[1:] == ["stdout:", "alpha", "beta"],
+        "T120: the detail records " + repr(lines[1:]) + " in " + repr(detail),
+    )
+    print("the blank line a check printed left no empty line in the guard detail")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T121: a check that prints nothing leaves the bare finished detail with no trailing newline" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+CHECK = ["python3", "-c", "raise SystemExit(0)"]
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t121-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    approved_check = {"argv": CHECK, "cwd": ".", "timeoutMs": 30000}
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-silent-check-tail",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": approved_check,
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-121",
+                "title": "silent check tail",
+                "objective": "keep the bare finished detail of a check that prints nothing",
+                "testIntent": "a passing check that prints no line on either stream",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": approved_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 baseline",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T121: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    status, output, error = machine_run(
+        run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    check(
+        status == 0,
+        "T121: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error),
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    check(
+        document["state"] == "baselined",
+        "T121: the baseline left " + repr(document["state"]),
+    )
+    entries = document["receipts"][-1]["guard"]["checks"]
+    check(
+        len(entries) == 1 and entries[0]["name"] == "ticket-check",
+        "T121: the guard records " + repr(entries),
+    )
+    detail = entries[0]["detail"]
+    check(
+        detail == " ".join(CHECK) + " finished with exit 0",
+        "T121: the detail records " + repr(detail),
+    )
+    print("a check that printed nothing left the bare finished detail and no trailing newline")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
