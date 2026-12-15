@@ -248,6 +248,8 @@ finding to look thorough.
     ticket line covering it (write it as "before to after: intended?").
   - **LOW**: operator-visible only, a changed output contract (status code, error text, payload
     field) with no consumer found (cite the search on the Premises line), or a weakened oracle.
+  - **Documentation-only**: a finding whose only subject is the prose of a document or a comment, or
+    how a test pins that prose, with no behavior at stake, is at most LOW, never MEDIUM.
 - A violation of a rule quoted from the ticket, task description or wiki that the change does not
   declare it is changing is rated at least HIGH. An inferred rule, or a deliberate change, is
   MEDIUM at most.

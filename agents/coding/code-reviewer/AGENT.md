@@ -97,6 +97,8 @@ gate overrides its section's default:
   verdict, one line plus the concrete suggestion every Minor carries. A section marked "(Minor;
   Major with a named consequence)" defaults to Minor.
 - **Nit**: optional, author's judgment call (naming, comments, local-style consistency).
+- **Documentation-only**: a finding whose only effect is the prose of a document or a comment, with
+  no runtime or contract consequence, is at most a Minor.
 - **Question**: missing context the author should clarify; not a violation by itself
 - **FYI**: informational point, no action required
 

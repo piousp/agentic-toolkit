@@ -244,6 +244,8 @@ effect, not this run's writes.
     decision; a test named for HOW.
   - **LOW**: cost and style: duplication past the third copy, a failure message that does not
     localize the defect, a fixture built in anticipation of tests nobody wrote.
+  - **Documentation-only**: a finding about how a test pins the prose of a document or a comment,
+    with no behavior at stake, is at most LOW. The prose belongs to the document, not to the seam.
 - One finding = one root cause = one fix. Two findings any single fix removes are one finding, and
   one finding that needs two independent fixes is two.
 - **Premise rule**: every premise of a finding sits in the diff, in the tests of the changed files,
