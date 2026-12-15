@@ -478,7 +478,23 @@ def decisions_required(document: Mapping[str, Any]) -> bool:
 def decision_configuration(
     environ: Mapping[str, str]
 ) -> Union[Pass[Dict[str, Any]], Failure]:
-    """Return the configuration a run freezes, the code defaults included when the environment names none."""
+    """Return the configuration a run freezes, the code defaults included when the environment names none.
+
+    A decision name that is present with an empty value is not an absent name:
+    it is refused as invalid before any value is frozen.
+    """
+    names = [
+        name
+        for name in (
+            THRESHOLD_VARIABLE,
+            TIMEOUT_VARIABLE,
+            STATE_BYTES_VARIABLE,
+            STATE_BYTES_SECOND_VARIABLE,
+        )
+        if environ.get(name) == ""
+    ]
+    if names:
+        return Failure("DECISION_INVALID", "empty environment variable(s): " + ", ".join(names))
     return frozen_configuration(environ)
 
 

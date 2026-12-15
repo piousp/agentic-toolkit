@@ -13622,6 +13622,175 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+# A decision variable present with an empty value is not an absent name: init
+# refuses it with DECISION_INVALID before it freezes any value or writes a file.
+expect "atelier state T113: a decision variable present with an empty value refuses init with DECISION_INVALID" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+CLEARED = (
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+OPERANDS = (
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def refusal_code(output):
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+def refusal_detail(output):
+    try:
+        return json.loads(output)["error"]["detail"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t113-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-empty-decision-value",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-113",
+                "title": "empty decision value",
+                "objective": "refuse a decision name whose value is present and empty",
+                "testIntent": "each of the four numeric names carries an empty value",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+    for name in OPERANDS:
+        for cleared in CLEARED:
+            os.environ.pop(cleared, None)
+        os.environ[name] = ""
+        run_dir = os.path.join(base, "run-" + name)
+        os.makedirs(run_dir)
+        status, output, error = machine_run(
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        check(
+            status == 2,
+            "T113: with an empty "
+            + name
+            + " init exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+            + " and "
+            + repr(error),
+        )
+        check(
+            refusal_code(output) == "DECISION_INVALID",
+            "T113: with an empty "
+            + name
+            + " init refused with "
+            + repr(refusal_code(output)),
+        )
+        check(
+            name in refusal_detail(output),
+            "T113: with an empty "
+            + name
+            + " the refusal detail is "
+            + repr(refusal_detail(output)),
+        )
+        for written in ("config.json", "run.json"):
+            check(
+                not os.path.exists(os.path.join(run_dir, written)),
+                "T113: with an empty " + name + " init wrote " + written,
+            )
+    print("each of the four numeric names refused init with DECISION_INVALID when it was empty")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # --- summary ---
 if [ -s "$nf_log" ]; then
   while IFS= read -r name; do
