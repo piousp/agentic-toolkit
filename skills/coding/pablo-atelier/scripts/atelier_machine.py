@@ -407,7 +407,7 @@ def write_text_atomic(run_dir: str, name: str, text: str) -> None:
     """Replace one file of the run directory atomically: a temporary file beside it, then a rename."""
     target = os.path.join(run_dir, name)
     descriptor, temporary = tempfile.mkstemp(
-        prefix="." + name + ".", suffix=".tmp", dir=run_dir
+        prefix="." + os.path.basename(name) + ".", suffix=".tmp", dir=os.path.dirname(target)
     )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
@@ -6557,16 +6557,16 @@ def command_pr_body(run_dir: str, body_name: str) -> Outcome:
         )
     if not push_registered(document):
         return refuse("INVALID_TRANSITION", "the run has not executed the registered push")
-    published = [
+    open_pr_operations = [
         entry
         for entry in (document["request"].get("operations") or ())
         if _is_record(entry) and entry.get("kind") == "open-pr"
     ]
-    if len(published) != 1:
+    if len(open_pr_operations) != 1:
         return refuse(
             "INVALID_TRANSITION",
             "the sealed request approved "
-            + str(len(published))
+            + str(len(open_pr_operations))
             + " open-pr operation(s), and exactly one is required",
         )
     artifacts = linked_artifacts(document)

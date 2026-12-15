@@ -287,7 +287,7 @@ prints `not recorded (response-file)`. Every stream is cut at 3072 bytes of vali
 `…[elided]…` around its head and its tail, a list keeps whole initial and final rows around
 `…[N item(s) elided]…` and every elided section keeps `items=N` and its `sectionSha256`, and each
 section holds its own budget: plan and step 1 KiB, baseline 1 KiB, guards 8 KiB, check 8 KiB, reviews
-6 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, header and verdict 1 KiB. A body
+6 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, verdict 1 KiB. A body
 over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut. Sanitization runs before cutting: the
 absolute paths and the credential forms of the selected fields become `[redacted:absolute-path]` and
 `[redacted:credential]`, Markdown is escaped and every fence is longer than any backtick run it holds;

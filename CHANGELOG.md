@@ -11,6 +11,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`: the runbook and the guide document the `pr-body` command, its sections, its budgets and the code of each refusal.
 - `tests/run_tests.sh`, `tests/fixtures/pablo-atelier/pr-body/`: seven cases pin the golden body, its repeatability without environment, its refusals, the model policy, the cuts, the elided lists and the redaction.
 
+### Fixed
+
+- `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: the baseline and the final verification project the advancing receipt, the decisions section projects only the seat commands, the section budgets are an immutable table pinned by their literals, a section title over its budget is cut with the elision mark, the residue refusal names the class, a nested body path is written atomically, and the cases T68 and T69 pin the projection rules and the ledger invariants.
+
 ## 2026-12-14
 
 ### Added

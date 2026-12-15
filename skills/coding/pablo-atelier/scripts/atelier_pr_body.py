@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from types import MappingProxyType
+from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
 from atelier_kernel import Failure, Pass, byte_size, sha256_hex
 
@@ -24,17 +25,21 @@ ELIDED_STREAM = "…[elided]…"
 
 ELIDED_ROWS = "…[{count} item(s) elided]…"
 
-SECTION_BUDGETS: Dict[str, int] = {
-    "header": 1024,
-    "baseline": 1024,
-    "guards": 8192,
-    "check": 8192,
-    "reviews": 6144,
-    "repairs": 4096,
-    "decisions": 12288,
-    "final": 4096,
-    "verdict": 1024,
-}
+SECTION_BUDGETS: Mapping[str, int] = MappingProxyType(
+    {
+        "header": 1024,
+        "baseline": 1024,
+        "guards": 8192,
+        "check": 8192,
+        "reviews": 6144,
+        "repairs": 4096,
+        "decisions": 12288,
+        "final": 4096,
+        "verdict": 1024,
+    }
+)
+
+SEAT_DECISION_COMMANDS: Tuple[str, ...] = ("operation-decide", "plan-decide")
 
 SEVERITIES: Tuple[str, ...] = (
     "BLOCK",
@@ -196,13 +201,25 @@ def cut_section(section: Section, budget: int) -> str:
     """Return a section inside its budget, keeping whole initial and final items.
 
     An elided section keeps the count it had and the hash of the whole text it was,
-    so the projection the body names is still reachable from the cut it carries.
+    so the projection the body names is still reachable from the cut it carries, and
+    its title is cut with the same mark when the title alone passes the budget.
     """
     complete = render_section(section)
     if byte_size(complete) <= budget:
         return complete
     digest = sha256_hex(complete)
     total = len(section.items)
+    room = budget - byte_size(
+        "\n\n"
+        + "\n".join(
+            (
+                ELIDED_ROWS.format(count=total),
+                "items=" + str(total),
+                "sectionSha256=" + digest,
+            )
+        )
+    )
+    title = section.title if byte_size(section.title) <= room else cut_stream(section.title, room)
     head: List[str] = []
     tail: List[str] = []
     remaining = list(section.items)
@@ -214,7 +231,7 @@ def cut_section(section: Section, budget: int) -> str:
             + list(kept_tail)
             + ["items=" + str(total), "sectionSha256=" + digest]
         )
-        return section.title + "\n\n" + "\n".join(kept)
+        return title + "\n\n" + "\n".join(kept)
 
     while len(remaining) > 1:
         elided = len(remaining) - 1
@@ -279,6 +296,18 @@ def _first_named(
     return found[occurrence - 1]
 
 
+def _effective_receipt(
+    document: Mapping[str, Any], requested: str
+) -> Optional[Mapping[str, Any]]:
+    """Return the last receipt of one command that advanced, the one the run closes on."""
+    advanced = [
+        receipt
+        for receipt in _receipts_of(document, requested)
+        if receipt.get("outcome") == "advanced"
+    ]
+    return advanced[-1] if advanced else None
+
+
 def _check_entries(receipt: Mapping[str, Any], name: str) -> Tuple[Mapping[str, Any], ...]:
     """Return the check entries of one receipt's guard that carry a name."""
     guard = _guard_of(receipt)
@@ -331,7 +360,7 @@ def _check_rows(entries: Sequence[Mapping[str, Any]]) -> List[str]:
 
 def _baseline_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the baseline check that ran on the clean base."""
-    receipt = _first_named(document, "baseline")
+    receipt = _effective_receipt(document, "baseline")
     guard = _guard_of(receipt) if receipt is not None else None
     items = [
         "base commit: " + inline(document["workspace"]["baseCommit"]),
@@ -526,7 +555,7 @@ def _decisions_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the decision seat, without the decisions of the open-pr operation."""
     items: List[str] = []
     index = 0
-    for receipt in _receipts_of(document):
+    for receipt in _receipts_of(document, *SEAT_DECISION_COMMANDS):
         decision = receipt.get("decision")
         if not _is_record(decision):
             continue
@@ -540,7 +569,7 @@ def _decisions_section(document: Mapping[str, Any]) -> Section:
 
 def _final_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the final verification receipt and its guard."""
-    receipt = _first_named(document, "verify")
+    receipt = _effective_receipt(document, "verify")
     guard = _guard_of(receipt) if receipt is not None else None
     items = [
         "verification receipt: "
@@ -611,9 +640,9 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
         return Failure("STORE_INCONSISTENT", "the run document carries no registered head")
     if not isinstance(workspace.get("baseCommit"), str) or workspace.get("baseCommit") == "":
         return Failure("STORE_INCONSISTENT", "the run document carries no base commit")
-    if _first_named(document, "baseline") is None:
+    if _effective_receipt(document, "baseline") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no baseline receipt")
-    if _first_named(document, "verify") is None:
+    if _effective_receipt(document, "verify") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no final verification")
     if _first_named(document, "guard") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no guard receipt")
@@ -683,7 +712,9 @@ def _require_artifacts(evidence: EvidenceBundle) -> Optional[Failure]:
     return None
 
 
-def build_pr_body(evidence: EvidenceBundle) -> Union[Pass[PrBody], Failure]:
+def build_pr_body(
+    evidence: EvidenceBundle, budgets: Mapping[str, int] = SECTION_BUDGETS
+) -> Union[Pass[PrBody], Failure]:
     """Return the body of a verified ledger, or the rejection that refuses to write one."""
     refused = _require_ledger(evidence.document)
     if refused is not None:
@@ -697,7 +728,7 @@ def build_pr_body(evidence: EvidenceBundle) -> Union[Pass[PrBody], Failure]:
     complete = "\n\n".join(render_section(section) for section in sections)
     evidence_sha256 = sha256_hex(complete)
     rendered = [
-        cut_section(section, SECTION_BUDGETS.get(section.name, PR_BODY_MAX_BYTES))
+        cut_section(section, budgets.get(section.name, PR_BODY_MAX_BYTES))
         for section in sections
     ]
     binding = "## binding\n\nevidenceSha256: " + evidence_sha256
@@ -712,7 +743,10 @@ def build_pr_body(evidence: EvidenceBundle) -> Union[Pass[PrBody], Failure]:
         )
     residue = residue_of(body)
     if residue is not None:
-        return Failure("TOOL_REFUSED", "the body still carries a residue: " + residue)
+        return Failure(
+            "TOOL_REFUSED",
+            "the body still carries a credential or an absolute-path residue after sanitization",
+        )
     return Pass(PrBody(body, sha256_hex(body), evidence_sha256))
 
 
