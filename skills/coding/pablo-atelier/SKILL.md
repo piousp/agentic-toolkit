@@ -137,8 +137,9 @@ the document.
 ### 1. Preconditions
 
 Check the harness prerequisite above, then: a regular pi session, the raw approved plan plus its run
-manifest, a run branch of its own, the two dependent skills and the three agents installed, and the
-decision configuration set when the run declares plan questions or operations.
+manifest, a run branch of its own, and the two dependent skills and the three agents installed. The
+decision configuration is optional: `init` freezes the code defaults when the environment names none,
+so only a run that wants other values than the defaults sets them before `init`.
 
 The manifest is the request the run was approved with. It carries `schemaVersion` exactly `1`, the
 `runId`, the approved plan with its SHA-256, approval mark and instant, its `areaScope` and its exact
@@ -154,8 +155,9 @@ python3 scripts/atelier_machine.py <run-dir> init --repo DIR --request FILE --pl
   --request-id ID --expected-revision 0
 ```
 
-`init` measures the repository, seals revision 1 and, when the environment carries the decision
-configuration, freezes it in `<run-dir>/config.json`.
+`init` measures the repository, seals revision 1 and freezes the four decision values in
+`<run-dir>/config.json` unconditionally: the code defaults when the environment names none, and a
+`DECISION_INVALID` refusal when a value the environment does carry is one the seat cannot read.
 
 ### 3. baseline
 

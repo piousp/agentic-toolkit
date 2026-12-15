@@ -13856,6 +13856,322 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+# pablo-atelier S5 configuration: a numeric decision value that spells no finite number is refused
+# like one that does not parse, so a guard that refuses only unparsable text cannot stay green.
+expect "atelier state T114: a non-finite decision value refuses init with DECISION_INVALID" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+CLEARED = (
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+NON_FINITE = ("nan", "inf")
+OPERANDS = tuple(
+    (name, value)
+    for name in (
+        "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_TIMEOUT_SECONDS",
+        "ATELIER_DECISION_STATE_BYTES",
+        "ATELIER_DECISION_STATE_BYTES_SECOND",
+    )
+    for value in NON_FINITE
+)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def refusal_code(output):
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t114-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-non-finite-decision-value",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-114",
+                "title": "non-finite decision value",
+                "objective": "refuse a numeric decision value that names no finite number",
+                "testIntent": "each of the four numeric names fed a non-finite value",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+    for position, (name, value) in enumerate(OPERANDS):
+        for cleared in CLEARED:
+            os.environ.pop(cleared, None)
+        os.environ[name] = value
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
+        os.makedirs(run_dir)
+        status, output, error = machine_run(
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        label = "T114: with " + name + " = " + repr(value)
+        check(
+            status == 2,
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+        )
+        check(
+            refusal_code(output) == "DECISION_INVALID",
+            label + " init refused with " + repr(refusal_code(output)),
+        )
+        for written in ("config.json", "run.json"):
+            check(
+                not os.path.exists(os.path.join(run_dir, written)),
+                label + " init wrote " + written,
+            )
+    print("each non-finite numeric decision value refused init with DECISION_INVALID")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S5 configuration: the refusal of a decision value the seat cannot read names exactly the
+# variable that carried it and no other, so a detail built from a prefix the four names share cannot
+# satisfy the case.
+expect "atelier state T115: the refusal of an unreadable decision value names exactly that name" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+CLEARED = (
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+NAMES = (
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+)
+OPERANDS = tuple((name, value) for name in NAMES for value in ("abc", ""))
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def refusal(output):
+    try:
+        document = json.loads(output)
+        return document["error"]["code"], document["error"]["detail"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document", "no error document in " + repr(output)
+
+
+def carried(detail):
+    """Return every decision name the detail carries as a whole token.
+
+    An underscore is a word character, so a name that appears only inside a
+    longer name, as STATE_BYTES does inside STATE_BYTES_SECOND, is not carried.
+    """
+    return tuple(
+        name
+        for name in NAMES
+        if re.search("(?<![A-Z_])" + name + "(?![A-Z_])", detail) is not None
+    )
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t115-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-unreadable-decision-value",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-115",
+                "title": "unreadable decision value",
+                "objective": "name the variable that carried the value the seat could not read",
+                "testIntent": "each of the four numeric names fed an unreadable value",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+    for position, (name, value) in enumerate(OPERANDS):
+        for cleared in CLEARED:
+            os.environ.pop(cleared, None)
+        os.environ[name] = value
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
+        os.makedirs(run_dir)
+        status, output, error = machine_run(
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        label = "T115: with " + name + " = " + repr(value)
+        check(
+            status == 2,
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+        )
+        code, detail = refusal(output)
+        check(code == "DECISION_INVALID", label + " init refused with " + repr(code))
+        opening = detail.split()[0] if detail.split() else ""
+        check(
+            opening == name,
+            label + " the detail opens with " + repr(opening) + " in " + repr(detail),
+        )
+        check(
+            carried(detail) == (name,),
+            label + " the detail names " + repr(carried(detail)) + " in " + repr(detail),
+        )
+    print("each refusal named exactly the decision variable that carried the unreadable text")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # --- summary ---
 if [ -s "$nf_log" ]; then
   while IFS= read -r name; do
