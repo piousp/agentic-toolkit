@@ -12041,6 +12041,34 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+expect "atelier escalation T127: a first plan pass the frozen budget cannot hold is refused with the code the projection carries and pays no call" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t127-")
+try:
+    # The first budget is frozen at one byte, below what the metadata and the questions weigh
+    # together, so pass 1 can never be projected and no byte of evidence enters it.
+    ctx = open_run(base, "first-budget", first_bytes=1, questions=("Q-1", "Q-2"))
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T127: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    document = document_of(ctx["run"])
+    check(document["state"] == "baselined", "T127: the baseline left the run in " + repr(document["state"]))
+    revision = document["revision"]
+    # The answer file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", os.path.join(base, "no-such-answer.json"), request_id="P-1"
+    )
+    check(status == 1, "T127: the first batch pass that cannot be projected exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T127: the first batch pass that cannot be projected carries " + repr(code_of(output)))
+    document = document_of(ctx["run"])
+    check(document["revision"] == revision + 1, "T127: the refusal left revision " + repr(document["revision"]))
+    check(document["state"] == "baselined", "T127: the refusal left the run in " + repr(document["state"]))
+    check(document["planDecision"] is None, "T127: the refusal recorded a batch decision: " + repr(document["planDecision"]))
+    check(document["attempts"]["decision"] == 0, "T127: the refused first pass spent " + repr(document["attempts"]["decision"]))
+    print("a first plan pass the frozen budget could not hold was refused with the code the projection carries and paid no call")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # pablo-atelier S9 offline-run: one run from its approved plan to its closed verdict.
 # Each case drives the machine as the skill does, through its command line, over a
 # repository, a decision response file and a review work dir the case writes itself.

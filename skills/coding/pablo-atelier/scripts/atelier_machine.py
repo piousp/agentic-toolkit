@@ -4371,7 +4371,8 @@ def guard_evidence_text(guard: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class SecondPassRefused:
-    """The refusal of a second pass that would carry no more evidence than the first."""
+    """The refusal of a second pass, of either cause: one that would carry no more evidence
+    than the first, and one whose projection the frozen budget could not build at all."""
 
     detail: str
     code: str = "INVALID_TRANSITION"

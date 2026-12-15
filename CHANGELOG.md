@@ -30,6 +30,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/run_tests.sh`: the ticket-check entry keeps one labelled tail per stream, so a verdict a check prints on stdout after its progress lines on stderr is no longer dropped, with the cases that drive the two tail bounds, the blank-line filter and the empty tail.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: a second pass whose projection cannot grow moves the escalation to the analyst instead of leaving it wedged at `pass-2`, with no call paid, and the runbook states it, with the cases that drive the refused advance to a verified allow, a denial and an unverified row.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: a second pass whose projection cannot be built under the frozen budget moves the escalation to the analyst with the code that projection carries, with no call paid, and the runbook names both causes of that refusal, with the cases that drive an operation and a plan batch to the analyst.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: the first pass of the plan batch that the frozen budget cannot hold is refused with the code the projection carries and pays no call, with the case that drives it and the docstring that names both causes of a refused second pass.
 
 ## 2026-12-13
 
