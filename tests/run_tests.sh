@@ -208,6 +208,289 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT"
 
+# A recorded path comes from the prefix of an added entry and from nowhere else:
+# a backticked mention in the description records no path.
+expect "check_changelog rejects a changed path mentioned only in an entry description" 0 \
+  python3 -c '
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+checker = os.path.join(root, "scripts", "check_changelog.py")
+CHANGELOG = (
+    "# Changelog\n"
+    "\n"
+    "## 2026-12-14\n"
+    "\n"
+    "### Added\n"
+    "\n"
+    "- `docs/base.md`: the base of the range.\n"
+)
+ENTRY = "- `docs/base.md`: the change mentions `notes/today.md` in its description.\n"
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(path, text, append=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a" if append else "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def commit(directory, message):
+    git(directory, "add", "-A")
+    git(
+        directory,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+
+
+def run(directory, *extra):
+    completed = subprocess.run(
+        (sys.executable, checker, "--root", directory) + tuple(extra),
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="changelog-prefix-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    write(os.path.join(repo, "CHANGELOG.md"), CHANGELOG)
+    write(os.path.join(repo, "docs", "base.md"), "the base of the range\n")
+    commit(repo, "base")
+    base_ref = git(repo, "rev-parse", "HEAD")
+
+    write(os.path.join(repo, "notes", "today.md"), "the note of the range\n")
+    write(os.path.join(repo, "CHANGELOG.md"), ENTRY, append=True)
+    commit(repo, "record the change in the description")
+    status, output = run(repo)
+    check(
+        status == 0,
+        "prefix: the changelog without a base exited " + str(status) + ": " + repr(output),
+    )
+    status, output = run(repo, "--base", base_ref)
+    check(
+        base_ref + "...HEAD" in output,
+        "prefix: the failure names no range: " + repr(output),
+    )
+    check(
+        "notes/today.md" in output,
+        "prefix: the failure names no changed path: " + repr(output),
+    )
+    check(
+        status == 1,
+        "prefix: the description-only path exited " + str(status) + ": " + repr(output),
+    )
+    print("the description mention records no path, so the range still refuses notes/today.md")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT"
+
+# A recorded directory covers the changes beneath it: the entry prefix
+# `tests/fixtures/yaml-bad/` records every path under that directory.
+expect "check_changelog accepts a changed file beneath a recorded directory" 0 \
+  python3 -c '
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+checker = os.path.join(root, "scripts", "check_changelog.py")
+CHANGELOG = (
+    "# Changelog\n"
+    "\n"
+    "## 2026-12-14\n"
+    "\n"
+    "### Added\n"
+    "\n"
+    "- `docs/base.md`: the base of the range.\n"
+)
+ENTRY = "- `tests/fixtures/yaml-bad/`: the fixture the range grows.\n"
+ADDED = os.path.join("tests", "fixtures", "yaml-bad", "range-case.txt")
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(path, text, append=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a" if append else "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def commit(directory, message):
+    git(directory, "add", "-A")
+    git(
+        directory,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+
+
+def run(directory, *extra):
+    completed = subprocess.run(
+        (sys.executable, checker, "--root", directory) + tuple(extra),
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="changelog-directory-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    write(os.path.join(repo, "CHANGELOG.md"), CHANGELOG)
+    write(os.path.join(repo, "docs", "base.md"), "the base of the range\n")
+    commit(repo, "base")
+    base_ref = git(repo, "rev-parse", "HEAD")
+
+    write(os.path.join(repo, ADDED), "the file the range adds\n")
+    write(os.path.join(repo, "CHANGELOG.md"), ENTRY, append=True)
+    commit(repo, "record the directory")
+    status, output = run(repo, "--base", base_ref)
+    check(
+        "no entry of the range" not in output,
+        "directory: the failure names the covered file: " + repr(output),
+    )
+    check(
+        status == 0,
+        "directory: the covered file exited " + str(status) + ": " + repr(output),
+    )
+    print("a recorded directory covers the file the range adds beneath it")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT"
+
+# A base git cannot resolve stops the check before any comparison: the refusal
+# goes to stderr, exit 2, and stdout stays empty.
+expect "check_changelog rejects an unresolvable base" 0 \
+  python3 -c '
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+checker = os.path.join(root, "scripts", "check_changelog.py")
+CHANGELOG = (
+    "# Changelog\n"
+    "\n"
+    "## 2026-12-14\n"
+    "\n"
+    "### Added\n"
+    "\n"
+    "- `docs/base.md`: the base of the range.\n"
+)
+WANT = "check_changelog: cannot read the range nosuchref...HEAD\n"
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def run(directory, *extra):
+    completed = subprocess.run(
+        (sys.executable, checker, "--root", directory) + tuple(extra),
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+base = tempfile.mkdtemp(prefix="changelog-base-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    write(os.path.join(repo, "CHANGELOG.md"), CHANGELOG)
+    write(os.path.join(repo, "docs", "base.md"), "the base of the range\n")
+    git(repo, "add", "-A")
+    git(
+        repo,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    status, output, error = run(repo)
+    check(
+        status == 0,
+        "base: the valid repository exited " + str(status) + " printing " + repr(output),
+    )
+    status, output, error = run(repo, "--base", "nosuchref")
+    check(
+        status == 2,
+        "base: the unresolvable base exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    check("base: stdout carried " + repr(output), output == "")
+    check("base: stderr carried " + repr(error), error == WANT)
+    print("an unresolvable base is refused on stderr with exit 2 and no stdout")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT"
+
 expect "check_links accepts resolvable links" 0 python3 scripts/check_links.py --root "$FIX/links/valid"
 expect "check_links rejects a dangling link" 1 python3 scripts/check_links.py --root "$FIX/links/invalid"
 expect "check_links accepts this repository" 0 python3 scripts/check_links.py
@@ -12586,6 +12869,146 @@ try:
         document = json.loads(handle.read().decode("utf-8"))
     check(document["state"] == "baselined", "T106: the baseline left " + repr(document["state"]))
     print("the four defaults were frozen under the account variables alone and the baseline advanced")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# The model alone makes the environment configure the decision seat, and the four
+# values it freezes are still the defaults: only the account names are set.
+expect "atelier state T107: init freezes defaults when only ATELIER_DECISION_MODEL is set" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+CLEARED = (
+    "ATELIER_DECISION_BASE_URL",
+    "ATELIER_DECISION_API_KEY",
+    "ATELIER_DECISION_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+DEFAULTS = {
+    "stateBytes": 65536,
+    "stateBytesSecond": 131072,
+    "threshold": 0.7,
+    "timeoutSeconds": 120.0,
+}
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+for name in CLEARED:
+    os.environ.pop(name, None)
+os.environ["ATELIER_DECISION_MODEL"] = "fixture-account-model"
+
+base = tempfile.mkdtemp(prefix="atelier-state-t107-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-model-only-config",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-107",
+                "title": "model-only configuration",
+                "objective": "freeze the four defaults at init",
+                "testIntent": "only the model is set",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        status == 0,
+        "T107: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    check(
+        os.path.isfile(config_path),
+        "T107: init wrote no config.json and printed " + repr(output) + " and " + repr(error),
+    )
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    check(
+        sealed.get("config") == DEFAULTS,
+        "T107: the frozen configuration is " + repr(sealed.get("config")),
+    )
+    print("the four defaults were frozen under the model variable alone")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"

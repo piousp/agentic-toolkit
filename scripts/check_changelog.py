@@ -140,12 +140,19 @@ def range_problems(root, base):
         return None
     recorded = set()
     for line in added:
-        if line.startswith("+") and ENTRY_RE.match(line[1:]):
-            recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", line))
+        if not line.startswith("+"):
+            continue
+        entry = ENTRY_RE.match(line[1:])
+        if entry:
+            recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", entry.group(1)))
     return [
         "no entry of the range " + base + "...HEAD records the changed path: " + path
         for path in changed
-        if path != CHANGELOG_NAME and path not in recorded
+        if path != CHANGELOG_NAME
+        and not any(
+            path == token or (token.endswith("/") and path.startswith(token))
+            for token in recorded
+        )
     ]
 
 
