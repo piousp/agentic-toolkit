@@ -583,6 +583,26 @@ class WorkspaceInput:
     baseline: BaselineEvidence
 
 
+CHECK_TAIL_LINES: int = 3
+
+CHECK_TAIL_MAX_CHARS: int = 400
+
+
+def _check_tail(receipt: CheckReceipt) -> str:
+    """Return the last lines a check printed, at most CHECK_TAIL_LINES of them and CHECK_TAIL_MAX_CHARS characters."""
+    lines = [
+        line.strip()
+        for line in (receipt.stdout + "\n" + receipt.stderr).splitlines()
+        if line.strip()
+    ]
+    return "\n".join(lines[-CHECK_TAIL_LINES:])[-CHECK_TAIL_MAX_CHARS:]
+
+
+def _detail_with_tail(detail: str, tail: str) -> str:
+    """Return a detail followed by the last lines the check printed."""
+    return detail if tail == "" else detail + "\n" + tail
+
+
 def _check_failed(command: str, entry_detail: str, rejection_detail: str, code: str = "CHECK_FAILED") -> CheckClassification:
     """Return the failed entry of a check and the rejection it implies."""
     entry = GuardCheckEntry("ticket-check", "failed", command + " " + entry_detail)
@@ -609,13 +629,19 @@ def classify_check(receipt: CheckReceipt) -> CheckClassification:
     command = " ".join(receipt.argv)
     outcome = receipt.outcome
     if isinstance(outcome, Exit):
+        tail = _check_tail(receipt)
         if outcome.code == 0:
             return CheckClassification(
-                GuardCheckEntry("ticket-check", "passed", command + " finished"), None
+                GuardCheckEntry(
+                    "ticket-check",
+                    "passed",
+                    _detail_with_tail(command + " finished with exit 0", tail),
+                ),
+                None,
             )
         return _check_failed(
             command,
-            "exited " + str(outcome.code),
+            _detail_with_tail("exited " + str(outcome.code), tail),
             "check " + command + " exited " + str(outcome.code),
         )
     if isinstance(outcome, Timeout):

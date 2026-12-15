@@ -26,6 +26,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/run_tests.sh`: `init` stops with `DECISION_INVALID` when the threshold is present with a value it cannot read, empty or unparsable, instead of freezing the `0.70` default silently, and an empty timeout or byte budget keeps the refusal of the validator that owns it, with one case over the four numeric names and an unparsable threshold.
 - `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: the runbook states that `init` freezes the four numeric decision values with the code defaults when the environment names none and keeps the three account names required before a decision command, with a case per numeric name for a non-finite value and a case that pins the one variable an unreadable value is refused by.
 - `tests/run_tests.sh`: `atelier artifact T57` compares its required needles against the runbook with runs of whitespace collapsed on both sides, so a needle pins a phrase and a re-wrap of a sentence no longer reddens the case.
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/run_tests.sh`: the ticket-check entry of a guard receipt records the exit code of the approved check and a bounded tail of the output it printed, so the run document says what the check printed and not only that it finished.
 
 ## 2026-12-13
 
