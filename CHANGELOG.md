@@ -2,6 +2,17 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-15
+
+### Added
+
+- `skills/coding/pablo-code-review/scripts/review_server.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `serve` command opens the page of a pull request round on a detached loopback server that posts through `gh` what the user confirms, once, and writes `posted-<n>.json`.
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: render, page and postit make every item of a pull request target other than FYI postable with an empty field when it has no draft, tag rows already raised and replace the Copy button with `Post checked`.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/references/interpretation.md`: the docs name `serve`, the confirm click as the only authorization and `postit` as a dry run.
+
 ## 2026-12-12
 
 ### Changed

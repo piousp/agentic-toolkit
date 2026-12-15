@@ -3,6 +3,8 @@
 # and refuses every other argument list, so a test cannot pass through an unexpected call.
 #   FAKE_GH_FAIL=1          every call fails
 #   FAKE_GH_FAIL_THREADS=1  only the reviewThreads query fails
+#   FAKE_GH_FAIL_INLINE=1   the inline comment POST fails
+#   FAKE_GH_INPUT_LOG=<f>   every POST appends its stdin to this file, then a line `---`
 #   FAKE_GH_ORIGIN=<url>    the clone URL the repository lookup answers
 #   FAKE_GH_HEAD_OID=<sha>  the head the pull request view reports
 set -u
@@ -15,6 +17,13 @@ host=git.example.test
 url="https://$host/acme/widget/pull/12"
 api="api --hostname $host"
 repo=repos/acme/widget
+post_input() {
+  local body
+  body="$(cat)"
+  if [ -n "${FAKE_GH_INPUT_LOG:-}" ]; then
+    printf '%s\n---\n' "$body" >>"$FAKE_GH_INPUT_LOG"
+  fi
+}
 case "$*" in
   "pr view $url --json headRefOid,title,body")
     if [ -n "${FAKE_GH_HEAD_OID:-}" ]; then
@@ -34,6 +43,18 @@ case "$*" in
       exit 1
     fi
     cat "$here/threads.json"
+    ;;
+  "$api --method POST $repo/pulls/12/comments --input -")
+    post_input
+    if [ "${FAKE_GH_FAIL_INLINE:-}" = 1 ]; then
+      echo "fake gh: simulated post failure" >&2
+      exit 1
+    fi
+    echo '{"id":9101,"html_url":"https://git.example.test/acme/widget/pull/12#discussion_r9101"}'
+    ;;
+  "$api --method POST $repo/issues/12/comments --input -")
+    post_input
+    echo '{"id":7101,"html_url":"https://git.example.test/acme/widget/pull/12#issuecomment-7101"}'
     ;;
   *)
     echo "fake gh: unexpected arguments: $*" >&2

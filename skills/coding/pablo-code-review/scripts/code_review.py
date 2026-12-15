@@ -6,6 +6,7 @@ Usage:
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
   code_review.py postit <work> --selection FILE
+  code_review.py serve <work> [--timeout SECONDS]
 
 Exit codes: 0 ok, 1 contract violated, 2 invocation or environment, 3 nothing to
 review, 4 an agent did not review.
@@ -16,9 +17,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +33,7 @@ import report_parsers
 import repo_cache
 import review_model
 import review_render
+import review_server
 
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
@@ -43,6 +48,7 @@ THREADS_QUERY = (
     "reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved isOutdated "
     "comments(first:100){nodes{databaseId}}}}}}}"
 )
+SELECTION_LABEL = "selection"
 DEFAULT_OUT_DIR = ".code-review"
 EPHEMERAL_ROOT = Path("/tmp/pi/session")
 SCRIPT = Path(__file__).resolve()
@@ -68,10 +74,10 @@ def run_git(args: list[str], cwd: Path) -> str:
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
-def run_gh(args: list[str]) -> str:
-    """Return the stdout of one gh command; a failure is exit 2 with the first line gh wrote to stderr."""
+def run_gh(args: list[str], stdin: bytes | None = None) -> str:
+    """Return the stdout of one gh command, `stdin` fed to it as bytes; a failure is exit 2 with the first line gh wrote to stderr."""
     try:
-        done = subprocess.run(["gh", *args], capture_output=True)
+        done = subprocess.run(["gh", *args], input=stdin, capture_output=True)
     except OSError as error:
         raise Guard(f"gh {args[0]} failed: {error}", 2) from error
     if done.returncode != 0:
@@ -235,6 +241,9 @@ def build_parser() -> argparse.ArgumentParser:
     post = commands.add_parser("postit", help="print the comment plan a selection file asks for")
     post.add_argument("work")
     post.add_argument("--selection", required=True)
+    host = commands.add_parser("serve", help="serve the page of a pull request round and post the selection it sends")
+    host.add_argument("work")
+    host.add_argument("--timeout", default="3600")
     return parser
 
 
@@ -666,9 +675,8 @@ def comments(args: argparse.Namespace) -> int:
     return 0
 
 
-def render(args: argparse.Namespace) -> int:
-    work = Path(os.path.abspath(args.work))
-    manifest = read_manifest(work)
+def read_judged_round(work: Path, manifest: dict) -> tuple[dict, dict, dict | None]:
+    """The items, the validated interpretation and the comments of a round; a broken interpretation is exit 1."""
     items_doc = read_object(work / "items.json", ITEMS_KEYS)
     interpretation, problems = review_render.parse_interpretation(read_text(work / "interpretation.json"))
     if problems:
@@ -679,6 +687,13 @@ def render(args: argparse.Namespace) -> int:
     )
     if problems:
         raise refuse(problems, 1)
+    return items_doc, interpretation, comments
+
+
+def render(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    items_doc, interpretation, comments = read_judged_round(work, manifest)
     asked = wanted_tiers(args.show)
     added = wanted_tiers(args.add)
     if asked is not None and added is not None:
@@ -686,7 +701,7 @@ def render(args: argparse.Namespace) -> int:
     shown = added if added is not None else asked
     diff = read_patch(manifest_diff(work, manifest))
     postit = review_render.postit_payload(manifest, items_doc, interpretation)
-    blocked = review_render.postit_blocked(manifest, items_doc, interpretation)
+    raised = review_render.raised_by(manifest, items_doc, interpretation, comments)
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
         everything = review_render.render_report(
@@ -703,7 +718,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything, postit, blocked))
+    write_atomic(page, review_render.render_html(everything, postit, raised))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -721,16 +736,7 @@ def postit(args: argparse.Namespace) -> int:
     manifest = read_manifest(work)
     if manifest["target"]["kind"] != "pr":
         raise Guard("postit requires a pull request target", 2)
-    items_doc = read_object(work / "items.json", ITEMS_KEYS)
-    interpretation, problems = review_render.parse_interpretation(read_text(work / "interpretation.json"))
-    if problems:
-        raise refuse(problems, 1)
-    comments = read_object(work / "comments.json", COMMENTS_KEYS) if (work / "comments.json").exists() else None
-    problems = review_render.validate_interpretation(
-        interpretation, items_doc, items_doc["nodes"], manifest["prior"], comments
-    )
-    if problems:
-        raise refuse(problems, 1)
+    items_doc, interpretation, comments = read_judged_round(work, manifest)
     selection = Path(args.selection)
     doc, problems = review_render.parse_selection(read_text(selection), args.selection)
     if not problems:
@@ -761,6 +767,127 @@ def postit_location(comment: dict) -> str:
     return f"{comment['path']}:{comment['start']}-{comment['end']}"
 
 
+def comment_request(target: dict, head_sha: str, comment: dict) -> tuple[list[str], dict]:
+    """The gh arguments and the JSON body that post one comment: inline on its lines, or general on the pull request."""
+    repo = f"repos/{target['org']}/{target['repo']}"
+    inline = comment["start"] is not None
+    endpoint = f"{repo}/pulls/{target['number']}/comments" if inline else f"{repo}/issues/{target['number']}/comments"
+    args = ["api", "--hostname", target["host"], "--method", "POST", endpoint, "--input", "-"]
+    body: dict = {"body": comment["draft"]}
+    if inline:
+        body |= {"commit_id": head_sha, "path": comment["path"], "side": "RIGHT"}
+        if comment["end"] is None:
+            body["line"] = comment["start"]
+        else:
+            body |= {"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]}
+    return args, body
+
+
+def post_selection(target: dict, head_sha: str, comments: list[dict]) -> dict:
+    """Post each comment in order, going on after a failure; the status is posted, partial or failed."""
+    posted: list[dict] = []
+    failed: list[dict] = []
+    for comment in comments:
+        args, body = comment_request(target, head_sha, comment)
+        entry = {"id": comment["id"], "location": postit_location(comment)}
+        try:
+            answer = json.loads(run_gh(args, json.dumps(body, ensure_ascii=False).encode("utf-8")))
+            posted.append({**entry, "url": answer["html_url"]})
+        except (Guard, ValueError, KeyError, TypeError) as error:
+            failed.append({**entry, "error": str(error).splitlines()[0] if str(error) else "gh failed"})
+    status = "failed" if not posted else "posted" if not failed else "partial"
+    return {"status": status, "posted": posted, "failed": failed}
+
+
+def submit_selection(work: Path, body_bytes: bytes) -> tuple[int, dict]:
+    """Validate a selection sent as bytes and post it; any problem is a 422 with nothing posted."""
+    label = SELECTION_LABEL
+    try:
+        manifest = read_manifest(work)
+        items_doc, interpretation, _ = read_judged_round(work, manifest)
+        doc, problems = review_render.parse_selection(body_bytes.decode("utf-8"), label)
+        if not problems:
+            problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=label)
+    except UnicodeDecodeError as error:
+        problems = [f"{label}: $: not UTF-8: {error}"]
+    except Guard as error:
+        problems = str(error).split(f"\n{PREFIX}")
+    if problems:
+        return 422, {"status": "rejected", "problems": sorted(problems)}
+    return 200, post_selection(manifest["target"], manifest["head_sha"], doc["comments"])
+
+
+POSTED_SCHEMA = "pablo-code-review/posted/v1"
+
+
+def reserve_result(work: Path, doc: dict) -> Path:
+    """Create the next posted-<n>.json, never touching an existing one."""
+    named = (re.fullmatch(r"posted-([0-9]+)\.json", path.name) for path in work.glob("posted-*.json"))
+    number = max((int(found[1]) for found in named if found), default=0) + 1
+    while True:
+        path = work / f"posted-{number}.json"
+        try:
+            with open(path, "x", encoding="utf-8") as stream:
+                json.dump(doc, stream, indent=2, sort_keys=True)
+                stream.write("\n")
+            return path
+        except FileExistsError:
+            number += 1
+
+
+def serve(args: argparse.Namespace) -> int:
+    """Open the page of a pull request round on a loopback server that outlives this call and posts what the page confirms."""
+    try:
+        seconds = float(args.timeout)
+    except ValueError:
+        seconds = math.nan
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise Guard("--timeout must be a positive number of seconds", 2)
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    if manifest["target"]["kind"] != "pr":
+        raise Guard("serve requires a pull request target", 2)
+    read_judged_round(work, manifest)
+    page = work.parent / f"{manifest['slug']}-r{manifest['round']}.html"
+    if not page.is_file():
+        raise Guard(f"no page for this round: run render first ({page})", 2)
+    try:
+        server = review_server.bind()
+    except OSError as error:
+        raise Guard(f"could not listen on the loopback interface: {error}", 2) from error
+    session = review_server.Session(secrets.token_urlsafe(32), server.server_address[1], page)
+    held = {
+        "schema": POSTED_SCHEMA,
+        "target": manifest["target"]["text"],
+        "round": manifest["round"],
+        "head_sha": manifest["head_sha"],
+        "pid": 0,
+        "status": "serving",
+        "posted": [],
+        "failed": [],
+    }
+    result = reserve_result(work, held)
+    pid = review_server.detach()
+    if pid == 0:
+        try:
+            answer = review_server.run(server, session, lambda body: submit_selection(work, body), seconds)
+            outcome = answer or {"status": "expired", "posted": [], "failed": []}
+            write_json(result, {**held, "pid": os.getpid(), **outcome})
+        finally:
+            os._exit(0)
+    server.server_close()
+    try:
+        review_server.open_page(f"http://{review_server.LOOPBACK}:{session.port}/?token={session.token}")
+    except (OSError, subprocess.CalledProcessError) as error:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        result.unlink()
+        reason = f"open exited with status {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
+        raise Guard(f"could not open the page: {reason}", 2) from None
+    print(f"{PREFIX}serving r{manifest['round']}; pid {pid}; result {result}; timeout {args.timeout}s")
+    return 0
+
+
 def findings(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
@@ -779,6 +906,7 @@ COMMANDS = {
     "comments": comments,
     "render": render,
     "postit": postit,
+    "serve": serve,
     "findings": findings,
 }
 

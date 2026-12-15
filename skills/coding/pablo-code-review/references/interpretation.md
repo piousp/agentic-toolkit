@@ -49,7 +49,7 @@ PR targets with `comments.json` status `checked`. Without the file, or with `not
 - A reply that only restates points to the comment its `in_reply_to` names: take that comment's id.
 - One comment may match several items. An item takes at most one: `open` over `resolved` or `outdated`, then the first in `comments.json` order.
 - From round 2, a comment that restates a draft posted from an earlier round of this target is no match. Compare the candidates with the `> Draft comment:` lines of the earlier reports.
-- Set `existing_comment` to the comment `id`. A match changes no severity and no verdict; the report adds `Already raised by <author> (<link>, <status>)` and the draft opens with `+1`.
+- Set `existing_comment` to the comment `id`. A match changes no severity and no verdict; the report adds `Already raised by <author> (<link>, <status>)` and the draft opens with `+1`. The page tags that row `already raised by <author>` (`already raised` when the comment has no author) and the item can still be ticked and posted.
 
 ## prior
 

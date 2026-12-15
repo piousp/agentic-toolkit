@@ -380,14 +380,9 @@ def has_one_anchor(locations: list[dict]) -> bool:
 
 
 def postit_eligible(manifest: dict, item: dict, entry: dict | None) -> bool:
-    """True when one item of a round can become a review comment on the pull request: a pull request target, a draft and no
-    comment already raised. The locations of the item decide where the comment lands, never whether it can be posted."""
-    return (
-        manifest["target"]["kind"] == "pr"
-        and entry is not None
-        and entry["draft"] is not None
-        and entry["existing_comment"] is None
-    )
+    """True when one item of a round can become a review comment on the pull request: a pull request target, a judged
+    item and a severity other than FYI. The draft, a comment already raised and the locations of the item decide nothing."""
+    return manifest["target"]["kind"] == "pr" and entry is not None and item["severity"] != "FYI"
 
 
 def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dict:
@@ -429,20 +424,19 @@ def comment_location(locations: list[dict]) -> dict:
     }
 
 
-def postit_blocked(manifest: dict, items_doc: dict, interpretation: dict) -> dict[str, str]:
-    """Why the box of each item the payload of the round leaves out is disabled, by item id: `no draft` when the item carries
-    none, `already raised` when the round found its comment on the pull request. A round that admits no posting names none."""
-    if manifest["target"]["kind"] != "pr":
+def raised_by(manifest: dict, items_doc: dict, interpretation: dict, comments: dict | None) -> dict[str, str | None]:
+    """The login that already raised the comment of each item of a pull request round that found one, by item id; None
+    when the comment carries no author. A round that admits no posting, or holds no comments, names none."""
+    if manifest["target"]["kind"] != "pr" or comments is None:
         return {}
-    blocked = {}
-    for item in report_order(items_doc):
-        if item["severity"] == "FYI":
-            continue
-        entry = interpretation["items"][item["id"]]
-        if postit_eligible(manifest, item, entry):
-            continue
-        blocked[item["id"]] = "no draft" if entry["draft"] is None else "already raised"
-    return blocked
+    authors = {comment["id"]: comment["author"] for comment in comments["comments"]}
+    return {
+        item["id"]: authors[entry["existing_comment"]]
+        for item in report_order(items_doc)
+        if item["severity"] != "FYI"
+        for entry in [interpretation["items"][item["id"]]]
+        if entry["existing_comment"] is not None
+    }
 
 
 def postit_text(payload: dict) -> str:
@@ -508,6 +502,8 @@ def selection_comment_problems(prefix: str, entry: object, known: set[str], elig
     edited = entry["edited"]
     if not isinstance(edited, bool):
         problems.append(f"{prefix}.edited: must be a boolean")
+    elif not edited and entry["draft"] is None:
+        problems.append(f"{prefix}.draft: {name} has no draft: the body must be a non-empty string")
     elif not edited and entry["draft"] != wanted["draft"]:
         problems.append(f"{prefix}.draft: must be the draft interpretation.json holds")
     elif edited and not (isinstance(entry["draft"], str) and entry["draft"].strip()):
@@ -1228,7 +1224,8 @@ a { color: var(--accent); }
 .postit-bar button:disabled { color: var(--muted); cursor: not-allowed; opacity: .6; }
 .postit-status { margin: 0; color: var(--muted); font-size: .75rem; }
 .postit-status:empty { display: none; }
-.postit-fallback { flex-basis: 100%; width: 22rem; max-width: calc(100vw - 3rem); height: 7rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .45rem; resize: vertical; }
+.postit-result { flex-basis: 100%; max-width: 22rem; margin: 0; padding-left: 1.1rem; font-size: .75rem; overflow-wrap: anywhere; }
+.postit-result:empty { display: none; }
 details { border: none; margin: 0; padding: 0; }
 details > summary { cursor: pointer; display: flex; align-items: baseline; gap: .5rem; padding: .6rem 0; border-top: 1px solid var(--line); list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
@@ -1263,6 +1260,7 @@ h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: .7
 .source-cell, .place-cell { white-space: nowrap; }
 .title-cell { width: 100%; min-width: 16rem; }
 .postit-head, .postit-cell { width: 1%; padding-right: .35rem; padding-left: .35rem; text-align: center; white-space: nowrap; }
+.raised-tag { margin-left: .4rem; padding: 0 .45em; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .7rem; white-space: nowrap; }
 .postit-box { margin: 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
 .postit-box:disabled { cursor: not-allowed; opacity: .45; accent-color: var(--accent); }
 .postit-editor { display: block; margin: .9rem 0; }
@@ -1281,11 +1279,18 @@ h3[id] { scroll-margin-top: 4rem; }
 .finding-close { position: sticky; top: 0; display: block; margin: .6rem 1rem 0 auto; font: inherit; font-size: .8rem; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); cursor: pointer; }
 .finding-close:hover { color: var(--fg); border-color: var(--muted); }
 .finding-row { cursor: pointer; }
+.postit-confirm { width: min(30rem, calc(100vw - 2rem)); margin: auto; padding: 1rem 1.2rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+.postit-confirm::backdrop { background: rgba(0, 0, 0, .45); }
+.postit-confirm p { margin: 0 0 .6rem; font-weight: 600; }
+.postit-confirm ul { margin: 0 0 1rem; padding-left: 1.1rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
+.postit-confirm-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+.postit-confirm button { font: inherit; font-size: .8rem; padding: .25rem .9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); cursor: pointer; }
 @media (prefers-color-scheme: dark) { .finding-dialog::backdrop { background: rgba(0, 0, 0, .7); } }
 hr { border: none; border-top: 1px solid var(--line); margin: 1rem 0; }
 @media print {
   .bar { display: none; }
   .postit-bar { display: none; }
+  .postit-confirm { display: none; }
   .finding-dialog { display: none; }
   body { background: #ffffff; color: #000000; }
   details::details-content { content-visibility: visible; }
@@ -1299,18 +1304,21 @@ const markdown = JSON.parse(document.getElementById("report").textContent);
 const out = document.getElementById("out");
 const postitNode = document.getElementById("postit");
 const postit = postitNode ? JSON.parse(JSON.parse(postitNode.textContent)) : null;
-const blockedNode = document.getElementById("postit-blocked");
-const BLOCKED = blockedNode ? JSON.parse(JSON.parse(blockedNode.textContent)) : {};
+const raisedNode = document.getElementById("postit-raised");
+const RAISED = raisedNode ? JSON.parse(JSON.parse(raisedNode.textContent)) : {};
 const POSTIT = postit ? postit.comments : [];
 const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
 const drafts = new Map(POSTIT.map((comment) => [comment.id, comment.draft]));
 const DRAFT_LABEL = "Draft comment: ";
 const POSTIT_HEAD = ["ID", "Severity", "Location", "Sources", "Title"];
+const SESSION_TOKEN = new URLSearchParams(location.search || "").get("token") || "";
+const SERVED = location.protocol === "http:" && Boolean(SESSION_TOKEN);
+const POST_URL = "/post";
 const postitBoxes = new Map();
 let postitButton = null;
 let postitStatus = null;
-let postitBar = null;
-let postitField = null;
+let postitResult = null;
+let postitLocked = false;
 let findingDialog = null;
 let findingSections = [];
 let modalInvoker = null;
@@ -1630,7 +1638,7 @@ function postitBox(id) {
   box.value = id;
   box.checked = false;
   box.disabled = !postable;
-  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (" + BLOCKED[id] + ")");
+  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (range target)");
   if (!postable) return box;
   box.addEventListener("change", () => setPostitBoxes(id, box.checked));
   if (!postitBoxes.has(id)) postitBoxes.set(id, []);
@@ -1645,7 +1653,8 @@ function checkedIds() {
   return POSTIT.filter((comment) => (postitBoxes.get(comment.id) || []).some((box) => box.checked)).map((comment) => comment.id);
 }
 function refreshPostit() {
-  if (postitButton) postitButton.disabled = checkedIds().length === 0;
+  if (!postitButton) return;
+  postitButton.disabled = !SERVED || postitLocked || checkedIds().length === 0;
 }
 function isFindingsTable(table) {
   if (!table.tHead || !table.tHead.rows.length) return false;
@@ -1671,20 +1680,34 @@ function postitColumns() {
     });
   });
 }
+function raisedTags() {
+  out.querySelectorAll("table").forEach((table) => {
+    if (!isFindingsTable(table)) return;
+    table.querySelectorAll("tbody tr").forEach((row) => {
+      const id = row.cells.length ? row.cells[0].textContent.trim() : "";
+      const title = row.querySelector(".title-cell");
+      if (!title || !Object.prototype.hasOwnProperty.call(RAISED, id)) return;
+      const login = RAISED[id];
+      title.append(span("raised-tag", login ? "already raised by " + login : "already raised"));
+    });
+  });
+}
 function postitPanel() {
   if (!postit || !POSTIT.length) return;
   const bar = document.createElement("div");
   bar.className = "postit-bar";
   postitButton = document.createElement("button");
   postitButton.type = "button";
-  postitButton.textContent = "Copy checked comments";
+  postitButton.textContent = "Post checked";
   postitButton.disabled = true;
-  postitButton.addEventListener("click", sendPostit);
+  postitButton.addEventListener("click", confirmPostit);
   postitStatus = document.createElement("p");
   postitStatus.className = "postit-status";
   postitStatus.setAttribute("role", "status");
-  bar.append(postitButton, postitStatus);
-  postitBar = bar;
+  postitStatus.textContent = SERVED ? "" : "Posting needs this page opened by code_review.py serve.";
+  postitResult = document.createElement("ul");
+  postitResult.className = "postit-result";
+  bar.append(postitButton, postitStatus, postitResult);
   document.body.append(bar);
 }
 function postitEditor(id) {
@@ -1700,7 +1723,7 @@ function postitEditor(id) {
   name.id = "draft-label-" + id;
   label.htmlFor = area.id;
   area.setAttribute("aria-labelledby", name.id);
-  area.value = comment ? comment.draft : "";
+  area.value = comment && comment.draft !== null ? comment.draft : "";
   area.addEventListener("input", () => drafts.set(id, area.value));
   label.append(name, area);
   return label;
@@ -1713,8 +1736,8 @@ function postitEditors() {
     const id = head ? head.id : "";
     if (!POSTIT_IDS.has(id)) continue;
     const quoted = Array.from(box.querySelectorAll("blockquote")).find((node) => node.textContent.trim().startsWith(DRAFT_LABEL));
-    if (!quoted) continue;
     const editor = postitEditor(id);
+    if (!quoted) { box.append(editor); continue; }
     quoted.before(editor);
     quoted.remove();
   }
@@ -1727,29 +1750,84 @@ function postitSelection() {
   });
   return { ...postit, comments };
 }
-async function sendPostit() {
-  const text = JSON.stringify(postitSelection(), null, 2);
-  try {
-    await navigator.clipboard.writeText(text);
-    postitStatus.textContent = "Copied.";
-    if (postitField) postitField.hidden = true;
-  } catch (error) {
-    postitStatus.textContent = "Copy failed. The JSON is in the field below; select it and copy it by hand.";
-    postitFallback(text);
-  }
+function postitLocation(comment) {
+  if (comment.start === null) return "general";
+  return comment.path + ":" + comment.start + (comment.end === null ? "" : "-" + comment.end);
 }
-function postitFallback(text) {
-  if (!postitField) {
-    postitField = document.createElement("textarea");
-    postitField.className = "postit-fallback";
-    postitField.readOnly = true;
-    postitField.setAttribute("aria-label", "JSON of the checked comments");
-    postitBar.append(postitField);
+function confirmPostit() {
+  const selection = postitSelection();
+  const count = selection.comments.length;
+  const dialog = document.createElement("dialog");
+  dialog.className = "postit-confirm";
+  const question = document.createElement("p");
+  question.textContent = "Post " + count + " comment" + (count === 1 ? "" : "s") + " to " + selection.target + "?";
+  const rows = document.createElement("ul");
+  for (const comment of selection.comments) {
+    const row = document.createElement("li");
+    row.textContent = [comment.id, comment.severity, postitLocation(comment)].join(" \u00b7 ");
+    rows.append(row);
   }
-  postitField.value = text;
-  postitField.hidden = false;
-  postitField.focus();
-  postitField.select();
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => dialog.close());
+  const post = document.createElement("button");
+  post.type = "button";
+  post.textContent = "Post";
+  post.addEventListener("click", () => { dialog.close(); sendPostit(selection); });
+  const actions = document.createElement("div");
+  actions.className = "postit-confirm-actions";
+  actions.append(cancel, post);
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.append(question, rows, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+async function sendPostit(selection) {
+  postitLocked = true;
+  refreshPostit();
+  postitResult.replaceChildren();
+  postitStatus.textContent = "Posting...";
+  let status = 0;
+  let answer = {};
+  try {
+    const response = await fetch(POST_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Postit-Token": SESSION_TOKEN },
+      body: JSON.stringify(selection),
+    });
+    status = response.status;
+    answer = await response.json().catch(() => ({}));
+  } catch (error) {
+    postitStatus.textContent = "The server is not running: the session ended after posting or after its timeout.";
+    postitLocked = false;
+    return refreshPostit();
+  }
+  showPostitResult(status, answer, selection.comments.length);
+}
+function postitLine(text) {
+  const row = document.createElement("li");
+  row.textContent = text;
+  return row;
+}
+function showPostitResult(status, answer, count) {
+  if (status === 200) {
+    postitStatus.textContent = "Posted " + answer.posted.length + " of " + count + ".";
+    for (const done of answer.posted) {
+      const row = document.createElement("li");
+      const link = document.createElement("a");
+      link.textContent = done.id + " \u00b7 " + done.location;
+      if (SAFE_URL.test(done.url)) { link.href = done.url; link.rel = "noopener noreferrer"; link.target = "_blank"; }
+      row.append(link);
+      postitResult.append(row);
+    }
+    for (const failed of answer.failed) postitResult.append(postitLine(failed.id + ": " + failed.error));
+    return;
+  }
+  postitStatus.textContent = status === 422 ? "Nothing was posted:" : "The server refused the request (" + status + ").";
+  for (const problem of answer.problems || []) postitResult.append(postitLine(problem));
+  postitLocked = false;
+  refreshPostit();
 }
 async function main() {
   if (typeof marked === "undefined") return showRaw();
@@ -1781,6 +1859,7 @@ async function main() {
   headerGrid();
   findingBlocks();
   findingModal();
+  raisedTags();
   postitColumns();
   postitEditors();
   postitPanel();
@@ -1804,16 +1883,17 @@ HLJS_SCRIPTS = "\n".join(
 )
 
 
-def render_html(report: str, postit: dict | None = None, blocked: dict[str, str] | None = None) -> str:
+def render_html(report: str, postit: dict | None = None, raised: dict[str, str | None] | None = None) -> str:
     """The companion page of a report: its Markdown without the front matter, rendered in the browser; `postit` is the
-    payload of the round's comments, which the page copies to the user's clipboard from its boxes, and `blocked` is why the
-    box of each item the payload left out is disabled."""
+    payload of the round's comments, which the page posts through the server `serve` opens once the user confirms the
+    checked boxes, and `raised` is the login that already raised the comment of each item, which the page tags in the
+    Findings row."""
     markdown = without_html_link(without_front_matter(report))
     payload = ""
     if postit is not None:
         payload = (
             f'<script type="application/json" id="postit">{script_json(postit_text(postit))}</script>\n'
-            f'<script type="application/json" id="postit-blocked">{script_json(postit_text(blocked or {}))}</script>\n'
+            f'<script type="application/json" id="postit-raised">{script_json(postit_text(raised or {}))}</script>\n'
         )
     return f"""<!DOCTYPE html>
 <html lang="en">

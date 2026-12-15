@@ -42,7 +42,7 @@ flat list of ids, severities and locations is what parses there, and grouping it
 reader more than it gives a person.
 
 In `pr-review`, `render` also writes `<slug>-r<k>.html` beside the report and prints its path, and a
-person opens it there; no script opens it. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
+person opens it there, or `serve` opens it for a pull request target. The page carries every tier, BLOCK down to NIT and QUESTION, whatever the `.md` shows, and
 collapses the report by section (Flow, Findings, FYI, Prior rounds), with expand all and
 collapse all buttons that act on those sections only. A finding has no section of its own: a row of
 the Findings tables, its id and the URL `#B1` all open it in a dialog, which closes with its `Close`
@@ -73,28 +73,40 @@ the toolbar of expand, collapse and jump controls and the floating posting butto
 section, and keeps a finding, a code block and a table from splitting across pages; the
 explanations are not printed at all, because they live in the dialog.
 
-The page is also where a comment gets picked. Every row of the Findings tables carries a `Post it`
-box, and so does the title of every explanation: unticked and operable when the item is postable,
-disabled when it is not, which is the only thing that tells the two apart. The finding dialog opens
-the draft of a postable item in a field the reader can edit, and an item the payload left out keeps
-the draft blockquote the report wrote, with nothing to type in. An item of a pull request
-target is postable when it carries a draft and no comment already raised, and nothing else on the page
-carries a box. Where the comment lands is the item's business, never a condition: on the first
-location the item cites, and as a general comment on the pull request when it cites none or its first
-location carries a path and no line, so several locations stop nothing and a finding with no line
-still goes out. A disabled box names its reason in its accessible label: `Post it <id> (no draft)`
-with no draft, `Post it <id> (already raised)` with the comment already on the pull request. A
-floating `Copy checked comments` button then copies the JSON of the ticked items to the clipboard,
-and a clipboard that refuses the copy leaves the same JSON in a read-only field under the button,
-already selected, for the person to copy by hand. The button hides itself when the round holds
-nothing postable and stays disabled until a box is ticked, and a commit range admits no posting: it
-has no button, and nothing on its page can be ticked. The JSON carries `schema`
-(`pablo-code-review/postit/v2`), the target, the round, the head sha, the report name and one entry
-per ticked item with its id, severity, path, start, end, `edited` and draft, and `path`, `start` and
-`end` are null when the comment is general. `edited` is a boolean on every comment: `false` with the
-draft the report writes, `true` with the text left in the page. An `edited: false` body must be the
-draft `interpretation.json` holds; an `edited: true` one is free of it and only has to be non-empty.
-An edit changes neither what can be ticked nor where a comment lands. Copying it publishes nothing.
+The page is also where a comment gets picked and posted. Every row of the Findings tables carries a
+`Post it` box, and so does the title of every explanation: unticked and operable for every item of a
+pull request target other than FYI, and disabled on a range target, where its accessible label reads
+`Post it <id> (range target)`. The finding dialog opens the draft of a postable item in a field the
+reader can edit; an item with no draft opens an empty field, and typing there is what gives it a
+comment. An item whose comment is already on the pull request keeps its box and carries the tag
+`already raised by <login>` in its row (`already raised` when that comment has no author); its `+1`
+goes out as a new comment. Where the comment lands is the item's business, never a condition: on the
+first location the item cites, and as a general comment on the pull request when it cites none or its
+first location carries a path and no line. A floating `Post checked` button, disabled until a box is
+ticked, opens a dialog with the target, the number of comments and each id with its severity and
+location, and no body. `Cancel` sends nothing; `Post` sends the selection to the server `serve`
+started, and the page then lists the comments that went out with their links and the error of each
+one that did not. A rejected selection (HTTP 422) posts nothing, lists its problems and leaves the
+button working. Any other refusal reads `The server refused the request (<status>).`, which covers
+403, 413 and 415, and a server that is gone reads `The server is not running: the session ended after
+posting or after its timeout.` A page opened from disk cannot post: its button stays disabled and the
+status says `Posting needs this page opened by code_review.py serve.` A commit range has no button.
+The selection the page builds carries `schema` (`pablo-code-review/postit/v2`), the target, the
+round, the head sha, the report name and one entry per ticked item with its id, severity, path,
+start, end, `edited` and draft, and `path`, `start` and `end` are null when the comment is general.
+`edited` is a boolean on every comment: `false` with the draft the report writes (`null` when the
+item has none), `true` with the text left in the page. An `edited: false` body must be the draft
+`interpretation.json` holds; an `edited: true` one is free of it and only has to be non-empty, and a
+body that is empty is refused naming its id. An edit changes neither what can be ticked nor where a
+comment lands.
+
+`serve <work>` runs for pull request targets only. It answers at once and leaves a server on the loopback
+interface, with a random port and a token in the page URL; it opens that URL in the browser itself
+and prints neither. The server answers the page, takes one selection, posts it through `gh` and
+ends: after the first selection it accepts, whatever came of the `gh` calls, or after 60 minutes
+with none (`--timeout SECONDS`). A request that lacks the token, or carries another `Host` or
+`Origin`, is refused. Those checks prove that a request came from the page the server served, not
+that a person clicked `Post`; the integrity hashes of the page's scripts are what protect that page.
 
 Every code fence of the published report declares a language. A fragment uses the suffix of its file
 and `text` when the path has none; a `fix` should open with the language of its code, and a bare
@@ -150,10 +162,10 @@ the diff, the `repo:` tree the agent reads, the reviewed-head line when that tre
 and the `validate:` command of the round. So a question with one lens in it costs one agent, and
 this pass with its three dispatches would be waste.
 
-It drafts the comment; posting it needs your express word for that round. The round asks first,
-naming the target, how many comments and which ids, and posts only what you approved: it never posts,
-resolves or edits a comment by itself. Nor does it fix what it finds; `code-implementer` applies a
-change, one approved step per dispatch.
+It drafts the comment; posting it needs your click on `Post` in the confirm dialog of the page
+`serve` opens, which names the target, how many comments and which ids. Nothing posts without that
+click, and the skill never posts, resolves or edits a comment from the conversation. Nor does it fix
+what it finds; `code-implementer` applies a change, one approved step per dispatch.
 
 ## The pass
 
@@ -175,8 +187,9 @@ flowchart TD
     interp --> render["render"]
     findings --> findingsFile(["&lt;slug&gt;-r&lt;k&gt;-findings.md"])
     render --> reportFile(["&lt;slug&gt;-r&lt;k&gt;.md"])
-    reportFile -.->|"optional, outside the pass: a person ticks boxes in the html"| postit["postit<br/>the plan, nothing posted"]
-    postit -.->|"your express word for this turn"| posted(["one comment per<br/>approved draft, through gh"])
+    reportFile -.->|"optional, PR targets only: step 10"| serve["serve<br/>the page on a loopback server"]
+    serve -.->|"your click on Post"| posted(["one comment per ticked item,<br/>through gh; posted-&lt;n&gt;.json"])
+    reportFile -.->|"a selection file"| postit["postit<br/>dry run: the plan, nothing posted"]
     classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
     class merge,interp human
 ```
@@ -188,9 +201,10 @@ the pass resumes at the file the mode writes instead of paying for three dispatc
 with no round to continue, means there is nothing to review.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
-else in the work directory is script-written, and editing it breaks the next step. The two dotted
-arrows are the optional posting branch: it starts at the report, writes no file, and the pass is
-complete without it.
+else in the work directory is script-written, and editing it breaks the next step. The dotted
+arrows are the optional posting branch: it starts at the report, and the pass is complete without it.
+Its only file is the `posted-<n>.json` of a session, and `postit` is a dry run beside it that
+prints a plan and writes nothing.
 
 ## What it needs
 
@@ -201,9 +215,9 @@ complete without it.
 - `gh`, authenticated, when the target is a PR URL, and nothing else: the diff, the PR text, the
   existing comments and the temporary clone all come through it. No local clone is needed, because
   `prepare` clones the repository at the PR head by itself. Posting is the one moment a command
-  writes on the pull request, and no step of the pass does it: the comments a person picked go out by
-  hand, one comment per approved draft, inline on the first location it names, or on the pull request
-  itself when it names none or the first one carries no line.
+  writes on the pull request, and no step of the pass does it: the server `serve` starts runs `gh api`
+  once per ticked item, after your click on `Post`, inline on the first location the item names, or on
+  the pull request itself when it names none or the first one carries no line.
 - Network access for the html page, as before: it loads its stylesheets and scripts from jsdelivr,
   and without them it falls back to the raw Markdown. Nothing else in the pass needs the network.
 - A clone of the repository under review when the target is a commit range, passed with `--repo DIR`
@@ -226,12 +240,14 @@ complete without it.
   one clone per reviewed repository that the next round of the same PR reuses, and the scratch
   directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
   removes either of them automatically, so they are deleted by hand when the space matters.
-- The JSON of a selection, when a person ticks the boxes of the html, reaches that person's clipboard
-  and nothing else: no file of the out-dir and none of the round holds it, and the temporary file the
-  pasted JSON is written to for `postit` lives outside both. The drafts edited in the page live no
-  longer than that tab: they are in the copied JSON and nowhere else, so a reload drops them and the
-  report keeps the draft it wrote. Losing the JSON costs nothing, because the
-  report keeps every draft it names.
+- `<slug>-r<k>.work/posted-<n>.json` for each `serve` session: the target, the round, the head, the
+  status (`serving`, `posted`, `partial`, `failed` or `expired`) and the ids, locations, links and
+  errors of what the posting did. It holds no body and no draft, it is reserved before the server
+  starts, and a later session takes the next number and never overwrites it. While the session runs its
+  `pid` is 0; the final file carries the server's.
+- The selection a person builds in the page is sent to the server and held by no file: the drafts
+  edited in the page live no longer than that tab, so a reload drops them and the report keeps the
+  draft it wrote.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
@@ -248,13 +264,12 @@ invented id, and every rule they can measure; passing them says the file is well
 reasoning is right. No script reads the diff to see whether two records share a cause, or whether a
 draft comment matches the comment already on the line.
 
-A third decision belongs to you and is smaller: which items go out as comments. Ticking a box in the
-html and handing over the JSON the page copied is a selection, and `postit` prints the plan it
-implies: one line per comment with its id, its severity, its location, `edited: true` or
-`edited: false` and its body, and `location: general` for a draft with no line to land on. It does
-not authorize the posting:
-your express word for that turn is what allows `gh` to write on the pull request, and the ids in the
-answer are the record of what went out.
+A third decision belongs to you and is smaller: which items go out as comments, and in which words.
+Ticking boxes in the page and typing in its fields builds a selection; your click on `Post` in the
+confirm dialog is what authorizes it, and the page and `posted-<n>.json` are the record of what went
+out. `postit <work> --selection FILE` is the dry run of the same rules: it prints one line per
+comment with its id, its severity, its location, `edited: true` or `edited: false` and its body, and
+`location: general` for a comment with no line to land on, and it posts nothing.
 
 ## Two things that will cost you
 

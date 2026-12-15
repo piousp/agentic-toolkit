@@ -1,6 +1,6 @@
 # Draft comments
 
-Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry one; LOW, NIT, GAP and QUESTION admit one when the reviewer has something concrete to say; FYI, which is not a finding, carries none. The draft is the comment to post, addressed to the author of the change, in English. A GAP that carries a draft asks the question its missing test answers. Everything below rules the draft `interpretation.json` holds, the one `render` writes into the report and the page; the page also lets a reader edit it, and that text is posted as it stands, because nothing here measures it and `postit` asks only that it be non-empty.
+Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry one; LOW, NIT, GAP and QUESTION admit one when the reviewer has something concrete to say; FYI, which is not a finding, carries none. The draft is the comment to post, addressed to the author of the change, in English. A GAP that carries a draft asks the question its missing test answers. Everything below rules the draft `interpretation.json` holds, the one `render` writes into the report and the page; the page also lets a reader edit it, and that text is posted as it stands, because nothing here measures it: the server, like `postit`, asks only that it be non-empty, and refuses an empty body naming the id of its item.
 
 ## Shape
 
@@ -9,6 +9,7 @@ Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry o
 - Code is optional; § Code says when. With code, the draft is the prose line, a line break, then one fenced block, and nothing after the block.
 - FYI: the item has no entry. GAP keeps its own suggested fix, the test it asks for; the draft, when there is one, is the question that test answers.
 - The locations decide where the draft lands, never whether it exists: an item with several is commented on its first, and an item with none, or whose only location carries a path and no line, goes out as a general comment on the pull request, because an inline comment needs a line.
+- An item whose `draft` is null is still postable (FYI aside) on a pull request target: the page opens an empty field for it, and the comment is whatever the reader types. Do not write a draft to fill it; an unedited, empty field is refused by the server naming the id, and nothing is posted.
 
 ## Tone and hedges
 
@@ -33,7 +34,7 @@ Open with the observation or the question, never with a hedge by default. `Maybe
 
 ## Already raised
 
-When `existing_comment` is set, the draft opens with `+1`. `same concern as <author> above` may follow, then at most one short addition. [NEVER] repeat the original comment. The item's hedge budget still applies.
+When `existing_comment` is set, the draft opens with `+1`. `same concern as <author> above` may follow, then at most one short addition. [NEVER] repeat the original comment. The item's hedge budget still applies. The page tags the row `already raised by <author>` and leaves its box operable: the `+1` goes out as a new comment when the reader posts it.
 
 ## Code
 
