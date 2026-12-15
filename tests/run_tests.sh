@@ -2138,15 +2138,20 @@ pr_report "pablo-code-review finalize: items.json carries the agents of records.
   "got '$got'"
 
 got="$(pr_json "$pr_c_root/fin-ids/interpretation.template.json" 'doc == {
-    "schema": "pablo-code-review/interpretation/v1",
+    "schema": "pablo-code-review/interpretation/v2",
     "objectives": [],
     "mermaid": {"nodes": {"n1": "", "n2": "", "n3": ""}, "edges": []},
-    "items": {i: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None} for i in "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4".split(",")},
+    "items": {i: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None, "no_match_reason": None, "candidates": []} for i in "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4".split(",")},
     "prior": [],
 }')"
 pr_report "pablo-code-review finalize: the template lists every non-FYI id and node" \
   "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
   "got '$got'"
+
+got="$(grep -c 'interpretation/v2' "$ROOT"/skills/coding/pablo-code-review/scripts/*.py | awk -F: '{n += $2} END {print n}')"
+pr_report "pablo-code-review finalize: the interpretation schema literal is defined once, in review_model.py, and render imports it" \
+  "$([ "$got" = 1 ] && grep -q '^INTERPRETATION_SCHEMA = "pablo-code-review/interpretation/v2"$' "$ROOT/skills/coding/pablo-code-review/scripts/review_model.py" && grep -q 'INTERPRETATION_SCHEMA' "$ROOT/skills/coding/pablo-code-review/scripts/review_render.py" && echo 1 || echo 0)" \
+  "literal count '$got'"
 
 dir="$(pr_collected fin-prior "$pr_merge")"
 python3 - "$dir/manifest.json" <<'PY2'
@@ -2753,9 +2758,68 @@ pr_render_rejected top-missing-key "a missing top-level key is rejected" \
   'del doc["objectives"]' \
   'code-review: interpretation.json: $: missing key "objectives"'
 
-pr_render_rejected schema-value "a wrong schema value is rejected" \
-  'doc["schema"] = "pablo-code-review/interpretation/v2"' \
-  'code-review: interpretation.json: schema: must be "pablo-code-review/interpretation/v1"'
+# The per-item decision (schema v2): every item carries no_match_reason, and an item with candidate comments and no
+# existing_comment says why none of them is the finding.
+pr_render_rejected reason-missing "an item without the no_match_reason key is rejected" \
+  'del doc["items"]["L1"]["no_match_reason"]' \
+  'code-review: interpretation.json: items.L1: missing key "no_match_reason"'
+
+pr_render_rejected reason-misspelt "a misspelt candidates key is still an unknown key" \
+  'doc["items"]["L1"]["candidate"] = [9001]' \
+  'code-review: interpretation.json: items.L1: unknown key "candidate"'
+
+pr_golden_file="$FIX/pablo-code-review/pipeline/expected-report.md"
+pr_render_accepted candidates-copied "a candidates list copied from the template is accepted" \
+  'doc["items"]["L1"]["candidates"] = [{"id": 1}, "free text"]
+doc["items"]["H1"]["candidates"] = []'
+want "pablo-code-review render: a candidates list is never read: the report equals the golden" && \
+  pr_report "pablo-code-review render: a candidates list is never read: the report equals the golden" \
+  "$([ "$status" -eq 0 ] && cmp -s "$pr_c_root/render-candidates-copied/acme-widget-pr12-r1.md" "$pr_golden_file" && echo 1 || echo 0)" \
+  "exit $status, $(diff "$pr_golden_file" "$pr_c_root/render-candidates-copied/acme-widget-pr12-r1.md" 2>&1 | head -10)"
+
+pr_validate_is decision-two "an item with six candidates, no match and no reason is refused with the count" \
+  'doc["items"]["G1"]["no_match_reason"] = None' \
+  'interpretation.json: items.G1.no_match_reason: must be a single non-empty line when existing_comment is null and the item has 6 candidate comments'
+
+pr_validate_is decision-one "the count line is singular for one candidate" \
+  'doc["items"]["B1"]["no_match_reason"] = None
+comments["candidates"]["B1"] = [9004]' \
+  'interpretation.json: items.B1.no_match_reason: must be a single non-empty line when existing_comment is null and the item has 1 candidate comment'
+
+pr_validate_is decision-not-checked "comments that were not checked ask for no decision" \
+  'comments["status"] = "not_checked"
+doc["items"]["H2"]["existing_comment"] = None
+for entry in doc["items"].values():
+    entry["no_match_reason"] = None' \
+  ''
+
+pr_validate_is reason-beside-match "a reason beside an existing_comment is refused" \
+  'doc["items"]["H2"]["no_match_reason"] = "None of them says this."' \
+  'interpretation.json: items.H2.no_match_reason: must be null when existing_comment is set'
+
+for pr_bad_reason in '""' '"  "' '"a\nb"' '7'; do
+  pr_validate_is "reason-shape-$pr_bad_reason" "a no_match_reason of $pr_bad_reason is not one non-empty line" \
+    "doc[\"items\"][\"G1\"][\"no_match_reason\"] = $pr_bad_reason" \
+    'interpretation.json: items.G1.no_match_reason: must be null or a single non-empty line'
+done
+
+pr_validate_is reason-without-candidates "a reason on an item with no candidates is accepted" \
+  'doc["items"]["H1"]["no_match_reason"] = "Nothing earlier touches the rounding helper."' \
+  ''
+
+pr_render_rejected decision-render "render refuses an item with candidates and no decision, and writes no report" \
+  'doc["items"]["G1"]["no_match_reason"] = None' \
+  'code-review: interpretation.json: items.G1.no_match_reason: must be a single non-empty line when existing_comment is null and the item has 6 candidate comments'
+
+pr_render_accepted decision-golden "a round that decides every item renders" 'pass'
+want "pablo-code-review render: the reasons reach neither the report nor the page" && \
+  pr_report "pablo-code-review render: the reasons reach neither the report nor the page" \
+  "$([ "$status" -eq 0 ] && cmp -s "$pr_c_root/render-decision-golden/acme-widget-pr12-r1.md" "$pr_golden_file" && ! grep -qF 'No earlier comment' "$pr_c_root/render-decision-golden/acme-widget-pr12-r1.md" "$pr_c_root/render-decision-golden/acme-widget-pr12-r1.html" && echo 1 || echo 0)" \
+  "exit $status"
+
+pr_render_rejected schema-value "a v1 file is refused with the line naming v2" \
+  'doc["schema"] = "pablo-code-review/interpretation/v1"' \
+  'code-review: interpretation.json: schema: must be "pablo-code-review/interpretation/v2"'
 
 pr_render_rejected objectives-empty "an empty objectives list is rejected" \
   'doc["objectives"] = []' \
@@ -2941,7 +3005,7 @@ pr_report "pablo-code-review render: the severity policy carries the draft as re
   "$([ "$pr_policy" = "BLOCK:True:True|HIGH:True:True|MEDIUM:True:True|LOW:False:True|NIT:False:True|GAP:False:True|QUESTION:False:True|FYI:False:False" ] && echo 1 || echo 0)" \
   "the policy of a severity carries no draft_allowed, or it names another severity as one that admits a draft; got '$pr_policy'"
 
-pr_fyi_draft="$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; item = {"id": "F1", "severity": "FYI", "locations": []}; entry = {"explanation": "one line", "example": None, "fix": None, "draft": "Ask for the changelog entry here.", "existing_comment": None}; print("|".join(review_render.item_problems("F1", entry, item, None)))' "$ROOT/skills/coding/pablo-code-review/scripts")"
+pr_fyi_draft="$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; item = {"id": "F1", "severity": "FYI", "locations": []}; entry = {"explanation": "one line", "example": None, "fix": None, "draft": "Ask for the changelog entry here.", "existing_comment": None, "no_match_reason": None}; print("|".join(review_render.item_problems("F1", entry, item, None)))' "$ROOT/skills/coding/pablo-code-review/scripts")"
 pr_report "pablo-code-review render: a draft on a FYI item is rejected by the item rules themselves" \
   "$([ "$pr_fyi_draft" = 'interpretation.json: items.F1.draft: must be null for FYI' ] && echo 1 || echo 0)" \
   "the item rules of a FYI item say nothing about its draft, or they ask for another reason to reject it; got '$pr_fyi_draft'"
@@ -3129,7 +3193,7 @@ def check(style, sheet, wanted):
 pr_report "pablo-code-review render: the style layer outranks typebase on the cells: the padding and the line-height of td and th stand, without !important" \
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE, "table td", [("padding", ".3rem .6rem"), ("line-height", "1.45")]) and check(review_render.HTML_STYLE, "table th", [("padding", ".3rem .6rem"), ("line-height", "1.45")]))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_cascade_check")" "a cell rule of one element loses to typebase's table td, or the padding or the line-height of the cells changed"
 pr_report "pablo-code-review render: the style layer outranks typebase on the list items: the line-height of ul li and ol li stands, without !important" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE, "ul li", [("line-height", "1.45")]) and check(review_render.HTML_STYLE, "ol li", [("line-height", "1.45")]))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_cascade_check")" "a list item rule of one element loses to typebase's ul li, or the line-height of the items changed"
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE, "ul li", [("line-height", "1.55")]) and check(review_render.HTML_STYLE, "ol li", [("line-height", "1.55")]))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_cascade_check")" "a list item rule of one element loses to typebase's ul li, or the line-height of the items changed"
 
 # The design tokens of the report: one colour per severity, in the light scheme and in the dark one.
 pr_token_check="$pr_css_analyzer"'
@@ -4131,7 +4195,7 @@ def reverts(style):
     rules = css_declarations(style)
     html, table, head = rules.get("html", {}), rules.get("table", {}), rules.get("th", {})
     cells = [rules.get("table th", {}), rules.get("table td", {})]
-    ok = html.get("font-size") == "100%" and html.get("font-family") == "system-ui, sans-serif"
+    ok = html.get("font-size") == "112.5%" and html.get("font-family") == "system-ui, sans-serif"
     ok = ok and table.get("border-collapse") == "collapse" and table.get("border-spacing") == "0" and table.get("overflow-x") == "auto"
     wanted = {"border": "1px solid var(--line)", "padding": ".3rem .6rem", "line-height": "1.45", "text-align": "left", "vertical-align": "top"}
     ok = ok and all(cell.get(prop) == value for cell in cells for prop, value in wanted.items())
@@ -4139,6 +4203,264 @@ def reverts(style):
 '
 pr_report "pablo-code-review render: the page style reverts what the base sheets fix on html, table and th, td and keeps the borders" \
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(reverts(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_revert_check")" "page style does not revert the base sheets"
+
+# The type scale of the page (T27-T34): 18px root, a floor of .85rem, one heading scale, tracking, measure, weights, tabular numbers.
+pr_scale_check="$pr_css_analyzer"'
+def size_values(style):
+    """Every font-size the sheet declares, the shorthand `font` size included, from every rule."""
+    found = []
+    for head, body in css_rules(style):
+        if head.startswith("@"):
+            continue
+        for part in body.split(";"):
+            if ":" not in part:
+                continue
+            prop, value = (x.strip() for x in part.split(":", 1))
+            if prop == "font-size":
+                found.append((head, value))
+            elif prop == "font" and value != "inherit":
+                found.append((head, value.split("/")[0]))
+    return found
+
+def root_tokens(style):
+    first = [body for head, body in css_rules(style) if head == ":root"][0]
+    return dict((k.strip(), v.strip()) for k, v in (p.split(":", 1) for p in first.split(";") if ":" in p))
+
+def root_scale(style):
+    rules = css_declarations(style)
+    return 1 if rules["html"].get("font-size") == "112.5%" and rules["body"].get("font") == "1rem/1.55 system-ui, sans-serif" else 0
+
+def floor(style):
+    allowed = {"112.5%", "var(--fs-min)", "var(--fs-ui)", "var(--fs-h1)", "var(--fs-h2)", "var(--fs-h3)", "1rem", "max(var(--fs-min), .875em)"}
+    tokens = root_tokens(style)
+    sizes = size_values(style)
+    return 1 if sizes and all(value in allowed for _, value in sizes) and tokens.get("--fs-min") == ".85rem" and tokens.get("--fs-ui") == ".9rem" and "px" not in "".join(value for _, value in sizes) else 0
+
+def heading_scale(style):
+    rules, tokens = css_declarations(style), root_tokens(style)
+    for tag in ("h1", "h2", "h3"):
+        decl = rules[tag]
+        if decl.get("font-size") != "var(--fs-" + tag + ")" or decl.get("line-height") != "1.2":
+            return 0
+        clamp = tokens.get("--fs-" + tag, "")
+        low = re.match(r"clamp\(([0-9.]+)rem,", clamp)
+        if not low or float(low.group(1)) < 1.05:
+            return 0
+    return 1 if all(rules[tag].get("text-wrap") == "balance" for tag in ("h1", "h2", "h3")) else 0
+
+def tracking(style):
+    rules, tokens = css_declarations(style), root_tokens(style)
+    if tokens.get("--track-head") != "-.015em" or tokens.get("--track-caps") != ".05em":
+        return 0
+    if not all(rules[tag].get("letter-spacing") == "var(--track-head)" for tag in ("h1", "h2")):
+        return 0
+    upper = [sel for sel, decl in rules.items() if decl.get("text-transform") == "uppercase"]
+    return 1 if upper and all(rules[sel].get("letter-spacing") == "var(--track-caps)" for sel in upper) else 0
+
+def measure(style):
+    rules = css_declarations(style)
+    prose = rules.get("p", {})
+    tables = [decl for sel, decl in rules.items() if re.search(r"\b(table|td|th|tr)\b", sel)]
+    return 1 if prose.get("max-width") == "72ch" and prose.get("text-wrap") == "pretty" and not any("text-wrap" in decl for decl in tables) else 0
+
+def weights(style):
+    values = [value for head, body in css_rules(style) if not head.startswith("@") for part in body.split(";") if part.strip().startswith("font-weight") for value in [part.split(":", 1)[1].strip()]]
+    return 1 if values and all(int(value) >= 400 for value in values if value.isdigit()) else 0
+
+def tabular(style):
+    rules = css_declarations(style)
+    return 1 if all(rules[sel].get("font-variant-numeric") == "tabular-nums" for sel in (".id-cell", ".group-count")) else 0
+
+def leading(style):
+    rules = css_declarations(style)
+    lists = [rules[sel].get("line-height") for sel in ("ul li", "ol li")]
+    cells = [rules[sel].get("line-height") for sel in ("table td", "table th")]
+    return 1 if lists == ["1.55", "1.55"] and cells == ["1.45", "1.45"] else 0
+'
+pr_scale() {
+  pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print('"$1"'(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_scale_check"
+}
+pr_report "pablo-code-review render: the root is 112.5% and the body reads 1rem over 1.55" "$(pr_scale root_scale)" "root or body size wrong"
+pr_report "pablo-code-review render: every font size of the page reaches .85rem, through the scale tokens, with no px size" "$(pr_scale floor)" "a font size sits below the floor or off the scale"
+pr_report "pablo-code-review render: h1, h2, h3 use one clamp scale of rem, a line-height of 1.2 and balanced wrapping" "$(pr_scale heading_scale)" "heading scale wrong"
+pr_report "pablo-code-review render: headings track tight and every uppercase label tracks .05em" "$(pr_scale tracking)" "tracking wrong"
+pr_report "pablo-code-review render: paragraphs hold a 72ch measure with pretty wrapping and tables never wrap-balance" "$(pr_scale measure)" "prose measure wrong"
+pr_report "pablo-code-review render: every numeric font weight is 400 or more" "$(pr_scale weights)" "a font weight is below 400"
+pr_report "pablo-code-review render: the id column and the group count use tabular numbers" "$(pr_scale tabular)" "tabular numbers missing"
+pr_report "pablo-code-review render: list items read at 1.55 while table cells keep 1.45" "$(pr_scale leading)" "list or cell leading wrong"
+
+# WCAG 2.x relative luminance over the colour tokens of both schemes: every text colour of the page against the surfaces it
+# sits on, the severity colours also against their own 14% tint, the diff colours against their own 12% tint over surface-2.
+pr_contrast_check="$pr_css_analyzer"'
+def channels(value):
+    value = value.strip()
+    if value.startswith("#"):
+        return [int(value[i:i + 2], 16) for i in (1, 3, 5)]
+    return [float(n) for n in re.findall(r"[0-9.]+", value)[:3]]
+
+def mix(top, bottom, share):
+    return [t * share + b * (1 - share) for t, b in zip(top, bottom)]
+
+def luminance(rgb):
+    lin = [((c / 255) / 12.92) if c / 255 <= 0.04045 else (((c / 255) + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+def ratio(fg, bg):
+    hi, lo = sorted((luminance(fg), luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+def tokens_of(style):
+    roots = [body for head, body in css_rules(style) if head == ":root"]
+    def parse(body):
+        return dict((k.strip(), v.strip()) for k, v in (p.split(":", 1) for p in body.split(";") if ":" in p))
+    light = parse(roots[0])
+    dark = dict(light)
+    dark.update(parse(roots[1]))
+    return light, dark
+
+def contrast(style):
+    light, dark = tokens_of(style)
+    rules = {}
+    for head, body in css_rules(style):
+        if head in (".diff-plus", ".diff-minus"):
+            rules.setdefault(head, dict((k.strip(), v.strip()) for k, v in (p.split(":", 1) for p in body.split(";") if ":" in p)))
+    dark_diff = dict((head, re.search(r"color: (#[0-9a-f]{6})", body).group(1)) for head, body in [(h, b) for hd, bd in css_rules(style) if hd.startswith("@media (prefers-color-scheme: dark)") for h, b in re.findall(r"(\.diff-[a-z]+) \{([^}]*)\}", bd)])
+    out = []
+    for scheme, tokens in (("light", light), ("dark", dark)):
+        surfaces = [channels(tokens[n]) for n in ("--bg", "--surface", "--surface-2")]
+        text = [min(ratio(channels(tokens[n]), s) for s in surfaces) for n in ("--fg", "--muted", "--accent")]
+        sev = []
+        for name in sorted(n for n in tokens if n.startswith("--s-")):
+            fg = channels(tokens[name])
+            sev.append(min([ratio(fg, s) for s in surfaces] + [ratio(fg, mix(fg, s, 0.14)) for s in surfaces]))
+        diff = []
+        for sel in (".diff-plus", ".diff-minus"):
+            fg = channels(dark_diff[sel] if scheme == "dark" else rules[sel]["color"])
+            tint = channels(re.search(r"rgba\(([^)]*)\)", rules[sel]["background"]).group(1))
+            diff.append(ratio(fg, mix(tint, surfaces[2], 0.12)))
+        focus = min(ratio(channels(tokens["--accent"]), s) for s in surfaces)
+        out.append((scheme, min(text + sev + diff), focus))
+    return out
+'
+pr_contrast() {
+  pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(" ".join("%s %.2f %.2f" % row for row in contrast(review_render.HTML_STYLE)))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_contrast_check"
+}
+pr_contrast_out="$(pr_contrast)"
+pr_report "pablo-code-review render: every text, severity and diff colour reaches 4.5:1 in both schemes (WCAG luminance)" \
+  "$(echo "$pr_contrast_out" | awk 'NF==6 && $2>=4.5 && $5>=4.5 {print 1; exit} {print 0; exit}')" "a text colour falls below 4.5:1: $pr_contrast_out"
+pr_report "pablo-code-review render: the accent keeps 3:1 against bg, surface and surface-2 in both schemes, for the focus ring" \
+  "$(echo "$pr_contrast_out" | awk 'NF==6 && $3>=3 && $6>=3 {print 1; exit} {print 0; exit}')" "the focus ring colour falls below 3:1: $pr_contrast_out"
+
+# The fluid layout and the accessibility of the page (T37-T47), read from the sheet and the head of the page: main is fluid,
+# no fixed width outgrows a phone, the phone block, the dialogs, the hit areas, the focus ring and the motion.
+pr_fluid_check="$pr_css_analyzer"'
+def declared(body):
+    return [tuple(x.strip() for x in part.split(":", 1)) for part in body.split(";") if ":" in part]
+
+def plain(style):
+    return [([s.strip() for s in head.split(",")], declared(body)) for head, body in css_rules(style) if not head.startswith("@")]
+
+def fluid_main(style):
+    main = css_declarations(style).get("main", {})
+    return 1 if main.get("width") == "min(100% - 2rem, 90rem)" and main.get("margin") == "0 auto" and main.get("padding") == "1.5rem 0 4rem" and "max-width" not in main and "60rem" not in style else 0
+
+def fixed_widths(style):
+    relative = re.compile(r"%|vw|vh|vmin|vmax|\dch\b|var\(")
+    for selectors, decls in plain(style):
+        for prop, value in decls:
+            if prop not in ("width", "min-width", "max-width", "flex-basis"):
+                continue
+            if relative.search(value) or value in ("auto", "none", "0", "max-content", "min-content", "fit-content"):
+                continue
+            found = re.fullmatch(r"([0-9.]+)(rem|em|px)", value)
+            if found and float(found.group(1)) / (16 if found.group(2) == "px" else 1) <= 16:
+                continue
+            return 0
+    return 1
+
+def phone(style):
+    media = [(head, body) for head, body in css_rules(style) if head == "@media (max-width: 40rem)"]
+    if len(media) != 1:
+        return 0
+    inner = css_declarations(media[0][1])
+    bar = inner.get(".postit-bar", {})
+    wanted = inner.get(".facts", {}).get("grid-template-columns") == "1fr" and [bar.get(k) for k in ("left", "right", "bottom")] == [".5rem"] * 3 \
+        and inner.get(".postit-result", {}).get("max-width") == "none" and inner.get("main", {}).get("padding-bottom") == "8rem"
+    start = style.index("@media (max-width: 40rem)")
+    after = all(0 <= style.find(name + " {") < start for name in (".facts", ".postit-bar", ".postit-result", "main"))
+    stacked = any(re.search(r"\b(table|tr|td|th)\b", selector) for selector in inner)
+    return 1 if wanted and after and not stacked else 0
+
+def dialogs(style):
+    rules = plain(style)
+    card = [decls for selectors, decls in rules if {".finding-dialog", ".postit-confirm"} <= set(selectors)]
+    if len(card) != 1:
+        return 0
+    props = dict(card[0])
+    if not all(k in props for k in ("border", "background", "color", "box-shadow")) or props.get("border-radius") != "10px":
+        return 0
+    painters = [selectors for selectors, decls in rules if set(selectors) & {".finding-dialog", ".postit-confirm"} and any(k in ("box-shadow", "border-radius") for k, _ in decls)]
+    if len(painters) != 1:
+        return 0
+    for name in (".finding-dialog", ".postit-confirm"):
+        own = [decls for selectors, decls in rules if selectors == [name] and any(k == "width" for k, _ in decls)]
+        if len(own) != 1 or not dict(own[0]).get("width", "").startswith("min(92vw,"):
+            return 0
+        if [v for k, v in own[0] if k == "max-height"] != ["90vh", "90dvh"]:
+            return 0
+    return 1
+
+def tables(style):
+    rules = css_declarations(style)
+    box = rules.get("table", {})
+    cells = [rules.get(sel, {}).get("white-space") for sel in (".source-cell", ".place-cell")]
+    return 1 if box.get("display") == "block" and box.get("overflow-x") == "auto" and cells == ["nowrap", "nowrap"] and rules.get(".title-cell", {}).get("min-width") == "min(16rem, 60vw)" and [v for selectors, decls in plain(style) if selectors == [".postit-result"] for k, v in decls if k == "max-width"][:1] == ["min(22rem, 100%)"] else 0
+
+def hit(style):
+    roots = [body for head, body in css_rules(style) if head == ":root"]
+    coarse = [body for head, body in css_rules(style) if head == "@media (pointer: coarse)"]
+    if len(roots) != 2 or ("--hit", "2.25rem") not in declared(roots[0]) or "--hit" in roots[1] or len(coarse) != 1:
+        return 0
+    if css_declarations(coarse[0]).get("body", {}).get("--hit") != "2.5rem":
+        return 0
+    rules = css_declarations(style)
+    controls = (".bar button", ".bar .jump", ".postit-bar button", "details > summary", ".finding-close", ".postit-confirm button")
+    if not all(rules.get(sel, {}).get("min-height") == "var(--hit)" for sel in controls):
+        return 0
+    return 1 if "min-height" not in rules.get(".postit-box", {}) else 0
+
+def focus(style):
+    ring = css_declarations(style).get(":focus-visible", {})
+    heads = " ".join(head for head, body in css_rules(style))
+    return 1 if ring.get("outline") == "2px solid var(--accent)" and ring.get("outline-offset") == "2px" and not re.search(r":focus(?![-\w])", heads) and not re.search(r"outline:\s*(none|0)\b", style) else 0
+
+def motion(style):
+    calm = [body for head, body in css_rules(style) if head == "@media (prefers-reduced-motion: no-preference)"]
+    rest = style
+    for body in calm:
+        rest = rest.replace(body, "")
+    return 1 if calm and "transition" in "".join(calm) and not re.search(r"\b(transition|animation|scroll-behavior)", rest) else 0
+
+def nesting(style):
+    rules = css_declarations(style)
+    return 1 if rules.get(".finding-dialog > .finding", {}).get("background") == "none" and rules.get(".finding", {}).get("border-left") == "3px solid var(--sev, var(--line))" and "border" not in "".join(rules[".finding-dialog > .finding"]) else 0
+'
+pr_fluid() {
+  pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print('"$1"'(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_fluid_check"
+}
+pr_report "pablo-code-review render: main is fluid, min(100% - 2rem, 90rem), with no max-width and no 60rem" "$(pr_fluid fluid_main)" "main is not fluid"
+pr_report "pablo-code-review render: every fixed width, min-width, max-width and flex-basis is relative or at most 16rem, so none outgrows 390px" "$(pr_fluid fixed_widths)" "a fixed width exceeds 16rem without a relative term"
+pr_report "pablo-code-review render: the phone block under 40rem stacks the facts, stretches the postit bar and result, pads the bottom, and comes after the base rules without stacking tables" "$(pr_fluid phone)" "phone block wrong"
+pr_report "pablo-code-review render: both dialogs size by min(92vw, ...) with 90vh then 90dvh and share one grouped card rule" "$(pr_fluid dialogs)" "dialog sizing or the grouped card rule wrong"
+pr_report "pablo-code-review render: tables scroll in their own box, source and place cells stay nowrap, the Title cell has a fluid min-width and the result is capped at min(22rem, 100%)" "$(pr_fluid tables)" "table scroll, nowrap or fluid widths wrong"
+pr_report "pablo-code-review render: --hit is 2.25rem in the light root, 2.5rem on body for a coarse pointer, the controls reach it and the postit checkbox stays native" "$(pr_fluid hit)" "hit areas wrong"
+pr_report "pablo-code-review render: focus is a 2px accent :focus-visible ring and no bare :focus or outline removal exists" "$(pr_fluid focus)" "focus ring wrong"
+pr_report "pablo-code-review render: every transition, animation and smooth scroll sits under prefers-reduced-motion: no-preference" "$(pr_fluid motion)" "motion outside no-preference"
+pr_report "pablo-code-review render: a finding inside the dialog drops its own background and keeps the severity border" "$(pr_fluid nesting)" "nested box kept"
+pr_report "pablo-code-review render: the viewport meta is exactly width=device-width, initial-scale=1 and nothing blocks zoom" \
+  "$([ "$(grep -c -F '<meta name="viewport" content="width=device-width, initial-scale=1">' "$pr_html")" = 1 ] && [ "$(grep -c 'name="viewport"' "$pr_html")" = 1 ] && ! grep -Eq 'maximum-scale|user-scalable|minimum-scale' "$pr_html" && echo 1 || echo 0)" "viewport meta wrong or zoom blocked"
+pr_report "pablo-code-review render: role=status marks the postit status element once and nowhere else" \
+  "$(pr_py 'page = open(sys.argv[2]).read(); print(1 if page.count("\"role\", \"status\"") == 1 and "role=\"status\"" not in page and re.search(r"postitStatus = document.createElement[^\n]*\n[^\n]*\n[^\n]*setAttribute\(\"role\", \"status\"\)", page) else 0)' "$pr_html")" "the status role is missing, repeated or off the postit status element"
 
 pr_variant hostile-code 'doc["items"]["B1"]["fix"] = "```ts\nconst s = \"</script><img src=x onerror=alert(7)>\";\n```"
 doc["items"]["H1"]["example"] = "```text\n<!-- </script><script>alert(8)</script> -->\n```"'
@@ -4198,7 +4520,8 @@ pr_variant question-only \
 for entry in doc["items"].values():
     entry["draft"] = "Is this intended?"
     entry["example"] = None
-    entry["existing_comment"] = None'
+    entry["existing_comment"] = None
+    entry["no_match_reason"] = "No earlier comment raises this question."'
 pr_report "pablo-code-review render: a round of questions alone shows no finding and names every question" \
   "$([ "$status" -eq 0 ] && grep -qxF -- 'No findings.' "$pr_vrep" && grep -q '^- QUESTION: 12 items ' "$pr_vrep" && echo 1 || echo 0)" \
   "exit $status, output $pr_render_out"
@@ -4503,9 +4826,21 @@ function fire(node, type, extra) {
 function fakeElement(tag) {
   const node = {
     tagName: tag.toUpperCase(), nodeType: 1, children: [], parentNode: null,
-    className: "", value: "", checked: false, id: "", textContent: "", hidden: false, open: false, handlers: {},
+    className: "", value: "", checked: false, id: "", textContent: "", hidden: false, open: false, handlers: {}, style: {},
   };
   node.setAttribute = (name, value) => { node[name] = value; };
+  node.removeAttribute = (name) => { if (name === "style") node.style = {}; else delete node[name]; };
+  node.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 });
+  node.setPointerCapture = (id) => { node.captured = id; };
+  node.releasePointerCapture = () => { node.captured = null; };
+  node.cloneNode = (deep) => {
+    const copy = fakeElement(tag);
+    const skip = ["children", "parentNode", "handlers", "style", "classList"];
+    for (const key of Object.keys(node)) if (!skip.includes(key) && typeof node[key] !== "function") copy[key] = node[key];
+    copy.style = { ...node.style };
+    if (deep) copy.append(...node.children.map((kid) => (kid.cloneNode ? kid.cloneNode(true) : { ...kid, parentNode: null })));
+    return copy;
+  };
   node.append = (...kids) => { for (const kid of kids) { detach(kid); kid.parentNode = node; node.children.push(kid); } };
   node.prepend = (...kids) => { for (const kid of kids) { detach(kid); kid.parentNode = node; node.children.unshift(kid); } };
   node.before = (kid) => {
@@ -5678,6 +6013,18 @@ if (kind === "raised-tags") {
     && bare[0] === 0 && bare[1].join() === "raised-tag:already raised"
     && hostile[0] === 0 && hostile[1].join() === "raised-tag:already raised by <b>x</b>" && !hostile[2]);
 }
+// The chip of a severity carries the severity word as its text, whatever the case of the cell, in its own class.
+if (kind === "sev-text") {
+  eval(["span", "severityChip"].map((name) => block(js, name)).join("\n"));
+  const words = ["BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI"];
+  const chips = words.map((word) => {
+    const cell = document.createElement("td");
+    cell.textContent = " " + word + " ";
+    severityChip(cell);
+    return cell.children.length === 1 ? [cell.children[0].className, cell.children[0].textContent] : [];
+  });
+  say(chips.every((chip, at) => chip[0] === "sev sev-" + words[at].toLowerCase() && chip[1] === words[at]));
+}
 // A draft carrying markup closes no element and builds none: what the editor writes goes out as the text of a JSON
 // string, and the page it lives in gains no node from it.
 if (kind === "editor-hostile") {
@@ -5753,6 +6100,150 @@ if (kind === "editor-blank") {
     say(mine.draft === "   \n\t" && mine.edited === true && area.value === "   \n\t");
   }, () => say(0));
 }
+// The zoom of the diagram: the page over a tree whose flow block holds a rendered svg (or none), the script evaluated, and
+// mermaidZoom run the way main runs it once mermaid has drawn. The pure functions come back for the cases that read them.
+function zoomPage(rendered) {
+  buildPage();
+  const pre = document.querySelectorAll("pre").find((node) => hasClass(node, "mermaid"));
+  const svg = rendered ? el("svg") : null;
+  if (svg) {
+    svg.style.maxWidth = "400px";
+    svg.append(el("g"));
+    pre.append(svg);
+  }
+  eval(pageSource(js));
+  if (typeof mermaidZoom === "function") mermaidZoom();
+  const dialog = document.querySelectorAll("dialog").find((node) => hasClass(node, "zoom-dialog")) || null;
+  const inside = (selector) => (dialog ? dialog.querySelector(selector) : null);
+  const fn = (name) => { try { return eval("typeof " + name + ' === "function" ? ' + name + " : null"); } catch (error) { return null; } };
+  return {
+    pre, svg, dialog, button: pre.querySelector("button"), view: inside(".zoom-view"), stage: inside(".zoom-stage"),
+    plus: inside(".zoom-in"), minus: inside(".zoom-out"), reset: inside(".zoom-reset"), close: inside(".zoom-close"),
+    zoomAt: fn("zoomAt"), panBy: fn("panBy"), zoomTransform: fn("zoomTransform"),
+  };
+}
+const FULL = "Open the diagram full screen";
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// A page with no dialog fails the case on that fact, instead of failing it on a null the script then trips over.
+function needDialog(zoom) {
+  if (zoom.dialog && zoom.button && zoom.view && zoom.stage) return zoom;
+  say(0);
+  process.exit(0);
+}
+const shows = (zoom, text) => Boolean(zoom.stage) && zoom.stage.style.transform === text;
+if (kind === "zoom-button") {
+  const zoom = needDialog(zoomPage(true));
+  const buttons = zoom.pre.querySelectorAll("button");
+  const bare = zoom.pre.querySelectorAll("button").length === 1 ? buttons[0] : null;
+  const tools = zoom.dialog ? zoom.dialog.querySelectorAll("button").map((node) => node.textContent) : [];
+  say(hasClass(zoom.pre, "mermaid") && hasClass(zoom.pre, "mermaid-zoomable") && zoom.pre.title === FULL
+    && Boolean(bare) && hasClass(bare, "mermaid-zoom") && bare.type === "button" && bare["aria-haspopup"] === "dialog"
+    && bare["aria-label"] === FULL && bare.textContent === "Zoom"
+    && document.querySelectorAll("dialog").filter((node) => hasClass(node, "zoom-dialog")).length === 1
+    && zoom.dialog.open === false && zoom.dialog["aria-label"] === "Diagram" && zoom.dialog.parentNode === document.body
+    && same(tools, ["+", "-", "reset", "Close"]) && zoom.plus["aria-label"] === "Zoom in" && zoom.minus["aria-label"] === "Zoom out"
+    && zoom.plus.type === "button" && zoom.view.tabindex === "-1" && zoom.stage.parentNode === zoom.view
+    && zoom.stage.children.length === 0 && Boolean(zoom.dialog.querySelector(".zoom-tools")));
+}
+if (kind === "zoom-plain") {
+  const zoom = zoomPage(false);
+  say(zoom.pre.className === "mermaid" && !zoom.pre.title && !zoom.button && !zoom.dialog
+    && document.querySelectorAll("button").length === 0 && document.querySelectorAll("dialog").length === 0);
+}
+if (kind === "zoom-open") {
+  const zoom = needDialog(zoomPage(true));
+  focusedNode = null;
+  fire(zoom.pre, "click");
+  const clone = zoom.stage.children[0];
+  say(zoom.dialog.open === true && zoom.dialog.showModalCalls === 1 && zoom.stage.children.length === 1
+    && Boolean(clone) && clone !== zoom.svg && clone.tagName === "SVG" && clone.children.length === 1
+    && zoom.svg.parentNode === zoom.pre && zoom.svg.style.maxWidth === "400px"
+    && Object.keys(clone.style).length === 0 && focusedNode === zoom.view);
+}
+if (kind === "zoom-button-open") {
+  const zoom = needDialog(zoomPage(true));
+  focusedNode = null;
+  fire(zoom.button, "click");
+  const opened = zoom.dialog.open === true && zoom.dialog.showModalCalls === 1 && focusedNode === zoom.view;
+  zoom.dialog.close();
+  say(opened && zoom.dialog.open === false && focusedNode === zoom.button);
+}
+if (kind === "zoom-math") {
+  const zoom = zoomPage(true);
+  const start = { scale: 1, x: 0, y: 0 };
+  say(Boolean(zoom.zoomAt) && Boolean(zoom.panBy) && Boolean(zoom.zoomTransform)
+    && same(zoom.zoomAt(start, 2, 100, 50), { scale: 2, x: -100, y: -50 })
+    && zoom.zoomAt({ scale: 8, x: 0, y: 0 }, 1.25, 0, 0).scale === 8
+    && zoom.zoomAt({ scale: 0.25, x: 0, y: 0 }, 0.8, 0, 0).scale === 0.25
+    && same(zoom.panBy(start, 40, -40), { scale: 1, x: 40, y: -40 })
+    && zoom.zoomTransform({ scale: 2, x: -100, y: -50 }) === "translate(-100px, -50px) scale(2)");
+}
+if (kind === "zoom-controls") {
+  const zoom = needDialog(zoomPage(true));
+  fire(zoom.pre, "click");
+  const first = [];
+  fire(zoom.plus, "click");
+  first.push(shows(zoom, "translate(-100px, -75px) scale(1.25)"));
+  fire(zoom.minus, "click");
+  first.push(shows(zoom, "translate(0px, 0px) scale(1)"));
+  const wheel = fire(zoom.view, "wheel", { deltaY: -100, clientX: 0, clientY: 0 });
+  first.push(shows(zoom, "translate(0px, 0px) scale(1.25)") && wheel.defaultPrevented === true);
+  const key = (name) => fire(zoom.view, "keydown", { key: name });
+  key("0");
+  first.push(shows(zoom, "translate(0px, 0px) scale(1)"));
+  key("ArrowRight");
+  first.push(shows(zoom, "translate(40px, 0px) scale(1)"));
+  key("ArrowUp");
+  first.push(shows(zoom, "translate(40px, -40px) scale(1)"));
+  key("0");
+  key("=");
+  first.push(shows(zoom, "translate(-100px, -75px) scale(1.25)"));
+  key("_");
+  first.push(shows(zoom, "translate(0px, 0px) scale(1)"));
+  fire(zoom.plus, "click");
+  fire(zoom.reset, "click");
+  first.push(shows(zoom, "translate(0px, 0px) scale(1)"));
+  say(first.length === 9 && first.every(Boolean));
+}
+if (kind === "zoom-drag") {
+  const zoom = needDialog(zoomPage(true));
+  fire(zoom.pre, "click");
+  const steps = [];
+  fire(zoom.view, "pointerdown", { clientX: 10, clientY: 10, pointerId: 7, button: 0 });
+  steps.push(hasClass(zoom.view, "dragging") && zoom.view.captured === 7);
+  fire(zoom.view, "pointermove", { clientX: 40, clientY: 30, pointerId: 7 });
+  steps.push(shows(zoom, "translate(30px, 20px) scale(1)"));
+  fire(zoom.view, "pointerup", { clientX: 40, clientY: 30, pointerId: 7 });
+  steps.push(!hasClass(zoom.view, "dragging"));
+  fire(zoom.view, "pointermove", { clientX: 90, clientY: 90, pointerId: 7 });
+  steps.push(shows(zoom, "translate(30px, 20px) scale(1)"));
+  say(steps.length === 4 && steps.every(Boolean));
+}
+if (kind === "zoom-close") {
+  const ways = [
+    (zoom) => fire(zoom.close, "click"),
+    (zoom) => zoom.dialog.close(),
+    (zoom) => fire(zoom.dialog, "click"),
+  ];
+  const results = ways.map((way) => {
+    const zoom = needDialog(zoomPage(true));
+    fire(zoom.button, "click");
+    fire(zoom.plus, "click");
+    fire(zoom.stage, "click");
+    const stayed = zoom.dialog.open === true;
+    focusedNode = null;
+    way(zoom);
+    const closed = zoom.dialog.open === false && zoom.stage.children.length === 0 && focusedNode === zoom.button && shows(zoom, "translate(0px, 0px) scale(1)");
+    fire(zoom.pre, "click");
+    return stayed && closed && zoom.dialog.open === true && shows(zoom, "translate(0px, 0px) scale(1)") && zoom.stage.children.length === 1;
+  });
+  say(results.length === 3 && results.every(Boolean));
+}
+if (kind === "zoom-wired") {
+  const run = js.indexOf("await mermaid.run(");
+  const wire = js.indexOf("mermaidZoom();");
+  say(run > 0 && wire > run && js.indexOf("mermaidZoom();", wire + 1) < 0 && js.indexOf("structure();") < wire);
+}
 JS
 # pr_node <script> <page> <case>: the node check prints 1 or 0; a machine without node reports the case as passing.
 pr_node() {
@@ -5790,6 +6281,8 @@ pr_report "pablo-code-review render: the boxes of an item with no draft and of a
 pr_report "pablo-code-review render: the Title cell of a raised row carries the tag already raised by the login, or already raised without one, as text and in no other row" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" raised-tags)" = 1 ] && echo 1 || echo 0)" \
   "the tag of a raised row is missing, names another text, lands in a row that was not raised, or a login became markup"
+pr_report "pablo-code-review render: each severity chip reads its severity word as text, in its own class" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sev-text)" = 1 ] && echo 1 || echo 0)" "a severity chip text differs from its severity word"
 
 # An item the payload holds is postable whatever it cites: several locations send the comment to the first, and no location
 # at all sends it as a general comment on the pull request.
@@ -6147,6 +6640,78 @@ def check(style):
 pr_report "pablo-code-review render: the style layer paints the dialog, its backdrop in both schemes, its close button, the hidden finding and the row, and the printed page hides the dialog" \
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_modal_style_check")" \
   "the dialog, its backdrop, its close button, the hidden finding or the row goes unpainted, the dark scheme states no backdrop, the printed page keeps the dialog, or the sheet reaches for !important"
+
+# The zoom of the mermaid diagram, node side: a rendered svg gets the button and the one closed dialog, a failed render
+# stays plain, opening shows a clone, the controls move the stage by the arithmetic of the plan and every way of closing
+# empties the stage and returns the focus. pr_node hides stderr; run the node script by hand to tell an assertion from a
+# harness error.
+pr_report "pablo-code-review render: a rendered diagram gets the Zoom button, the zoomable class and title and one closed dialog with its tools" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-button)" = 1 ] && echo 1 || echo 0)" \
+  "the zoom button, the title, the dialog or its tools are missing or doubled"
+pr_report "pablo-code-review render: a diagram mermaid failed to draw stays plain, with no button and no dialog" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-plain)" = 1 ] && echo 1 || echo 0)" \
+  "a plain diagram got a zoom trigger or a dialog"
+pr_report "pablo-code-review render: opening the zoom shows a clone of the svg with no style, keeps the original in the page and focuses the view" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-open)" = 1 ] && echo 1 || echo 0)" \
+  "the dialog was not opened once, the svg was not cloned or kept a style, or the view lost the focus"
+pr_report "pablo-code-review render: the Zoom button opens the dialog once and closing returns the focus to it" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-button-open)" = 1 ] && echo 1 || echo 0)" \
+  "the button did not open the dialog once, or the focus did not come back"
+pr_report "pablo-code-review render: zoomAt clamps the scale to 0.25-8 and anchors the point, panBy shifts, zoomTransform spells the transform" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-math)" = 1 ] && echo 1 || echo 0)" \
+  "the zoom arithmetic differs from the plan"
+pr_report "pablo-code-review render: the buttons and keys zoom about the view centre, the wheel about the pointer and prevents the scroll, 0 resets and the arrows pan by 40" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-controls)" = 1 ] && echo 1 || echo 0)" \
+  "a control moved the stage somewhere else than the plan states"
+pr_report "pablo-code-review render: a pointer drag pans the stage by its delta and the dragging class lasts only while the pointer is down" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-drag)" = 1 ] && echo 1 || echo 0)" \
+  "the drag did not pan, or the class outlived the pointer"
+pr_report "pablo-code-review render: Close, the close event and a backdrop click each close the zoom, empty the stage, return the focus and reset the scale" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-close)" = 1 ] && echo 1 || echo 0)" \
+  "a way of closing left the stage, the focus or the scale behind"
+pr_report "pablo-code-review render: mermaidZoom runs once, in main, after the structure of the page and after mermaid drew the diagram" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" zoom-wired)" = 1 ] && echo 1 || echo 0)" \
+  "the zoom is wired before the render, before structure(), or more than once"
+
+pr_zoom_check="$pr_fluid_check"'
+def zoom_style(style):
+    base = style.split("@media print")[0]
+    rules = css_declarations(base)
+    each = plain(base)
+    def own(name):
+        return [decls for selectors, decls in each if selectors == [name]]
+    if rules.get(".mermaid-zoomable", {}).get("cursor") != "zoom-in" or rules[".mermaid-zoomable"].get("position") != "relative":
+        return 0
+    pill = rules.get(".mermaid-zoom", {})
+    if pill.get("position") != "absolute" or pill.get("min-height") != "var(--hit)" or not pill.get("font-size", "").startswith("var(--fs-"):
+        return 0
+    card = [decls for selectors, decls in each if {".finding-dialog", ".postit-confirm", ".zoom-dialog"} <= set(selectors)]
+    if len(card) != 1 or [v for k, v in card[0] if k == "border-radius"] != ["10px"]:
+        return 0
+    sized = own(".zoom-dialog")
+    if len(sized) != 1 or ("width", "96vw") not in sized[0] or [v for k, v in sized[0] if k == "height"] != ["92vh", "92dvh"] or any(k == "display" for k, _ in sized[0]):
+        return 0
+    opened = rules.get(".zoom-dialog[open]", {})
+    if opened.get("display") != "flex" or opened.get("flex-direction") != "column":
+        return 0
+    view = rules.get(".zoom-view", {})
+    if view.get("overflow") != "hidden" or view.get("touch-action") != "none" or view.get("cursor") != "grab":
+        return 0
+    if rules.get(".zoom-view.dragging", {}).get("cursor") != "grabbing" or rules.get(".zoom-stage", {}).get("transform-origin") != "0 0":
+        return 0
+    svg = rules.get(".zoom-stage svg", {})
+    if [svg.get(k) for k in ("width", "height", "max-width")] != ["100%", "100%", "none"]:
+        return 0
+    printed = [body for head, body in css_rules(style) if head == "@media print"]
+    hidden = css_declarations(printed[0]) if printed else {}
+    return 1 if all(hidden.get(name, {}).get("display") == "none" for name in (".zoom-dialog", ".mermaid-zoom")) else 0
+'
+pr_report "pablo-code-review render: the zoom styles - zoom-in cursor, the dialog in the card rule and sized in viewport units, display only when open, the view grabs, the stage anchors at its corner, print hides both" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(zoom_style(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_zoom_check")" \
+  "a zoom rule is missing or wrong, the closed dialog has a display, or print keeps the zoom"
+pr_report "pablo-code-review render: the zoom adds no script element and every script still comes from the pinned jsdelivr packages" \
+  "$([ "$(grep -c '<script src=' "$pr_html")" = 6 ] && [ "$(grep -c '<script src="https://cdn.jsdelivr.net/npm/' "$pr_html")" = 6 ] && echo 1 || echo 0)" \
+  "the page loads a script it did not load before"
 
 # pablo-code-review postit: which items of a round become review comments, the selection they fill and the plan that
 # carries them. The render base round holds the interpretation, the comments and the items of the pipeline fixture.
@@ -6582,6 +7147,20 @@ out="$(python3 "$code_review" postit "$pr_c_root/postit-no-draft" --selection "$
 status=$?
 pr_report "pablo-code-review postit: an interpretation.json item without its draft is exit 1 with the missing key and no traceback" \
   "$([ "$status" -eq 1 ] && [ "$out" = 'code-review: interpretation.json: items.H1: missing key "draft"' ] && echo 1 || echo 0)" \
+  "exit $status, output '$out'"
+
+# The per-item decision is the same rule here: an item with candidates and no decision is refused with the line render gives.
+cp -R "$pr_postit_work" "$pr_c_root/postit-undecided"
+python3 - "$pr_c_root/postit-undecided/interpretation.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["items"]["G1"]["no_match_reason"] = None
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PY
+out="$(python3 "$code_review" postit "$pr_c_root/postit-undecided" --selection "$pr_postit_work/selection.json" 2>&1)"
+status=$?
+pr_report "pablo-code-review postit: an item with candidates and no decision is exit 1 with the decision line" \
+  "$([ "$status" -eq 1 ] && [ "$out" = 'code-review: interpretation.json: items.G1.no_match_reason: must be a single non-empty line when existing_comment is null and the item has 6 candidate comments' ] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
 # An item whose draft is null is postable only with a body the user typed: the shared rule refuses the comment left
@@ -7229,6 +7808,18 @@ pr_report "pablo-code-review serve: an interpretation.json item without its draf
   "$([ "$pr_s_status" = 1 ] && [ "$pr_s_err" = 'code-review: interpretation.json: items.H2: missing key "draft"' ] && [ ! -s "$dir/open.log" ] && echo 1 || echo 0)" \
   "status '$pr_s_status', stderr '$pr_s_err'"
 
+dir="$(pr_serve_fresh undecided)"
+python3 - "$dir/work/interpretation.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["items"]["G1"]["no_match_reason"] = None
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PY
+pr_serve_run "$dir" "$dir/work"
+pr_report "pablo-code-review serve: an item with candidates and no decision is exit 1 with the decision line, and nothing opens" \
+  "$([ "$pr_s_status" = 1 ] && [ "$pr_s_err" = 'code-review: interpretation.json: items.G1.no_match_reason: must be a single non-empty line when existing_comment is null and the item has 6 candidate comments' ] && [ ! -s "$dir/open.log" ] && echo 1 || echo 0)" \
+  "status '$pr_s_status', stderr '$pr_s_err'"
+
 dir="$(pr_serve_fresh timeout)"
 pr_serve_run "$dir" "$dir/work" --timeout 0
 bad_status="$pr_s_status"
@@ -7794,6 +8385,62 @@ pr_report "pablo-code-review prepare: a PR whose head moved opens the next round
   "$([ "$status" -eq 0 ] && [ "$got" = '2 12' ] && echo 1 || echo 0)" \
   "exit $status, round and prior '$got', output '$out'"
 
+# pablo-code-review review_model: candidates and their entries (TS-1).
+# pr_model <python statements printing the result>: runs them with review_model importable.
+pr_model() {
+  python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$1" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import review_model
+exec(sys.argv[2])
+PY
+}
+got="$(pr_model 'print([review_model.related_path(a, b) for a, b in [("RequestContext.scala", "ReaderRequestContext.scala"), ("src/order.ts", "src/order.ts"), ("a/order.ts", "b/order.ts"), ("order.ts", "sortOrder.ts"), ("request_context.py", "reader_request_context.py"), ("test.py", "latest.py"), ("RequestContext.ts", "ReaderRequestContext.scala")]])')"
+pr_report "pablo-code-review comments: related_path joins paths whose stems end alike at a word boundary and the same extension" \
+  "$([ "$got" = '[True, True, True, True, True, False, False]' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(pr_model 'doc = {"id": 501, "kind": "inline", "path": "src/main/scala/RequestContext.scala", "line": 20, "original_line": 20}
+items = [{"id": "X1", "severity": "HIGH", "locations": [{"path": "src/main/scala/reader/ReaderRequestContext.scala", "start": 40, "end": 44}]}]
+print(json.dumps(review_model.candidates([doc], items)))')"
+pr_report "pablo-code-review comments: an inline comment on a related path is a candidate at any line" \
+  "$([ "$got" = '{"X1": [501]}' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(pr_model 'comments = [
+    {"id": 8001, "kind": "review", "path": None, "line": None, "original_line": None},
+    {"id": 7001, "kind": "issue", "path": None, "line": None, "original_line": None},
+]
+items = [
+    {"id": "G2", "severity": "GAP", "locations": []},
+    {"id": "F1", "severity": "FYI", "locations": []},
+]
+print(json.dumps(review_model.candidates(comments, items)))')"
+pr_report "pablo-code-review comments: review and issue comments are candidates of every item except FYI" \
+  "$([ "$got" = '{"G2": [7001, 8001]}' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(pr_model 'def comment(id, body, line, original):
+    return {"id": id, "kind": "inline", "author": "asmith", "path": "src/pay.ts", "line": line, "original_line": original, "body": body}
+doc = {"status": "checked", "candidates": {"B1": [9005, 9004, 9006, 9007]}, "comments": [
+    comment(9004, "Is the retry bounded?", None, 31),
+    comment(9005, "x" * 120, 5, 5),
+    comment(9006, "a\n" * 60 + "b", 6, 6),
+    {"id": 9007, "kind": "review", "author": None, "path": None, "line": None, "original_line": None, "body": "Short   body\n here"},
+]}
+entries = review_model.candidate_entries(doc, "B1")
+print(json.dumps(entries[0]), len(entries[1]["excerpt"]), len(entries[2]["excerpt"]), entries[2]["excerpt"].endswith("..."), "\n" in entries[2]["excerpt"], json.dumps(entries[3]))')"
+want='{"id": 9004, "author": "asmith", "path": "src/pay.ts", "line": 31, "excerpt": "Is the retry bounded?"} 120 120 True False {"id": 9007, "author": null, "path": null, "line": null, "excerpt": "Short body here"}'
+pr_report "pablo-code-review comments: a candidate entry carries id, author, path, line and a one-line excerpt of at most 120 characters" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(pr_model 'checked = {"status": "checked", "candidates": {"H2": [9001], "L1": [9001, 9002]}, "comments": []}
+tpl = {"schema": "s", "items": {"H2": {"explanation": "e", "candidates": []}, "L1": {"candidates": [5]}, "N1": {"candidates": []}}, "prior": []}
+before = json.dumps(tpl)
+out = review_model.with_candidates(tpl, checked)
+unchecked = review_model.with_candidates(tpl, {"status": "not_checked", "candidates": {}, "comments": []})
+print(json.dumps(out["items"]), out["schema"], json.dumps(tpl) == before, json.dumps(unchecked["items"]), review_model.candidate_ids({"status": "not_checked", "candidates": {"H2": [1]}}, "H2"), review_model.candidate_ids(checked, "zz"))')"
+want='{"H2": {"explanation": "e", "candidates": [9001]}, "L1": {"candidates": [9001, 9002]}, "N1": {"candidates": []}} s True {"H2": {"explanation": "e", "candidates": []}, "L1": {"candidates": []}, "N1": {"candidates": []}} [] []'
+pr_report "pablo-code-review comments: with_candidates fills only the candidates and not_checked empties them" \
+  "$([ "$got" = "$want" ] && echo 1 || echo 0)" "got '$got', want '$want'"
+
 # pablo-code-review comments, through the fake gh.
 pr_m_base="$(pr_collected comments-base "$pr_merge")"
 python3 "$code_review" finalize "$pr_m_base" > /dev/null 2>&1
@@ -7810,13 +8457,20 @@ pr_comments() {
 pr_m_run="$(pr_m_copy comments-run)"
 pr_comments "$pr_m_run"
 pr_m_doc="$pr_m_run/comments.json"
-pr_report "pablo-code-review comments: a comment 3 lines away is a candidate" \
-  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments ok; comments: 9' ] && [ "$(pr_json "$pr_m_doc" '9002 in doc["candidates"]["H2"]')" = True ] && echo 1 || echo 0)" \
-  "exit $status, output '$pr_m_out', H2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H2"]')'"
+pr_m_tpl="$pr_m_run/interpretation.template.json"
+got="$(pr_json "$pr_m_tpl" 'json.dumps({k: v["candidates"] for k, v in doc["items"].items() if k in ("H2", "B1", "G2")}, sort_keys=True)')"
+want_tpl='{"B1": [7001, 8001, 9004, 9007], "G2": [7001, 8001], "H2": [7001, 8001, 9001, 9002, 9003, 9006]}'
+pr_report "pablo-code-review comments: comments writes each item's candidates into interpretation.template.json" \
+  "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments ok; comments: 9' ] && [ "$got" = "$want_tpl" ] && echo 1 || echo 0)" \
+  "exit $status, output '$pr_m_out', template candidates '$got', want '$want_tpl'"
 
-pr_report "pablo-code-review comments: a comment 4 lines away is not a candidate" \
-  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["H2"]')" = False ] && [ "$(pr_json "$pr_m_doc" '9003 in doc["candidates"]["L1"]')" = True ] && echo 1 || echo 0)" \
-  "exit $status, output '$pr_m_out', H2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H2"]')', L1 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["L1"]')'"
+pr_report "pablo-code-review comments: a comment on the item's path counts at any distance from its lines" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_doc" '[9002 in doc["candidates"]["H2"], 9003 in doc["candidates"]["H2"], 9001 in doc["candidates"]["L1"]]')" = '[True, True, True]' ] && echo 1 || echo 0)" \
+  "exit $status, H2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"]["H2"]')'"
+
+pr_report "pablo-code-review comments: the template keeps everything but the candidates it was written with" \
+  "$([ "$(pr_json "$pr_m_tpl" 'doc["schema"] + "|" + ",".join(sorted(doc["items"])) + "|" + str(doc["items"]["H2"]["explanation"] == "" and doc["items"]["H2"]["existing_comment"] is None and doc["items"]["H2"]["no_match_reason"] is None)')" = "pablo-code-review/interpretation/v2|B1,G1,G2,H1,H2,L1,L2,N1,Q1,Q2,Q3,Q4|True" ] && echo 1 || echo 0)" \
+  "template '$(head -c 300 "$pr_m_tpl")'"
 
 pr_m_fail="$(pr_m_copy comments-fail)"
 pr_comments "$pr_m_fail" FAKE_GH_FAIL=1
@@ -7825,13 +8479,21 @@ pr_report "pablo-code-review comments: a failed fetch records not checked" \
   "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments not checked: fake gh: simulated failure' ] && [ "$got" = 'not_checked|fake gh: simulated failure|0|0' ] && echo 1 || echo 0)" \
   "exit $status, output '$pr_m_out', comments.json '$got'"
 
+pr_report "pablo-code-review comments: a failed fetch empties the candidates of every item in the template" \
+  "$([ "$(pr_json "$pr_m_fail/interpretation.template.json" 'sorted(set(str(v["candidates"]) for v in doc["items"].values()))')" = "['[]']" ] && echo 1 || echo 0)" \
+  "template candidates '$(pr_json "$pr_m_fail/interpretation.template.json" 'sorted(set(str(v["candidates"]) for v in doc["items"].values()))')'"
+
 mkdir "$pr_g_root/range-out"
 (cd "$pr_g_repo" && pr_gh python3 "$code_review" prepare main..feature --out-dir "$pr_g_root/range-out" > /dev/null 2>&1)
 pr_g_range="$pr_g_root/range-out/widget-main..feature-r1.work"
+printf '{"keep": "as is"}\n' > "$pr_g_range/interpretation.template.json"
 pr_comments "$pr_g_range"
 pr_report "pablo-code-review comments: a range target has no comments file" \
   "$([ "$status" -eq 0 ] && [ "$pr_m_out" = 'code-review: comments not applicable (not a pull request)' ] && [ -f "$pr_g_range/manifest.json" ] && [ ! -e "$pr_g_range/comments.json" ] && echo 1 || echo 0)" \
   "exit $status, output '$pr_m_out', work dir holds '$(ls -A "$pr_g_range" 2>&1)'"
+pr_report "pablo-code-review comments: a range target leaves interpretation.template.json untouched" \
+  "$([ "$(cat "$pr_g_range/interpretation.template.json")" = '{"keep": "as is"}' ] && echo 1 || echo 0)" \
+  "template '$(cat "$pr_g_range/interpretation.template.json")'"
 
 pr_m_whole="$(pr_m_copy comments-whole-file)"
 python3 - "$pr_m_whole/items.json" <<'PY'
@@ -7841,12 +8503,12 @@ next(item for item in doc["items"] if item["id"] == "B1")["locations"] = [{"path
 json.dump(doc, open(sys.argv[1], "w"), indent=2)
 PY
 pr_comments "$pr_m_whole"
-pr_report "pablo-code-review comments: a whole-file location matches every inline comment on the path" \
-  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_whole/comments.json" 'doc["candidates"]["B1"]')" = '[9004, 9007]' ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review comments: a whole-file location lists the file's comments and the PR-level ones" \
+  "$([ "$status" -eq 0 ] && [ "$(pr_json "$pr_m_whole/comments.json" 'doc["candidates"]["B1"]')" = '[7001, 8001, 9004, 9007]' ] && echo 1 || echo 0)" \
   "exit $status, output '$pr_m_out', B1 candidates '$(pr_json "$pr_m_whole/comments.json" 'doc["candidates"]["B1"]')'"
 
-pr_report "pablo-code-review comments: an unlocated item gets no candidate" \
-  "$([ "$(pr_json "$pr_m_doc" 'doc["candidates"]["G2"]')" = '[]' ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review comments: an unlocated item gets only the PR-level comments" \
+  "$([ "$(pr_json "$pr_m_doc" 'doc["candidates"]["G2"]')" = '[7001, 8001]' ] && echo 1 || echo 0)" \
   "G2 candidates '$(pr_json "$pr_m_doc" 'doc["candidates"].get("G2")')'"
 
 pr_report "pablo-code-review comments: a comment on another path never matches" \
@@ -7893,6 +8555,12 @@ pr_comments "$pr_m_seed2" PYTHONHASHSEED=2
 pr_report "pablo-code-review comments: comments.json is byte-identical across hash seeds" \
   "$([ -s "$pr_m_seed1/comments.json" ] && cmp -s "$pr_m_seed1/comments.json" "$pr_m_seed2/comments.json" && echo 1 || echo 0)" \
   "files differ or are missing"
+pr_report "pablo-code-review comments: interpretation.template.json is byte-identical across hash seeds" \
+  "$([ -s "$pr_m_seed1/interpretation.template.json" ] && cmp -s "$pr_m_seed1/interpretation.template.json" "$pr_m_seed2/interpretation.template.json" && echo 1 || echo 0)" \
+  "files differ or are missing"
+pr_report "pablo-code-review comments: the fixture comments.json holds the candidates comments computes" \
+  "$([ "$(pr_json "$pr_pipe/comments.json" 'doc["candidates"]')" = "$(pr_json "$pr_m_doc" 'doc["candidates"]')" ] && echo 1 || echo 0)" \
+  "fixture '$(pr_json "$pr_pipe/comments.json" 'doc["candidates"]')', computed '$(pr_json "$pr_m_doc" 'doc["candidates"]')'"
 # pablo-code-review: an input file that is valid JSON of the wrong shape is a one-line error, never a traceback.
 # pr_cli_malformed <command> <label> <work dir> <exit> <message>: the command exits with that status and prints exactly the message.
 pr_cli_malformed() {
@@ -8958,6 +9626,96 @@ for check in serve-docs never-rules serve-step draft-rules; do
     "$([ -z "$got" ] && echo 1 || echo 0)" \
     "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 done
+
+# pablo-code-review contract: the docs describe the candidate comments, the per-item decision, schema v2 and the
+# page's zoom, type and layout as the scripts implement them.
+# pc_ui_doc_problems <check>: one line per claim a document breaks, nothing when they all hold it.
+pc_ui_doc_problems() {
+  python3 - "$1" "$ROOT" <<'PY'
+import re, sys
+
+check, root = sys.argv[1], sys.argv[2]
+base = f"{root}/skills/coding/pablo-code-review"
+skill = open(f"{base}/SKILL.md", encoding="utf-8").read()
+readme = open(f"{base}/README.md", encoding="utf-8").read()
+interp = open(f"{base}/references/interpretation.md", encoding="utf-8").read()
+drafts = open(f"{base}/references/draft-comments.md", encoding="utf-8").read()
+changelog = open(f"{root}/CHANGELOG.md", encoding="utf-8").read()
+
+
+def need(name, text, *needles):
+    for needle in needles:
+        if needle not in text:
+            print(f"{name}: does not hold '{needle}'")
+
+
+if check == "interpretation":
+    need("interpretation.md", interp,
+         '"schema": "pablo-code-review/interpretation/v2"',
+         'interpretation.json: schema: must be "pablo-code-review/interpretation/v2"',
+         "on a related path at any line",
+         "every review comment and issue comment",
+         "`existing_comment` or a `no_match_reason`",
+         "no_match_reason: must be a single non-empty line when existing_comment is null and the item has <n> candidate comment",
+         "no_match_reason: must be null when existing_comment is set",
+         "never read by `render`",
+         "only when `existing_comment` is set",
+         "interpretation.template.json")
+    if "interpretation/v1\"," in interp:
+        print("interpretation.md: the example still carries the v1 schema")
+    if "never candidates" in interp or "within 3 lines" in interp:
+        print("interpretation.md: still holds the old candidate rule")
+    if not re.search(r"^\| `no_match_reason`.*\| render \|$", interp, re.M):
+        print("interpretation.md: Checked by render has no no_match_reason row")
+    if "exactly the five keys" in interp:
+        print("interpretation.md: still says five keys")
+elif check == "skill-readme":
+    for name, text in (("SKILL.md", skill), ("README.md", readme)):
+        need(name, text, "candidates", "interpretation.template.json", "no_match_reason",
+             "full screen", "wheel", "drag", "Esc", "18px", "90rem", "40rem")
+    need("SKILL.md", skill, "`pablo-code-review/interpretation/v2`", "returns focus")
+    if "interpretation/v1" in skill or "interpretation/v1" in readme:
+        print("SKILL.md or README.md: still names interpretation/v1")
+    step = next((m for m in re.findall(r"^(7\. PR targets only.*(?:\n   - .*)*)", skill, re.M)), "")
+    for needle in ("interpretation.template.json", "candidate", "existing_comment", "no_match_reason"):
+        if needle not in step:
+            print(f"SKILL.md: step 7 of pr-review does not hold '{needle}'")
+elif check == "draft-line":
+    need("draft-comments.md", drafts, "no `+1`", "`no_match_reason`")
+    if not re.search(r"no match means no `\+1`", drafts, re.I):
+        print("draft-comments.md: does not say that no match means no +1")
+    if not re.search(r"never (?:in|into) the draft", drafts):
+        print("draft-comments.md: does not keep the reason out of the draft")
+elif check == "changelog":
+    block = changelog.split("## 2026-12-15", 1)[-1].split("\n## ", 1)[0]
+    for path in ("review_render.py", "review_model.py", "code_review.py", "SKILL.md", "README.md",
+                 "references/interpretation.md", "references/draft-comments.md"):
+        if path not in block:
+            print(f"CHANGELOG.md: the 2026-12-15 block does not name {path}")
+    if "interpretation/v2" not in block or "zoom" not in block:
+        print("CHANGELOG.md: the 2026-12-15 block does not name the v2 schema and the zoom")
+    for name, text in (("SKILL.md", skill), ("README.md", readme), ("interpretation.md", interp),
+                       ("draft-comments.md", drafts), ("CHANGELOG.md", changelog)):
+        if re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
+            print(f"{name}: carries a dotted-quad address")
+        if any(0x1F000 <= ord(c) <= 0x1FFFF or 0x2600 <= ord(c) <= 0x27BF for c in text):
+            print(f"{name}: carries an emoji")
+PY
+}
+
+for check in interpretation skill-readme draft-line changelog; do
+  got="$(pc_ui_doc_problems "$check")"
+  case "$check" in
+    interpretation) label="interpretation.md states schema v2, the candidate rule, the per-item decision and the no_match_reason rows" ;;
+    skill-readme) label="SKILL.md and README.md name the candidates in the template, the full-screen zoom, 18px and the fluid layout" ;;
+    draft-line) label="draft-comments.md keeps the no_match_reason out of the draft and gives a non-match no +1" ;;
+    changelog) label="CHANGELOG.md records the page and candidate changes in the 2026-12-15 block, free of emojis and addresses" ;;
+  esac
+  pr_report "pablo-code-review contract: $label" \
+    "$([ -z "$got" ] && echo 1 || echo 0)" \
+    "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+done
+expect "pablo-code-review contract: check_changelog accepts the changelog shape" 0 python3 scripts/check_changelog.py
 
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 

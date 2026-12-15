@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 
 from report_parsers import NO_LOCATION, Location, Record, Severity
 
@@ -13,9 +14,10 @@ MERGE_SCHEMA = "pablo-code-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}
 DECISION_SHAPE = '{"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}'
+INTERPRETATION_SCHEMA = "pablo-code-review/interpretation/v2"
 COMMENTS_SCHEMA = "pablo-code-review/comments/v1"
 COMMENT_KINDS = ("inline", "review", "issue")
-LINE_TOLERANCE = 3
+EXCERPT_LIMIT = 120
 UNGROUPED = {"GAP", "FYI"}
 UNDEMOTED = {"QUESTION", "GAP", "FYI"}
 DIFF_HEADER = re.compile(r'diff --git "?a/(?P<old>.+?)"? (?P<newquote>"?)b/(?P<new>.+?)(?P=newquote)?')
@@ -360,11 +362,19 @@ def nodes(files: tuple[DiffFile, ...], items: tuple[Item, ...]) -> list[dict[str
 def template(items: tuple[Item, ...], node_list: list[dict[str, object]], prior: list[dict[str, str]]) -> dict[str, object]:
     """The interpretation the model fills in: every key present, every value empty."""
     return {
-        "schema": "pablo-code-review/interpretation/v1",
+        "schema": INTERPRETATION_SCHEMA,
         "objectives": [],
         "mermaid": {"nodes": {node["node"]: "" for node in node_list}, "edges": []},
         "items": {
-            item.id: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None}
+            item.id: {
+                "explanation": "",
+                "example": None,
+                "fix": None,
+                "draft": None,
+                "existing_comment": None,
+                "no_match_reason": None,
+                "candidates": [],
+            }
             for item in items
             if item.severity != "FYI"
         },
@@ -496,23 +506,67 @@ def comment_docs(inline: list[dict], reviews: list[dict], issues: list[dict], st
     return sorted(docs, key=lambda doc: (COMMENT_KINDS.index(doc["kind"]), doc["id"]))
 
 
-def near(comment: dict, where: dict) -> bool:
-    """Whether the inline comment sits on the location's path, within the tolerance of its lines; a whole file takes all."""
-    if comment["path"] != where["path"]:
+def related_path(cited: str, other: str) -> bool:
+    """Whether two paths name the same file or kin: the same extension and one stem ends with the other at a word boundary."""
+    left, right = PurePosixPath(cited), PurePosixPath(other)
+    if left.suffix.lower() != right.suffix.lower():
         return False
-    if where["start"] is None:
-        return True
-    lines = (comment["line"], comment["original_line"])
-    return any(line is not None and where["start"] - LINE_TOLERANCE <= line <= where["end"] + LINE_TOLERANCE for line in lines)
+    short, long = sorted((left.stem, right.stem), key=len)
+    if not short or not long.lower().endswith(short.lower()):
+        return False
+    cut = len(long) - len(short)
+    return cut == 0 or long[cut - 1] in "_-." or long[cut].isupper()
 
 
 def candidates(comments: list[dict], items: list[dict]) -> dict[str, list[int]]:
-    """Per item other than FYI, the ids of the inline comments near one of its locations."""
-    inline = [comment for comment in comments if comment["kind"] == "inline"]
+    """Per item other than FYI, the ids of the comments that may already say it: inline ones on its path or a related path, and every review and issue comment."""
     return {
-        item["id"]: sorted(c["id"] for c in inline if any(near(c, where) for where in item["locations"]))
+        item["id"]: sorted(
+            c["id"]
+            for c in comments
+            if c["kind"] != "inline" or any(related_path(c["path"], where["path"]) for where in item["locations"])
+        )
         for item in items
         if item["severity"] != "FYI"
+    }
+
+
+def candidate_ids(comments_doc: dict, item_id: str) -> list[int]:
+    """The candidate comment ids of one item; none unless the comments were checked."""
+    if comments_doc["status"] != "checked":
+        return []
+    return comments_doc.get("candidates", {}).get(item_id, [])
+
+
+def excerpt(body: str) -> str:
+    """The body on one line, cut to the excerpt limit."""
+    line = " ".join(body.split())
+    return line if len(line) <= EXCERPT_LIMIT else line[: EXCERPT_LIMIT - 3] + "..."
+
+
+def candidate_entries(comments_doc: dict, item_id: str) -> list[dict]:
+    """What the model needs to compare one item with its candidate comments, by ascending id."""
+    by_id = {c["id"]: c for c in comments_doc["comments"]}
+    return [
+        {
+            "id": comment["id"],
+            "author": comment["author"],
+            "path": comment["path"],
+            "line": comment["line"] if comment["line"] is not None else comment["original_line"],
+            "excerpt": excerpt(comment["body"]),
+        }
+        for comment in (by_id[found] for found in sorted(candidate_ids(comments_doc, item_id)))
+    ]
+
+
+def with_candidates(template_doc: dict, comments_doc: dict) -> dict:
+    """The template with each item's candidates set from the comments; nothing else changes."""
+    return {
+        **template_doc,
+        "items": {
+            name: {**entry, "candidates": candidate_ids(comments_doc, name)}
+            for name, entry in template_doc["items"].items()
+        },
     }
 
 

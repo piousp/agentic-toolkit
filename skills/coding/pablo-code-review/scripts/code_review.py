@@ -657,6 +657,12 @@ def fetch_comments(target: dict, items: list[dict]) -> dict:
     return review_model.comments_doc(inline, reviews, issues, fetch_thread_states(target), items)
 
 
+def refresh_template(work: Path, comments_doc: dict) -> None:
+    """Rewrite interpretation.template.json with the candidates of the comments just written."""
+    path = work / "interpretation.template.json"
+    write_json(path, review_model.with_candidates(json.loads(read_text(path)), comments_doc))
+
+
 def comments(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     target = read_manifest(work)["target"]
@@ -667,10 +673,13 @@ def comments(args: argparse.Namespace) -> int:
     try:
         doc = fetch_comments(target, items)
     except Guard as failure:
-        write_json(work / "comments.json", review_model.unchecked_comments_doc(str(failure)))
+        unchecked = review_model.unchecked_comments_doc(str(failure))
+        write_json(work / "comments.json", unchecked)
+        refresh_template(work, unchecked)
         print(f"{PREFIX}comments not checked: {failure}")
         return 0
     write_json(work / "comments.json", doc)
+    refresh_template(work, doc)
     print(f"{PREFIX}comments ok; comments: {len(doc['comments'])}")
     return 0
 

@@ -56,6 +56,16 @@ language of their fence (Scala, Groovy and `.properties` come as separate langua
 the light or dark theme follows the browser): when the highlighter is not loaded, or does not know the
 language, the block stays plain text. Raw HTML in the report is shown as text.
 
+The page is sized to be read at a desk and on a phone. The root type is 112.5% (18px), no text goes
+under `.85rem`, and the text and severity colours keep an AA contrast (4.5:1) in the light and the dark
+theme. The layout is fluid: the content takes the width of the window up to `90rem` and falls to one
+column under `40rem`, a table that outgrows its box scrolls inside it, and the dialogs size to the
+viewport. A rendered diagram carries a `Zoom` button and opens full screen on a click anywhere on it,
+in a dialog of its own: the wheel zooms at the pointer, a drag pans, the buttons `+`, `-` and `reset`
+and the keys `+`, `-`, `0` and the arrows do the same from the keyboard, and `Esc`, a click on the
+backdrop or `Close` leaves it, with the focus back on the `Zoom` button. The dialog works on a copy of
+the diagram, needs no extra script, and a diagram that did not render stays plain.
+
 The page loads `normalize.css@8.0.1`, `typebase.css@0.5.1` and `purecss@3.1.0/build/pure-min.css`
 from jsdelivr, pinned and with integrity hashes, before a style layer of its own, and that layer sets
 the type and the tables over them. These three sheets need the network the scripts already need;
@@ -234,7 +244,7 @@ prints a plan and writes nothing.
   file beside each when that round was read in `code-review` too.
 - The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the three
   saved reports, the manifest, the parsed records, the groups, the items and, for `pr-review`,
-  the existing comments and the interpretation template. It is the evidence of how a round was
+  the existing comments and the interpretation template, which `comments` fills with the candidate comments of each item. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
 - Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
   one clone per reviewed repository that the next round of the same PR reuses, and the scratch
@@ -264,6 +274,16 @@ judgment, and both are checked for shape only. `finalize` and `render` reject a 
 invented id, and every rule they can measure; passing them says the file is well formed, not that its
 reasoning is right. No script reads the diff to see whether two records share a cause, or whether a
 draft comment matches the comment already on the line.
+
+Matching the comments already on the pull request is part of the second one. `comments` writes each
+item's candidates into `interpretation.template.json` as `candidates`: the inline comments on the
+item's file or on a related file (the same extension, one name ending with the other at a word
+boundary, such as `RequestContext.scala` and `ReaderRequestContext.scala`), at any line, plus every
+review comment and issue comment of the pull request. Every item that has candidates must carry an
+`existing_comment` or, when none says the same thing, a `no_match_reason`: one line, which `render`
+holds the item to and no report or page prints. `candidates` is a help for the reader and is never read
+by `render`, which counts the candidates from `comments.json`. The schema is
+`pablo-code-review/interpretation/v2`; a file written on v1 is refused with an error that names v2.
 
 A third decision belongs to you and is smaller: which items go out as comments, and in which words.
 Ticking boxes in the page and typing in its fields builds a selection; your click on `Post` in the

@@ -34,6 +34,8 @@ Open with the observation or the question, never with a hedge by default. `Maybe
 
 ## Already raised
 
+A match is the only case with a `+1`: no match means no `+1`. When no candidate matches, `existing_comment` is null, the reason goes to `no_match_reason` and never into the draft, and the draft is written as if the pull request had no comment on it: no `+1`, no mention of the other comments.
+
 When `existing_comment` is set, the draft opens with `+1`. `same concern as <author> above` may follow, then at most one short addition. [NEVER] repeat the original comment. The item's hedge budget still applies. The page tags the row `already raised by <author>` and leaves its box operable: the `+1` goes out as a new comment when the reader posts it.
 
 ## Code

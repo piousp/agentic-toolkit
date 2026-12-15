@@ -6,10 +6,16 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a rendered diagram opens full screen in a zoom dialog with the wheel, drag, `+`, `-`, `reset`, keys, `Esc`, backdrop and `Close`, and returns focus to the `Zoom` button.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: `comments` writes the candidate comments of each item into `interpretation.template.json`, and every item with candidates must carry `existing_comment` or `no_match_reason`.
 - `skills/coding/pablo-code-review/scripts/review_server.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `serve` command opens the page of a pull request round on a detached loopback server that posts through `gh` what the user confirms, once, and writes `posted-<n>.json`.
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the page uses 18px type with a `.85rem` floor, AA contrast in both themes and a fluid layout up to `90rem` that falls to one column under `40rem`.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the interpretation schema is `pablo-code-review/interpretation/v2`, and a candidate is any inline comment on the item's path or a related path at any line plus every review and issue comment.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/interpretation.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe the page zoom, type and layout, the candidates, the per-item decision, schema v2 and that no match means no `+1`.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/comments.json`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/interpretation.json`, `tests/fixtures/pablo-code-review/rounds/acme-widget-pr12-r2.work/interpretation.json`: the checks and fixtures cover the candidates, schema v2, the type scale, the layout, the zoom and the doc contract.
 - `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: render, page and postit make every item of a pull request target other than FYI postable with an empty field when it has no draft, tag rows already raised and replace the Copy button with `Post checked`.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/references/interpretation.md`: the docs name `serve`, the confirm click as the only authorization and `postit` as a dry run.
 - `skills/coding/pablo-code-review/scripts/review_server.py`: the session records the posting as soon as `submit` answers 200, before it writes the reply, so a client that resets the connection cannot keep the session open.
