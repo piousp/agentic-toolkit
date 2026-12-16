@@ -123,7 +123,7 @@ the document.
 | `M review-start` | seal the round, the head and the objective `<baseCommit>..<head>` of the next review |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
-| `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan before any of its steps is dispatched |
+| `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest names the blocking findings it resolves, before any of its steps is dispatched |
 | `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
 | `M verify` | take the objective verification again and produce `verified` |
 | `M complete` | close the run on its branch, from `verified` with a clean tree |
@@ -232,7 +232,8 @@ three dispatch files it writes in one turn, the validated drafts, `collect`, the
 the sealed output directory, its manifest must name the sealed objective and head, its diff must be the
 diff of the sealed range as the repository holds it now, and its `items.json` must be readable. A
 missing, stale or mismatched gate is `REVIEW_BLOCKED`, never clean. A clean gate moves the run to
-`review-clean`.
+`review-clean`. The record seals in `review.findings` the blocking findings the round leaves, as
+`{round, id, severity, location, title}` rows, and a clean round leaves `[]`.
 
 ### 9. Repair
 
@@ -245,7 +246,9 @@ this order:
    let it write one repair plan.
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
    of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
-   dispatch and keeps every path inside the approved area. A widened repair is refused there.
+   dispatch, declares in `resolvedFindings` the blocking findings of the round that blocked as
+   `{round, id}` rows and keeps every path inside the approved area. A manifest that does not name
+   exactly those findings, or that widens the repair, is refused there with `TICKET_INVALID`.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
 5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
 6. Take the guards, the confirmed commit and a fresh review again.

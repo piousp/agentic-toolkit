@@ -91,7 +91,9 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
     "workspace",
     "planQuestions",
     "operations",
+    "resolvedFindings",
 )
+RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
 APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "approval", "approvedAt", "areaScope", "check")
 STEP_KEYS: Tuple[str, ...] = ("number", "ticket", "dispatch", "seam")
 TICKET_KEYS: Tuple[str, ...] = (
@@ -247,6 +249,14 @@ class RepoIdentity:
 
 
 @dataclass(frozen=True)
+class FindingIdentity:
+    """The finding one repair resolves: the round that left it and the id it carried there."""
+
+    round: int
+    id: str
+
+
+@dataclass(frozen=True)
 class RunRequest:
     """The artifact that opens one run."""
 
@@ -257,6 +267,7 @@ class RunRequest:
     workspace: Workspace
     planQuestions: Tuple[str, ...]
     operations: Tuple[Mapping[str, Any], ...]
+    resolvedFindings: Tuple[FindingIdentity, ...]
 
 
 def _read_non_empty_string(
@@ -388,6 +399,33 @@ def _read_plan_questions(value: Any) -> Union[Tuple[str, ...], Failure]:
     return questions
 
 
+def _read_resolved_findings(value: Any) -> Union[Tuple[FindingIdentity, ...], Failure]:
+    """Return the findings a repair resolves, or the rejection that refuses the declaration."""
+    if not isinstance(value, list) or not all(_is_record(row) for row in value):
+        return Failure("TICKET_INVALID", "resolvedFindings must be an array of JSON objects")
+    identities: List[FindingIdentity] = []
+    for row in value:
+        unknown = _unknown_fields(row, RESOLUTION_KEYS)
+        if unknown:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings carries the unknown field: " + unknown[0]
+            )
+        round_number = row.get("round")
+        if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
+            return Failure("TICKET_INVALID", "resolvedFindings.round must be a positive integer")
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or identifier == "":
+            return Failure("TICKET_INVALID", "resolvedFindings.id must be a non-empty string")
+        identity = FindingIdentity(round_number, identifier)
+        if identity in identities:
+            return Failure(
+                "TICKET_INVALID",
+                "resolvedFindings repeats the finding r" + str(round_number) + ":" + identifier,
+            )
+        identities.append(identity)
+    return tuple(identities)
+
+
 def _read_operations(value: Any) -> Union[Tuple[Mapping[str, Any], ...], Failure]:
     """Return the approved operations a request carries, as the documents they arrived as."""
     if not isinstance(value, list) or not all(_is_record(entry) for entry in value):
@@ -431,7 +469,13 @@ def parse_run_request(
     operations = _read_operations(parsed.get("operations"))
     if isinstance(operations, Failure):
         return operations
-    return Pass(RunRequest(1, run_id, plan, step, workspace, questions, operations))
+    if "resolvedFindings" in parsed:
+        resolved = _read_resolved_findings(parsed.get("resolvedFindings"))
+        if isinstance(resolved, Failure):
+            return resolved
+    else:
+        resolved = ()
+    return Pass(RunRequest(1, run_id, plan, step, workspace, questions, operations, resolved))
 
 
 @dataclass(frozen=True)

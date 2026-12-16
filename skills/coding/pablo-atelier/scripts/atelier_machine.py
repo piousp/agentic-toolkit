@@ -60,6 +60,7 @@ from atelier_kernel import (
     CommandRunner,
     Exit,
     Failure,
+    FindingIdentity,
     GitRunner,
     GuardCheckEntry,
     GuardReceipt,
@@ -1938,6 +1939,17 @@ REVIEW_VERDICTS: Tuple[str, ...] = ("PASS", "NEEDS WORK", "BLOCK")
 
 
 @dataclass(frozen=True)
+class Finding:
+    """One blocking finding of a sealed review, with the round that left it."""
+
+    round: int
+    id: str
+    severity: str
+    location: str
+    title: str
+
+
+@dataclass(frozen=True)
 class ReviewEvidence:
     """The gate of one fresh review: what the item list counts and what the gate decided."""
 
@@ -1947,6 +1959,7 @@ class ReviewEvidence:
     guard: Mapping[str, Any]
     itemsSha256: str
     paths: Tuple[str, ...]
+    blocking: Tuple[Finding, ...]
 
 
 def review_gate_guard(evidence: Optional[ReviewEvidence], entries: Tuple[GuardCheckEntry, ...]) -> Mapping[str, Any]:
@@ -2015,7 +2028,99 @@ def item_paths(items: Sequence[Any]) -> Tuple[str, ...]:
     return tuple(sorted(named))
 
 
-def items_gate(raw: Any) -> Union[Pass[ReviewEvidence], Failure]:
+def item_location(item: Mapping[str, Any]) -> str:
+    """Return the primary location of an item as path:start-end, path:start or path."""
+    location = item.get("location")
+    if not _is_record(location):
+        locations = item.get("locations")
+        first = locations[0] if isinstance(locations, list) and locations else None
+        location = first if _is_record(first) else None
+    if not _is_record(location):
+        return ""
+    path = location.get("path")
+    if not isinstance(path, str) or path == "":
+        return ""
+    start = location.get("start")
+    if not _is_integer(start):
+        return path
+    end = location.get("end")
+    if _is_integer(end) and end != start:
+        return path + ":" + str(start) + "-" + str(end)
+    return path + ":" + str(start)
+
+
+def blocking_findings(round_number: int, items: Sequence[Any]) -> Tuple[Finding, ...]:
+    """Return the blocking findings of one round, in the order the item list carries them."""
+    findings: List[Finding] = []
+    for item in items:
+        if not _is_record(item) or item.get("severity") not in BLOCKING_SEVERITIES:
+            continue
+        identifier = item.get("id")
+        title = item.get("title")
+        findings.append(
+            Finding(
+                round=round_number,
+                id=identifier if isinstance(identifier, str) else "",
+                severity=str(item.get("severity")),
+                location=item_location(item),
+                title=title if isinstance(title, str) else "",
+            )
+        )
+    return tuple(findings)
+
+
+def finding_document(finding: Finding) -> Dict[str, Any]:
+    """Return the sealed row of one blocking finding."""
+    return {
+        "round": finding.round,
+        "id": finding.id,
+        "severity": finding.severity,
+        "location": finding.location,
+        "title": finding.title,
+    }
+
+
+def finding_identities(findings: Sequence[Any]) -> Tuple[str, ...]:
+    """Return the identity r<round>:<id> of each finding row, in order."""
+    identities: List[str] = []
+    for row in findings:
+        if not _is_record(row):
+            continue
+        round_number = row.get("round")
+        identifier = row.get("id")
+        if not _is_integer(round_number) or not isinstance(identifier, str) or identifier == "":
+            continue
+        identities.append("r" + str(round_number) + ":" + identifier)
+    return tuple(identities)
+
+
+def declared_identities(resolved: Sequence[FindingIdentity]) -> Tuple[str, ...]:
+    """Return the identity r<round>:<id> of each finding a repair manifest resolves."""
+    return tuple("r" + str(item.round) + ":" + item.id for item in resolved)
+
+
+def unresolved_finding(
+    findings: Sequence[Any], resolved: Sequence[FindingIdentity]
+) -> Optional[str]:
+    """Return the prose of the first identity a declaration misses or names without a sealed finding."""
+    sealed = finding_identities(findings)
+    declared = declared_identities(resolved)
+    for identity in sealed:
+        if identity not in declared:
+            return (
+                "the repair manifest leaves the blocking finding "
+                + identity
+                + " of the sealed review undeclared"
+            )
+    for identity in declared:
+        if identity not in sealed:
+            return (
+                "the repair manifest names " + identity + ", which no sealed review left blocking"
+            )
+    return None
+
+
+def items_gate(raw: Any, round_number: int) -> Union[Pass[ReviewEvidence], Failure]:
     """Return the gate the atelier computes over a fresh item list, never the verdict alone."""
     if not _is_record(raw):
         return Failure("REVIEW_BLOCKED", "items.json is not a JSON object")
@@ -2074,6 +2179,7 @@ def items_gate(raw: Any) -> Union[Pass[ReviewEvidence], Failure]:
         ]},
         itemsSha256="",
         paths=item_paths(items),
+        blocking=blocking_findings(round_number, items),
     )
     return Pass(evidence)
 
@@ -2090,6 +2196,9 @@ def review_evidence(
     sealed = document.get("review")
     if not _is_record(sealed):
         return Failure("STORE_INCONSISTENT", "the run carries no sealed review")
+    round_number = sealed.get("round")
+    if not _is_integer(round_number) or round_number < 1:
+        return Failure("STORE_INCONSISTENT", "the sealed review carries no round")
     resolved = os.path.realpath(work)
     out_dir = os.path.realpath(str(sealed.get("outDir", "")))
     if not resolved.startswith(out_dir + os.sep):
@@ -2159,7 +2268,7 @@ def review_evidence(
         items_document = json.loads(raw_items.value)
     except json.JSONDecodeError as error:
         return Failure("REVIEW_BLOCKED", "items.json is not valid JSON: " + str(error))
-    gate = items_gate(items_document)
+    gate = items_gate(items_document, round_number)
     if isinstance(gate, Failure):
         return gate
     return Pass(
@@ -2170,6 +2279,7 @@ def review_evidence(
             guard=gate.value.guard,
             itemsSha256=sha256_hex(raw_items.value),
             paths=gate.value.paths,
+            blocking=gate.value.blocking,
         )
     )
 
@@ -2239,6 +2349,7 @@ def review_record_locked(
     sealed["counts"] = dict(evidence.counts)
     sealed["gate"] = "blocked" if evidence.blocked else "clean"
     sealed["itemsSha256"] = evidence.itemsSha256
+    sealed["findings"] = [finding_document(finding) for finding in evidence.blocking]
     updates: Dict[str, Any] = {"review": sealed}
     if not evidence.blocked:
         return commit_transition(
@@ -2495,6 +2606,20 @@ def repair_start_locked(
             "repair-start",
             "TICKET_INVALID",
             "the repair dispatch is not a tdd dispatch: " + repair.step.dispatch,
+            created_at,
+        )
+    review = document["review"]
+    left = review.get("findings") if _is_record(review) else None
+    unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
+    if unresolved is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "TICKET_INVALID",
+            unresolved,
             created_at,
         )
     approved = approved_check(document)

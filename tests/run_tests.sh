@@ -5940,6 +5940,61 @@ check(
 print("the metrics count bytes and the ceiling accepts the limit and refuses one more")
 '
 
+expect "atelier kernel T128: a run request names the findings a repair resolves" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+import os
+import sys
+
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def document(name):
+    with open(os.path.join(sys.argv[1], name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def request(resolved):
+    manifest = json.loads(document("request-valid.json"))
+    manifest["resolvedFindings"] = resolved
+    return json.dumps(manifest)
+
+
+plan = document("plan.txt").encode("utf-8")
+identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, identity)
+check(isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted))
+check(
+    accepted.value.resolvedFindings == (kernel.FindingIdentity(1, "H1"),),
+    "T128: the declared findings are " + repr(accepted.value.resolvedFindings),
+)
+absent = kernel.parse_run_request(document("request-valid.json"), plan, identity)
+check(isinstance(absent, kernel.Pass), "T128: the absent declaration gave " + repr(absent))
+check(
+    absent.value.resolvedFindings == (),
+    "T128: the absent declaration is " + repr(absent.value.resolvedFindings),
+)
+refused = (
+    ("a repeated identity", [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]),
+    ("a round of zero", [{"round": 0, "id": "H1"}]),
+    ("a round that is no integer", [{"round": "1", "id": "H1"}]),
+    ("an empty id", [{"round": 1, "id": ""}]),
+    ("an unknown row key", [{"round": 1, "id": "H1", "severity": "HIGH"}]),
+)
+for name, rows in refused:
+    result = kernel.parse_run_request(request(rows), plan, identity)
+    check(
+        isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID",
+        "T128: " + name + " gave " + repr(result),
+    )
+print("the run request carries the findings a repair resolves and refuses five malformed declarations")
+' "$atelier_fix"
+
 # pablo-atelier S2 objective-guards: the objective guards of one implementation
 # slice. Git and the ticket check arrive as injected runners, so a case hands a
 # fixture or a temporary repository and reads a closed result: the evidence it
@@ -9201,7 +9256,7 @@ def review_ready(base, items="workflow-items-clean.json"):
     return ctx
 
 
-def repair_manifest(ctx, path, plan_fixture="workflow-repair-plan.md", allowed=("src",), check_argv=("python3", "-V"), dispatch="mode: tdd", number=1):
+def repair_manifest(ctx, path, plan_fixture="workflow-repair-plan.md", allowed=("src",), check_argv=("python3", "-V"), dispatch="mode: tdd", number=1, resolved=None):
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     plan = read_bytes(os.path.join(fixtures, plan_fixture))
     document = request_document(
@@ -9216,6 +9271,13 @@ def repair_manifest(ctx, path, plan_fixture="workflow-repair-plan.md", allowed=(
         "run-workflow",
     )
     document["step"]["number"] = number
+    if resolved is None:
+        sealed = document_of(ctx["run"])["review"] or {}
+        resolved = [
+            {"round": finding["round"], "id": finding["id"]}
+            for finding in sealed.get("findings") or []
+        ]
+    document["resolvedFindings"] = resolved
     write_json(path, document)
     return path
 
@@ -10055,6 +10117,184 @@ try:
         "T109: the sealed items hash is " + repr(document["review"]["itemsSha256"]),
     )
     print("the repaired review recorded the round 1 work dir against the sealed round 2")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T129: a blocking round seals the findings it leaves" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t129-")
+try:
+    blocking = review_ready(os.path.join(base, "blocking"), items="workflow-items-medium.json")
+    work = review_work(blocking, 1, blocking["items"])
+    status, output, error = change(blocking["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T129: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    sealed = document_of(blocking["run"])["review"]
+    check(
+        sealed.get("findings")
+        == [
+            {
+                "round": 1,
+                "id": "M1",
+                "severity": "MEDIUM",
+                "location": "src/example.py:1-2",
+                "title": "the fixture finding",
+            }
+        ],
+        "T129: the blocking round sealed " + repr(sealed.get("findings")),
+    )
+    clean = review_ready(os.path.join(base, "clean"), items="workflow-items-clean.json")
+    work = review_work(clean, 1, clean["items"])
+    status, output, error = change(clean["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T129: the clean review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        document_of(clean["run"])["review"].get("findings") == [],
+        "T129: the clean round sealed "
+        + repr(document_of(clean["run"])["review"].get("findings")),
+    )
+    print("a blocking round sealed the finding it left and a clean round sealed none")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T130: a repair manifest that does not name a blocking finding is refused before dispatch" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t130-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T130: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T130: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    undeclared = repair_manifest(ctx, os.path.join(base, "undeclared.json"), resolved=[])
+    status, output, error = change(
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        os.path.join(fixtures, "workflow-repair-plan.md"),
+        "--manifest",
+        undeclared,
+        request_id="Q-1",
+    )
+    check(
+        status == 1,
+        "T130: the undeclared repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "TICKET_INVALID", "T130: the undeclared repair carries " + repr(receipt["code"]))
+    check("r1:M1" in receipt["reason"], "T130: the undeclared repair reasons " + repr(receipt["reason"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-open", "T130: the undeclared repair left " + repr(document["state"]))
+    check(
+        document["attempt"] == sealed_attempt,
+        "T130: the undeclared repair sealed " + repr(document["attempt"]),
+    )
+    check(
+        document["attempts"]["repair"] == 1,
+        "T130: the undeclared repair moved the counter to " + repr(document["attempts"]["repair"]),
+    )
+    print("a repair manifest that left its blocking finding undeclared was refused before dispatch")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T131: a manifest that names a finding no sealed review left blocking is refused" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t131-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T131: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T131: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    plan = os.path.join(fixtures, "workflow-repair-plan.md")
+    refused = (
+        ("the unknown id", [{"round": 1, "id": "H9"}], "r1:M1"),
+        ("the right id of another round", [{"round": 2, "id": "M1"}], "r1:M1"),
+        ("the unknown finding beside the sealed one", [{"round": 1, "id": "M1"}, {"round": 1, "id": "H9"}], "r1:H9"),
+    )
+    for index, (name, rows, blamed) in enumerate(refused):
+        manifest = repair_manifest(ctx, os.path.join(base, "named-" + str(index) + ".json"), resolved=rows)
+        status, output, error = change(
+            ctx["run"], "repair-start", "--plan", plan, "--manifest", manifest, request_id="Q-" + str(index)
+        )
+        check(
+            status == 1,
+            "T131: " + name + " exited " + str(status) + ": " + repr(output) + " " + repr(error),
+        )
+        receipt = json.loads(output)
+        check(
+            receipt["code"] == "TICKET_INVALID",
+            "T131: " + name + " carries " + repr(receipt["code"]),
+        )
+        check(
+            blamed in receipt["reason"],
+            "T131: " + name + " reasons " + repr(receipt["reason"]),
+        )
+        document = document_of(ctx["run"])
+        check(document["state"] == "repair-open", "T131: " + name + " left " + repr(document["state"]))
+        check(
+            document["attempt"] == sealed_attempt,
+            "T131: " + name + " sealed " + repr(document["attempt"]),
+        )
+    print("a repair manifest naming a finding no sealed review left blocking was refused before dispatch")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T132: a manifest naming every blocking finding is sealed" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t132-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T132: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T132: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    manifest = repair_manifest(ctx, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    status, output, error = change(
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        os.path.join(fixtures, "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    check(
+        status == 0,
+        "T132: the declared repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] is None, "T132: the sealed repair carries " + repr(receipt["code"]))
+    check(receipt["outcome"] == "advanced", "T132: the sealed repair is " + repr(receipt["outcome"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-dispatched", "T132: the sealed repair left " + repr(document["state"]))
+    check(
+        document["attempt"]["kind"] == "repair" and document["attempt"]["number"] == 1,
+        "T132: the sealed attempt is " + repr(document["attempt"]),
+    )
+    print("a repair manifest naming every blocking finding was sealed before dispatch")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
