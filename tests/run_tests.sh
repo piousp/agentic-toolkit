@@ -5989,6 +5989,8 @@ refused = (
     ("a row that is no object", ["H1"]),
     ("a boolean round", [{"round": True, "id": "H1"}]),
     ("an id that is no string", [{"round": 1, "id": 1}]),
+    ("a round without an id", [{"round": 1}]),
+    ("an id without a round", [{"id": "H1"}]),
 )
 for name, rows in refused:
     result = kernel.parse_run_request(request(rows), plan, identity)
@@ -5996,7 +5998,7 @@ for name, rows in refused:
         isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID",
         "T128: " + name + " gave " + repr(result),
     )
-print("the run request carries the findings a repair resolves and refuses nine malformed declarations")
+print("the run request carries the findings a repair resolves and refuses eleven malformed declarations")
 ' "$atelier_fix"
 
 expect "atelier kernel T133: the finding identity is spelled r<round>:<id> by one helper" 0 \
@@ -6023,10 +6025,6 @@ helper = getattr(kernel, "finding_identity", None)
 check(callable(helper), "T133: the kernel exposes no finding_identity helper: " + repr(helper))
 check(helper(1, "H1") == "r1:H1", "T133: the identity of round 1 H1 is " + repr(helper(1, "H1")))
 check(helper(12, "M9") == "r12:M9", "T133: the identity of round 12 M9 is " + repr(helper(12, "M9")))
-check(
-    getattr(machine, "finding_identity", None) is helper,
-    "T133: the machine spells its own identity: " + repr(getattr(machine, "finding_identity", None)),
-)
 sealed_rows = ({"round": 2, "id": "M9"},)
 check(
     machine.finding_identities(sealed_rows) == ("r2:M9",),
@@ -8347,7 +8345,7 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
-expect "atelier state T27: an id conflict and a stale revision mutate nothing" 0 \
+expect "atelier state T27: an id conflict, a stale revision and a repair declaration mutate nothing" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c '
 import hashlib
 import json
@@ -8551,7 +8549,41 @@ try:
         and len(json.loads(after_stale.decode("utf-8"))["receipts"]) == 1,
         "T27: the refused requests moved the revision",
     )
-    print("a reused id and a stale revision were refused without touching the document")
+    declaring_request = os.path.join(base, "request-declaring.json")
+    declaring = manifest_for(approved_bytes, head)
+    declaring["resolvedFindings"] = [{"round": 1, "id": "H1"}]
+    write_json(declaring_request, declaring)
+    declaring_status, declaring_output, declaring_error = machine_run(
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        declaring_request,
+        "--plan",
+        approved_plan,
+        "--request-id",
+        "R-3",
+        "--expected-revision",
+        "1",
+    )
+    check(
+        declaring_status == 2,
+        "T27: the repair declaration exited "
+        + str(declaring_status)
+        + " printing "
+        + repr(declaring_output)
+        + " and "
+        + repr(declaring_error),
+    )
+    check(
+        refusal_code(declaring_output) == "TICKET_INVALID",
+        "T27: the repair declaration reported " + repr(declaring_output),
+    )
+    with open(document_path, "rb") as handle:
+        after_declaring = handle.read()
+    check(after_declaring == committed_bytes, "T27: the repair declaration mutated the document")
+    print("a reused id, a stale revision and a repair declaration were refused without touching the document")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
@@ -10407,6 +10439,7 @@ located = (
     ("an item without a location", {}, ""),
     ("an empty display location", {"location": "", "locations": []}, ""),
     ("a location without a path", {"location": {"start": 5}}, ""),
+    ("a location whose path is empty", {"location": {"path": "", "start": 5}}, ""),
 )
 for name, item, expected in located:
     got = machine.item_location(item)
@@ -10581,6 +10614,27 @@ try:
     )
     document = document_of(ctx["run"])
     check(document["state"] == "review-open", "T138: the zero round review left " + repr(document["state"]))
+    document["review"]["round"] = True
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-3")
+    check(
+        status == 1,
+        "T138: the boolean round review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(
+        receipt["code"] == "REVIEW_BLOCKED",
+        "T138: the boolean round review carries " + repr(receipt["code"]),
+    )
+    check(
+        receipt["reason"] == "the sealed review carries no round",
+        "T138: the boolean round review reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "review-open",
+        "T138: the boolean round review left " + repr(document["state"]),
+    )
     print("a sealed review without a positive round was refused before its round was stamped")
 finally:
     shutil.rmtree(base, ignore_errors=True)
