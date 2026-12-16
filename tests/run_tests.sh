@@ -10465,6 +10465,13 @@ def published_run(base, name, operations, check_argv=("python3", "-V")):
     return ctx
 
 
+def published_operations(body_file="pr-body.md"):
+    """The push and the open-pr operation of a published run, in the order the run executes them."""
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": body_file}
+    return push, pull
+
+
 def code_of(output):
     try:
         return json.loads(output).get("code")
@@ -10886,8 +10893,7 @@ import atelier_machine
 
 base = tempfile.mkdtemp(prefix="atelier-operation-t44-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
 
     def place_body(ctx):
         status, output, error = call(ctx["run"], "pr-body")
@@ -11492,8 +11498,7 @@ print("T77: an open-pr body file outside the run directory is refused by the con
 
 base = tempfile.mkdtemp(prefix="atelier-operation-t77-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     decoy = os.path.join(base, "decoy")
     os.makedirs(decoy, exist_ok=True)
@@ -15661,6 +15666,28 @@ def call(run, *args, environ=None):
         (sys.executable, machine, run) + tuple(args), capture_output=True, text=True, env=env
     )
     return done.returncode, done.stdout, done.stderr
+
+
+def sealed_body_file(name):
+    document = ledger()
+    operations = [copy_document(entry) for entry in document["request"]["operations"]]
+    for entry in operations:
+        if entry["kind"] == "open-pr":
+            entry["bodyFile"] = name
+    document["request"]["operations"] = operations
+    document["requestSha256"] = hashlib.sha256(
+        decision.canonical_json(document["request"]).encode("utf-8")
+    ).hexdigest()
+    return document
+
+
+def store_of(run):
+    entries = {}
+    for directory, _, names in os.walk(run):
+        for name in names:
+            path = os.path.join(directory, name)
+            entries[os.path.relpath(path, run)] = hashlib.sha256(read_bytes(path)).hexdigest()
+    return entries
 '
 
 expect "atelier pr body T61: the body enumerates every piece of evidence without omitting a guard" 0 \
@@ -16713,19 +16740,6 @@ expect "atelier pr body T75: the body target is the sealed open-pr bodyFile and 
 golden = read_bytes(os.path.join(FIXTURE, "body.md"))
 
 
-def sealed_body_file(name):
-    document = ledger()
-    operations = [copy_document(entry) for entry in document["request"]["operations"]]
-    for entry in operations:
-        if entry["kind"] == "open-pr":
-            entry["bodyFile"] = name
-    document["request"]["operations"] = operations
-    document["requestSha256"] = hashlib.sha256(
-        decision.canonical_json(document["request"]).encode("utf-8")
-    ).hexdigest()
-    return document
-
-
 outside = os.path.join(tempfile.mkdtemp(prefix="atelier-pr-body-t75-"), "outside.md")
 for name in (outside, "../outside.md", ".git/body.md"):
     run = open_run(sealed_body_file(name))
@@ -16806,8 +16820,7 @@ expect "atelier pr body T78: open-pr publishes the absolute body path pr-body re
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t78-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "relative", (push, pull))
     elsewhere = os.path.join(base, "elsewhere")
@@ -16875,8 +16888,7 @@ expect "atelier pr body T79: a body written for an earlier ledger never reaches 
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t79-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "stale", (push, pull))
     status, output, error = call(ctx["run"], "pr-body")
@@ -17081,8 +17093,7 @@ expect "atelier pr body T87: a stale body is replaced by pr-body and the next op
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t87-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "recovery", (push, pull))
     body_path = os.path.join(ctx["run"], "pr-body.md")
@@ -17137,8 +17148,7 @@ expect "atelier pr body T88: the published body bytes equal the verified project
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t88-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "tamper", (push, pull))
     status, output, error = call(ctx["run"], "pr-body")
@@ -17182,8 +17192,7 @@ expect "atelier pr body T89: a missing linked items.json refuses operation-open 
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t89-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "store", (push, pull))
     status, output, error = call(ctx["run"], "pr-body")
@@ -17310,28 +17319,6 @@ print("T91: every secret shape redacts, preserves and refuses its residue length
 
 expect "atelier pr body T92: a sealed open-pr naming a run store file is refused and the store stays intact" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
-def sealed_body_file(name):
-    document = ledger()
-    operations = [copy_document(entry) for entry in document["request"]["operations"]]
-    for entry in operations:
-        if entry["kind"] == "open-pr":
-            entry["bodyFile"] = name
-    document["request"]["operations"] = operations
-    document["requestSha256"] = hashlib.sha256(
-        decision.canonical_json(document["request"]).encode("utf-8")
-    ).hexdigest()
-    return document
-
-
-def store_of(run):
-    entries = {}
-    for directory, _, names in os.walk(run):
-        for name in names:
-            path = os.path.join(directory, name)
-            entries[os.path.relpath(path, run)] = hashlib.sha256(read_bytes(path)).hexdigest()
-    return entries
-
-
 for name in (
     "run.json",
     "config.json",
@@ -17411,8 +17398,7 @@ print("T93: the parser refuses every run store name and admits the rest")
 
 base = tempfile.mkdtemp(prefix="atelier-operation-t93-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     gh_shim(base)
     ctx = published_run(base, "store-name", (push, pull))
     stored = dict(pull)
@@ -17502,8 +17488,7 @@ expect "atelier operation T95: the open-pr guard reports EVIDENCE_TOO_LARGE for 
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-pr-body-t95-")
 try:
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    push, pull = published_operations()
     state = gh_shim(base)
     ctx = published_run(base, "oversized", (push, pull))
     status, output, error = call(ctx["run"], "pr-body")
@@ -17531,6 +17516,154 @@ try:
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T96: a body file under a run store path is refused and leaves the run lock path absent" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+for name in ("run.lock/x", "run.json/x", "config.json/x", "RUN.LOCK/x", ".", "bodies/"):
+    run = open_run(sealed_body_file(name))
+    before = store_of(run)
+    status, output, error = call(run, "pr-body")
+    check(
+        status == 2,
+        "T96: the store path body file "
+        + repr(name)
+        + " exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error),
+    )
+    check(code_of(output) == "TICKET_INVALID", "T96: " + repr(name) + " reports " + repr(output))
+    check(name in output, "T96: the refusal of " + repr(name) + " does not name it: " + repr(output))
+    check(store_of(run) == before, "T96: " + repr(name) + " changed the run store")
+    check(
+        not os.path.exists(os.path.join(run, "run.lock")),
+        "T96: " + repr(name) + " left a path at the run lock",
+    )
+    check(
+        os.path.isfile(os.path.join(run, "run.json")),
+        "T96: " + repr(name) + " left no run document",
+    )
+print("T96: a body file under a run store path is refused and leaves the run lock path absent")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier operation T97: the open-pr contract refuses a body file under a run store path and the run directory itself" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_machine
+
+
+for name in (
+    "run.lock/x",
+    "run.json/x",
+    "config.json/x",
+    "RUN.LOCK/x",
+    ".",
+    "bodies/",
+    "bodies/.",
+):
+    refused = atelier_machine.parse_operation(
+        {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+    )
+    check(
+        isinstance(refused, atelier_machine.Failure),
+        "T97: the contract parsed " + repr(name),
+    )
+    check(
+        refused.code == "TOOL_REFUSED",
+        "T97: " + repr(name) + " carries " + repr(refused.code),
+    )
+    check(name in refused.detail, "T97: " + repr(name) + " detail is " + repr(refused.detail))
+for name in ("run.lock.md", "bodies/run.lock", "x/run.json"):
+    accepted = atelier_machine.parse_operation(
+        {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+    )
+    check(
+        isinstance(accepted, atelier_machine.Pass),
+        "T97: the contract refused " + repr(name) + ": " + repr(accepted),
+    )
+    check(
+        accepted.value.bodyFile == name,
+        "T97: the contract names " + repr(accepted.value.bodyFile),
+    )
+run_root = os.path.join(tempfile.gettempdir(), "atelier-open-pr-body")
+located = atelier_machine.open_pr_body_path(run_root, "bodies/pr-body.md")
+check(
+    isinstance(located, atelier_machine.Pass),
+    "T97: the validator refused a body path: " + repr(located),
+)
+check(
+    located.value == os.path.abspath(os.path.join(run_root, "bodies", "pr-body.md")),
+    "T97: the validator names " + repr(located.value),
+)
+print("T97: the parser and the validator refuse a body file under a run store path")
+
+base = tempfile.mkdtemp(prefix="atelier-operation-t97-")
+try:
+    push, pull = published_operations()
+    gh_shim(base)
+    ctx = published_run(base, "store-path", (push, pull))
+    for name, ticket, request in (
+        ("run.lock/x", "lock-path.json", "O-1"),
+        ("run.json/x", "document-path.json", "O-2"),
+        (".", "run-directory.json", "O-3"),
+    ):
+        stored = dict(pull)
+        stored["bodyFile"] = name
+        status, output, error = open_document_operation(ctx, stored, ticket, request_id=request)
+        check(
+            status == 1,
+            "T97: the store path body file "
+            + repr(name)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error),
+        )
+        check(
+            code_of(output) == "TOOL_REFUSED",
+            "T97: " + repr(name) + " carries " + repr(code_of(output)) + " " + repr(output),
+        )
+        check(
+            name in output,
+            "T97: the refusal of " + repr(name) + " does not name it: " + repr(output),
+        )
+    check(
+        not os.path.exists(os.path.join(ctx["run"], "run.lock")),
+        "T97: operation-open left a path at the run lock",
+    )
+    check(
+        os.path.isfile(os.path.join(ctx["run"], "run.json")),
+        "T97: operation-open left no run document",
+    )
+    print("T97: the open-pr contract refuses a body file under a run store path and the run directory itself")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T98: a hyphen-preceded short credential fragment is refused as residue" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+fragment = "test-" + "sk-" + "config-parse"
+check(
+    pr_body.sanitize(fragment) == fragment,
+    "T98: the fragment sanitized to " + repr(pr_body.sanitize(fragment)),
+)
+check(
+    pr_body.residue_of(fragment) == "sk-" + "config-parse",
+    "T98: the fragment is not a residue: " + repr(pr_body.residue_of(fragment)),
+)
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = "the check read\n" + fragment
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Failure), "T98: the body was written: " + repr(built))
+check(
+    built.code == "TOOL_REFUSED",
+    "T98: the body carries " + repr(built.code),
+)
+print("T98: a hyphen-preceded short credential fragment is refused as residue")
+' "$atelier_fix" "$ROOT"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then

@@ -2888,14 +2888,9 @@ def parse_operation(raw: Any) -> Union[Pass[Operation], Failure]:
     body = _read_operation_text(raw, "bodyFile")
     if isinstance(body, Failure):
         return body
-    if not is_safe_repository_path(body.value):
-        return _operation_refusal(
-            "the pull request body stays inside the run directory: " + repr(body.value)
-        )
-    if names_run_store(body.value):
-        return _operation_refusal(
-            "the pull request body names a run store file: " + repr(body.value)
-        )
+    defect = body_file_defect(body.value)
+    if defect is not None:
+        return _operation_refusal("the pull request body " + defect)
     return Pass(OpenPr(identifier.value, title.value, body.value))
 
 
@@ -3635,15 +3630,31 @@ def pull_request(
     return Pass(listed)
 
 
-def open_pr_body_path(run_dir: str, body_file: str) -> str:
-    """Return the one path an open-pr operation names for its body, inside the run directory."""
-    return os.path.abspath(os.path.join(run_dir, body_file))
+def open_pr_body_path(run_dir: str, body_file: Any) -> Union[Pass[str], Failure]:
+    """Return the body path an open-pr operation names inside the run directory, or its refusal."""
+    defect = body_file_defect(body_file)
+    if defect is not None:
+        return Failure("TOOL_REFUSED", defect)
+    return Pass(os.path.abspath(os.path.join(run_dir, body_file)))
 
 
 def names_run_store(body_file: str) -> bool:
-    """Return whether an open-pr body file names a root store file or a path under review/."""
-    normalized = os.path.normpath(body_file).lower()
-    return normalized in STORE_FILES or normalized.split(os.sep)[0] == REVIEW_DIR
+    """Return whether an open-pr body file names a root store file, a path under one or a path under review/."""
+    leading = os.path.normpath(body_file).lower().split(os.sep)[0]
+    return leading in STORE_FILES or leading == REVIEW_DIR
+
+
+def body_file_defect(body_file: Any) -> Optional[str]:
+    """Return why an open-pr body file is not a file inside the run directory, or None when it is."""
+    if (
+        not isinstance(body_file, str)
+        or not is_safe_repository_path(body_file)
+        or body_file.split("/")[-1] in ("", ".", "..")
+    ):
+        return "stays inside the run directory: " + repr(body_file)
+    if names_run_store(body_file):
+        return "names a run store file: " + repr(body_file)
+    return None
 
 
 def guard_open_pr(
@@ -3692,15 +3703,17 @@ def guard_open_pr(
     green = green_check(document, runner)
     if isinstance(green, Failure):
         entries.append(GuardCheckEntry("check", "failed", green.code + ": " + green.detail))
-    body = read_bytes(open_pr_body_path(run_dir, operation.bodyFile))
+    located = open_pr_body_path(run_dir, operation.bodyFile)
+    body = read_bytes(located.value) if isinstance(located, Pass) else located
     verified_body: Optional[str] = None
-    if isinstance(body, Refusal):
+    if isinstance(body, Failure):
+        entries.append(GuardCheckEntry("body", "failed", body.code + ": " + body.detail))
+    elif isinstance(body, Refusal):
         entries.append(
             GuardCheckEntry(
                 "body",
                 "failed",
-                "TOOL_REFUSED: the approved body is not readable: "
-                + open_pr_body_path(run_dir, operation.bodyFile),
+                "TOOL_REFUSED: the approved body is not readable: " + located.value,
             )
         )
     elif body.value.strip() == b"":
@@ -3807,7 +3820,9 @@ def effect_open_pr(
     body = frozen.get("body")
     if not isinstance(body, str):
         return Failure("WORKSPACE_MISMATCH", "the operation carries no verified pull request body")
-    target = open_pr_body_path(run_dir, operation.bodyFile)
+    located = open_pr_body_path(run_dir, operation.bodyFile)
+    if isinstance(located, Failure):
+        return located
     write_text_atomic(run_dir, operation.bodyFile, body)
     argv = (
         "gh",
@@ -3821,7 +3836,7 @@ def effect_open_pr(
         "--title",
         operation.title,
         "--body-file",
-        target,
+        located.value,
     )
     created = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
     if not isinstance(created.outcome, Exit) or created.outcome.code != 0:
@@ -6620,16 +6635,9 @@ def command_pr_body(run_dir: str) -> Outcome:
             + " open-pr operation(s), and exactly one is required",
         )
     body_name = open_pr_operations[0].get("bodyFile")
-    if not isinstance(body_name, str) or not is_safe_repository_path(body_name):
-        return refuse(
-            "TICKET_INVALID",
-            "the body file stays inside the run directory: " + repr(body_name),
-        )
-    if names_run_store(body_name):
-        return refuse(
-            "TICKET_INVALID",
-            "the body file names a run store file: " + repr(body_name),
-        )
+    located = open_pr_body_path(run_dir, body_name)
+    if isinstance(located, Failure):
+        return refuse("TICKET_INVALID", "the body file " + located.detail)
     artifacts = linked_artifacts(document)
     if isinstance(artifacts, Failure):
         return refuse(artifacts.code, artifacts.detail)
@@ -6637,7 +6645,7 @@ def command_pr_body(run_dir: str) -> Outcome:
     built = build_pr_body(bundle)
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    target = open_pr_body_path(run_dir, body_name)
+    target = located.value
     os.makedirs(os.path.dirname(target), exist_ok=True)
     write_text_atomic(run_dir, body_name, built.value.text)
     return Outcome(

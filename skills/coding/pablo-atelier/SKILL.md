@@ -271,9 +271,10 @@ Before the pull request is opened, `M pr-body` writes the body that operation wi
 projection of the verified ledger, never prose written by a model. It requires the `verified` state,
 a registered `push` and exactly one approved `open-pr` in the sealed request, and its target is the
 `bodyFile` that operation names, resolved inside the run directory: the `open-pr` parser refuses an
-absolute path, a `..` segment, `.git`, a run store file (`run.json`, `config.json`, `run.lock`) and
-any path under the sealed `review/` directory with `TOOL_REFUSED`, and `pr-body` refuses an escaping
-`bodyFile` or one that names a file the run store owns (those three files or a path under `review/`)
+absolute path, a `..` segment, `.git`, a name whose last segment is empty or `.`, a run store file
+(`run.json`, `config.json`, `run.lock`), a path under one of those store files and any path under
+the sealed `review/` directory with `TOOL_REFUSED`, and `pr-body` refuses the same names — an
+escaping `bodyFile`, the run directory itself, a file the run store owns and a path under one —
 with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
 the body `pr-body` writes, the body the guard reads and the body of the pull request are one file.
 The command adds no receipt and changes no revision, and two runs over the same ledger produce
@@ -408,7 +409,8 @@ is no longer the evidence of the workspace, the authorization is invalidated wit
   operation names inside the run directory whose bytes are the projection of the verified ledger, a
   body check that fails with the code of that verification (`WORKSPACE_MISMATCH` for bytes that are
   not the projection, `STORE_INCONSISTENT` for no sealed review or a linked `items.json` that is
-  unlinked, unreadable or does not hash, `EVIDENCE_TOO_LARGE` over 48 KiB), no base other than the registered
+  unlinked, unreadable or does not hash, `EVIDENCE_TOO_LARGE` over 48 KiB, `TOOL_REFUSED` for a body
+  that still carries a residue after sanitization or one the guard cannot read), no base other than the registered
   one, and no pull request yet for that branch. It opens one draft pull request from the run branch
   against that base, publishing the bytes the guard verified, and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved

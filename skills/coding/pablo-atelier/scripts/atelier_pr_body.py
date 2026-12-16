@@ -748,7 +748,7 @@ def _require_artifacts(evidence: EvidenceBundle) -> Optional[Failure]:
     return None
 
 
-def _too_large(size: int) -> Failure:
+def _size_refusal(size: int) -> Failure:
     """Return the refusal of a body over the projection limit."""
     return Failure(
         "EVIDENCE_TOO_LARGE",
@@ -779,7 +779,7 @@ def build_pr_body(
     body = "\n\n".join(rendered) + "\n\n" + binding + "\n"
     size = byte_size(body)
     if size > PR_BODY_MAX_BYTES:
-        return _too_large(size)
+        return _size_refusal(size)
     residue = residue_of(body)
     if residue is not None:
         return Failure(
@@ -798,7 +798,7 @@ def verify_pr_body(evidence: EvidenceBundle, body: bytes) -> Union[Pass[PrBody],
         return Failure("TICKET_INVALID", "the body is not bytes")
     size = len(body)
     if size > PR_BODY_MAX_BYTES:
-        return _too_large(size)
+        return _size_refusal(size)
     if bytes(body) != built.value.text.encode("utf-8"):
         return Failure(
             "WORKSPACE_MISMATCH",
