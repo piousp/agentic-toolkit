@@ -271,8 +271,9 @@ Before the pull request is opened, `M pr-body` writes the body that operation wi
 projection of the verified ledger, never prose written by a model. It requires the `verified` state,
 a registered `push` and exactly one approved `open-pr` in the sealed request, and its target is the
 `bodyFile` that operation names, resolved inside the run directory: the `open-pr` parser refuses an
-absolute path, a `..` segment and `.git` with `TOOL_REFUSED`, and `pr-body` refuses an escaping
-`bodyFile` with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
+absolute path, a `..` segment, `.git` and a run store file (`run.json`, `config.json`, `run.lock`)
+with `TOOL_REFUSED`, and `pr-body` refuses an escaping `bodyFile` or one that names a run store file
+with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
 the body `pr-body` writes, the body the guard reads and the body of the pull request are one file.
 The command adds no receipt and changes no revision, and two runs over the same ledger produce
 identical bytes. The body carries nine mandatory sections in a fixed order — the plan
@@ -298,8 +299,10 @@ over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut. Sanitization runs befor
 absolute paths and the credential forms of the selected fields become `[redacted:absolute-path]` and
 `[redacted:credential]`, Markdown is escaped and every fence is longer than any backtick run it holds;
 a residue that survives stops with `TOOL_REFUSED` and writes no body. `STORE_INCONSISTENT` refuses a
-ledger whose review is not the registered head, whose `items.json` does not hash to the hash the
-review sealed, and `WORKSPACE_MISMATCH` a body file whose bytes are not the projection.
+ledger whose review is not the registered head and whose linked `items.json` is missing, unreadable
+or does not hash to the hash the review sealed. `pr-body` replaces an existing body file with the
+projection, and the open-pr guard refuses a body file whose bytes are not the projection with
+`WORKSPACE_MISMATCH`.
 
 ## Configuration
 
@@ -403,8 +406,8 @@ is no longer the evidence of the workspace, the authorization is invalidated wit
   head, clean tree, green check, a readable non-empty approved body at the `bodyFile` the sealed
   operation names inside the run directory whose bytes are the projection of the verified ledger, a
   body check that fails with the code of that verification (`WORKSPACE_MISMATCH` for bytes that are
-  not the projection, `STORE_INCONSISTENT` for a linked `items.json` that does not hash,
-  `EVIDENCE_TOO_LARGE` over 48 KiB), no base other than the registered
+  not the projection, `STORE_INCONSISTENT` for no sealed review or a linked `items.json` that is
+  unlinked, unreadable or does not hash, `EVIDENCE_TOO_LARGE` over 48 KiB), no base other than the registered
   one, and no pull request yet for that branch. It opens one draft pull request from the run branch
   against that base, publishing the bytes the guard verified, and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved
@@ -427,7 +430,7 @@ execution without a post-state that says the first one did not happen.
 
 | Condition | What the run does |
 |---|---|
-| a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `STORE_INCONSISTENT`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
+| a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `STORE_INCONSISTENT`, `EVIDENCE_TOO_LARGE`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
 | the fixed metadata alone exceeds the byte budget | `EVIDENCE_TOO_LARGE` before a request is built, so no call is paid |
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |

@@ -110,6 +110,8 @@ INIT_PAYLOAD_KEYS: Tuple[str, ...] = (
 
 LOCK_FILE = "run.lock"
 
+STORE_FILES: Tuple[str, ...] = (DOCUMENT_FILE, CONFIG_FILE, LOCK_FILE)
+
 SCHEMA_VERSION = 1
 
 RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
@@ -2890,6 +2892,10 @@ def parse_operation(raw: Any) -> Union[Pass[Operation], Failure]:
         return _operation_refusal(
             "the pull request body stays inside the run directory: " + repr(body.value)
         )
+    if names_run_store(body.value):
+        return _operation_refusal(
+            "the pull request body names a run store file: " + repr(body.value)
+        )
     return Pass(OpenPr(identifier.value, title.value, body.value))
 
 
@@ -3632,6 +3638,11 @@ def pull_request(
 def open_pr_body_path(run_dir: str, body_file: str) -> str:
     """Return the one path an open-pr operation names for its body, inside the run directory."""
     return os.path.abspath(os.path.join(run_dir, body_file))
+
+
+def names_run_store(body_file: str) -> bool:
+    """Return whether an open-pr body file names a file the run store owns."""
+    return os.path.normpath(body_file).lower() in STORE_FILES
 
 
 def guard_open_pr(
@@ -6613,6 +6624,11 @@ def command_pr_body(run_dir: str) -> Outcome:
             "TICKET_INVALID",
             "the body file stays inside the run directory: " + repr(body_name),
         )
+    if names_run_store(body_name):
+        return refuse(
+            "TICKET_INVALID",
+            "the body file names a run store file: " + repr(body_name),
+        )
     artifacts = linked_artifacts(document)
     if isinstance(artifacts, Failure):
         return refuse(artifacts.code, artifacts.detail)
@@ -6621,9 +6637,7 @@ def command_pr_body(run_dir: str) -> Outcome:
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
     target = open_pr_body_path(run_dir, body_name)
-    parent = os.path.dirname(target)
-    if parent != "":
-        os.makedirs(parent, exist_ok=True)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     write_text_atomic(run_dir, body_name, built.value.text)
     return Outcome(
         0,

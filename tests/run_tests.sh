@@ -10366,15 +10366,6 @@ def gh_shim(base):
             "  shift 2",
             "  head=\"\"",
             "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; *) shift;; esac; done",
-            "  count=0",
-            "  if [ -e \"$state/list-count\" ]; then read -r count < \"$state/list-count\"; fi",
-            "  count=$((count + 1))",
-            "  printf \"%s\\n\" \"$count\" > \"$state/list-count\"",
-            "  if [ -e \"$state/tamper-at\" ] && [ \"$(cat \"$state/tamper-at\")\" = \"$count\" ] && [ -e \"$state/tamper-target\" ]; then",
-            "    printf \"tampered after the guard\\n\" > \"$(cat \"$state/tamper-target\")\"",
-            "    : > \"$state/tampered\"",
-            "    rm -f \"$state/tamper-at\"",
-            "  fi",
             "  if [ -e \"$state/pr-$head.json\" ]; then cat \"$state/pr-$head.json\"; else printf \"[]\\n\"; fi",
             "  exit 0",
             "fi",
@@ -10401,6 +10392,32 @@ def gh_shim(base):
     os.chmod(shim, 0o755)
     os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
     return state
+
+
+def git_tamper_shim(base, state):
+    """A git stand-in that alters the body when the guard reads the remote branch, then runs the real git."""
+    real = shutil.which("git")
+    check(real is not None, "T88: no git binary on PATH to stand in for")
+    directory = os.path.join(base, "git-bin")
+    os.makedirs(directory, exist_ok=True)
+    script = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "state=" + state,
+            "if [ \"$1\" = \"ls-remote\" ] && [ -e \"$state/tamper-target\" ]; then",
+            "  printf \"tampered after the guard\\n\" > \"$(cat \"$state/tamper-target\")\"",
+            "  : > \"$state/tampered\"",
+            "  rm -f \"$state/tamper-target\"",
+            "fi",
+            "exec \"" + real + "\" \"$@\"",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "git")
+    with open(shim, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(script)
+    os.chmod(shim, 0o755)
+    os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
 
 
 def npm_shim(base):
@@ -17138,10 +17155,13 @@ try:
     )
     status, output, error = decide(ctx, "O-1", allowing(base, "allow-t88.json"))
     check(status == 0, "T88: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
-    counted = int(read_bytes(os.path.join(state, "list-count")).decode("utf-8").strip())
     write_text(os.path.join(state, "tamper-target"), reported)
-    write_text(os.path.join(state, "tamper-at"), str(counted + 2))
-    status, output, error = execute(ctx)
+    previous = os.environ["PATH"]
+    git_tamper_shim(base, state)
+    try:
+        status, output, error = execute(ctx)
+    finally:
+        os.environ["PATH"] = previous
     check(status == 0, "T88: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
     check(
         os.path.exists(os.path.join(state, "tampered")),
@@ -17268,6 +17288,165 @@ for prefix, fill, credential, residue in forms:
         )
 print("T91: every secret shape redacts, preserves and refuses its residue length")
 ' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T92: a sealed open-pr naming a run store file is refused and the store stays intact" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+def sealed_body_file(name):
+    document = ledger()
+    operations = [copy_document(entry) for entry in document["request"]["operations"]]
+    for entry in operations:
+        if entry["kind"] == "open-pr":
+            entry["bodyFile"] = name
+    document["request"]["operations"] = operations
+    document["requestSha256"] = hashlib.sha256(
+        decision.canonical_json(document["request"]).encode("utf-8")
+    ).hexdigest()
+    return document
+
+
+def store_of(run):
+    entries = {}
+    for directory, _, names in os.walk(run):
+        for name in names:
+            path = os.path.join(directory, name)
+            entries[os.path.relpath(path, run)] = hashlib.sha256(read_bytes(path)).hexdigest()
+    return entries
+
+
+for name in ("run.json", "config.json", "./run.json", "run.lock"):
+    run = open_run(sealed_body_file(name))
+    before = store_of(run)
+    status, output, error = call(run, "pr-body")
+    check(
+        status == 2,
+        "T92: the store body file "
+        + repr(name)
+        + " exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error),
+    )
+    check(code_of(output) == "TICKET_INVALID", "T92: " + repr(name) + " reports " + repr(output))
+    check(name in output, "T92: the refusal of " + repr(name) + " does not name it: " + repr(output))
+    check(store_of(run) == before, "T92: " + repr(name) + " changed the run store")
+print("T92: a sealed open-pr naming a run store file is refused and leaves the store untouched")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier operation T93: the open-pr contract refuses a body file that names a run store file" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_machine
+
+
+for name in ("run.json", "config.json", "./run.json", "run.lock", "RUN.JSON"):
+    refused = atelier_machine.parse_operation(
+        {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+    )
+    check(isinstance(refused, atelier_machine.Failure), "T93: the contract parsed " + repr(name))
+    check(
+        refused.code == "TOOL_REFUSED",
+        "T93: " + repr(name) + " carries " + repr(refused.code),
+    )
+    check(name in refused.detail, "T93: " + repr(name) + " detail is " + repr(refused.detail))
+for name in ("pr-body.md", "run.json.md", "bodies/run.json"):
+    accepted = atelier_machine.parse_operation(
+        {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+    )
+    check(
+        isinstance(accepted, atelier_machine.Pass),
+        "T93: the contract refused " + repr(name) + ": " + repr(accepted),
+    )
+    check(
+        accepted.value.bodyFile == name,
+        "T93: the contract names " + repr(accepted.value.bodyFile),
+    )
+print("T93: the parser refuses every run store name and admits the rest")
+
+base = tempfile.mkdtemp(prefix="atelier-operation-t93-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    gh_shim(base)
+    ctx = published_run(base, "store-name", (push, pull))
+    stored = dict(pull)
+    stored["bodyFile"] = "run.json"
+    status, output, error = open_document_operation(ctx, stored, "store.json", request_id="O-1")
+    check(
+        status == 1,
+        "T93: the store body file exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        code_of(output) == "TOOL_REFUSED",
+        "T93: the store body file carries " + repr(code_of(output)) + " " + repr(output),
+    )
+    check("run.json" in output, "T93: the refusal does not name the file: " + repr(output))
+    print("T93: operation-open refuses a body file that names a run store file")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T94: verify_pr_body admits the exact limit and refuses one byte more with EVIDENCE_TOO_LARGE" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+evidence = bundle(open_run(ledger()))
+at_limit = pr_body.verify_pr_body(evidence, b"x" * 49152)
+check(
+    isinstance(at_limit, pr_body.Failure),
+    "T94: a body at the limit was accepted: " + repr(at_limit),
+)
+check(
+    at_limit.code == "WORKSPACE_MISMATCH",
+    "T94: a body at the limit reports " + repr(at_limit),
+)
+over = pr_body.verify_pr_body(evidence, b"x" * 49153)
+check(
+    isinstance(over, pr_body.Failure),
+    "T94: a body over the limit was accepted: " + repr(over),
+)
+check(
+    over.code == "EVIDENCE_TOO_LARGE",
+    "T94: a body over the limit reports " + repr(over),
+)
+check(
+    over.detail == "the body is 49153 bytes, the limit is 49152",
+    "T94: a body over the limit says " + repr(over.detail),
+)
+print("T94: verify_pr_body admits the exact limit and refuses one byte more with EVIDENCE_TOO_LARGE")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier operation T95: the open-pr guard reports EVIDENCE_TOO_LARGE for a body over the projection limit" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t95-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "oversized", (push, pull))
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T95: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    write_text(os.path.join(ctx["run"], "pr-body.md"), "x" * 49153)
+    status, output, error = open_document_operation(ctx, pull, "pull.json", request_id="O-1")
+    check(
+        status == 1,
+        "T95: the oversized body exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        code_of(output) == "EVIDENCE_TOO_LARGE",
+        "T95: the oversized body carries " + repr(code_of(output)) + " " + repr(output),
+    )
+    checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    check(checks["body"]["status"] == "failed", "T95: the body check is " + repr(checks.get("body")))
+    detail = checks["body"]["detail"]
+    check(detail.startswith("EVIDENCE_TOO_LARGE: "), "T95: the body check says " + repr(detail))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    check(
+        [line for line in calls if line.startswith("pr create")] == [],
+        "T95: the tool created " + repr(calls),
+    )
+    print("T95: the open-pr guard reports EVIDENCE_TOO_LARGE for a body over the projection limit")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then

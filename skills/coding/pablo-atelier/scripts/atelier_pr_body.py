@@ -793,6 +793,11 @@ def verify_pr_body(evidence: EvidenceBundle, body: bytes) -> Union[Pass[PrBody],
         return built
     if not isinstance(body, (bytes, bytearray)):
         return Failure("TICKET_INVALID", "the body is not bytes")
+    if len(body) > PR_BODY_MAX_BYTES:
+        return Failure(
+            "EVIDENCE_TOO_LARGE",
+            "the body is " + str(len(body)) + " bytes, the limit is " + str(PR_BODY_MAX_BYTES),
+        )
     if bytes(body) != built.value.text.encode("utf-8"):
         return Failure(
             "WORKSPACE_MISMATCH",
