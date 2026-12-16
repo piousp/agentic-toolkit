@@ -699,7 +699,7 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
             + " and the run was approved on "
             + str(workspace.get("baseCommit")),
         )
-    if review.get("objective") != str(review.get("base")) + ".." + str(review.get("head")):
+    if review.get("objective") != str(review.get("rangeBase") or review.get("base")) + ".." + str(review.get("head")):
         return Failure(
             "STORE_INCONSISTENT",
             "the sealed review names the objective " + _text(review.get("objective")),

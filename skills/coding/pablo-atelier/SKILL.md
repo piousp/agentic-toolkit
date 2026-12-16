@@ -120,7 +120,7 @@ the document.
 | `M implement-start` | seal the approved step and print its dispatch verbatim |
 | `M implement-record --report FILE` | seal a closed implementation report for the open step |
 | `M guard --scope attempt` | measure the current attempt against the guards of its ticket |
-| `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair, with the findings the round must confirm |
+| `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
@@ -227,10 +227,13 @@ the three commands takes the revision the previous receipt printed, never the on
 `M review-start` seals the round, the committed head and the objective of the next review, and
 registers the sealed output directory `<run-dir>/review/`. Round 1 reads the whole approved range,
 `<baseCommit>..<head>`, and confirms nothing: `review.rangeBase` is the approved base, `review.base`
-keeps meaning the approved base, `review.confirms` is `[]` and no confirm input is written. Every round
-after a repair reads only the delta: its objective is `<previous sealed head>..<head>`, `review.rangeBase`
-is that previous head, and `review.confirms` holds the findings the round that blocked left, as
-`{round, id, severity, location, title}` rows. A round with findings to confirm writes them at
+keeps meaning the approved base, `review.confirms` is `[]` and no confirm input is written. A round
+after a repair whose blocking round left findings to confirm reads only the delta: its objective is
+`<previous sealed head>..<head>`, `review.rangeBase` is that previous head, and `review.confirms` holds
+the findings the round that blocked left, as `{round, id, severity, location, title}` rows. A round
+after a repair whose blocking round left no finding to confirm reads the whole approved range
+`<baseCommit>..<head>`: `review.rangeBase` is the approved base and `review.confirms` is `[]`. A round
+with findings to confirm writes them at
 `<run-dir>/review/confirm-r<k>.json`, the input the review skill reads. Read the round back with
 `M status --json` from `review.outDir`, `review.objective`, `review.round` and `review.confirms`, then
 run `skill:pablo-code-review` in mode `code-review` exactly: its `prepare` with
@@ -271,8 +274,9 @@ this order:
    paths that left it.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
 5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
-6. Take the guards, the confirmed commit and a fresh review again: that round reads only the delta
-   `<previous head>..<head>` and must answer the findings the round that blocked left.
+6. Take the guards, the confirmed commit and a fresh review again: a round after a repair whose
+   blocking round left findings reads only the delta `<previous head>..<head>` and must answer those
+   findings; a round whose blocking round left none reads the whole approved range and confirms nothing.
 
 After two repair cycles a gate that still blocks fails the run with `ATTEMPT_BUDGET_EXHAUSTED`. Do not
 open a third cycle, a second plan or a refactor lane.
@@ -325,8 +329,10 @@ over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut. Sanitization runs befor
 absolute paths and the credential forms of the selected fields become `[redacted:absolute-path]` and
 `[redacted:credential]`, Markdown is escaped and every fence is longer than any backtick run it holds;
 a residue that survives stops with `TOOL_REFUSED` and writes no body. `STORE_INCONSISTENT` refuses a
-ledger whose review is not the registered head and whose linked `items.json` is missing, unreadable
-or does not hash to the hash the review sealed. `pr-body` replaces an existing body file with the
+ledger whose review is not the registered head, whose sealed objective is not the range its
+`rangeBase` (the approved base when the row carries none) and `head` spell, and whose linked
+`items.json` is missing, unreadable or does not hash to the hash the review sealed. `pr-body`
+replaces an existing body file with the
 projection, and the open-pr guard refuses a body file whose bytes are not the projection with
 `WORKSPACE_MISMATCH`.
 

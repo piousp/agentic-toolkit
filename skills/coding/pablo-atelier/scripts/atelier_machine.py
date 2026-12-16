@@ -1886,8 +1886,8 @@ def review_start_locked(
     round_number = attempts["review"]
     previous = document.get("review")
     sealed_before = previous if _is_record(previous) else None
-    range_base = str(sealed_before.get("head") or base) if sealed_before is not None else base
     confirms = finding_rows(sealed_before.get("findings")) if sealed_before is not None else ()
+    range_base = str(sealed_before.get("head") or base) if confirms else base
     review = {
         "objective": range_base + ".." + head,
         "base": base,
