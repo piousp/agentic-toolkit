@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-16
+
+### Changed
+
+- `docs/atelier-handoff.md`: a handoff records the atelier's state after the pr-body and review-contract work, the decisions and plans it left, and the defects and steps still open.
+
 ## 2026-12-15
 
 ### Added
