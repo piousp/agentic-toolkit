@@ -9,6 +9,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/review_render.py`: a rendered diagram opens full screen in a zoom dialog with the wheel, drag, `+`, `-`, `reset`, keys, `Esc`, backdrop and `Close`, and returns focus to the `Zoom` button.
 - `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: `comments` writes the candidate comments of each item into `interpretation.template.json`, and every item with candidates must carry `existing_comment` or `no_match_reason`.
 - `skills/coding/pablo-code-review/scripts/review_server.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `serve` command opens the page of a pull request round on a detached loopback server that posts through `gh` what the user confirms, once, and writes `posted-<n>.json`.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the finding dialog holds an `Include suggestion` checkbox, unchecked by default, that appends the item's fix as a GitHub suggestion block to the draft of an item with a fix and an inline line, and refuses a suggestion block in a general comment or in the review body.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `Review...` button opens a confirm dialog that lists every comment with its body and offers Comment, Approve and Request changes with an optional review body, and `Post review: <action>` posts one atomic review through `gh api ... pulls/<n>/reviews`.
 
 ### Changed
 
@@ -23,6 +25,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/scripts/code_review.py`: `comment_request` builds the body with `update` instead of the `|=` operator, which Python 3.8 lacks.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the posted/v1 file has no interim pid 0 and carries `error` only on a crashed session.
 - `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/serve-client.py`: the serve, post and page checks cover a reset client, a crashed server, the pid while serving, the body limits, the odd gh answers and the page guards.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_server.py`: the selection is `pablo-code-review/postit/v3` with `event` and `body`, `posted-<n>.json` is `pablo-code-review/posted/v2` with `review` and `attempts`, and a review GitHub refuses (HTTP 502) leaves the session open with the attempt recorded.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe `Include suggestion`, `Review...`, the action choice, the review body, the zero-comment rules, the GitHub limits and `Post review: <action>` as the only authorization.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/gh/bin/gh`: the checks and the gh stub cover the suggestion, the review dialog, the one-call review, schema v3 and v2 and the doc contract.
 
 ## 2026-12-12
 

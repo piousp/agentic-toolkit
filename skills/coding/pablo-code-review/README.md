@@ -92,31 +92,48 @@ comment. An item whose comment is already on the pull request keeps its box and 
 `already raised by <login>` in its row (`already raised` when that comment has no author); its `+1`
 goes out as a new comment. Where the comment lands is the item's business, never a condition: on the
 first location the item cites, and as a general comment on the pull request when it cites none or its
-first location carries a path and no line. A floating `Post checked` button, disabled until a box is
-ticked, opens a dialog with the target, the number of comments and each id with its severity and
-location, and no body. `Cancel` sends nothing; `Post` sends the selection to the server `serve`
-started, and the page then lists the comments that went out with their links and the error of each
-one that did not. A rejected selection (HTTP 422) posts nothing, lists its problems and leaves the
-button working. Any other refusal reads `The server refused the request (<status>).`, which covers
-403, 413 and 415, and a server that is gone reads `The server is not running: the session ended after
-posting or after its timeout.` A page opened from disk cannot post: its button stays disabled and the
-status says `Posting needs this page opened by code_review.py serve.` A commit range has no button.
-The selection the page builds carries `schema` (`pablo-code-review/postit/v2`), the target, the
-round, the head sha, the report name and one entry per ticked item with its id, severity, path,
-start, end, `edited` and draft, and `path`, `start` and `end` are null when the comment is general.
-`edited` is a boolean on every comment: `false` with the draft the report writes (`null` when the
-item has none), `true` with the text left in the page. An `edited: false` body must be the draft
-`interpretation.json` holds; an `edited: true` one is free of it and only has to be non-empty, and a
-body that is empty is refused naming its id. An edit changes neither what can be ticked nor where a
-comment lands.
+first location carries a path and no line. A floating `Review...` button, enabled on a page `serve` opened with no box ticked, opens a
+confirm dialog with the target, the number of comments and, for each ticked comment, its id,
+severity, location and its body as read-only text. The dialog offers the action `Comment` (selected
+on every opening), `Approve` or `Request changes`, and an optional review body; `Approve` and
+`Request changes` are stronger actions and show a warning. A comment with no line goes into the
+review body, after your text. The send button names the action, `Post review: <action>`, and stays
+disabled while the action cannot go out: `Comment` needs a ticked comment or a review body, and
+`Request changes` needs a review body or a ticked general comment; `Approve` goes out with none.
+`Cancel` sends nothing; `Post review: <action>` sends the selection to the server `serve` started,
+and the page then reads `Review posted: <action>, <n> comment(s).` with a link to the review and a
+row per comment. When GitHub refuses the review (HTTP 502) the page reads `The review was not
+posted:` with the first line of gh's error, nothing is posted and the button works again. A rejected
+selection (HTTP 422) posts nothing, lists its problems and leaves the button working. Any other
+refusal reads `The server refused the request (<status>).`, which covers 403, 413 and 415, and a
+server that is gone reads `The server is not running: the session ended after posting or after its
+timeout.` A page opened from disk cannot post: its button stays disabled and the status says
+`Posting needs this page opened by code_review.py serve.` A commit range has no button.
+The finding dialog of an item with a fix and an inline line holds an `Include suggestion`
+checkbox, unchecked by default, that appends the fix as a GitHub suggestion block to the draft; the
+fix is illustrative, and committing it replaces the commented lines. The checkbox is disabled, with
+the reason in its label, for a general comment and for an item with no fix, and a suggestion block in
+a general comment or in the review body is refused.
+The selection the page builds carries `schema` (`pablo-code-review/postit/v3`), the target, the
+round, the head sha, the report name, the `event`, the review `body` and one entry per ticked item
+with its id, severity, path, start, end, `edited` and draft, and `path`, `start` and `end` are null
+when the comment is general. `edited` is a boolean on every comment: `false` with the draft the
+report writes (`null` when the item has none), `true` with the text left in the page. An
+`edited: false` body must be the draft `interpretation.json` holds; an `edited: true` one is free of
+it and only has to be non-empty, and a body that is empty is refused naming its id. An edit changes
+neither what can be ticked nor where a comment lands.
 
 `serve <work>` runs for pull request targets only. It answers at once and leaves a server on the loopback
 interface, with a random port and a token in the page URL; it opens that URL in the browser itself
-and prints neither. The server answers the page, takes one selection, posts it through `gh` and
-ends: after the first selection it accepts, whatever came of the `gh` calls, or after 60 minutes
-with none (`--timeout SECONDS`). A request that lacks the token, or carries another `Host` or
+and prints neither. The server answers the page, takes selections, posts each as one review through `gh api ... pulls/<n>/reviews` and
+ends after the first review GitHub accepts, or after 60 minutes (`--timeout SECONDS`); a selection
+the server rejects (422) or a review GitHub refuses (502) leaves the session open, and a failure does
+not extend the timeout. You cannot approve or request changes on your own pull request, and one
+inline comment on a line outside the diff makes GitHub refuse the whole review, so nothing is posted
+then. A network failure after GitHub created the review can duplicate it on a retry: after a 502
+from a dropped connection, check the pull request before posting again. A request that lacks the token, or carries another `Host` or
 `Origin`, is refused. Those checks prove that a request came from the page the server served, not
-that a person clicked `Post`; the integrity hashes of the page's scripts are what protect that page.
+that a person clicked `Post review: <action>`; the integrity hashes of the page's scripts are what protect that page.
 
 Every code fence of the published report declares a language. A fragment uses the suffix of its file
 and `text` when the path has none; a `fix` should open with the language of its code, and a bare
@@ -172,9 +189,9 @@ the diff, the `repo:` tree the agent reads, the reviewed-head line when that tre
 and the `validate:` command of the round. So a question with one lens in it costs one agent, and
 this pass with its three dispatches would be waste.
 
-It drafts the comment; posting it needs your click on `Post` in the confirm dialog of the page
-`serve` opens, which names the target, how many comments and which ids. Nothing posts without that
-click, and the skill never posts, resolves or edits a comment from the conversation. Nor does it fix
+It drafts the comment; posting it needs your click on `Post review: <action>` in the confirm dialog of the page
+`serve` opens, which names the target, how many comments, which ids and the action. Nothing posts without that
+click, and the skill never posts, approves, requests changes, resolves or edits a comment from the conversation. Nor does it fix
 what it finds; `code-implementer` applies a change, one approved step per dispatch.
 
 ## The pass
@@ -198,7 +215,7 @@ flowchart TD
     findings --> findingsFile(["&lt;slug&gt;-r&lt;k&gt;-findings.md"])
     render --> reportFile(["&lt;slug&gt;-r&lt;k&gt;.md"])
     reportFile -.->|"optional, PR targets only: step 10"| serve["serve<br/>the page on a loopback server"]
-    serve -.->|"your click on Post"| posted(["one comment per ticked item,<br/>through gh; posted-&lt;n&gt;.json"])
+    serve -.->|"your click on Post review"| posted(["one review with the ticked comments,<br/>through gh; posted-&lt;n&gt;.json"])
     reportFile -.->|"a selection file"| postit["postit<br/>dry run: the plan, nothing posted"]
     classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
     class merge,interp human
@@ -226,8 +243,9 @@ prints a plan and writes nothing.
   existing comments and the temporary clone all come through it. No local clone is needed, because
   `prepare` clones the repository at the PR head by itself. Posting is the one moment a command
   writes on the pull request, and no step of the pass does it: the server `serve` starts runs `gh api`
-  once per ticked item, after your click on `Post`, inline on the first location the item names, or on
-  the pull request itself when it names none or the first one carries no line.
+  once, on `pulls/<n>/reviews`, after your click on `Post review: <action>`: one review whose inline
+  comments sit on the first location each item names, and whose body carries the items that name
+  none or whose first location carries no line.
 - Network access for the html page, as before: it loads its stylesheets and scripts from jsdelivr,
   and without them it falls back to the raw Markdown. Nothing else in the pass needs the network.
 - A clone of the repository under review when the target is a commit range, passed with `--repo DIR`
@@ -251,9 +269,10 @@ prints a plan and writes nothing.
   directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
   removes either of them automatically, so they are deleted by hand when the space matters.
 - `<slug>-r<k>.work/posted-<n>.json` for each `serve` session: the target, the round, the head, the
-  status (`serving`, `posted`, `partial`, `failed` or `expired`) and the ids, locations, links and
-  errors of what the posting did, plus an `error` text only when the server crashed, which ends the
-  session as `failed`. It holds no body and no draft, it is reserved before the server starts, and a
+  schema (`pablo-code-review/posted/v2`), the status (`serving`, `posted`, `expired` or `failed`), the
+  `review` that was posted (its action, id, link and the id and location of each comment) and the
+  `attempts` GitHub refused (action, comments and the first line of the error), plus an `error` text
+  only when the server crashed, which ends the session as `failed`. It holds no body and no draft, it is reserved before the server starts, and a
   later session takes the next number and never overwrites it. The server writes its own `pid` first,
   so the file carries it while the session runs and after it ends.
 - The selection a person builds in the page is sent to the server and held by no file: the drafts
@@ -286,11 +305,11 @@ by `render`, which counts the candidates from `comments.json`. The schema is
 `pablo-code-review/interpretation/v2`; a file written on v1 is refused with an error that names v2.
 
 A third decision belongs to you and is smaller: which items go out as comments, and in which words.
-Ticking boxes in the page and typing in its fields builds a selection; your click on `Post` in the
-confirm dialog is what authorizes it, and the page and `posted-<n>.json` are the record of what went
+Ticking boxes in the page and typing in its fields builds a selection; your click on `Post review: <action>` in the
+confirm dialog is what authorizes it, with the action you chose, and the page and `posted-<n>.json` are the record of what went
 out. `postit <work> --selection FILE` is the dry run of the same rules: it prints one line per
 comment with its id, its severity, its location, `edited: true` or `edited: false` and its body, and
-`location: general` for a comment with no line to land on, and it posts nothing.
+`location: general` for a comment with no line to land on, then a last line with the action, the inline and general counts and the review body it would send, and it posts nothing.
 
 ## Two things that will cost you
 

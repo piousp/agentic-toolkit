@@ -11,6 +11,10 @@ Read at step 8 before writing any `draft`. BLOCK, HIGH and MEDIUM always carry o
 - The locations decide where the draft lands, never whether it exists: an item with several is commented on its first, and an item with none, or whose only location carries a path and no line, goes out as a general comment on the pull request, because an inline comment needs a line.
 - An item whose `draft` is null is still postable (FYI aside) on a pull request target: the page opens an empty field for it, and the comment is whatever the reader types. Do not write a draft to fill it; an unedited, empty field is refused by the server naming the id, and nothing is posted.
 
+## Include suggestion
+
+The finding dialog of a postable item has an `Include suggestion` checkbox right before the draft field. It is unchecked by default and enabled only for an item that has a fix and an inline location with a line; for a general comment, or an item with no fix, it is disabled and its label says why. The fix is illustrative: committing the suggestion replaces the commented line, or the range `path:N-M`, with the code of the fix, so the reader checks it before posting; the dialog names the location it replaces. Checking the box appends a blank line and a fenced block with the info string `suggestion`, holding the fix code without its language fence, to the draft in the field, which stays editable; unchecking it removes that block and nothing else. Nothing here measures the block: it is part of the text the reader posts. A suggestion block in a general comment, a comment with no line, or in the review body is refused by the server and by `postit`, naming the id or `body`, because GitHub can apply a suggestion only to a line.
+
 ## Tone and hedges
 
 | Severity | Draft | Hedges | Tone |

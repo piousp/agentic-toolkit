@@ -711,6 +711,7 @@ def render(args: argparse.Namespace) -> int:
     diff = read_patch(manifest_diff(work, manifest))
     postit = review_render.postit_payload(manifest, items_doc, interpretation)
     raised = review_render.raised_by(manifest, items_doc, interpretation, comments)
+    suggestions = review_render.postit_suggestions(manifest, items_doc, interpretation)
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
         everything = review_render.render_report(
@@ -727,7 +728,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything, postit, raised))
+    write_atomic(page, review_render.render_html(everything, postit, raised, suggestions))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -754,7 +755,7 @@ def postit(args: argparse.Namespace) -> int:
         raise refuse(problems, 1)
     print(
         f"{PREFIX}postit plan; target: {doc['target']}; round: {doc['round']}; "
-        f"head_sha: {doc['head_sha']}; comments: {len(doc['comments'])}"
+        f"head_sha: {doc['head_sha']}; event: {doc['event']}; comments: {len(doc['comments'])}"
     )
     for comment in doc["comments"]:
         body = json.dumps(comment["draft"], ensure_ascii=False)
@@ -763,6 +764,12 @@ def postit(args: argparse.Namespace) -> int:
             f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {postit_location(comment)}; "
             f"edited: {edited}; body: {body}"
         )
+    general = [comment for comment in doc["comments"] if comment["start"] is None]
+    review = json.dumps(review_body(doc["body"], general), ensure_ascii=False)
+    print(
+        f"{PREFIX}postit review; event: {doc['event']}; inline: {len(doc['comments']) - len(general)}; "
+        f"general: {len(general)}; body: {review}"
+    )
     return 0
 
 
@@ -776,40 +783,69 @@ def postit_location(comment: dict) -> str:
     return f"{comment['path']}:{comment['start']}-{comment['end']}"
 
 
-def comment_request(target: dict, head_sha: str, comment: dict) -> tuple[list[str], dict]:
-    """The gh arguments and the JSON body that post one comment: inline on its lines, or general on the pull request."""
-    repo = f"repos/{target['org']}/{target['repo']}"
-    inline = comment["start"] is not None
-    endpoint = f"{repo}/pulls/{target['number']}/comments" if inline else f"{repo}/issues/{target['number']}/comments"
+def review_comment(comment: dict) -> dict:
+    """One inline comment of the review: its path and lines on the right side of the diff, and its body."""
+    entry: dict = {"path": comment["path"], "side": "RIGHT", "body": comment["draft"]}
+    if comment["end"] is None:
+        entry["line"] = comment["start"]
+    else:
+        entry.update({"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]})
+    return entry
+
+
+def review_body(body: str, general: list[dict]) -> str:
+    """The body of the review: the text of the user when it is not blank, then each comment with no line under its heading."""
+    parts = [body] if body.strip() else []
+    parts.extend(f"**{comment['id']} \u00b7 {comment['severity']}**\n{comment['draft']}" for comment in general)
+    return "\n\n".join(parts)
+
+
+def placements(comments: list[dict]) -> list[dict]:
+    """The id and the location of each comment, in order."""
+    return [{"id": comment["id"], "location": postit_location(comment)} for comment in comments]
+
+
+def review_request(target: dict, head_sha: str, doc: dict) -> tuple[list[str], dict]:
+    """The gh arguments and the JSON body that post one review: the inline comments in `comments`, the others in the body."""
+    endpoint = f"repos/{target['org']}/{target['repo']}/pulls/{target['number']}/reviews"
     args = ["api", "--hostname", target["host"], "--method", "POST", endpoint, "--input", "-"]
-    body: dict = {"body": comment["draft"]}
-    if inline:
-        body.update({"commit_id": head_sha, "path": comment["path"], "side": "RIGHT"})
-        if comment["end"] is None:
-            body["line"] = comment["start"]
-        else:
-            body.update({"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]})
+    inline = [comment for comment in doc["comments"] if comment["start"] is not None]
+    general = [comment for comment in doc["comments"] if comment["start"] is None]
+    body = {
+        "commit_id": head_sha,
+        "event": doc["event"],
+        "body": review_body(doc["body"], general),
+        "comments": [review_comment(comment) for comment in inline],
+    }
     return args, body
 
 
-def post_selection(target: dict, head_sha: str, comments: list[dict]) -> dict:
-    """Post each comment in order, going on after a failure; the status is posted, partial or failed."""
-    posted: list[dict] = []
-    failed: list[dict] = []
-    for comment in comments:
-        args, body = comment_request(target, head_sha, comment)
-        entry = {"id": comment["id"], "location": postit_location(comment)}
-        try:
-            answer = json.loads(run_gh(args, json.dumps(body, ensure_ascii=False).encode("utf-8")))
-            posted.append({**entry, "url": answer["html_url"]})
-        except (Guard, ValueError, KeyError, TypeError) as error:
-            failed.append({**entry, "error": str(error).splitlines()[0] if str(error) else "gh failed"})
-    status = "failed" if not posted else "posted" if not failed else "partial"
-    return {"status": status, "posted": posted, "failed": failed}
+def post_review(target: dict, head_sha: str, doc: dict) -> dict:
+    """Post the review in one gh call. An exit 0 is posted and never retried, whatever gh printed; a Guard is a failed attempt."""
+    args, request = review_request(target, head_sha, doc)
+    placed = placements(doc["comments"])
+    try:
+        printed = run_gh(args, json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    except Guard as error:
+        lines = str(error).splitlines()
+        return {"status": "failed", "attempt": {"event": doc["event"], "comments": placed, "error": lines[0] if lines else "gh failed"}}
+    try:
+        answer = json.loads(printed)
+    except ValueError:
+        answer = None
+    found = answer if isinstance(answer, dict) else {}
+    review_id, url = found.get("id"), found.get("html_url")
+    review = {
+        "event": doc["event"],
+        "id": review_id if isinstance(review_id, int) and not isinstance(review_id, bool) else None,
+        "url": url if isinstance(url, str) else None,
+        "comments": placed,
+    }
+    return {"status": "posted", "review": review}
 
 
 def submit_selection(work: Path, body_bytes: bytes) -> tuple[int, dict]:
-    """Validate a selection sent as bytes and post it; any problem is a 422 with nothing posted."""
+    """Validate a selection sent as bytes and post it as one review: 200 posted, 422 with nothing posted, 502 when gh refuses."""
     label = SELECTION_LABEL
     try:
         manifest = read_manifest(work)
@@ -823,10 +859,11 @@ def submit_selection(work: Path, body_bytes: bytes) -> tuple[int, dict]:
         problems = str(error).split(f"\n{PREFIX}")
     if problems:
         return 422, {"status": "rejected", "problems": sorted(problems)}
-    return 200, post_selection(manifest["target"], manifest["head_sha"], doc["comments"])
+    outcome = post_review(manifest["target"], manifest["head_sha"], doc)
+    return (200 if outcome["status"] == "posted" else 502), outcome
 
 
-POSTED_SCHEMA = "pablo-code-review/posted/v1"
+POSTED_SCHEMA = "pablo-code-review/posted/v2"
 
 
 def reserve_result(work: Path, doc: dict) -> Path:
@@ -845,17 +882,26 @@ def reserve_result(work: Path, doc: dict) -> Path:
 
 
 def run_session(server, session, work: Path, result: Path, held: dict, seconds: float) -> int:
-    """The life of a detached server: the result carries its pid while it serves, then the outcome of the posting, the
-    timeout or a crash. Returns the exit status of the process."""
+    """The life of a detached server: the result carries its pid while it serves and each failed attempt as it happens, then
+    the review that was posted, the timeout or a crash. Returns the exit status of the process."""
     started = {**held, "pid": os.getpid()}
+    attempts: list[dict] = []
+
+    def submit(body: bytes) -> tuple[int, dict]:
+        status, answer = submit_selection(work, body)
+        if status == 502:
+            attempts.append(answer["attempt"])
+            write_json(result, {**started, "attempts": list(attempts)})
+        return status, answer
+
     try:
         write_json(result, started)
-        answer = review_server.run(server, session, lambda body: submit_selection(work, body), seconds)
-        write_json(result, {**started, **(answer or {"status": "expired", "posted": [], "failed": []})})
+        answer = review_server.run(server, session, submit, seconds)
+        write_json(result, {**started, "attempts": attempts, **(answer or {"status": "expired", "review": None})})
         return 0
     except Exception as error:
         detail = " ".join(f"{type(error).__name__}: {error}".split())
-        write_json(result, {**started, "status": "failed", "posted": [], "failed": [], "error": detail})
+        write_json(result, {**started, "attempts": attempts, "status": "failed", "review": None, "error": detail})
         return 1
 
 
@@ -886,8 +932,8 @@ def serve(args: argparse.Namespace) -> int:
         "round": manifest["round"],
         "head_sha": manifest["head_sha"],
         "status": "serving",
-        "posted": [],
-        "failed": [],
+        "review": None,
+        "attempts": [],
     }
     result = reserve_result(work, held)
     pid = review_server.detach()

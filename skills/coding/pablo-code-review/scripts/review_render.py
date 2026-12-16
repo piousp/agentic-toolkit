@@ -23,9 +23,11 @@ EDGE_FIELDS = ("from", "to", "label")
 MERMAID_KEYS = ("nodes", "edges")
 PRIOR_STATUSES = ("open", "resolved", "outdated")
 TOP_KEYS = {"schema", "objectives", "mermaid", "items", "prior"}
-POSTIT_SCHEMA = "pablo-code-review/postit/v2"
+POSTIT_SCHEMA = "pablo-code-review/postit/v3"
 SELECTION_FILE = "selection.json"
-SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "comments"}
+SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "event", "body", "comments"}
+REVIEW_EVENTS = ("COMMENT", "APPROVE", "REQUEST_CHANGES")
+SUGGESTION_FENCE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})[ \t]*suggestion[ \t]*$", re.MULTILINE)
 SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "edited", "draft"}
 SELECTION_HINTS = {
     "target": "the target of the manifest",
@@ -425,6 +427,8 @@ def postit_payload(manifest: dict, items_doc: dict, interpretation: dict) -> dic
         "round": manifest["round"],
         "head_sha": manifest["head_sha"],
         "report": f"{manifest['slug']}-r{manifest['round']}.md",
+        "event": "COMMENT",
+        "body": "",
         "comments": comments,
     }
 
@@ -455,6 +459,27 @@ def raised_by(manifest: dict, items_doc: dict, interpretation: dict, comments: d
         for entry in [interpretation["items"][item["id"]]]
         if entry["existing_comment"] is not None
     }
+
+
+def fix_code(fix: str) -> str:
+    """The code of a fix without its opening and closing fence lines."""
+    return "\n".join(fix.split("\n")[1:-1])
+
+
+def postit_suggestions(manifest: dict, items_doc: dict, interpretation: dict) -> dict[str, str]:
+    """The code a comment of the payload can offer as a suggestion, by item id in report order: the comments with a line
+    and an item whose fix has code that is not blank."""
+    fixes = {
+        item["id"]: interpretation["items"][item["id"]]["fix"]
+        for item in report_order(items_doc)
+        if item["id"] in interpretation["items"]
+    }
+    suggestions = {}
+    for comment in postit_payload(manifest, items_doc, interpretation)["comments"]:
+        fix = fixes[comment["id"]]
+        if comment["start"] is not None and fix is not None and fix_code(fix).strip():
+            suggestions[comment["id"]] = fix_code(fix)
+    return suggestions
 
 
 def postit_text(payload: dict) -> str:
@@ -493,7 +518,28 @@ def validate_selection(
         if isinstance(name, str):
             seen.add(name)
         problems += selection_comment_problems(prefix, entry, known, eligible)
+    if not problems:
+        problems = review_problems(label, doc, eligible)
     return sorted(problems)
+
+
+def review_problems(label: str, doc: dict, eligible: dict[str, dict]) -> list[str]:
+    """The violations of the review as a whole, on a selection whose comments are already valid: the action, the body
+    and what each action needs."""
+    events = ", ".join(f'"{event}"' for event in REVIEW_EVENTS)
+    if doc["event"] not in REVIEW_EVENTS:
+        return [f"{label}: event: must be one of {events}"]
+    body = doc["body"]
+    if not isinstance(body, str):
+        return [f"{label}: body: must be a string"]
+    if SUGGESTION_FENCE.search(body):
+        return [f"{label}: body: a suggestion block needs an inline comment, never the review body"]
+    general = any(eligible[entry["id"]]["start"] is None for entry in doc["comments"])
+    if doc["event"] == "COMMENT" and not doc["comments"] and not body.strip():
+        return [f"{label}: comments: a COMMENT review needs a ticked comment or a review body"]
+    if doc["event"] == "REQUEST_CHANGES" and not body.strip() and not general:
+        return [f"{label}: body: a REQUEST_CHANGES review needs a review body or a general comment"]
+    return []
 
 
 def selection_comment_problems(prefix: str, entry: object, known: set[str], eligible: dict[str, dict]) -> list[str]:
@@ -526,6 +572,9 @@ def selection_comment_problems(prefix: str, entry: object, known: set[str], elig
         problems.append(f"{prefix}.draft: must be the draft interpretation.json holds")
     elif edited and not (isinstance(entry["draft"], str) and entry["draft"].strip()):
         problems.append(f"{prefix}.draft: must be a non-empty string when edited is true")
+    draft = entry["draft"]
+    if wanted["start"] is None and isinstance(draft, str) and SUGGESTION_FENCE.search(draft):
+        problems.append(f"{prefix}.draft: {name} is a general comment: a suggestion block needs a line")
     return problems
 
 
@@ -1291,6 +1340,9 @@ h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: va
 .postit-box:disabled { cursor: not-allowed; opacity: .45; accent-color: var(--accent); }
 .postit-editor { display: block; margin: .9rem 0; }
 .postit-editor-label { display: block; margin-bottom: .25rem; color: var(--muted); font-size: var(--fs-min); letter-spacing: var(--track-caps); }
+.postit-suggestion { margin: .9rem 0 .4rem; }
+.postit-suggest-label { display: inline-flex; align-items: center; gap: .4rem; font-size: var(--fs-ui); }
+.postit-suggest-note, .postit-hint { margin: .25rem 0 0; color: var(--muted); font-size: var(--fs-min); }
 .postit-editor-area { box-sizing: border-box; width: 100%; min-height: 6rem; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-ui); line-height: 1.45; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
 .finding { border-left: 3px solid var(--sev, var(--line)); border-radius: 0 6px 6px 0; background: var(--surface); padding: .55rem .9rem .6rem 1rem; margin: 1.4rem 0; }
 .finding > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin: 0 0 .35rem; }
@@ -1319,9 +1371,14 @@ h3[id] { scroll-margin-top: 4rem; }
 .zoom-view.dragging { cursor: grabbing; }
 .zoom-stage { width: 100%; height: 100%; transform-origin: 0 0; }
 .zoom-stage svg { width: 100%; height: 100%; max-width: none; }
-.postit-confirm { width: min(92vw, 30rem); max-height: 90vh; max-height: 90dvh; margin: auto; padding: 1rem 1.2rem; }
+.postit-confirm { width: min(92vw, 44rem); max-height: 90vh; max-height: 90dvh; overflow: auto; margin: auto; padding: 1rem 1.2rem; }
 .postit-confirm::backdrop { background: rgba(0, 0, 0, .45); }
-.postit-confirm p { margin: 0 0 .6rem; font-weight: 600; }
+.postit-confirm-title { margin: 0 0 .6rem; font-weight: 600; }
+.postit-confirm-head { margin: 0 0 .25rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-min); }
+.postit-confirm-body { margin: 0 0 .8rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-min); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
+.postit-action { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: 0 0 .6rem; padding: 0; border: 0; }
+.postit-warning { margin: 0 0 .6rem; color: var(--s-high); font-size: var(--fs-ui); }
+.postit-hint:empty, .postit-warning:empty { display: none; }
 .postit-confirm ul { margin: 0 0 1rem; padding-left: 1.1rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-ui); }
 .postit-confirm-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 .postit-confirm button { min-height: var(--hit); font: inherit; font-size: var(--fs-ui); padding: .25rem .9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); cursor: pointer; }
@@ -1355,6 +1412,11 @@ const postitNode = document.getElementById("postit");
 const postit = postitNode ? JSON.parse(JSON.parse(postitNode.textContent)) : null;
 const raisedNode = document.getElementById("postit-raised");
 const RAISED = raisedNode ? JSON.parse(JSON.parse(raisedNode.textContent)) : {};
+const suggestionsNode = document.getElementById("postit-suggestions");
+const SUGGESTIONS = suggestionsNode ? JSON.parse(JSON.parse(suggestionsNode.textContent)) : {};
+const SUGGESTION_BLOCK = /(?:\\n\\n)?^```suggestion\\n[\\s\\S]*?\\n```$/m;
+const ACTION_LABEL = { COMMENT: "Comment", APPROVE: "Approve", REQUEST_CHANGES: "Request changes" };
+const ACTION_WARNING = { COMMENT: "", APPROVE: "Approve is a stronger action: GitHub records your approval under your name, and it can let the pull request merge.", REQUEST_CHANGES: "Request changes is a stronger action: GitHub records a review under your name that asks for changes before merging." };
 const POSTIT = postit ? postit.comments : [];
 const POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
 const drafts = new Map(POSTIT.map((comment) => [comment.id, comment.draft]));
@@ -1368,6 +1430,7 @@ let postitButton = null;
 let postitStatus = null;
 let postitResult = null;
 let postitLocked = false;
+let postitReviewBody = "";
 let findingDialog = null;
 let findingSections = [];
 let modalInvoker = null;
@@ -1715,7 +1778,7 @@ function checkedIds() {
 }
 function refreshPostit() {
   if (!postitButton) return;
-  postitButton.disabled = !SERVED || postitLocked || checkedIds().length === 0;
+  postitButton.disabled = !SERVED || postitLocked;
 }
 function isFindingsTable(table) {
   if (!table.tHead || !table.tHead.rows.length) return false;
@@ -1759,8 +1822,7 @@ function postitPanel() {
   bar.className = "postit-bar";
   postitButton = document.createElement("button");
   postitButton.type = "button";
-  postitButton.textContent = "Post checked";
-  postitButton.disabled = true;
+  postitButton.textContent = "Review...";
   postitButton.addEventListener("click", confirmPostit);
   postitStatus = document.createElement("p");
   postitStatus.className = "postit-status";
@@ -1770,6 +1832,7 @@ function postitPanel() {
   postitResult.className = "postit-result";
   bar.append(postitButton, postitStatus, postitResult);
   document.body.append(bar);
+  refreshPostit();
 }
 function postitEditor(id) {
   const comment = POSTIT.find((one) => one.id === id);
@@ -1789,6 +1852,53 @@ function postitEditor(id) {
   label.append(name, area);
   return label;
 }
+function suggestionBlock(code) {
+  return "```suggestion\\n" + code + "\\n```";
+}
+function withSuggestion(text, code) {
+  if (SUGGESTION_BLOCK.test(text)) return text;
+  return text === "" ? suggestionBlock(code) : text + "\\n\\n" + suggestionBlock(code);
+}
+function withoutSuggestion(text) {
+  return text.replace(SUGGESTION_BLOCK, "");
+}
+function suggestionReason(comment) {
+  if (comment.start === null) return "a general comment has no line to change";
+  if (typeof SUGGESTIONS[comment.id] !== "string") return "this finding has no suggested fix";
+  return "";
+}
+function postitSuggestion(id, area) {
+  const comment = POSTIT.find((one) => one.id === id);
+  const reason = comment ? suggestionReason(comment) : "no suggested fix";
+  const wrap = document.createElement("div");
+  wrap.className = "postit-suggestion";
+  const label = document.createElement("label");
+  label.className = "postit-suggest-label";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "postit-suggest";
+  const text = document.createElement("span");
+  text.textContent = reason ? "Include suggestion (unavailable: " + reason + ")" : "Include suggestion";
+  box.setAttribute("aria-label", text.textContent);
+  label.append(box, text);
+  wrap.append(label);
+  if (reason) {
+    box.disabled = true;
+    return wrap;
+  }
+  box.checked = SUGGESTION_BLOCK.test(area.value);
+  box.addEventListener("change", () => {
+    area.value = box.checked ? withSuggestion(area.value, SUGGESTIONS[id]) : withoutSuggestion(area.value);
+    drafts.set(id, area.value);
+    box.checked = SUGGESTION_BLOCK.test(area.value);
+  });
+  area.addEventListener("input", () => { box.checked = SUGGESTION_BLOCK.test(area.value); });
+  const note = document.createElement("p");
+  note.className = "postit-suggest-note";
+  note.textContent = "The fix is illustrative: committing this suggestion replaces " + postitLocation(comment) + " with the code in the block. Check it before you post.";
+  wrap.append(note);
+  return wrap;
+}
 function postitEditors() {
   if (!postit || !POSTIT.length) return;
   const sections = findingSections.length ? findingSections : Array.from(out.querySelectorAll("section.finding"));
@@ -1798,7 +1908,9 @@ function postitEditors() {
     if (!POSTIT_IDS.has(id)) continue;
     const quoted = Array.from(box.querySelectorAll("blockquote")).find((node) => node.textContent.trim().startsWith(DRAFT_LABEL));
     const editor = postitEditor(id);
-    if (!quoted) { box.append(editor); continue; }
+    const suggestion = postitSuggestion(id, editor.querySelector("textarea"));
+    if (!quoted) { box.append(suggestion, editor); continue; }
+    quoted.before(suggestion);
     quoted.before(editor);
     quoted.remove();
   }
@@ -1815,32 +1927,101 @@ function postitLocation(comment) {
   if (comment.start === null) return "general";
   return comment.path + ":" + comment.start + (comment.end === null ? "" : "-" + comment.end);
 }
+function confirmRow(comment) {
+  const row = document.createElement("li");
+  row.className = "postit-confirm-item";
+  const head = document.createElement("p");
+  head.className = "postit-confirm-head";
+  head.textContent = [comment.id, comment.severity, postitLocation(comment)].join(" \u00b7 ");
+  const body = document.createElement("pre");
+  body.className = "postit-confirm-body";
+  body.textContent = comment.draft === null || comment.draft.trim() === "" ? "(empty)" : comment.draft;
+  row.append(head, body);
+  return row;
+}
+function canPost(event, selection, body) {
+  const blank = body.trim() === "";
+  if (event === "COMMENT") return selection.comments.length > 0 || !blank;
+  if (event === "REQUEST_CHANGES") return !blank || selection.comments.some((comment) => comment.start === null);
+  return true;
+}
+function postHint(event, selection, body) {
+  if (canPost(event, selection, body)) return "";
+  return event === "COMMENT" ? "A Comment review needs a ticked comment or a review body." : "Request changes needs a review body.";
+}
 function confirmPostit() {
   const selection = postitSelection();
   const count = selection.comments.length;
+  let event = "COMMENT";
   const dialog = document.createElement("dialog");
   dialog.className = "postit-confirm";
-  const question = document.createElement("p");
-  question.textContent = "Post " + count + " comment" + (count === 1 ? "" : "s") + " to " + selection.target + "?";
-  const rows = document.createElement("ul");
-  for (const comment of selection.comments) {
-    const row = document.createElement("li");
-    row.textContent = [comment.id, comment.severity, postitLocation(comment)].join(" \u00b7 ");
-    rows.append(row);
+  dialog.setAttribute("aria-label", "Post review");
+  const title = document.createElement("p");
+  title.className = "postit-confirm-title";
+  title.textContent = "Post a review to " + selection.target + " with " + count + " comment" + (count === 1 ? "" : "s") + "?";
+  dialog.append(title);
+  if (count > 0) {
+    const rows = document.createElement("ul");
+    rows.className = "postit-confirm-list";
+    rows.append(...selection.comments.map(confirmRow));
+    dialog.append(rows);
   }
+  if (selection.comments.some((comment) => comment.start === null)) {
+    const note = document.createElement("p");
+    note.className = "postit-confirm-note";
+    note.textContent = "Comments with no line go into the review body, after your text.";
+    dialog.append(note);
+  }
+  const fieldset = document.createElement("fieldset");
+  fieldset.className = "postit-action";
+  const legend = document.createElement("legend");
+  legend.textContent = "Action";
+  fieldset.append(legend);
+  const radios = Object.keys(ACTION_LABEL).map((value) => {
+    const choice = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "postit-event";
+    radio.value = value;
+    radio.addEventListener("change", () => { if (radio.checked) { event = value; refresh(); } });
+    choice.append(radio, span("", ACTION_LABEL[value]));
+    fieldset.append(choice);
+    return radio;
+  });
+  const warning = document.createElement("p");
+  warning.className = "postit-warning";
+  warning.setAttribute("aria-live", "polite");
+  const bodyLabel = document.createElement("label");
+  bodyLabel.className = "postit-review-body";
+  const area = document.createElement("textarea");
+  area.className = "postit-editor-area";
+  area.id = "postit-review-body";
+  area.value = postitReviewBody;
+  area.addEventListener("input", () => { postitReviewBody = area.value; refresh(); });
+  bodyLabel.append(span("postit-editor-label", "Review body (optional)"), area);
+  const hint = document.createElement("p");
+  hint.className = "postit-hint";
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Cancel";
   cancel.addEventListener("click", () => dialog.close());
-  const post = document.createElement("button");
-  post.type = "button";
-  post.textContent = "Post";
-  post.addEventListener("click", () => { dialog.close(); sendPostit(selection); });
+  const send = document.createElement("button");
+  send.type = "button";
+  send.className = "postit-send";
+  send.addEventListener("click", () => { dialog.close(); sendPostit({ ...selection, event, body: postitReviewBody }); });
   const actions = document.createElement("div");
   actions.className = "postit-confirm-actions";
-  actions.append(cancel, post);
+  actions.append(cancel, send);
+  const refresh = () => {
+    for (const radio of radios) radio.checked = radio.value === event;
+    warning.textContent = ACTION_WARNING[event];
+    hint.textContent = postHint(event, selection, postitReviewBody);
+    send.textContent = "Post review: " + ACTION_LABEL[event];
+    send.disabled = !canPost(event, selection, postitReviewBody);
+  };
+  refresh();
   dialog.addEventListener("close", () => dialog.remove());
-  dialog.append(question, rows, actions);
+  dialog.append(fieldset, warning, bodyLabel, hint, actions);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -1864,29 +2045,31 @@ async function sendPostit(selection) {
     postitLocked = false;
     return refreshPostit();
   }
-  showPostitResult(status, answer, selection.comments.length);
+  showPostitResult(status, answer, selection);
 }
 function postitLine(text) {
   const row = document.createElement("li");
   row.textContent = text;
   return row;
 }
-function showPostitResult(status, answer, count) {
+function showPostitResult(status, answer, selection) {
   if (status === 200) {
-    postitStatus.textContent = "Posted " + answer.posted.length + " of " + count + ".";
-    for (const done of answer.posted) {
-      const row = document.createElement("li");
+    const placed = answer.review.comments;
+    postitStatus.textContent = "Review posted: " + ACTION_LABEL[selection.event] + ", " + placed.length + " comment" + (placed.length === 1 ? "" : "s") + ".";
+    if (typeof answer.review.url === "string") {
       const link = document.createElement("a");
-      link.textContent = done.id + " \u00b7 " + done.location;
-      if (SAFE_URL.test(done.url)) { link.href = done.url; link.rel = "noopener noreferrer"; link.target = "_blank"; }
+      link.textContent = "Open the review";
+      if (SAFE_URL.test(answer.review.url)) { link.href = answer.review.url; link.rel = "noopener noreferrer"; link.target = "_blank"; }
+      const row = document.createElement("li");
       row.append(link);
       postitResult.append(row);
     }
-    for (const failed of answer.failed) postitResult.append(postitLine(failed.id + ": " + failed.error));
+    for (const done of placed) postitResult.append(postitLine(done.id + " \u00b7 " + done.location));
     return;
   }
-  postitStatus.textContent = status === 422 ? "Nothing was posted:" : "The server refused the request (" + status + ").";
+  postitStatus.textContent = status === 422 ? "Nothing was posted:" : status === 502 ? "The review was not posted:" : "The server refused the request (" + status + ").";
   for (const problem of answer.problems || []) postitResult.append(postitLine(problem));
+  if (status === 502 && answer.attempt) postitResult.append(postitLine(answer.attempt.error));
   postitLocked = false;
   refreshPostit();
 }
@@ -2076,17 +2259,24 @@ HLJS_SCRIPTS = "\n".join(
 )
 
 
-def render_html(report: str, postit: dict | None = None, raised: dict[str, str | None] | None = None) -> str:
+def render_html(
+    report: str,
+    postit: dict | None = None,
+    raised: dict[str, str | None] | None = None,
+    suggestions: dict[str, str] | None = None,
+) -> str:
     """The companion page of a report: its Markdown without the front matter, rendered in the browser; `postit` is the
     payload of the round's comments, which the page posts through the server `serve` opens once the user confirms the
-    checked boxes, and `raised` is the login that already raised the comment of each item, which the page tags in the
-    Findings row."""
+    checked boxes, `raised` is the login that already raised the comment of each item, which the page tags in the
+    Findings row, and `suggestions` is the code each item can offer as a suggestion block, by item id."""
     markdown = without_html_link(without_front_matter(report))
     payload = ""
     if postit is not None:
         payload = (
             f'<script type="application/json" id="postit">{script_json(postit_text(postit))}</script>\n'
             f'<script type="application/json" id="postit-raised">{script_json(postit_text(raised or {}))}</script>\n'
+            f'<script type="application/json" id="postit-suggestions">'
+            f"{script_json(postit_text(suggestions or {}))}</script>\n"
         )
     return f"""<!DOCTYPE html>
 <html lang="en">

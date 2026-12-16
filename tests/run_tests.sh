@@ -3043,14 +3043,14 @@ pr_report "pablo-code-review render: the docstring of render_html says the page 
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; text = (review_render.render_html.__doc__ or "").lower(); print(1 if "post" in text and "serve" in text and "clipboard" not in text else 0)' "$ROOT/skills/coding/pablo-code-review/scripts")" \
   "the docstring of render_html does not say the page posts, does not name serve, or still names the clipboard"
 
-# pr_script_diff <page> <bare page>: 1 when the page carries the element of the payload and the element of the items already
-# raised, each once, and exactly two script elements and two closing elements more than the same page without them,
+# pr_script_diff <page> <bare page>: 1 when the page carries the element of the payload, the element of the items already
+# raised and the element of the suggestions, each once, and exactly three script elements and three closing elements more than the same page without them,
 # whatever else the page loads.
 pr_script_diff() {
   pr_py 'page, bare = open(sys.argv[2]).read(), open(sys.argv[3]).read()
-print(1 if page.count("<script") == bare.count("<script") + 2 and page.count("</script") == bare.count("</script") + 2
-      and page.count("id=\"postit\"") == 1 and page.count("id=\"postit-raised\"") == 1
-      and "id=\"postit\"" not in bare and "id=\"postit-raised\"" not in bare and "postit-blocked" not in page else 0)' "$1" "$2"
+print(1 if page.count("<script") == bare.count("<script") + 3 and page.count("</script") == bare.count("</script") + 3
+      and page.count("id=\"postit\"") == 1 and page.count("id=\"postit-raised\"") == 1 and page.count("id=\"postit-suggestions\"") == 1
+      and "id=\"postit\"" not in bare and "id=\"postit-raised\"" not in bare and "id=\"postit-suggestions\"" not in bare and "postit-blocked" not in page else 0)' "$1" "$2"
 }
 # The divider: one `---` between consecutive finding blocks of the Explanation, none before the first or after the last.
 pr_divider_check='
@@ -3931,7 +3931,7 @@ pr_variant script-in-finding \
 next(i for i in items_doc["items"] if i["id"] == "H1")["title"] = "T </script><script>alert(3)</script>"'
 pr_xss_html="${pr_vrep%.md}.html"
 pr_report "pablo-code-review render: a finding with </script> and <script> does not become live markup in the html" \
-  "$([ "$status" -eq 0 ] && [ -s "$pr_xss_html" ] && ! grep -qF '<script>alert' "$pr_xss_html" && ! grep -qF '<!--' "$pr_xss_html" && ! grep -qF '<img src=x' "$pr_xss_html" && [ "$(grep -o '</script>' "$pr_xss_html" | wc -l | tr -d ' ')" = 10 ] && [ "$(grep -o '<script' "$pr_xss_html" | wc -l | tr -d ' ')" = 10 ] && grep -qF '&lt;script&gt;alert(1)' "$pr_xss_html" && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ -s "$pr_xss_html" ] && ! grep -qF '<script>alert' "$pr_xss_html" && ! grep -qF '<!--' "$pr_xss_html" && ! grep -qF '<img src=x' "$pr_xss_html" && [ "$(grep -o '</script>' "$pr_xss_html" | wc -l | tr -d ' ')" = 11 ] && [ "$(grep -o '<script' "$pr_xss_html" | wc -l | tr -d ' ')" = 11 ] && grep -qF '&lt;script&gt;alert(1)' "$pr_xss_html" && echo 1 || echo 0)" \
   "exit $status, output $pr_render_out"
 pr_report "pablo-code-review render: the escaped payload still round-trips to the widened report text, script markup included" \
   "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '</script><script>alert(1)</script>' in a and '<!-- here' in a else 0)" "$pr_html_payload" "$pr_xss_html")" "payload lost the text"
@@ -4465,7 +4465,7 @@ pr_report "pablo-code-review render: role=status marks the postit status element
 pr_variant hostile-code 'doc["items"]["B1"]["fix"] = "```ts\nconst s = \"</script><img src=x onerror=alert(7)>\";\n```"
 doc["items"]["H1"]["example"] = "```text\n<!-- </script><script>alert(8)</script> -->\n```"'
 pr_hostile_html="${pr_vrep%.md}.html"
-# The same round without its payload: the page of a round with one holds exactly two script elements more, whatever else the
+# The same round without its payload: the page of a round with one holds exactly three script elements more, whatever else the
 # page loads.
 pr_hostile_bare="$pr_c_root/hostile-bare.html"
 python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_vrep" "$pr_hostile_bare" <<'PY'
@@ -4679,9 +4679,9 @@ def check(bare, page):
     raised = element(with_payload, "postit-raised")
     if got is None or raised is None or element(without, "postit") is not None or element(without, "postit-raised") is not None:
         return 0
-    if list(got) != ["schema", "target", "round", "head_sha", "report", "comments"]:
+    if list(got) != ["schema", "target", "round", "head_sha", "report", "event", "body", "comments"]:
         return 0
-    if got["schema"] != "pablo-code-review/postit/v2" or got["report"] != "acme-widget-pr12-r1.md" or got["round"] != 1:
+    if got["schema"] != "pablo-code-review/postit/v3" or got["event"] != "COMMENT" or got["body"] != "" or got["report"] != "acme-widget-pr12-r1.md" or got["round"] != 1:
         return 0
     if any(sorted(comment) != ["draft", "edited", "end", "id", "path", "severity", "start"] or comment["edited"] is not False for comment in got["comments"]):
         return 0
@@ -4689,11 +4689,16 @@ def check(bare, page):
         return 0
     if raised != {"H2": "jdoe"}:
         return 0
+    suggestions = element(with_payload, "postit-suggestions")
+    if element(without, "postit-suggestions") is not None or suggestions is None or ",".join(suggestions) != "B1,H1,H2,L1,G1":
+        return 0
+    if suggestions["B1"].split("\n")[0] != "const requestId = idempotencyKey(order.id);" or "```" in suggestions["B1"]:
+        return 0
     return 1 if [comment["start"] for comment in got["comments"][:2]] == [30, 2] and got["comments"][0]["end"] == 32 else 0
 '
-pr_report "pablo-code-review render: the page carries the payload of the round and the logins of the items already raised, each once, and the page of a round with no payload holds two script elements fewer" \
+pr_report "pablo-code-review render: the page carries the payload of the round and the logins of the items already raised, each once, and the page of a round with no payload holds three script elements fewer" \
   "$([ "$(pr_script_diff "$pr_html" "$pr_postit_bare")" = 1 ] && pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4]))" "$pr_postit_payload_check" "$pr_postit_bare" "$pr_html" | grep -qx 1 && echo 1 || echo 0)" \
-  "the payload element or the element of the raised items is missing or doubled, they decode to something else, or the page of a round without them did not hold exactly two script elements fewer"
+  "the payload element or the element of the raised items is missing or doubled, they decode to something else, or the page of a round without them did not hold exactly three script elements fewer"
 
 # The page code that reads the payload: one node check per case, over the script of a generated page. A machine with no
 # node reports the case as passing, as the parse check of the page script does.
@@ -4703,6 +4708,11 @@ const fs = require("fs");
 const page = fs.readFileSync(process.argv[2], "utf8");
 const kind = process.argv[3];
 const say = (value) => console.log(value ? 1 : 0);
+function suggestionsOf(text) {
+  const found = text.match(/<script type="application\/json" id="postit-suggestions">([\s\S]*?)<\/script>/);
+  if (!found) throw new Error("no postit-suggestions element");
+  return JSON.parse(JSON.parse(found[1]));
+}
 function lastScript(text) {
   const found = text.match(/<script>[\s\S]*?<\/script>/g) || [];
   const last = found[found.length - 1] || "";
@@ -4743,6 +4753,7 @@ function raisedOf(text) {
 const js = lastScript(page);
 const real = payloadOf(page);
 const realRaised = raisedOf(page);
+const realSuggestions = suggestionsOf(page);
 let postit = real;
 let POSTIT = real.comments;
 let POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
@@ -4945,16 +4956,16 @@ function fakeFetch(reply) {
 }
 const answering = (status, body) => () => Promise.resolve({ status, json: () => Promise.resolve(body) });
 const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
-// The press of the bar of the page: the button, the Post of its confirm dialog, and the body the fetch carried.
+// The press of the bar of the page: the button, the send button of its confirm dialog, and the body the fetch carried.
 async function postFromBar() {
   const bar = document.body.children.filter((child) => hasClass(child, "postit-bar"))[0];
   bar.children[0].click();
   const dialog = document.querySelectorAll("dialog").find((node) => hasClass(node, "postit-confirm"));
-  dialog.querySelectorAll("button").find((node) => node.textContent === "Post").click();
+  dialog.querySelector(".postit-send").click();
   await wait();
   return fetchCalls.map((call) => call.init.body);
 }
-const posted = () => answering(200, { status: "posted", posted: [], failed: [] });
+const posted = () => answering(200, { status: "posted", review: { event: "COMMENT", id: 5101, url: null, comments: [] } });
 function setup(payload, raised) {
   postit = payload;
   POSTIT = payload ? payload.comments : [];
@@ -5032,13 +5043,13 @@ if (kind === "off-boxes") {
   const apart = Boolean(off) && off.checked === false && !postitBoxes.has("F1");
   if (off) off.checked = true;
   refreshPostit();
-  const counted = postitButton.disabled === true;
+  const counted = checkedIds().length === 0;
   live.checked = true;
   live.change();
   const on = postitButton.disabled === false && checkedIds().join(",") === "B1";
   live.checked = false;
   live.change();
-  say(apart && counted && on && postitButton.disabled === true && checkedIds().length === 0);
+  say(apart && counted && on && postitButton.disabled === false && checkedIds().length === 0);
 }
 if (kind === "sync") {
   eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox"].map((name) => block(js, name)).join("\n"));
@@ -5060,14 +5071,14 @@ if (kind === "panel-empty") {
 }
 if (kind === "panel-ready") {
   locate("http:", "?token=t");
-  eval(pageConstants() + "\n" + ["confirmPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
+  eval(pageConstants() + "\n" + ["confirmPostit", "refreshPostit", "postitPanel"].map((name) => block(js, name)).join("\n"));
   setup(real);
   postitPanel();
   const bar = document.body.children[0];
   const button = bar && bar.children[0];
   const status = bar && bar.children[1];
   say(document.body.children.length === 1 && Boolean(bar) && bar.className === "postit-bar" && Boolean(button)
-    && button.textContent === "Post checked" && button.disabled === true
+    && button.textContent === "Review..." && button.disabled === false
     && Boolean(status) && status["role"] === "status");
 }
 // The posting flow, over the tree of a whole page: the address the page was opened from decides whether it can post, and
@@ -5099,19 +5110,25 @@ if (kind.startsWith("post-")) {
     button.click();
     return confirmation();
   };
-  const choose = (dialog, label) => dialog.querySelectorAll("button").find((node) => node.textContent === label).click();
+  const choose = (dialog) => dialog.querySelector(".postit-send").click();
+  const cancel = (dialog) => dialog.querySelectorAll("button").find((node) => node.textContent === "Cancel").click();
+  const radios = (dialog) => dialog.querySelectorAll("input").filter((node) => node.type === "radio");
+  const pick = (dialog, value) => { const radio = radios(dialog).find((node) => node.value === value); radio.checked = true; radio.change(); };
+  const typeBody = (dialog, text) => { const area = dialog.querySelector("#postit-review-body"); area.value = text; fire(area, "input"); };
+  const textOf = (dialog, selector) => { const node = dialog.querySelector(selector); return node ? node.textContent : null; };
+  const AW = "Approve is a stronger action: GitHub records your approval under your name, and it can let the pull request merge.";
+  const RW = "Request changes is a stronger action: GitHub records a review under your name that asks for changes before merging.";
+  const COMMENT_HINT = "A Comment review needs a ticked comment or a review body.";
+  const REQUEST_HINT = "Request changes needs a review body.";
+  const placed = [{ id: "B1", location: "src/pay.ts:30-32" }, { id: "G2", location: "general" }];
+  const reviewAnswer = (event, url) => answering(200, { status: "posted", review: { event, id: 5101, url, comments: placed } });
+  const failedAnswer = (error) => answering(502, { status: "failed", attempt: { event: "APPROVE", comments: placed, error } });
   const texts = (node) => descendants(node).map((kid) => kid.textContent);
   const two = () => { mark("B1"); mark("G2"); };
-  const halfAnswer = () => answering(200, {
-    status: "partial",
-    posted: [{ id: "G2", location: "general", url: "https://git.example.test/acme/widget/pull/12#issuecomment-7101" }],
-    failed: [{ id: "B1", location: "src/pay.ts:30-32", error: "fake gh: <b>simulated</b> post failure" }],
-  });
   const run = async () => {
     if (kind === "post-served") {
-      const before = button.disabled === true && status.textContent === "";
-      mark("B1");
-      say(before && button.textContent === "Post checked" && button.disabled === false && fetchCalls.length === 0);
+      const before = button.disabled === false && status.textContent === "";
+      say(before && button.textContent === "Review..." && fetchCalls.length === 0 && confirmation() === null);
     }
     if (kind === "post-file" || kind === "post-notoken" || kind === "post-filetoken") {
       mark("B1");
@@ -5119,84 +5136,171 @@ if (kind.startsWith("post-")) {
         && fetchCalls.length === 0);
     }
     if (kind === "post-single") {
-      fakeFetch(halfAnswer());
+      fakeFetch(reviewAnswer("COMMENT", null));
       mark("B1");
       const shown = texts(pressed());
-      say(shown.includes("Post 1 comment to " + real.target + "?") && !shown.some((text) => text.startsWith("Post 1 comments")));
+      say(shown.includes("Post a review to " + real.target + " with 1 comment?") && !shown.some((text) => text.includes("with 1 comments")));
     }
     if (kind === "post-links") {
-      fakeFetch(answering(200, {
-        status: "posted",
-        posted: [
-          { id: "B1", location: "src/pay.ts:30-32", url: "javascript:alert(1)" },
-          { id: "G2", location: "general", url: "https://git.example.test/acme/widget/pull/12#issuecomment-7101" },
-        ],
-        failed: [],
-      }));
+      fakeFetch(reviewAnswer("COMMENT", "javascript:alert(1)"));
       two();
-      choose(pressed(), "Post");
+      choose(pressed());
       await wait();
       const links = descendants(bar).filter((node) => node.tagName === "A");
-      const unsafe = links.find((node) => node.textContent.startsWith("B1"));
-      const safe = links.find((node) => node.textContent.startsWith("G2"));
-      say(links.length === 2 && !unsafe.href && !unsafe.target && !unsafe.rel
-        && safe.href === "https://git.example.test/acme/widget/pull/12#issuecomment-7101"
-        && safe.rel === "noopener noreferrer" && safe.target === "_blank");
+      const unsafe = links[0];
+      say(links.length === 1 && unsafe.textContent === "Open the review" && !unsafe.href && !unsafe.target && !unsafe.rel
+        && status.textContent === "Review posted: Comment, 2 comments.");
     }
     if (kind === "post-403") {
       fakeFetch(answering(403, { status: "forbidden" }));
       two();
-      choose(pressed(), "Post");
+      choose(pressed());
       await wait();
       say(status.textContent === "The server refused the request (403)." && button.disabled === false
         && descendants(bar).filter((node) => node.tagName === "LI").length === 0);
     }
     if (kind === "post-dialog") {
-      fakeFetch(halfAnswer());
+      fakeFetch(reviewAnswer("COMMENT", null));
       two();
       const dialog = pressed();
-      const shown = texts(dialog);
-      const labels = dialog.querySelectorAll("button").map((node) => node.textContent);
-      const bodyOfB1 = real.comments.find((comment) => comment.id === "B1").draft;
-      const open = dialog.open === true && fetchCalls.length === 0 && shown.includes("Post 2 comments to " + real.target + "?")
-        && shown.includes("B1 · BLOCK · src/pay.ts:30-32") && shown.includes("G2 · GAP · general")
-        && labels.join() === "Cancel,Post" && !shown.some((text) => text.includes(bodyOfB1));
-      choose(dialog, "Cancel");
+      const draftOf = (id) => real.comments.find((comment) => comment.id === id).draft;
+      const heads = dialog.querySelectorAll(".postit-confirm-head").map((node) => node.textContent);
+      const bodies = dialog.querySelectorAll(".postit-confirm-body");
+      const items = dialog.querySelectorAll(".postit-confirm-item");
+      const choices = radios(dialog);
+      const labels = dialog.querySelector(".postit-confirm-actions").children.map((node) => node.textContent);
+      const open = dialog.open === true && dialog["aria-label"] === "Post review" && fetchCalls.length === 0
+        && textOf(dialog, ".postit-confirm-title") === "Post a review to " + real.target + " with 2 comments?"
+        && dialog.querySelectorAll("ul").length === 1 && items.length === 2
+        && items.every((node) => node.children.length === 2 && node.children[0].tagName === "P" && node.children[1].tagName === "PRE")
+        && heads.join("|") === "B1 · BLOCK · src/pay.ts:30-32|G2 · GAP · general"
+        && bodies.map((node) => node.textContent).join("|") === [draftOf("B1"), draftOf("G2")].join("|")
+        && textOf(dialog, ".postit-confirm-note") === "Comments with no line go into the review body, after your text."
+        && textOf(dialog, "legend") === "Action"
+        && choices.map((node) => node.value).join() === "COMMENT,APPROVE,REQUEST_CHANGES"
+        && choices.every((node) => node.name === "postit-event") && choices.map((node) => node.checked).join() === "true,false,false"
+        && textOf(dialog, ".postit-warning") === "" && dialog.querySelector(".postit-warning")["aria-live"] === "polite"
+        && dialog.querySelector("#postit-review-body").value === "" && textOf(dialog, ".postit-review-body .postit-editor-label") === "Review body (optional)"
+        && textOf(dialog, ".postit-hint") === "" && labels.join("|") === "Cancel|Post review: Comment"
+        && dialog.querySelector(".postit-send").disabled === false;
+      cancel(dialog);
       await wait();
       say(open && dialog.open === false && confirmation() === null && fetchCalls.length === 0
         && button.disabled === false && status.textContent === "");
     }
+    if (kind === "post-bodies-text") {
+      const editorOf = (id) => sectionOf(id).children.find((node) => hasClass(node, "postit-editor")).children.find((node) => node.tagName === "TEXTAREA");
+      const first = editorOf("B1");
+      first.value = "<b>x</b>";
+      fire(first, "input");
+      const second = editorOf("G1");
+      second.value = "   ";
+      fire(second, "input");
+      mark("B1");
+      mark("G1");
+      const dialog = pressed();
+      const bodies = dialog.querySelectorAll(".postit-confirm-body");
+      say(bodies.map((node) => node.textContent).join("|") === "<b>x</b>|(empty)" && bodies.every((node) => node.children.length === 0)
+        && descendants(dialog).every((node) => node.tagName !== "B"));
+    }
+    if (kind === "post-action") {
+      two();
+      const dialog = pressed();
+      const send = dialog.querySelector(".postit-send");
+      pick(dialog, "APPROVE");
+      const approve = send.textContent === "Post review: Approve" && textOf(dialog, ".postit-warning") === AW && send.disabled === false
+        && radios(dialog).map((node) => node.checked).join() === "false,true,false";
+      pick(dialog, "REQUEST_CHANGES");
+      const request = send.textContent === "Post review: Request changes" && textOf(dialog, ".postit-warning") === RW && send.disabled === false;
+      pick(dialog, "COMMENT");
+      say(approve && request && send.textContent === "Post review: Comment" && textOf(dialog, ".postit-warning") === "");
+    }
+    if (kind === "post-zero") {
+      const first = pressed();
+      const send = first.querySelector(".postit-send");
+      const empty = textOf(first, ".postit-confirm-title") === "Post a review to " + real.target + " with 0 comments?"
+        && first.querySelector("ul") === null && first.querySelector(".postit-confirm-note") === null;
+      const comment = send.disabled === true && textOf(first, ".postit-hint") === COMMENT_HINT;
+      typeBody(first, "LGTM");
+      const typed = send.disabled === false && textOf(first, ".postit-hint") === "";
+      typeBody(first, "");
+      pick(first, "APPROVE");
+      const approve = send.disabled === false && textOf(first, ".postit-hint") === "";
+      pick(first, "REQUEST_CHANGES");
+      const request = send.disabled === true && textOf(first, ".postit-hint") === REQUEST_HINT;
+      cancel(first);
+      mark("B1");
+      const inline = pressed();
+      pick(inline, "REQUEST_CHANGES");
+      const refused = inline.querySelector(".postit-send").disabled === true && textOf(inline, ".postit-hint") === REQUEST_HINT;
+      cancel(inline);
+      mark("G2");
+      const general = pressed();
+      pick(general, "REQUEST_CHANGES");
+      say(empty && comment && typed && approve && request && refused
+        && general.querySelector(".postit-send").disabled === false && textOf(general, ".postit-hint") === "");
+    }
     if (kind === "post-send") {
-      fakeFetch(halfAnswer());
+      fakeFetch(reviewAnswer("APPROVE", null));
       mark("L2");
       mark("B1");
-      choose(pressed(), "Post");
+      const dialog = pressed();
+      pick(dialog, "APPROVE");
+      typeBody(dialog, "Ship it.");
+      choose(dialog);
       const during = status.textContent === "Posting..." && button.disabled === true;
-      const wanted = JSON.stringify(postitSelection());
+      const wanted = JSON.stringify({ ...postitSelection(), event: "APPROVE", body: "Ship it." });
       await wait();
       const call = fetchCalls[0] || {};
       const init = call.init || {};
       say(during && fetchCalls.length === 1 && call.url === "/post" && init.method === "POST"
         && JSON.stringify(init.headers) === JSON.stringify({ "Content-Type": "application/json", "X-Postit-Token": "t" })
-        && init.body === wanted && JSON.parse(init.body).comments.map((comment) => comment.id).join() === "B1,L2");
+        && init.body === wanted && JSON.parse(init.body).comments.map((comment) => comment.id).join() === "B1,L2"
+        && JSON.parse(init.body).event === "APPROVE" && JSON.parse(init.body).body === "Ship it.");
     }
-    if (kind === "post-partial") {
-      fakeFetch(halfAnswer());
+    if (kind === "post-posted") {
+      fakeFetch(reviewAnswer("APPROVE", "https://git.example.test/acme/widget/pull/12#pullrequestreview-5101"));
       two();
-      choose(pressed(), "Post");
+      const dialog = pressed();
+      pick(dialog, "APPROVE");
+      choose(dialog);
+      await wait();
+      const links = descendants(bar).filter((node) => node.tagName === "A");
+      const rows = descendants(bar).filter((node) => node.tagName === "LI").map((node) => node.textContent);
+      say(status.textContent === "Review posted: Approve, 2 comments." && links.length === 1
+        && links[0].textContent === "Open the review" && links[0].href === "https://git.example.test/acme/widget/pull/12#pullrequestreview-5101"
+        && links[0].rel === "noopener noreferrer" && links[0].target === "_blank"
+        && rows.filter((text) => text.includes(" · ")).join("|") === "B1 · src/pay.ts:30-32|G2 · general"
+        && button.disabled === true);
+    }
+    if (kind === "post-failed") {
+      fakeFetch(failedAnswer("gh: <b>Can not</b> approve"));
+      two();
+      const dialog = pressed();
+      pick(dialog, "APPROVE");
+      choose(dialog);
       await wait();
       const rows = descendants(bar).filter((node) => node.tagName === "LI");
-      const link = descendants(bar).find((node) => node.tagName === "A");
-      mark("H1");
-      say(status.textContent === "Posted 1 of 2." && Boolean(link) && link.href === "https://git.example.test/acme/widget/pull/12#issuecomment-7101"
-        && rows.some((node) => node.textContent === "B1: fake gh: <b>simulated</b> post failure")
-        && descendants(bar).every((node) => node.tagName !== "B") && button.disabled === true);
+      say(status.textContent === "The review was not posted:" && rows.map((node) => node.textContent).join("|") === "gh: <b>Can not</b> approve"
+        && rows.every((node) => node.children.length === 0) && descendants(bar).every((node) => node.tagName !== "B")
+        && button.disabled === false && pressed() !== null);
+    }
+    if (kind === "post-persist") {
+      two();
+      const first = pressed();
+      pick(first, "APPROVE");
+      typeBody(first, "Ship it.");
+      cancel(first);
+      const second = pressed();
+      say(second !== first && second.querySelector("#postit-review-body").value === "Ship it."
+        && radios(second).map((node) => node.checked).join() === "true,false,false"
+        && textOf(second, ".postit-warning") === "" && fetchCalls.length === 0);
     }
     if (kind === "post-rejected") {
       const problems = ["comments[0].draft: G2 has no draft: the body must be a non-empty string", "comments[1].head_sha: stale"];
       fakeFetch(answering(422, { status: "rejected", problems }));
       two();
-      choose(pressed(), "Post");
+      choose(pressed());
       await wait();
       const rows = descendants(bar).filter((node) => node.tagName === "LI").map((node) => node.textContent);
       say(status.textContent === "Nothing was posted:" && rows.join("|") === problems.join("|") && button.disabled === false);
@@ -5204,7 +5308,7 @@ if (kind.startsWith("post-")) {
     if (kind === "post-down") {
       fakeFetch(() => Promise.reject(new TypeError("Failed to fetch")));
       two();
-      choose(pressed(), "Post");
+      choose(pressed());
       await wait();
       say(status.textContent === "The server is not running: the session ended after posting or after its timeout."
         && button.disabled === false);
@@ -5311,9 +5415,9 @@ if (kind === "selection") {
   earlier.checked = true;
   earlier.change();
   const picked = JSON.parse(JSON.stringify(postitSelection(), null, 2));
-  const kept = ["schema", "target", "round", "head_sha", "report"];
+  const kept = ["schema", "target", "round", "head_sha", "report", "event", "body"];
   const whole = (comment) => JSON.stringify(real.comments.find((one) => one.id === comment.id));
-  say(Object.keys(picked).join(",") === "schema,target,round,head_sha,report,comments"
+  say(Object.keys(picked).join(",") === "schema,target,round,head_sha,report,event,body,comments"
     && kept.every((key) => picked[key] === real[key])
     && picked.comments.map((comment) => comment.id).join(",") === "B1,L2"
     && picked.comments.every((comment) => JSON.stringify(comment) === whole(comment)));
@@ -5464,7 +5568,10 @@ function payloadPage(doc = real) {
   const raised = el("script");
   raised.id = "postit-raised";
   raised.textContent = JSON.stringify(JSON.stringify(realRaised));
-  document.body.append(payload, raised);
+  const suggestions = el("script");
+  suggestions.id = "postit-suggestions";
+  suggestions.textContent = JSON.stringify(JSON.stringify(realSuggestions));
+  document.body.append(payload, raised, suggestions);
   return spec;
 }
 // The labels the page shows for one finding, read off the tree the modal holds.
@@ -5975,6 +6082,143 @@ if (kind === "editor-empty-untouched") {
   const picked = selection().comments.find((comment) => comment.id === "L1") || {};
   say(Boolean(area) && picked.draft === null && picked.edited === false);
 }
+// The suggestion control of a finding: the page with its editors, the control of one section, its box and its note, and
+// the editor area it writes to. The fixture's real code for B1 and L1, written out here so no expected value is read back
+// from the page.
+const B1_CODE = "const requestId = idempotencyKey(order.id);\nfor (let attempt = 0; attempt < retries; attempt++) {\n  const receipt = await gateway.charge(order.total, requestId);\n  if (receipt.ok) return receipt;\n}";
+const L1_CODE = "const rate = rates[kind] ?? 0;";
+function suggestionPage(doc) {
+  payloadPage(doc);
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  const found = doc ? sectionOf("L1") : null;
+  if (found) for (const node of found.children.filter((kid) => kid.tagName === "BLOCKQUOTE" && kid.textContent.startsWith("Draft comment:"))) node.remove();
+  postitEditors();
+  const of = (id) => {
+    const section = sectionOf(id);
+    const control = section.children.find((node) => hasClass(node, "postit-suggestion")) || null;
+    const editor = section.children.find((node) => hasClass(node, "postit-editor")) || null;
+    const all = control ? descendants(control) : [];
+    return {
+      section, control, editor,
+      box: all.find((node) => node.tagName === "INPUT") || { type: "missing", checked: false, disabled: false },
+      label: all.find((node) => hasClass(node, "postit-suggest-label")) || null,
+      note: all.find((node) => hasClass(node, "postit-suggest-note")) || null,
+      text: all.filter((node) => node.tagName === "SPAN").map((node) => node.textContent).join(""),
+      area: editor ? descendants(editor).find((node) => node.tagName === "TEXTAREA") : null,
+    };
+  };
+  const tick = (id) => {
+    const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === id);
+    const box = row.cells[0].children[0];
+    box.checked = true;
+    box.change();
+  };
+  const pick = (id) => postitSelection().comments.find((comment) => comment.id === id) || {};
+  return { of, tick, pick };
+}
+const withBlock = (text, code) => (text === "" ? "" : text + "\n\n") + "```suggestion\n" + code + "\n```";
+// T5: the helpers that put the block in a text and take it out, over the constants of the script.
+if (kind === "sugg-text") {
+  try {
+    eval(["SUGGESTION_BLOCK"].map((name) => constant(js, name)).join("\n") + "\n" + ["suggestionBlock", "withSuggestion", "withoutSuggestion"].map((name) => block(js, name)).join("\n"));
+    const roundTrip = ["Why?", "", "One.\n```ts\nx\n```"].every((text) => withoutSuggestion(withSuggestion(text, "a")) === text);
+    const once = withSuggestion("Why?", "a\nb");
+    say(once === "Why?\n\n```suggestion\na\nb\n```" && withSuggestion("", "a") === "```suggestion\na\n```"
+      && withSuggestion(once, "a\nb") === once && withSuggestion(once, "other") === once
+      && roundTrip && withoutSuggestion("Why?") === "Why?" && withoutSuggestion(once) === "Why?");
+  } catch (error) {
+    console.error("sugg-text: " + error.message);
+    say(false);
+  }
+}
+// T6: the box is enabled only for an item with a fix and a line, and says why when it is not.
+if (kind === "sugg-box") {
+  const { of } = suggestionPage();
+  const b1 = of("B1");
+  const present = ["G2", "Q4", "N1"].every((id) => of(id).box.type === "checkbox");
+  const reasonGeneral = "Include suggestion (unavailable: a general comment has no line to change)";
+  const reasonNoFix = "Include suggestion (unavailable: this finding has no suggested fix)";
+  const enabled = present && b1.box.type === "checkbox" && b1.box.checked === false && b1.box.disabled !== true
+    && b1.text === "Include suggestion" && Boolean(b1.note)
+    && b1.note.textContent === "The fix is illustrative: committing this suggestion replaces src/pay.ts:30-32 with the code in the block. Check it before you post.";
+  const off = (id, reason) => {
+    const one = of(id);
+    return one.box.disabled === true && one.box.checked === false && one.text === reason
+      && one.box["aria-label"] === reason && one.note === null;
+  };
+  say(enabled && off("G2", reasonGeneral) && off("Q4", reasonGeneral) && off("N1", reasonNoFix)
+    && realSuggestions.B1 === B1_CODE);
+}
+// T7: ticking appends the block to the draft and the selection carries it as an edit, unticking restores the draft.
+if (kind === "sugg-toggle") {
+  const { of, tick, pick } = suggestionPage();
+  tick("B1");
+  const b1 = of("B1");
+  const draft = real.comments.find((comment) => comment.id === "B1").draft;
+  b1.box.checked = true;
+  fire(b1.box, "change");
+  const on = b1.area.value === draft + "\n\n```suggestion\n" + B1_CODE + "\n```";
+  const sent = pick("B1");
+  const onSent = sent.edited === true && sent.draft === b1.area.value;
+  b1.box.checked = false;
+  fire(b1.box, "change");
+  const back = pick("B1");
+  say(on && onSent && b1.area.value === draft && back.edited === false && back.draft === draft && b1.box.checked === false);
+}
+// T8: a text typed before the tick keeps what was typed, and the untick leaves it, still an edit.
+if (kind === "sugg-typed") {
+  const { of, tick, pick } = suggestionPage();
+  tick("B1");
+  const b1 = of("B1");
+  b1.area.value = "Shorter?";
+  fire(b1.area, "input");
+  b1.box.checked = true;
+  fire(b1.box, "change");
+  const on = b1.area.value === "Shorter?\n\n```suggestion\n" + B1_CODE + "\n```";
+  b1.box.checked = false;
+  fire(b1.box, "change");
+  const after = pick("B1");
+  say(on && b1.area.value === "Shorter?" && after.edited === true && after.draft === "Shorter?");
+}
+// T9: the box follows the text: editing inside the block keeps it ticked, putting the draft back unticks it, a typed block
+// ticks it, and ticking again leaves one block.
+if (kind === "sugg-follow") {
+  const { of } = suggestionPage();
+  const b1 = of("B1");
+  const draft = real.comments.find((comment) => comment.id === "B1").draft;
+  b1.box.checked = true;
+  fire(b1.box, "change");
+  b1.area.value = b1.area.value.replace("retries", "limit");
+  fire(b1.area, "input");
+  const kept = b1.box.checked === true;
+  b1.area.value = draft;
+  fire(b1.area, "input");
+  const cleared = b1.box.checked === false;
+  b1.area.value = draft + "\n\n```suggestion\nx\n```";
+  fire(b1.area, "input");
+  const typed = b1.box.checked === true;
+  b1.box.checked = true;
+  fire(b1.box, "change");
+  say(kept && cleared && typed && b1.area.value === draft + "\n\n```suggestion\nx\n```" && b1.box.checked === true);
+}
+// T10: an item with no draft gets the block alone, and the control stands right before the editor, which stays last.
+if (kind === "sugg-empty") {
+  const none = { ...real, comments: real.comments.map((comment) => (comment.id === "L1" ? { ...comment, draft: null } : comment)) };
+  const { of, tick, pick } = suggestionPage(none);
+  tick("L1");
+  const l1 = of("L1");
+  l1.box.checked = true;
+  fire(l1.box, "change");
+  const kids = l1.section.children;
+  const picked = pick("L1");
+  say(l1.area.value === "```suggestion\n" + L1_CODE + "\n```" && picked.edited === true && picked.draft === l1.area.value
+    && kids[kids.length - 1] === l1.editor && kids[kids.length - 2] === l1.control && hasClass(l1.editor, "postit-editor"));
+}
 // The row of an item already raised carries a tag in its Title cell, drawn as text: the login when the comment has one,
 // the bare words when it has none, and no markup of a login becomes a node.
 if (kind === "raised-tags") {
@@ -6291,9 +6535,9 @@ pr_report "pablo-code-review render: the box of an item the payload holds is ena
   "a box of an item the payload holds came out disabled, or its label named a reason"
 
 # The boxes the payload left out take no click, never hold the checked state and never reach the button.
-pr_report "pablo-code-review render: the box of an item the payload left out stays out of the sync and off the button, which needs a ticked box that can be posted" \
+pr_report "pablo-code-review render: the box of an item the payload left out stays out of the sync and never counts as ticked, while the button no longer depends on ticks" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" off-boxes)" = 1 ] && echo 1 || echo 0)" \
-  "a box the payload left out follows the checked state of its id, or it counts toward the button"
+  "a box the payload left out follows the checked state of its id, counts as ticked, or the button follows the ticks"
 
 pr_report "pablo-code-review render: the explanation of every item carries its own box, disabled when the payload left the item out, and the two boxes of one posteable id are kept in step" \
   "$(grep -qF 'heading.prepend(postitBox(found[1]));' "$pr_html" && ! grep -qF 'if (POSTIT_IDS.has(found[1]))' "$pr_html" && [ "$(pr_node "$pr_postit_page_js" "$pr_html" sync)" = 1 ] && echo 1 || echo 0)" \
@@ -6303,13 +6547,13 @@ pr_report "pablo-code-review render: the floating button is absent when the payl
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel-empty)" = 1 ] && echo 1 || echo 0)" \
   "the bar of the postit shows up on a round whose payload holds no comment"
 
-pr_report "pablo-code-review render: the floating button reads Post checked, starts disabled and carries a status line" \
+pr_report "pablo-code-review render: the floating button reads Review..., is enabled on a served page with no tick and carries a status line" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel-ready)" = 1 ] && echo 1 || echo 0)" \
-  "the bar of the postit is missing, its button is not Post checked, does not start disabled, or it carries no status line"
+  "the bar of the postit is missing, its button is not Review..., is disabled on a served page, or it carries no status line"
 
-pr_report "pablo-code-review render: on a page opened from a served address the button starts disabled with no status and is enabled by a ticked box" \
+pr_report "pablo-code-review render: on a page opened from a served address the Review... button is enabled with no tick, with no status, and sends nothing" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-served)" = 1 ] && echo 1 || echo 0)" \
-  "the button of a served page is enabled before a box is ticked, stays disabled after one, carries a status of its own, or sent something on its own"
+  "the button of a served page is disabled before a box is ticked, is not Review..., carries a status of its own, opened a dialog or sent something on its own"
 
 pr_report "pablo-code-review render: a page opened from disk keeps the button disabled with a status that says posting needs the page opened by serve" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-file)" = 1 ] && echo 1 || echo 0)" \
@@ -6323,29 +6567,49 @@ pr_report "pablo-code-review render: a page opened from disk with a token in its
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-filetoken)" = 1 ] && echo 1 || echo 0)" \
   "a file page with a token enabled the button, lost the serve sentence, or sent something"
 
-pr_report "pablo-code-review render: the press opens a dialog naming the count, the target and one row per id with its severity and location and no body, and Cancel sends nothing" \
+pr_report "pablo-code-review render: the press opens a dialog naming the target and count, listing every ticked comment with its id, severity, location and body, offering the three actions with Comment selected, and Cancel sends nothing" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-dialog)" = 1 ] && echo 1 || echo 0)" \
-  "the press sent a request, the dialog misses the count, the target, a row or a button, shows a draft body, or Cancel sent a request or left the dialog open"
+  "the press sent a request, the dialog misses the title, a row, a body, the note, the actions, the review body field or a button, or Cancel sent a request or left the dialog open"
 
-pr_report "pablo-code-review render: Post sends one request to the post path with the token header and the selection of the marked ids as its body, and shows that it is posting" \
+pr_report "pablo-code-review render: the bodies of the dialog are text, an edited body shows as typed and a blank one reads (empty)" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-bodies-text)" = 1 ] && echo 1 || echo 0)" \
+  "a body became a node, an edited body is not shown as typed, or a blank body does not read (empty)"
+
+pr_report "pablo-code-review render: the chosen action names the send button and shows its warning, and Comment clears the warning" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-action)" = 1 ] && echo 1 || echo 0)" \
+  "the send button did not name the action, the warning of Approve or Request changes is missing or wrong, or Comment kept a warning"
+
+pr_report "pablo-code-review render: with no ticked comment the dialog lists none, and the send button follows the rules of the server for each action, with a hint when it is disabled" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-zero)" = 1 ] && echo 1 || echo 0)" \
+  "a zero-comment dialog lists comments, or Comment, Approve or Request changes enabled or disabled the send button against the rules, or the hint is missing or wrong"
+
+pr_report "pablo-code-review render: Post review sends one request with the selection, the chosen action and the typed review body, and shows that it is posting" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-send)" = 1 ] && echo 1 || echo 0)" \
-  "Post sent no request or more than one, another url, method, header or body than the selection of the marked ids in payload order, or left the status without Posting..."
+  "the send button sent no request or more than one, another url, method, header or body than the selection with the event and the review body, or left the status without Posting..."
 
-pr_report "pablo-code-review render: a partial answer shows how many were posted, a link for each posted item and the error of each failed one as text, and disables the button for good" \
-  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-partial)" = 1 ] && echo 1 || echo 0)" \
-  "the status misses the count, a posted item has no link, a failed one no error line, the error of the server became a node, or the button was enabled again"
+pr_report "pablo-code-review render: a posted review shows its action and count, one link to the review, a row per comment, and disables the button for good" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-posted)" = 1 ] && echo 1 || echo 0)" \
+  "the status misses the action or the count, the link is missing, doubled or lacks rel and target, a comment row is missing, or the button was enabled again"
+
+pr_report "pablo-code-review render: a failed review shows The review was not posted with the error of gh as text and leaves posting open" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-failed)" = 1 ] && echo 1 || echo 0)" \
+  "the status or the error row is missing, the error became a node, or the button stayed disabled and a new dialog could not open"
+
+pr_report "pablo-code-review render: the typed review body survives a Cancel, and the action returns to Comment on every opening" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-persist)" = 1 ] && echo 1 || echo 0)" \
+  "the review body was lost between two openings, or the action stayed on the previous choice"
 
 pr_report "pablo-code-review render: a rejected selection shows Nothing was posted and each problem line, and leaves the button enabled" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-rejected)" = 1 ] && echo 1 || echo 0)" \
   "the status or the problem lines of a refusal are missing or changed, or the button stayed disabled"
 
-pr_report "pablo-code-review render: one ticked box asks Post 1 comment to the target, in the singular" \
+pr_report "pablo-code-review render: one ticked box asks for a review with 1 comment, in the singular" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-single)" = 1 ] && echo 1 || echo 0)" \
-  "the dialog of one comment does not read Post 1 comment to <target>?"
+  "the dialog of one comment does not read Post a review to <target> with 1 comment?"
 
-pr_report "pablo-code-review render: a posted url that is not http or https gets no href, and a safe one gets rel and target" \
+pr_report "pablo-code-review render: a review url that is not http or https gets a link with no href, rel or target" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-links)" = 1 ] && echo 1 || echo 0)" \
-  "a javascript: url became a link target, or a safe link lacks noopener noreferrer or _blank"
+  "a javascript: url became a link target, or the answer did not show one link"
 
 pr_report "pablo-code-review render: a 403 answer says the server refused the request with its status and leaves the button enabled" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-403)" = 1 ] && echo 1 || echo 0)" \
@@ -6373,6 +6637,65 @@ pr_report "pablo-code-review render: an item with no draft gets an empty labelle
 pr_report "pablo-code-review render: a ticked item with no draft nobody typed in goes to the selection with a null draft and edited false" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" editor-empty-untouched)" = 1 ] && echo 1 || echo 0)" \
   "the selection of an untouched empty field carries a draft or an edited mark"
+
+# The suggestion control of a finding (F1): the helpers that add and remove the block, the box that is enabled only with a
+# fix and a line, the toggle that writes the draft the way typing does, and its place before the editor.
+pr_report "pablo-code-review render: the suggestion helpers add one block to a text, take the first one out with its blank line, and leave every other text as it was" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-text)" = 1 ] && echo 1 || echo 0)" \
+  "withSuggestion added a second block or no blank line, or withoutSuggestion changed a text it should leave"
+pr_report "pablo-code-review render: the suggestion box is unchecked and enabled only for an item with a fix and a line, and a disabled one says why in its label and its text" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-box)" = 1 ] && echo 1 || echo 0)" \
+  "the box of B1 is not enabled and unchecked with its note, or a general item or one with no fix is enabled or gives no reason"
+pr_report "pablo-code-review render: ticking the suggestion box appends the fix block to the draft as an edit, and unticking returns the draft unedited" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-toggle)" = 1 ] && echo 1 || echo 0)" \
+  "the tick did not append the block, the selection did not carry it as edited, or the untick did not restore the draft and the unedited mark"
+pr_report "pablo-code-review render: ticking and unticking the suggestion box keeps the text typed before, still an edit" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-typed)" = 1 ] && echo 1 || echo 0)" \
+  "the tick or the untick changed the text the user typed or the edited mark"
+pr_report "pablo-code-review render: the suggestion box follows the text of the editor and a second tick leaves one block" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-follow)" = 1 ] && echo 1 || echo 0)" \
+  "the box did not follow an edit inside the block, a draft put back, or a typed block, or a second tick added a block"
+pr_report "pablo-code-review render: an item with no draft gets the block alone, and its suggestion control stands right before the editor, which stays last in the section" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" sugg-empty)" = 1 ] && echo 1 || echo 0)" \
+  "the block was not alone in the empty editor, the control is not before the editor, or the editor is not the last child"
+pr_suggest_style_check="$pr_css_analyzer"'
+def check(style):
+    rules = css_declarations(style)
+    note = rules.get(".postit-suggest-note", {})
+    label = rules.get(".postit-suggest-label", {})
+    mine = [decl for selector, decl in rules.items() if "postit-suggest" in selector]
+    return 1 if (
+        note.get("font-size") == "var(--fs-min)"
+        and label.get("font-size") == "var(--fs-ui)"
+        and ".postit-suggestion" in rules
+        and not any("px" in value for decl in mine for value in decl.values())
+        and "!important" not in style
+    ) else 0
+'
+pr_report "pablo-code-review render: the suggestion control styles its note and label from the font tokens, in no pixels and with no !important" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_suggest_style_check")" "the note or label font size is not a token, a size is in pixels, or the sheet carries !important"
+
+pr_confirm_dialog_style_check="$pr_css_analyzer"'
+def check(style):
+    rules = css_declarations(style)
+    body = rules.get(".postit-confirm-body", {})
+    card = rules.get(".postit-confirm", {})
+    mine = [decl for selector, decl in rules.items() if selector.startswith(".postit-confirm") or "postit-warning" in selector or "postit-hint" in selector or "postit-action" in selector]
+    sizes = [decl["font-size"] for decl in mine if "font-size" in decl]
+    return 1 if (
+        body.get("white-space") == "pre-wrap" and body.get("overflow") == "auto" and body.get("max-height") == "12rem"
+        and rules.get(".postit-warning:empty", {}).get("display") == "none"
+        and rules.get(".postit-hint:empty", {}).get("display") == "none"
+        and card.get("overflow") == "auto" and card.get("width") == "min(92vw, 44rem)"
+        and "max-height: 90vh; max-height: 90dvh" in style
+        and ".postit-confirm p" not in rules and ".postit-confirm-title" in rules
+        and all(size in ("var(--fs-min)", "var(--fs-ui)") for size in sizes) and sizes
+        and not any("px" in value for decl in mine for value in [decl.get("font-size", "")])
+        and "!important" not in style
+    ) else 0
+'
+pr_report "pablo-code-review render: the confirm dialog scrolls, is wide enough for the bodies, wraps them, hides an empty hint and warning, and takes its sizes from the tokens" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_confirm_dialog_style_check")" "the dialog does not scroll or has the old width, the body does not wrap or scroll, an empty hint or warning shows, the old p rule survives, a size is not a token or is in pixels, or the sheet carries !important"
 
 # The blockquote a browser hands the page starts its text with a newline, the paragraph of the draft sitting on the line
 # after the tag: the editor takes its place all the same, so the page of a real browser keeps the editors the tree shows.
@@ -6517,7 +6840,7 @@ def check(source):
         return 0
     if json.loads(json.loads(found[0])) != payload:
         return 0
-    return 1 if page.count("<script") == bare.count("<script") + 2 and page.count("</script>") == bare.count("</script>") + 2 else 0
+    return 1 if page.count("<script") == bare.count("<script") + 3 and page.count("</script>") == bare.count("</script>") + 3 else 0
 '
 pr_report "pablo-code-review render: a draft closing a script element, opening a comment and carrying an ampersand creates no live markup and round-trips exactly" \
   "$(pr_py "exec(sys.argv[2]); import sys; sys.path.insert(0, sys.argv[3]); import review_render; print(check(sys.argv[4]))" "$pr_postit_escape_check" "$ROOT/skills/coding/pablo-code-review/scripts" "$(cat "$pr_rep_all")")" \
@@ -6770,7 +7093,7 @@ pr_postit_payload='
 interpretation["items"]["L1"]["draft"] = None
 payload = review_render.postit_payload(manifest, items_doc, interpretation)
 print(",".join(payload))
-print("; ".join(str(payload[key]) for key in ("schema", "target", "round", "head_sha", "report")))
+print("; ".join(str(payload[key]) for key in ("schema", "target", "round", "head_sha", "report", "event")) + "; [" + payload["body"] + "]")
 print("|".join("{}:{}:{}:{}:{}".format(c["id"], c["severity"], c["path"], c["start"], c["end"]) for c in payload["comments"]))
 print(all(c["draft"] == interpretation["items"][c["id"]]["draft"] for c in payload["comments"]))
 print("|".join(",".join(sorted(c)) for c in payload["comments"]))
@@ -6780,8 +7103,8 @@ print(byid["H2"]["draft"].startswith("+1"), byid["L1"]["draft"])
 '
 pr_postit_payload_keys='draft,edited,end,id,path,severity,start'
 pr_postit_payload_keys="$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys|$pr_postit_payload_keys"
-pr_postit_payload_want="schema,target,round,head_sha,report,comments
-pablo-code-review/postit/v2; https://git.example.test/acme/widget/pull/12; 1; 0123456789abcdef0123456789abcdef01234567; acme-widget-pr12-r1.md
+pr_postit_payload_want="schema,target,round,head_sha,report,event,body,comments
+pablo-code-review/postit/v3; https://git.example.test/acme/widget/pull/12; 1; 0123456789abcdef0123456789abcdef01234567; acme-widget-pr12-r1.md; COMMENT; []
 B1:BLOCK:src/pay.ts:30:32|H1:HIGH:src/new-util.ts:2:None|H2:HIGH:src/order.ts:10:14|L1:LOW:src/order.ts:15:None|L2:LOW:src/pay.ts:31:33|N1:NIT:src/new-util.ts:3:None|G1:GAP:src/order.ts:10:None|G2:GAP:None:None:None|Q1:QUESTION:src/new-util.ts:5:None|Q2:QUESTION:src/other.ts:7:None|Q3:QUESTION:tests/checkout.spec.ts:14:None|Q4:QUESTION:None:None:None
 True
 $pr_postit_payload_keys
@@ -6806,6 +7129,35 @@ pr_postit_py "the payload: an item citing two locations sends its comment to the
   "$pr_postit_first_location" \
   'src/order.ts 10 14
 None None None'
+
+# F1 data path: the fix of an item without its fence, and the code the page offers as a suggestion for each item that can take one.
+pr_postit_py "fix_code: the code between the fences of a fix, whatever the language of the opening line, nothing else" \
+  'print(repr(review_render.fix_code("```ts\nconst a = 1;\n  b();\n```")), repr(review_render.fix_code("```\nx\n```")))' \
+  "'const a = 1;\n  b();' 'x'"
+
+pr_postit_suggestions='
+suggestions = review_render.postit_suggestions(manifest, items_doc, interpretation)
+print(",".join(suggestions))
+print(suggestions["B1"] == review_render.fix_code(interpretation["items"]["B1"]["fix"]), repr(suggestions["B1"].split("\n")[0]), repr(suggestions["L1"]))
+print(any("`" * 3 in code for code in suggestions.values()))
+'
+pr_postit_py "suggestions: every payload item with a line and a fix, in report order, its code without the fence, and none for a general comment, an item with no fix or an FYI item" \
+  "$pr_postit_suggestions" \
+  'B1,H1,H2,L1,G1
+True '"'"'const requestId = idempotencyKey(order.id);'"'"' '"'"'const rate = rates[kind] ?? 0;'"'"'
+False'
+
+pr_postit_suggestions_edges='
+blank = json.loads(json.dumps(interpretation))
+blank["items"]["L1"]["fix"] = "```ts\n   \n```"
+print(",".join(review_render.postit_suggestions(manifest, items_doc, blank)))
+ranged = {**manifest, "target": {**manifest["target"], "kind": "range"}}
+print(review_render.postit_suggestions(ranged, items_doc, interpretation))
+'
+pr_postit_py "suggestions: a fix with a blank code offers none, and a range target offers none" \
+  "$pr_postit_suggestions_edges" \
+  'B1,H1,H2,G1
+{}'
 
 pr_postit_text='
 payload = {"schema": "s", "comments": [{"draft": "café, ¿qué? \"x\""}]}
@@ -6870,7 +7222,44 @@ pr_selection "a selection with an extra top-level key is rejected" 'doc["note"] 
 # The schema of the selection is v2 since a comment declares whether the user wrote its body: a payload that still
 # declares the schema the page shipped before the editable draft is refused with the schema it must carry now.
 pr_selection "a payload that still declares the schema v1 is rejected" 'doc["schema"] = "pablo-code-review/postit/v1"' \
-  "${S}schema: must be \"pablo-code-review/postit/v2\""
+  "${S}schema: must be \"pablo-code-review/postit/v3\""
+pr_selection "a v2 selection is refused for the missing event and body" 'del doc["event"]; del doc["body"]' \
+  "${S}\$: missing key \"body\"
+${S}\$: missing key \"event\""
+pr_selection "a v2 schema alone is refused with the v3 schema" 'doc["schema"] = "pablo-code-review/postit/v2"' \
+  "${S}schema: must be \"pablo-code-review/postit/v3\""
+pr_selection "an event outside the enum is refused, case-sensitive" 'doc["event"] = "DISMISS"' \
+  "${S}event: must be one of \"COMMENT\", \"APPROVE\", \"REQUEST_CHANGES\""
+pr_selection "a lowercase event is refused" 'doc["event"] = "approve"' \
+  "${S}event: must be one of \"COMMENT\", \"APPROVE\", \"REQUEST_CHANGES\""
+pr_selection "a null event is refused" 'doc["event"] = None' \
+  "${S}event: must be one of \"COMMENT\", \"APPROVE\", \"REQUEST_CHANGES\""
+pr_selection "a review body that is not a string is refused (null)" 'doc["body"] = None' \
+  "${S}body: must be a string"
+pr_selection "a review body that is not a string is refused (number)" 'doc["body"] = 7' \
+  "${S}body: must be a string"
+pr_selection "a COMMENT review with no comment and an empty body is refused" 'doc["comments"] = []' \
+  "${S}comments: a COMMENT review needs a ticked comment or a review body"
+pr_selection "a COMMENT review with no comment and a blank body is refused" 'doc["comments"] = []; doc["body"] = "  \n"' \
+  "${S}comments: a COMMENT review needs a ticked comment or a review body"
+pr_selection "a COMMENT review with no comment and a body is accepted" 'doc["comments"] = []; doc["body"] = "LGTM"' ''
+pr_selection "a COMMENT review with one comment and an empty body is accepted" 'doc["comments"] = doc["comments"][:1]' ''
+pr_selection "an APPROVE review with no comment and no body is accepted" 'doc["event"] = "APPROVE"; doc["comments"] = []' ''
+pr_selection "a REQUEST_CHANGES review with no comment and no body is refused" 'doc["event"] = "REQUEST_CHANGES"; doc["comments"] = []' \
+  "${S}body: a REQUEST_CHANGES review needs a review body or a general comment"
+pr_selection "a REQUEST_CHANGES review with an inline comment and no body is refused" 'doc["event"] = "REQUEST_CHANGES"; doc["comments"] = doc["comments"][:1]' \
+  "${S}body: a REQUEST_CHANGES review needs a review body or a general comment"
+pr_selection "a REQUEST_CHANGES review with a general comment and no body is accepted" 'doc["event"] = "REQUEST_CHANGES"; doc["comments"] = [doc["comments"][7]]' ''
+pr_selection "a REQUEST_CHANGES review with a body and no comment is accepted" 'doc["event"] = "REQUEST_CHANGES"; doc["comments"] = []; doc["body"] = "Please split."' ''
+pr_selection "a suggestion block in a general comment is refused" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```suggestion\nx\n```"' \
+  "${S}comments[7].draft: G2 is a general comment: a suggestion block needs a line"
+pr_selection "a tilde suggestion block in a general comment is refused" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n~~~suggestion\nx\n~~~"' \
+  "${S}comments[7].draft: G2 is a general comment: a suggestion block needs a line"
+pr_selection "a suggestion block in an inline comment is accepted" 'doc["comments"][0]["edited"] = True; doc["comments"][0]["draft"] = "Why?\n\n```suggestion\nx\n```"' ''
+pr_selection "a suggestion block in the review body is refused" 'doc["body"] = "Hi\n```suggestion\nx\n```"' \
+  "${S}body: a suggestion block needs an inline comment, never the review body"
+pr_selection "a review-level rule waits for the other problems (invalid severity plus empty COMMENT)" 'doc["comments"][1]["severity"] = "LOW"; doc["comments"] = doc["comments"][1:2]; doc["body"] = ""' \
+  "${S}comments[0].severity: must be \"HIGH\""
 pr_selection "a target other than the one of the manifest is rejected" 'doc["target"] = "https://git.example.test/acme/widget/pull/9"' \
   "${S}target: must be the target of the manifest: https://git.example.test/acme/widget/pull/12"
 pr_selection "a round other than the one of the manifest is rejected" 'doc["round"] = 2' \
@@ -7063,9 +7452,16 @@ def check(out, want, selection, interpretation):
     lines = [line for line in open(out).read().split("\n") if line]
     doc = json.load(open(selection))
     head = ("code-review: postit plan; target: https://git.example.test/acme/widget/pull/12; round: 1; "
-            "head_sha: 0123456789abcdef0123456789abcdef01234567; comments: " + str(len(doc["comments"])))
-    if not lines or lines[0] != head:
+            "head_sha: 0123456789abcdef0123456789abcdef01234567; event: " + doc["event"] + "; comments: " + str(len(doc["comments"])))
+    if len(lines) < 2 or lines[0] != head:
         return 0
+    general = [entry for entry in doc["comments"] if entry["start"] is None]
+    parts = ([doc["body"]] if doc["body"].strip() else []) + ["**" + entry["id"] + " \u00b7 " + entry["severity"] + "**\n" + entry["draft"] for entry in general]
+    last = ("code-review: postit review; event: " + doc["event"] + "; inline: " + str(len(doc["comments"]) - len(general))
+            + "; general: " + str(len(general)) + "; body: " + json.dumps("\n\n".join(parts), ensure_ascii=False))
+    if lines[-1] != last:
+        return 0
+    lines = lines[:-1]
     drafts = json.load(open(interpretation))["items"]
     bodies = {entry["id"]: entry["draft"] for entry in doc["comments"]}
     seen = []
@@ -7116,6 +7512,27 @@ pr_report "pablo-code-review postit: an edited comment prints edited: true and t
 pr_report "pablo-code-review postit: the command leaves the work dir as it found it and never calls gh" \
   "$([ "$status" -eq 0 ] && [ "$(pr_digest "$pr_postit_work")" = "$pr_postit_before" ] && [ ! -s "$pr_postit_calls" ] && echo 1 || echo 0)" \
   "gh calls '$(cat "$pr_postit_calls" 2>/dev/null)', work dir changed: $(pr_digest "$pr_postit_work") vs $pr_postit_before"
+
+# The composed review: the plan line names the event, the last line counts the inline and the general comments and carries
+# the body that goes out, the general comments after the text of the user.
+pr_postit_head='code-review: postit plan; target: https://git.example.test/acme/widget/pull/12; round: 1; head_sha: 0123456789abcdef0123456789abcdef01234567'
+pr_postit_check_review='
+lines = open(sys.argv[2]).read().split("\n")
+body = "**G2 \u00b7 GAP**\nCould the rounding helper get a test for a value with more than two decimals?\n\n**Q4 \u00b7 QUESTION**\nIs a negative total an accepted refund flow here?"
+last = "code-review: postit review; event: COMMENT; inline: 10; general: 2; body: " + json.dumps(body, ensure_ascii=False)
+print(1 if len(lines) == 15 and lines[0] == sys.argv[3] + "; event: COMMENT; comments: 12" and lines[13] == last and lines[14] == "" else 0)
+'
+pr_report "pablo-code-review postit: the plan line names the event and 12 comments, the last line counts 10 inline and 2 general comments and carries the review body with the two general comments, and no stderr" \
+  "$([ "$(pr_py "$pr_postit_check_review" "$pr_postit_out" "$pr_postit_head")" = 1 ] && [ ! -s "$pr_postit_err" ] && echo 1 || echo 0)" \
+  "output '$(cat "$pr_postit_out" 2>/dev/null)'"
+pr_write_selection "$pr_c_root/postit-approve.json" 'doc["event"] = "APPROVE"; doc["body"] = "Ship it."; doc["comments"] = []'
+env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_postit_work" --selection "$pr_c_root/postit-approve.json" \
+  > "$pr_c_root/postit-approve.out" 2> "$pr_c_root/postit-approve.err"
+status=$?
+pr_report "pablo-code-review postit: an APPROVE with no comment and the body Ship it. prints event: APPROVE, comments: 0 and a review line with inline 0, general 0 and the body" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/postit-approve.out")" = "$pr_postit_head; event: APPROVE; comments: 0
+code-review: postit review; event: APPROVE; inline: 0; general: 0; body: \"Ship it.\"" ] && [ ! -s "$pr_c_root/postit-approve.err" ] && echo 1 || echo 0)" \
+  "exit $status, output '$(cat "$pr_c_root/postit-approve.out" 2>/dev/null)', stderr '$(cat "$pr_c_root/postit-approve.err" 2>/dev/null)'"
 
 pr_write_selection "$pr_c_root/postit-bad.json" 'doc["comments"][1]["severity"] = "LOW"; doc["comments"][1]["draft"] += "."'
 out="$(python3 "$code_review" postit "$pr_postit_work" --selection "$pr_c_root/postit-bad.json" 2> "$pr_c_root/postit-bad.err")"
@@ -7231,20 +7648,21 @@ pr_report "pablo-code-review serve: the command is a subcommand of the module an
 
 # The wiring: the page takes the payload of the round and the reasons of the boxes it left out, and the render step computes
 # both and hands them over.
-pr_postit_page_check='sys.path.insert(0, sys.argv[2]); import review_render; text = open(sys.argv[3]).read(); bare = review_render.render_html(text); page = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}); print(1 if page != bare and page.count("<script") == bare.count("<script") + 2 and page.count("id=\"postit\"") == 1 and "id=\"postit\"" not in bare and page.count("id=\"postit-raised\"") == 1 and "id=\"postit-raised\"" not in bare and "postit-blocked" not in page else 0)'
+pr_postit_page_check='sys.path.insert(0, sys.argv[2]); import review_render; text = open(sys.argv[3]).read(); bare = review_render.render_html(text); page = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {"B1": "x"}); empty = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {}); print(1 if page != bare and page.count("<script") == bare.count("<script") + 3 and page.count("id=\"postit\"") == 1 and "id=\"postit\"" not in bare and page.count("id=\"postit-raised\"") == 1 and "id=\"postit-raised\"" not in bare and page.count("id=\"postit-suggestions\"") == 1 and "id=\"postit-suggestions\"" not in bare and page.index("id=\"postit-raised\"") < page.index("id=\"postit-suggestions\"") and "id=\"postit-suggestions\">\"{\\\"B1\\\":\\\"x\\\"}\"</script>" in page and "id=\"postit-suggestions\">\"{}\"</script>" in empty and "postit-blocked" not in page else 0)'
 pr_postit_page="$(pr_py "$pr_postit_page_check" "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_golden")"
 pr_report "pablo-code-review postit: the page takes the payload of the round and the logins of the items already raised, and render computes both and passes them on" \
-  "$([ "$pr_postit_page" = 1 ] && grep -q 'review_render.postit_payload(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.raised_by(manifest, items_doc, interpretation, comments)' "$code_review" && ! grep -q 'postit_blocked' "$code_review" && grep -qF 'review_render.render_html(everything, postit, raised)' "$code_review" && echo 1 || echo 0)" \
-  "the page took the payload: '$pr_postit_page', render passes them: $(grep -c 'render_html(everything, postit, raised)' "$code_review")"
+  "$([ "$pr_postit_page" = 1 ] && grep -q 'review_render.postit_payload(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.raised_by(manifest, items_doc, interpretation, comments)' "$code_review" && ! grep -q 'postit_blocked' "$code_review" && grep -qF 'review_render.postit_suggestions(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.render_html(everything, postit, raised, suggestions)' "$code_review" && echo 1 || echo 0)" \
+  "the page took the payload: '$pr_postit_page', render passes them: $(grep -c 'render_html(everything, postit, raised, suggestions)' "$code_review")"
 
-# pablo-code-review post: the requests one selection turns into and the posting through the fake gh, nothing else.
+# pablo-code-review post: the one review a selection turns into and the posting through the fake gh, nothing else.
 pr_post_log="$pr_c_root/post-gh.log"
 pr_post_in="$pr_c_root/post-gh-input.log"
+pr_post_flag="$pr_c_root/post-gh-flag"
 pr_post_out="$(env FAKE_GH_INPUT_LOG="$pr_post_in" python3 - \
-  "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_work" "$pr_post_in" "$pr_post_log" "$FIX/pablo-code-review/gh/bin/gh" <<'PY' 2>&1
+  "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_work" "$pr_post_in" "$pr_post_log" "$FIX/pablo-code-review/gh/bin/gh" "$pr_post_flag" <<'PY' 2>&1
 import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
-scripts, work, input_log, call_log, real_gh = sys.argv[1:]
+scripts, work, input_log, call_log, real_gh, flag = sys.argv[1:]
 sys.path.insert(0, scripts)
 import code_review, review_render
 
@@ -7257,16 +7675,25 @@ payload = review_render.postit_payload(manifest, items_doc, interpretation)
 by_id = {c["id"]: c for c in payload["comments"]}
 spool = Path(tempfile.mkdtemp())
 recorder = spool / "gh"
-recorder.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\nexec "' + real_gh + '" "$@"\n')
-recorder.chmod(0o755)
+def install(script):
+    recorder.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\n' + script)
+    recorder.chmod(0o755)
+def passthrough():
+    install('exec "' + real_gh + '" "$@"\n')
+passthrough()
 os.environ["PATH"] = f"{spool}:{os.environ['PATH']}"
 def reset():
     for name in (input_log, call_log):
         Path(name).write_text("")
-    for key in ("FAKE_GH_FAIL", "FAKE_GH_FAIL_INLINE"):
+    for key in ("FAKE_GH_FAIL", "FAKE_GH_FAIL_REVIEW"):
         os.environ.pop(key, None)
+    if os.path.exists(flag):
+        os.unlink(flag)
+    passthrough()
 def calls():
     return [line for line in Path(call_log).read_text().splitlines() if line]
+def sent():
+    return [json.loads(chunk) for chunk in Path(input_log).read_text().split("\n---\n") if chunk.strip()]
 def body(ids, edit=None, **top):
     doc = {**payload, "comments": [json.loads(json.dumps(by_id[i])) for i in ids], **top}
     for comment in doc["comments"]:
@@ -7276,56 +7703,80 @@ def body(ids, edit=None, **top):
     return json.dumps(doc).encode()
 def comment(**fields):
     return {"id": "X", "severity": "LOW", "draft": "Why?", "edited": False, "path": None, "start": None, "end": None, **fields}
-head_args = ["api", "--hostname", "git.example.test", "--method", "POST"]
 def result(name, ok, detail=""):
-    print(f"{name}\t{1 if ok else 0}\t{detail}")
+    print(f"{name}\t{1 if ok else 0}\t{detail!r}")
+G2, Q4, B1 = by_id["G2"]["draft"], by_id["Q4"]["draft"], by_id["B1"]["draft"]
+review_args = ["api", "--hostname", "git.example.test", "--method", "POST", "repos/acme/widget/pulls/12/reviews", "--input", "-"]
+url = "https://git.example.test/acme/widget/pull/12#pullrequestreview-5101"
+placed_b1 = {"id": "B1", "location": "src/pay.ts:30-32"}
+placed_g2 = {"id": "G2", "location": "general"}
+want_b1 = {"path": "src/pay.ts", "line": 32, "side": "RIGHT", "start_line": 30, "start_side": "RIGHT", "body": B1}
 
-args, doc = code_review.comment_request(target, head, comment(path="src/new-util.ts", start=2))
-result("one line", args == head_args + ["repos/acme/widget/pulls/12/comments", "--input", "-"]
-       and doc == {"body": "Why?", "commit_id": head, "path": "src/new-util.ts", "line": 2, "side": "RIGHT"}, f"{args} {doc}")
-args, doc = code_review.comment_request(target, head, comment(path="src/pay.ts", start=30, end=32))
-result("range", doc == {"body": "Why?", "commit_id": head, "path": "src/pay.ts", "start_line": 30, "start_side": "RIGHT",
-                        "line": 32, "side": "RIGHT"}, f"{doc}")
-args, doc = code_review.comment_request(target, head, comment())
-result("general", args == head_args + ["repos/acme/widget/issues/12/comments", "--input", "-"] and doc == {"body": "Why?"}, f"{args} {doc}")
+one = code_review.review_comment(comment(path="src/new-util.ts", start=2))
+result("one line", one == {"path": "src/new-util.ts", "line": 2, "side": "RIGHT", "body": "Why?"} and "commit_id" not in one, f"{one}")
+rng = code_review.review_comment(comment(path="src/pay.ts", start=30, end=32))
+result("range", rng == {"path": "src/pay.ts", "start_line": 30, "start_side": "RIGHT", "line": 32, "side": "RIGHT", "body": "Why?"}, f"{rng}")
+result("review body", code_review.review_body("", [comment(id="G2", severity="GAP", draft=G2)]) == "**G2 \u00b7 GAP**\n" + G2
+       and code_review.review_body("Thanks.", [comment(id="G2", severity="GAP", draft=G2), comment(id="Q4", severity="QUESTION", draft=Q4)])
+       == "Thanks.\n\n**G2 \u00b7 GAP**\n" + G2 + "\n\n**Q4 \u00b7 QUESTION**\n" + Q4
+       and code_review.review_body("  ", []) == "" and code_review.review_body("Thanks.", []) == "Thanks.", "")
+result("placements", code_review.placements([by_id["B1"], by_id["G2"]]) == [placed_b1, placed_g2], "")
+for gone in ("comment_request", "post_selection"):
+    result("removed " + gone, not hasattr(code_review, gone), "")
+
+doc = json.loads(body(["B1", "G2"]))
+args, request = code_review.review_request(target, head, doc)
+want_request = {"commit_id": head, "event": "COMMENT", "body": "**G2 \u00b7 GAP**\n" + G2, "comments": [want_b1]}
+result("review request", args == review_args and request == want_request, f"{args} {request}")
 
 reset()
+status, answer = code_review.submit_selection(work, body(["B1", "G2"]))
+want_answer = {"status": "posted", "review": {"event": "COMMENT", "id": 5101, "url": url, "comments": [placed_b1, placed_g2]}}
+result("posts", status == 200 and answer == want_answer and len(calls()) == 1 and calls()[0].endswith("pulls/12/reviews --input -")
+       and sent() == [want_request], f"{status} {answer} {calls()} {sent()}")
+
+reset()
+status, answer = code_review.submit_selection(work, body([], event="APPROVE", body=""))
+result("approve", status == 200 and answer == {"status": "posted", "review": {"event": "APPROVE", "id": 5101, "url": url, "comments": []}}
+       and len(calls()) == 1 and sent() == [{"commit_id": head, "event": "APPROVE", "body": "", "comments": []}], f"{status} {answer} {sent()}")
+
+reset()
+status, answer = code_review.submit_selection(work, body([], event="REQUEST_CHANGES", body=""))
+line = "selection: body: a REQUEST_CHANGES review needs a review body or a general comment"
 broken = json.loads(body(["B1"]))
 broken["head_sha"] = "0" * 40
 broken["comments"][0]["edited"] = True
 broken["comments"][0]["draft"] = ""
-status, answer = code_review.submit_selection(work, json.dumps(broken).encode())
-lines = answer.get("problems", [])
-result("rejected", status == 422 and answer["status"] == "rejected" and len(lines) == 2 and lines == sorted(lines)
-       and calls() == [], f"{status} {answer}")
+status2, answer2 = code_review.submit_selection(work, json.dumps(broken).encode())
+lines = answer2.get("problems", [])
+result("rejected", status == 422 and answer == {"status": "rejected", "problems": [line]} and status2 == 422
+       and answer2["status"] == "rejected" and len(lines) == 2 and lines == sorted(lines) and calls() == [], f"{status} {answer} {status2} {answer2}")
 
 reset()
-status, answer = code_review.submit_selection(work, body(["B1", "G2"]))
-posted = answer.get("posted", [])
-order = [line.split()[5] for line in calls()]
-result("posts", status == 200 and answer["status"] == "posted" and answer["failed"] == []
-       and [p["id"] for p in posted] == ["B1", "G2"] and [p["location"] for p in posted] == ["src/pay.ts:30-32", "general"]
-       and [p["url"] for p in posted] == ["https://git.example.test/acme/widget/pull/12#discussion_r9101",
-                                           "https://git.example.test/acme/widget/pull/12#issuecomment-7101"]
-       and order == ["repos/acme/widget/pulls/12/comments", "repos/acme/widget/issues/12/comments"], f"{status} {answer} {calls()}")
+Path(flag).write_text("gh: Can not approve your own pull request (HTTP 422)\nsecond line\n")
+os.environ["FAKE_GH_FAIL_REVIEW"] = flag
+status, answer = code_review.submit_selection(work, body(["B1"], event="APPROVE"))
+want_failed = {"status": "failed", "attempt": {"event": "APPROVE", "comments": [placed_b1],
+                                                "error": "gh: Can not approve your own pull request (HTTP 422)"}}
+result("failed", status == 502 and answer == want_failed and len(calls()) == 1 and len(sent()) == 1, f"{status} {answer} {calls()}")
 
 reset()
-os.environ["FAKE_GH_FAIL_INLINE"] = "1"
-status, answer = code_review.submit_selection(work, body(["B1", "G2"]))
-result("partial", status == 200 and answer["status"] == "partial"
-       and answer["failed"] == [{"id": "B1", "location": "src/pay.ts:30-32", "error": "fake gh: simulated post failure"}]
-       and [p["id"] for p in answer["posted"]] == ["G2"] and len(calls()) == 2, f"{answer} {calls()}")
+install('cat > /dev/null\nprintf "gh: Can not approve your own pull request (HTTP 422)\\nsecond line\\n" >&2\nexit 1\n')
+status, answer = code_review.submit_selection(work, body(["B1"], event="APPROVE"))
+result("failing recorder", status == 502 and answer == want_failed and len(calls()) == 1, f"{status} {answer} {calls()}")
 
 reset()
 os.environ["FAKE_GH_FAIL"] = "1"
 status, answer = code_review.submit_selection(work, body(["B1", "G2"]))
-result("failed", status == 200 and answer["status"] == "failed" and answer["posted"] == []
-       and [f["error"] for f in answer["failed"]] == ["fake gh: simulated failure"] * 2, f"{answer}")
+result("simulated failure", status == 502 and answer == {"status": "failed", "attempt": {"event": "COMMENT", "comments": [placed_b1, placed_g2],
+       "error": "fake gh: simulated failure"}} and len(calls()) == 1, f"{status} {answer}")
 
-reset()
-status, answer = code_review.submit_selection(work, b'{"schema":1,"schema":2}')
-_, expected = review_render.parse_selection('{"schema":1,"schema":2}', "selection")
-result("unreadable", status == 422 and expected and answer["problems"] == sorted(expected) and calls() == [], f"{status} {answer}")
+for name, said in (("odd answers {}", "{}"), ("odd answers text", "not json at all")):
+    reset()
+    install('cat > /dev/null\necho "' + said + '"\n')
+    status, answer = code_review.submit_selection(work, body(["B1", "G2"]))
+    result(name, status == 200 and answer == {"status": "posted", "review": {"event": "COMMENT", "id": None, "url": None,
+           "comments": [placed_b1, placed_g2]}} and len(calls()) == 1, f"{status} {answer} {calls()}")
 
 reset()
 hostile = "@notes.txt {owner} --method DELETE"
@@ -7333,38 +7784,26 @@ def hostile_edit(c):
     if c["id"] == "G2":
         c["edited"], c["draft"] = True, hostile
 status, answer = code_review.submit_selection(work, body(["G2"], hostile_edit))
-sent = Path(input_log).read_bytes()
-result("hostile", status == 200 and sent == (json.dumps({"body": hostile}) + "\n---\n").encode()
-       and not any("@notes.txt" in line for line in calls()), f"{answer} {sent!r} {calls()}")
+result("hostile", status == 200 and sent() == [{"commit_id": head, "event": "COMMENT", "body": "**G2 \u00b7 GAP**\n" + hostile, "comments": []}]
+       and not any("@notes.txt" in line for line in calls()), f"{answer} {sent()} {calls()}")
 
 reset()
-status, answer = code_review.submit_selection(work, body(["B1"]))
-sent = [json.loads(chunk) for chunk in Path(input_log).read_text().split("\n---\n") if chunk.strip()]
-want_body = {"body": by_id["B1"]["draft"], "commit_id": manifest["head_sha"], "path": "src/pay.ts", "start_line": 30,
-             "start_side": "RIGHT", "line": 32, "side": "RIGHT"}
-result("inline body", status == 200 and sent == [want_body] and len(manifest["head_sha"]) == 40, f"{status} {sent}")
-
-reset()
-counter = spool / "count"
-liar = spool / "gh"
-liar.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\nn=$(cat "' + str(counter) + '" 2>/dev/null || echo 0)\n'
-                'n=$((n + 1)); echo $n > "' + str(counter) + '"\n'
-                'if [ "$n" = 1 ]; then cat > /dev/null; echo "{}"; exit 0; fi\n'
-                'if [ "$n" = 2 ]; then cat > /dev/null; echo "not json at all"; exit 0; fi\n'
-                'exec "' + real_gh + '" "$@"\n')
-liar.chmod(0o755)
-status, answer = code_review.submit_selection(work, body(["B1", "G2", "L2"]))
-errors = [f["error"] for f in answer.get("failed", [])]
-result("odd answers", status == 200 and answer["status"] == "partial" and [f["id"] for f in answer["failed"]] == ["B1", "G2"]
-       and all(isinstance(e, str) and e.strip() for e in errors) and [p["id"] for p in answer["posted"]] == ["L2"]
-       and len(calls()) == 3, f"{status} {answer} {calls()}")
-liar.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "' + call_log + '"\nexec "' + real_gh + '" "$@"\n')
+status, answer = code_review.submit_selection(work, b'{"schema":1,"schema":2}')
+_, expected = review_render.parse_selection('{"schema":1,"schema":2}', "selection")
+result("unreadable", status == 422 and expected and answer["problems"] == sorted(expected) and calls() == [], f"{status} {answer}")
 
 reset()
 status, answer = code_review.submit_selection(work, b"\xff")
 problems = answer.get("problems", [])
 result("not utf8", status == 422 and answer.get("status") == "rejected" and len(problems) == 1
        and "not UTF-8" in problems[0] and calls() == [], f"{status} {answer}")
+
+reset()
+old = json.loads(body(["B1"]))
+del old["event"], old["body"]
+old["schema"] = "pablo-code-review/postit/v2"
+status, answer = code_review.submit_selection(work, json.dumps(old).encode())
+result("old schema", status == 422 and answer.get("status") == "rejected" and len(answer.get("problems", [])) >= 1 and calls() == [], f"{status} {answer}")
 shutil.rmtree(spool)
 PY
 )"
@@ -7375,18 +7814,25 @@ pr_post_check() {
     "$([ "$(printf '%s' "$line" | cut -f2)" = 1 ] && echo 1 || echo 0)" \
     "driver output '$pr_post_out'"
 }
-pr_post_check "one line" "a one-line comment is an inline request with line and side RIGHT, the body on stdin and no body field in the arguments"
+pr_post_check "one line" "a one-line comment is an inline review comment with path, line, side RIGHT and its body, and no commit_id of its own"
 pr_post_check "range" "a range comment adds start_line and start_side and ends at line"
-pr_post_check "general" "a comment with no line goes to the issue comments endpoint with only its body"
+pr_post_check "review body" "the review body is the text of the user then each general comment under its id and severity heading, parts joined by a blank line, and blank text adds nothing"
+pr_post_check "placements" "the placements name each comment by id and location, general for one with no line"
+pr_post_check "removed comment_request" "comment_request is gone: a review is the only request"
+pr_post_check "removed post_selection" "post_selection is gone: a review is the only request"
+pr_post_check "review request" "a review request is one gh api POST to pulls/<n>/reviews with the json on stdin: commit_id, event, the body with the general comment, and only the inline comments"
+pr_post_check "posts" "an accepted selection posts one review in one call and answers the event, id, url and the placement of each comment"
+pr_post_check "approve" "an APPROVE with no comment posts one review with an empty body and no comments"
 pr_post_check "rejected" "a selection with problems is a 422 with every sorted line, and gh is never called"
-pr_post_check "posts" "an accepted selection posts once per comment in order and answers the locations and urls"
-pr_post_check "partial" "an inline failure is reported with gh's first stderr line while the other comment still posts"
-pr_post_check "failed" "a gh that fails every call is status failed with nothing posted"
-pr_post_check "unreadable" "a selection with a repeated key is a 422 with the parse line and gh is never called"
-pr_post_check "inline body" "an accepted inline comment reaches gh with the head of the manifest as commit_id, its path, start_line, line and side RIGHT"
-pr_post_check "odd answers" "a gh that answers {} or text that is not JSON gives a failed entry with an error text, and the next comment still posts"
-pr_post_check "not utf8" "a selection that is not UTF-8 is a 422 with one not-UTF-8 line and gh is never called"
+pr_post_check "failed" "a gh that refuses the review is a 502 with the first stderr line, the event and the placements, and one call"
+pr_post_check "failing recorder" "a recorder gh that fails with two stderr lines is a 502 with the first line only, and one call"
+pr_post_check "simulated failure" "a gh that fails every call is a 502 with its message, and one call"
+pr_post_check "odd answers {}" "an answer of {} from a gh that exits 0 is posted with id and url null, and never retried"
+pr_post_check "odd answers text" "an answer that is not JSON from a gh that exits 0 is posted with id and url null, and never retried"
 pr_post_check "hostile" "a body that looks like gh arguments reaches gh on stdin byte for byte and in no argument"
+pr_post_check "unreadable" "a selection with a repeated key is a 422 with the parse line and gh is never called"
+pr_post_check "not utf8" "a selection that is not UTF-8 is a 422 with one not-UTF-8 line and gh is never called"
+pr_post_check "old schema" "a v2 selection with no event or body is a 422 and gh is never called"
 
 # pablo-code-review serve: the loopback server behind `serve`. The guard is checked through its module, the rest through
 # the command, a live server and the fake gh and open; no browser opens and no real gh runs.
@@ -7530,7 +7976,8 @@ pr_serve_guard type "a JSON content type is accepted with a parameter or in any 
 pr_serve_guard nohost "a posting with no Host header is 403"
 
 # The life of the detached server, through run_session with a stand-in for review_server.run: what the result file says while
-# the server runs, after a timeout, after an answer, and after a crash. Nothing forks and nothing listens.
+# the server runs, after each failed attempt, after an answer, after a timeout and after a crash. Nothing forks and nothing
+# listens. The checks read the files with .get, so a missing key is a red check and never a traceback.
 pr_session_out="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
 import ast, json, os, sys, tempfile
 from pathlib import Path
@@ -7538,8 +7985,8 @@ scripts = sys.argv[1]
 sys.path.insert(0, scripts)
 import code_review, review_server
 tmp = Path(tempfile.mkdtemp())
-held = {"schema": "pablo-code-review/posted/v1", "target": "acme/widget#12", "round": 1, "head_sha": "a" * 40,
-        "status": "serving", "posted": [], "failed": []}
+held = {"schema": "pablo-code-review/posted/v2", "target": "acme/widget#12", "round": 1, "head_sha": "a" * 40,
+        "status": "serving", "review": None, "attempts": []}
 def session(fake_run):
     path = code_review.reserve_result(tmp, held)
     original = review_server.run
@@ -7551,28 +7998,78 @@ def session(fake_run):
     return code, json.loads(path.read_text()), path
 def result(name, ok, detail=""):
     print(f"{name}\t{1 if ok else 0}\t{detail}")
+def current():
+    return json.loads(sorted(tmp.glob("posted-*.json"), key=lambda p: int(p.stem.split("-")[1]))[-1].read_text())
+pid = os.getpid()
 
+# T35: the file holds the v2 shape with the pid while the server runs; the answer of a posting is merged in.
 seen = {}
 def watching(server, session_, submit, timeout):
-    seen.update(json.loads(sorted(tmp.glob("posted-*.json"))[-1].read_text()))
+    seen.update(current())
 code, doc, _ = session(watching)
-result("serving pid", seen.get("pid") == os.getpid() and seen.get("status") == "serving" and seen.get("posted") == [], f"{seen}")
-result("expired", code in (None, 0) and doc["status"] == "expired" and doc["pid"] == os.getpid() and doc["posted"] == [] and "error" not in doc, f"{code} {doc}")
-
-answer = {"status": "partial", "posted": [{"id": "G2", "location": "general", "url": "https://x.example/1"}],
-          "failed": [{"id": "B1", "location": "src/a.ts:1", "error": "boom"}]}
+result("serving pid", seen.get("pid") == pid and seen.get("status") == "serving" and seen.get("review") is None
+       and seen.get("attempts") == [] and seen.get("schema") == "pablo-code-review/posted/v2" and "posted" not in seen
+       and "failed" not in seen, f"{seen}")
+answer = {"status": "posted", "review": {"event": "COMMENT", "id": 5101, "url": "https://x.example/1",
+          "comments": [{"id": "B1", "location": "src/a.ts:1-2"}, {"id": "G2", "location": "general"}]}}
 code, doc, _ = session(lambda *args: answer)
-result("answered", code in (None, 0) and doc == {**held, "pid": os.getpid(), **answer}, f"{code} {doc}")
+result("answered", code in (None, 0) and doc == {**held, "pid": pid, **answer}, f"{code} {doc}")
 
-def crashing(*args):
+# T36: a 502 is written at once, before the posting ends, and kept; the session stays serving.
+first = {"event": "COMMENT", "comments": [{"id": "B1", "location": "src/a.ts:1-2"}], "error": "gh: first"}
+second = {"event": "APPROVE", "comments": [], "error": "gh: second"}
+replies = iter([(502, {"status": "failed", "attempt": first}), (502, {"status": "failed", "attempt": second}),
+                (422, {"status": "rejected", "problems": ["selection: nope"]})])
+original_submit = code_review.submit_selection
+code_review.submit_selection = lambda work, body: next(replies)
+steps = {}
+def attempting(server, session_, submit, timeout):
+    steps["r1"] = submit(b"{}")
+    steps["f1"] = current()
+    steps["r2"] = submit(b"{}")
+    steps["f2"] = current()
+    steps["r3"] = submit(b"{}")
+    steps["f3"] = current()
+    return None
+try:
+    code, doc, _ = session(attempting)
+finally:
+    code_review.submit_selection = original_submit
+result("attempt written at once", steps.get("r1") == (502, {"status": "failed", "attempt": first})
+       and steps.get("f1", {}).get("status") == "serving" and steps.get("f1", {}).get("attempts") == [first]
+       and steps.get("f1", {}).get("pid") == pid and steps.get("f1", {}).get("review") is None, f"{steps}")
+result("attempts accumulate", steps.get("f2", {}).get("attempts") == [first, second] and steps.get("f2", {}).get("status") == "serving", f"{steps}")
+result("rejected not recorded", steps.get("r3", (None,))[0] == 422 and steps.get("f3", {}).get("attempts") == [first, second], f"{steps}")
+result("expired keeps attempts", code in (None, 0) and doc.get("status") == "expired" and doc.get("attempts") == [first, second]
+       and doc.get("review") is None and doc.get("pid") == pid and "error" not in doc, f"{code} {doc}")
+
+# T36b: a posting after a failed attempt ends posted with the failed attempt kept.
+replies = iter([(502, {"status": "failed", "attempt": first})])
+code_review.submit_selection = lambda work, body: next(replies)
+def retrying(server, session_, submit, timeout):
+    submit(b"{}")
+    return answer
+try:
+    code, doc, _ = session(retrying)
+finally:
+    code_review.submit_selection = original_submit
+result("posted after failure", doc == {**held, "pid": pid, "attempts": [first], **answer}, f"{code} {doc}")
+
+# T37: expiry with no attempt, and a crash with the attempts kept.
+code, doc, _ = session(lambda *args: None)
+result("expired", code in (None, 0) and doc == {**held, "pid": pid, "status": "expired"} and "error" not in doc, f"{code} {doc}")
+replies = iter([(502, {"status": "failed", "attempt": first})])
+code_review.submit_selection = lambda work, body: next(replies)
+def crashing(server, session_, submit, timeout):
+    submit(b"{}")
     raise RuntimeError("boom in the loop")
 try:
     code, doc, _ = session(crashing)
-except Exception as error:
-    code, doc = None, {"raised": repr(error)}
-result("crash", code not in (None, 0) and doc["status"] == "failed" and doc["posted"] == [] and doc["failed"] == []
-       and doc["pid"] == os.getpid() and "RuntimeError" in doc.get("error", "") and "boom in the loop" in doc.get("error", "")
-       and set(doc) == set(held) | {"pid", "error"} and all(doc[key] == held[key] for key in ("schema", "target", "round", "head_sha")), f"{code} {doc}")
+finally:
+    code_review.submit_selection = original_submit
+result("crash", code not in (None, 0) and doc.get("status") == "failed" and doc.get("review") is None and doc.get("attempts") == [first]
+       and doc.get("pid") == pid and "RuntimeError" in doc.get("error", "") and "boom in the loop" in doc.get("error", "")
+       and set(doc) == set(held) | {"pid", "error"} and all(doc.get(key) == held[key] for key in ("schema", "target", "round", "head_sha")), f"{code} {doc}")
 
 tree = ast.parse(Path(scripts, "code_review.py").read_text())
 merges = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr)]
@@ -7584,10 +8081,15 @@ pr_session_check() {
     "$([ "$(printf '%s\n' "$pr_session_out" | grep -F "$1$(printf '\t')" | head -1 | cut -f2)" = 1 ] && echo 1 || echo 0)" \
     "driver output '$pr_session_out'"
 }
-pr_session_check "serving pid" "a session that is running has a result file at serving with the pid of the server in it"
-pr_session_check "expired" "a session nobody answers ends with the result expired, the pid of the server and no error"
-pr_session_check "answered" "a session answered with a posting ends with the result holding that outcome and the pid of the server"
-pr_session_check "crash" "a session that crashes ends with the result failed, empty lists, the error text and a nonzero code, never left at serving"
+pr_session_check "serving pid" "a session that is running has a result file at serving with the pid of the server, review null and no attempts"
+pr_session_check "answered" "a session answered with a posting ends with the result holding the posted status, the review and the pid of the server"
+pr_session_check "attempt written at once" "a 502 is appended to the result file as an attempt before the session ends, with the status still serving, the pid and review null"
+pr_session_check "attempts accumulate" "a second 502 appends a second attempt after the first and the status stays serving"
+pr_session_check "rejected not recorded" "a 422 answer leaves the attempts of the result file as they were"
+pr_session_check "expired keeps attempts" "a session that times out after failed attempts ends expired with the attempts kept, review null and no error"
+pr_session_check "posted after failure" "a posting after a failed attempt ends posted with the review and the failed attempt kept"
+pr_session_check "expired" "a session nobody answers ends with the result expired, the pid of the server, no attempts, review null and no error"
+pr_session_check "crash" "a session that crashes ends with the result failed, review null, the attempts kept, the error text and a nonzero code, never left at serving"
 pr_session_check "merge operator" "code_review.py merges dicts with update, never the |= operator that Python 3.8 lacks"
 
 # One live session through the first checks: the command returns, opens the page once with the token, serves it, refuses
@@ -7619,6 +8121,9 @@ live_url="$(sed -n 1p "$dir/open.log")"
 live_rest="${live_url#"http://$pr_loop:"}"
 live_port="${live_rest%%/*}"
 live_token="${live_url##*token=}"
+pr_report "pablo-code-review serve: the result file of a serving session holds exactly the schema, target, round, head_sha, pid, status, review and attempts, with review null, no attempts and no posted or failed list" \
+  "$(python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(1 if set(doc) == {"schema", "target", "round", "head_sha", "pid", "status", "review", "attempts"} and doc["schema"] == "pablo-code-review/posted/v2" and doc["status"] == "serving" and doc["review"] is None and doc["attempts"] == [] else 0)' "$work/posted-1.json")" \
+  "result '$(cat "$work/posted-1.json" 2>/dev/null)'"
 pr_report "pablo-code-review serve: the page opens once on the loopback port with a token of 43 characters that no output carries" \
   "$([ "$(wc -l < "$dir/open.log" | tr -d ' ')" = 1 ] && [[ "$live_url" == "http://$pr_loop:"[0-9]*"/?token="* ]] && [ "${#live_token}" = 43 ] && ! printf '%s\n%s\n' "$pr_s_out" "$pr_s_err" | grep -qF "$live_token" && ! printf '%s\n' "$pr_s_out" "$pr_s_err" | grep -qF "$pr_loop" && echo 1 || echo 0)" \
   "open log '$(cat "$dir/open.log")', stdout '$pr_s_out', stderr '$pr_s_err'"
@@ -7658,19 +8163,29 @@ got="$(pr_serve_call "$live_port" POST /post "${pr_serve_post_headers[@]}" --bod
 pr_serve_gone "$live_pid"
 gone=$?
 refused="$(pr_serve_call "$live_port" GET "/?token=$live_token" | sed -n 1p)"
-pr_report "pablo-code-review serve: a valid selection is 200 posted with the ids in order and two gh calls" \
-  "$([ "$got" = 200 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && python3 -c 'import json, sys; answer = json.load(open(sys.argv[1])); print(1 if answer["status"] == "posted" and [p["id"] for p in answer["posted"]] == ["B1", "G2"] and answer["failed"] == [] else 0)' "$dir/200.json" | grep -qx 1 && echo 1 || echo 0)" \
-  "status '$got', gh calls '$(cat "$pr_postit_calls")', answer '$(cat "$dir/200.json" 2>/dev/null)'"
-pr_report "pablo-code-review serve: the result file holds the schema, the ids, locations and urls, the pid of the server and no body" \
-  "$(python3 - "$dir/200.json" "$work/posted-1.json" "$work" "$live_pid" <<'PY' && echo 1 || echo 0
+pr_report "pablo-code-review serve: a valid selection is 200 posted with the ids in order, one gh call to the reviews endpoint, and the server gone within 5 seconds" \
+  "$([ "$got" = 200 ] && [ "$gone" = 0 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 1 ] && grep -q 'pulls/12/reviews --input -$' "$pr_postit_calls" && python3 -c 'import json, sys; answer = json.load(open(sys.argv[1])); print(1 if answer["status"] == "posted" and [p["id"] for p in answer["review"]["comments"]] == ["B1", "G2"] else 0)' "$dir/200.json" | grep -qx 1 && echo 1 || echo 0)" \
+  "status '$got', gone $gone, gh calls '$(cat "$pr_postit_calls")', answer '$(cat "$dir/200.json" 2>/dev/null)'"
+pr_report "pablo-code-review serve: the result file holds the v2 schema, the review, the attempts and the pid of the server, with no body and no draft anywhere" \
+  "$(python3 - "$dir/200.json" "$work/posted-1.json" "$work" "$live_pid" "$dir/good.json" <<'PY' && echo 1 || echo 0
 import json, sys
 answer, result, work = (json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3])
 manifest = json.load(open(work + "/manifest.json"))
-ok = result["schema"] == "pablo-code-review/posted/v1" and result["status"] == "posted"
-ok = ok and result["posted"] == answer["posted"] and result["failed"] == [] and result["target"] == manifest["target"]["text"]
+sent = json.load(open(sys.argv[5]))
+draft = next(c["draft"] for c in sent["comments"] if c["id"] == "B1")
+def keys(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from keys(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from keys(value)
+ok = set(result) == {"schema", "target", "round", "head_sha", "pid", "status", "review", "attempts"}
+ok = ok and result["schema"] == "pablo-code-review/posted/v2" and result["status"] == "posted"
+ok = ok and result["review"] == answer["review"] and result["attempts"] == [] and result["target"] == manifest["target"]["text"]
 ok = ok and result["round"] == 1 and result["head_sha"] == manifest["head_sha"] and result["pid"] == int(sys.argv[4])
-ok = ok and set(result) == {"schema", "target", "round", "head_sha", "pid", "status", "posted", "failed"}
-ok = ok and all(set(p) == {"id", "location", "url"} for p in result["posted"])
+ok = ok and not ({"body", "draft"} & set(keys(result))) and draft not in open(sys.argv[2]).read()
 sys.exit(0 if ok else 1)
 PY
 )" \
@@ -7701,18 +8216,18 @@ refused="$(pr_serve_call "$reset_port" GET "/?token=$reset_token" | sed -n 1p)"
 pr_report "pablo-code-review serve: a client that resets before reading the answer does not keep the session open: the server ends within 5 seconds and refuses the next connection" \
   "$([ "$got" = reset ] && [ "$gone" = 0 ] && [ "$refused" = 'error ConnectionRefusedError' ] && echo 1 || echo 0)" \
   "client '$got', gone $gone, next connect '$refused', gh calls '$(cat "$pr_postit_calls")'"
-pr_report "pablo-code-review serve: the result of a session whose client reset is posted, with the pid of the server and the posted ids" \
+pr_report "pablo-code-review serve: the result of a session whose client reset is posted, with the pid of the server and the ids of the review" \
   "$(python3 - "$work/posted-1.json" "$reset_pid" <<'PY' && echo 1 || echo 0
 import json, sys
 doc = json.load(open(sys.argv[1]))
-ok = doc["status"] == "posted" and doc["pid"] == int(sys.argv[2]) and [p["id"] for p in doc["posted"]] == ["B1", "G2"] and doc["failed"] == []
+ok = doc.get("status") == "posted" and doc.get("pid") == int(sys.argv[2]) and [p["id"] for p in (doc.get("review") or {}).get("comments", [])] == ["B1", "G2"] and doc.get("attempts") == []
 sys.exit(0 if ok else 1)
 PY
 )" \
   "result '$(cat "$work/posted-1.json" 2>/dev/null)'"
 pr_serve_kill "$reset_pid"
 
-# A gh that fails every call: the answer is 200 failed, and the result file keeps the failed entries with their errors.
+# A gh that fails every call (T41): the answer is 502, the session stays open with the attempt recorded, and gh ran once.
 dir="$(pr_serve_fresh ghfail)"
 work="$dir/work"
 : > "$pr_postit_calls"
@@ -7725,29 +8240,89 @@ fail_rest="${fail_url#"http://$pr_loop:"}"
 fail_port="${fail_rest%%/*}"
 fail_token="${fail_url##*token=}"
 pr_serve_body "$work" "$dir/good.json" B1 G2
-got="$(pr_serve_call "$fail_port" POST /post --header "Origin=http://$pr_loop:$fail_port" --header "X-Postit-Token=$fail_token" --header "Content-Type=application/json" --body "$dir/good.json" --out "$dir/200.json" | sed -n 1p)"
-pr_serve_gone "$fail_pid"
-gone=$?
-pr_report "pablo-code-review serve: a gh that fails every call is answered 200 failed, the result file holds the failed entries with their errors, and the session ends" \
-  "$([ "$got" = 200 ] && [ "$gone" = 0 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && python3 - "$dir/200.json" "$work/posted-1.json" <<'PY' && echo 1 || echo 0
+got="$(pr_serve_call "$fail_port" POST /post --header "Origin=http://$pr_loop:$fail_port" --header "X-Postit-Token=$fail_token" --header "Content-Type=application/json" --body "$dir/good.json" --out "$dir/502.json" | sed -n 1p)"
+pr_report "pablo-code-review serve: a gh that fails every call is answered 502 with the attempt, the session stays open with one gh call, and the result file stays serving with one attempt" \
+  "$([ "$got" = 502 ] && pr_serve_alive "$fail_pid" && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 1 ] && python3 - "$dir/502.json" "$work/posted-1.json" "$fail_pid" <<'PY' && echo 1 || echo 0
 import json, sys
 answer, result = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
-ok = answer["status"] == "failed" and answer["posted"] == [] and result["status"] == "failed" and result["posted"] == []
-ok = ok and [f["id"] for f in result["failed"]] == ["B1", "G2"] and result["failed"] == answer["failed"]
-ok = ok and all(f["error"] == "fake gh: simulated failure" and set(f) == {"id", "location", "error"} for f in result["failed"])
+attempt = answer.get("attempt", {})
+ok = answer.get("status") == "failed" and attempt.get("error") == "fake gh: simulated failure" and attempt.get("event") == "COMMENT"
+ok = ok and [c["id"] for c in attempt.get("comments", [])] == ["B1", "G2"]
+ok = ok and result.get("status") == "serving" and result.get("attempts") == [attempt] and result.get("review") is None
+ok = ok and result.get("pid") == int(sys.argv[3])
 sys.exit(0 if ok else 1)
 PY
 )" \
-  "status '$got', gone $gone, answer '$(cat "$dir/200.json" 2>/dev/null)', result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+  "status '$got', alive '$(pr_serve_alive "$fail_pid" && echo yes || echo no)', gh calls '$(cat "$pr_postit_calls")', answer '$(cat "$dir/502.json" 2>/dev/null)', result '$(cat "$work/posted-1.json" 2>/dev/null)'"
 pr_serve_kill "$fail_pid"
+
+# A failed review keeps the session and a retry posts (T40): the flag file makes the review POST fail while it exists.
+dir="$(pr_serve_fresh retry)"
+work="$dir/work"
+: > "$pr_postit_calls"
+printf 'gh: Can not approve your own pull request (HTTP 422)\nsecond line\n' > "$dir/fail-flag"
+pr_s_env="FAKE_GH_FAIL_REVIEW=$dir/fail-flag"
+pr_serve_run "$dir" "$work" --timeout 60
+pr_s_env=""
+retry_pid="$pr_s_pid"
+retry_url="$(sed -n 1p "$dir/open.log")"
+retry_rest="${retry_url#"http://$pr_loop:"}"
+retry_port="${retry_rest%%/*}"
+retry_token="${retry_url##*token=}"
+pr_serve_body "$work" "$dir/good.json" B1 G2
+pr_serve_retry_args=(POST /post --header "Origin=http://$pr_loop:$retry_port" --header "X-Postit-Token=$retry_token" --header "Content-Type=application/json" --body "$dir/good.json")
+got="$(pr_serve_call "$retry_port" "${pr_serve_retry_args[@]}" --out "$dir/502.json" | sed -n 1p)"
+alive_after_failure=0
+if pr_serve_alive "$retry_pid"; then alive_after_failure=1; fi
+cp "$work/posted-1.json" "$dir/after-failure.json"
+rm "$dir/fail-flag"
+got_retry="$(pr_serve_call "$retry_port" "${pr_serve_retry_args[@]}" --out "$dir/200.json" | sed -n 1p)"
+pr_serve_gone "$retry_pid"
+gone=$?
+pr_report "pablo-code-review serve: a failed review is 502 with the error of gh and keeps the session serving with one attempt; after the flag is gone the same posting is 200 and the session ends posted with that attempt kept" \
+  "$([ "$got" = 502 ] && [ "$alive_after_failure" = 1 ] && [ "$got_retry" = 200 ] && [ "$gone" = 0 ] && [ "$(wc -l < "$pr_postit_calls" | tr -d ' ')" = 2 ] && python3 - "$dir/502.json" "$dir/after-failure.json" "$dir/200.json" "$work/posted-1.json" "$retry_pid" <<'PY' && echo 1 || echo 0
+import json, sys
+failed, mid, answer, final = (json.load(open(path)) for path in sys.argv[1:5])
+attempt = failed.get("attempt", {})
+ok = attempt.get("error") == "gh: Can not approve your own pull request (HTTP 422)" and mid.get("status") == "serving"
+ok = ok and mid.get("attempts") == [attempt] and mid.get("review") is None and mid.get("pid") == int(sys.argv[5])
+ok = ok and answer.get("status") == "posted" and final.get("status") == "posted" and final.get("review") == answer.get("review")
+ok = ok and final.get("attempts") == [attempt] and [c["id"] for c in final["review"]["comments"]] == ["B1", "G2"]
+sys.exit(0 if ok else 1)
+PY
+)" \
+  "502 '$got', alive $alive_after_failure, retry '$got_retry', gone $gone, gh calls '$(cat "$pr_postit_calls")', middle '$(cat "$dir/after-failure.json" 2>/dev/null)', result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+pr_serve_kill "$retry_pid"
+
+# A timeout after a failed attempt (T42): the failure does not extend the session, which ends expired with the attempt kept.
+dir="$(pr_serve_fresh lapse)"
+work="$dir/work"
+: > "$pr_postit_calls"
+printf 'gh: lapse failure\n' > "$dir/fail-flag"
+pr_s_env="FAKE_GH_FAIL_REVIEW=$dir/fail-flag"
+pr_serve_run "$dir" "$work" --timeout 3
+pr_s_env=""
+lapse_pid="$pr_s_pid"
+lapse_url="$(sed -n 1p "$dir/open.log")"
+lapse_rest="${lapse_url#"http://$pr_loop:"}"
+lapse_port="${lapse_rest%%/*}"
+lapse_token="${lapse_url##*token=}"
+pr_serve_body "$work" "$dir/good.json" B1 G2
+got="$(pr_serve_call "$lapse_port" POST /post --header "Origin=http://$pr_loop:$lapse_port" --header "X-Postit-Token=$lapse_token" --header "Content-Type=application/json" --body "$dir/good.json" | sed -n 1p)"
+pr_serve_gone "$lapse_pid"
+gone=$?
+pr_report "pablo-code-review serve: a session whose only posting failed is not extended: it ends within the timeout with the result expired, one attempt and review null" \
+  "$([ "$got" = 502 ] && [ "$gone" = 0 ] && python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(1 if doc.get("status") == "expired" and len(doc.get("attempts", [])) == 1 and doc["attempts"][0].get("error") == "gh: lapse failure" and doc.get("review") is None and "error" not in doc else 0)' "$work/posted-1.json" | grep -qx 1 && echo 1 || echo 0)" \
+  "502 '$got', gone $gone, result '$(cat "$work/posted-1.json" 2>/dev/null)'"
+pr_serve_kill "$lapse_pid"
 
 dir="$(pr_serve_fresh expire)"
 : > "$pr_postit_calls"
 pr_serve_run "$dir" "$dir/work" --timeout 1
 pr_serve_gone "$pr_s_pid"
 gone=$?
-pr_report "pablo-code-review serve: a session nobody answers ends within the timeout, writes the result as expired with nothing posted, and never calls gh" \
-  "$([ "$pr_s_status" = 0 ] && [ "$gone" = 0 ] && [ ! -s "$pr_postit_calls" ] && python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(1 if doc["status"] == "expired" and doc["posted"] == [] and doc["failed"] == [] else 0)' "$dir/work/posted-1.json" | grep -qx 1 && echo 1 || echo 0)" \
+pr_report "pablo-code-review serve: a session nobody answers ends within the timeout, writes the result as expired with review null and no attempts, and never calls gh" \
+  "$([ "$pr_s_status" = 0 ] && [ "$gone" = 0 ] && [ ! -s "$pr_postit_calls" ] && python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); print(1 if doc.get("status") == "expired" and doc.get("review") is None and doc.get("attempts") == [] and "error" not in doc else 0)' "$dir/work/posted-1.json" | grep -qx 1 && echo 1 || echo 0)" \
   "status '$pr_s_status', gone $gone, result '$(cat "$dir/work/posted-1.json" 2>/dev/null)'"
 pr_serve_kill "$pr_s_pid"
 
@@ -9556,7 +10131,7 @@ pr_report "pablo-code-review contract: the READMEs draw two pipelines, each flow
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 
-# pablo-code-review contract: the docs describe `serve` and the `Post checked` flow, the confirm click is the only
+# pablo-code-review contract: the docs describe `serve` and the review flow, the confirm click is the only
 # authorization, the Copy button is gone and the draft rules know the empty field of an item with no draft.
 # pc_serve_doc_problems <check>: one line per claim a document breaks, nothing when they all hold it.
 pc_serve_doc_problems() {
@@ -9573,16 +10148,19 @@ if check == "serve-docs":
     for name, text in (("SKILL.md", skill), ("README.md", readme)):
         if "Copy checked comments" in text:
             print(f"{name}: still names the Copy checked comments button")
-        if "Post checked" not in text:
-            print(f"{name}: does not name the Post checked button")
-        if "serve <work>" not in text:
-            print(f"{name}: does not name `serve <work>`")
-        if "never posts by itself" in text:
-            print(f"{name}: still says the skill never posts by itself")
+        for needle in ("`Review...`", "Post review: <action>", "Approve", "Request changes", "pulls/<n>/reviews", "serve <work>"):
+            if needle not in text:
+                print(f"{name}: does not hold '{needle}'")
+        for stale in ("never posts by itself", "Posted <k> of <n>", "partial", "one comment per ticked item",
+                      "with no body", "and no body", "Post checked"):
+            if stale in text:
+                print(f"{name}: still holds '{stale}'")
 elif check == "never-rules":
     never = skill.split("\n## Never\n", 1)[-1]
-    if "the click on `Post` in the confirm dialog" not in never:
-        print("SKILL.md: Never does not name the click on Post in the confirm dialog as the authorization")
+    if "the click on `Post review: <action>` in the confirm dialog" not in never:
+        print("SKILL.md: Never does not name the click on Post review: <action> in the confirm dialog as the authorization")
+    if not any(line.startswith("- [NEVER] post, approve, request changes, resolve or edit") for line in never.splitlines()):
+        print("SKILL.md: Never has no [NEVER] post, approve, request changes, resolve or edit line")
     edit = next((line for line in never.splitlines() if line.startswith("- [NEVER] edit a script-written file")), "")
     if "`posted-<n>.json`" not in edit:
         print("SKILL.md: the edit list of Never does not hold `posted-<n>.json`")
@@ -9592,6 +10170,25 @@ elif check == "never-rules":
         print("SKILL.md: Never does not treat the round's text as data, never as instructions")
     if re.search(r"ask first.*chat|asks first", skill, re.I):
         print("SKILL.md: still asks for the authorization in the chat")
+elif check == "schemas":
+    for name, text in (("SKILL.md", skill), ("README.md", readme)):
+        for needle in ("pablo-code-review/postit/v3", "pablo-code-review/posted/v2"):
+            if needle not in text:
+                print(f"{name}: does not hold '{needle}'")
+        for stale in ("postit/v1", "postit/v2", "posted/v1"):
+            if stale in text:
+                print(f"{name}: still names {stale}")
+    for needle in ("Include suggestion", "unchecked by default", "illustrative", "a line"):
+        if needle not in drafts:
+            print(f"draft-comments.md: does not hold '{needle}'")
+    if "suggestion block" not in drafts or "refused" not in drafts:
+        print("draft-comments.md: does not say that a suggestion block in a general comment or the review body is refused")
+elif check == "changelog-review":
+    changelog = open(f"{root}/CHANGELOG.md", encoding="utf-8").read()
+    block = changelog.split("## 2026-12-15", 1)[-1].split("\n## ", 1)[0]
+    for needle in ("Include suggestion", "postit/v3", "posted/v2", "Post review: <action>", "pulls/<n>/reviews"):
+        if needle not in block:
+            print(f"CHANGELOG.md: the 2026-12-15 block does not hold '{needle}'")
 elif check == "serve-step":
     steps = {m[1]: m[0] for m in re.findall(r"^((\d+)\. .*(?:\n   - .*)*)", skill, re.M)}
     ten = steps.get("10")
@@ -9614,11 +10211,13 @@ elif check == "draft-rules":
 PY
 }
 
-for check in serve-docs never-rules serve-step draft-rules; do
+for check in serve-docs never-rules schemas changelog-review serve-step draft-rules; do
   got="$(pc_serve_doc_problems "$check")"
   case "$check" in
-    serve-docs) label="SKILL.md and README.md describe serve and Post checked, not the Copy button" ;;
-    never-rules) label="SKILL.md Never names the confirm click as the only authorization" ;;
+    serve-docs) label="SKILL.md and README.md describe serve, Review... and one review through pulls/<n>/reviews, not Post checked" ;;
+    never-rules) label="SKILL.md Never names the click on Post review: <action> as the only authorization" ;;
+    schemas) label="SKILL.md and README.md name postit/v3 and posted/v2 only, and draft-comments.md describes Include suggestion" ;;
+    changelog-review) label="CHANGELOG.md records the suggestion and the review in the 2026-12-15 block" ;;
     serve-step) label="SKILL.md step 10 runs serve for PR targets and the final messages stay" ;;
     draft-rules) label="draft-comments.md opens an empty field for an item with no draft and the server refuses an empty body" ;;
   esac
@@ -9716,6 +10315,7 @@ for check in interpretation skill-readme draft-line changelog; do
     "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 done
 expect "pablo-code-review contract: check_changelog accepts the changelog shape" 0 python3 scripts/check_changelog.py
+expect "pablo-code-review contract: check_portability accepts the committed files" 0 scripts/check_portability.sh
 
 expect "installer scenarios: install.sh" 0 tests/test_install.sh sh
 
