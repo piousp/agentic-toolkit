@@ -2029,6 +2029,22 @@ def item_paths(items: Sequence[Any]) -> Tuple[str, ...]:
     return tuple(sorted(named))
 
 
+def _anchor_text(anchor: Any) -> str:
+    """Return one anchor as path:start-end, path:start, path, or ""."""
+    if not _is_record(anchor):
+        return ""
+    path = anchor.get("path")
+    if not isinstance(path, str) or path == "":
+        return ""
+    start = anchor.get("start")
+    if not _is_integer(start):
+        return path
+    end = anchor.get("end")
+    if _is_integer(end) and end != start:
+        return path + ":" + str(start) + "-" + str(end)
+    return path + ":" + str(start)
+
+
 def item_location(item: Mapping[str, Any]) -> str:
     """Return the location the item shows, or its first anchor as path:start-end, path:start or path."""
     location = item.get("location")
@@ -2038,18 +2054,7 @@ def item_location(item: Mapping[str, Any]) -> str:
         locations = item.get("locations")
         first = locations[0] if isinstance(locations, list) and locations else None
         location = first if _is_record(first) else None
-    if not _is_record(location):
-        return ""
-    path = location.get("path")
-    if not isinstance(path, str) or path == "":
-        return ""
-    start = location.get("start")
-    if not _is_integer(start):
-        return path
-    end = location.get("end")
-    if _is_integer(end) and end != start:
-        return path + ":" + str(start) + "-" + str(end)
-    return path + ":" + str(start)
+    return _anchor_text(location)
 
 
 def blocking_findings(round_number: int, items: Sequence[Any]) -> Tuple[Finding, ...]:
@@ -2090,7 +2095,12 @@ def finding_identities(findings: Sequence[Any]) -> Tuple[str, ...]:
             continue
         round_number = row.get("round")
         identifier = row.get("id")
-        if not _is_integer(round_number) or not isinstance(identifier, str) or identifier == "":
+        if (
+            not _is_integer(round_number)
+            or round_number < 1
+            or not isinstance(identifier, str)
+            or identifier == ""
+        ):
             continue
         identities.append(finding_identity(round_number, identifier))
     return tuple(identities)
@@ -2613,20 +2623,6 @@ def repair_start_locked(
             "the repair dispatch is not a tdd dispatch: " + repair.step.dispatch,
             created_at,
         )
-    review = document["review"]
-    left = review.get("findings") if _is_record(review) else None
-    unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
-    if unresolved is not None:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-start",
-            "TICKET_INVALID",
-            unresolved,
-            created_at,
-        )
     approved = approved_check(document)
     if isinstance(approved, Failure):
         return refuse(approved.code, approved.detail)
@@ -2651,6 +2647,20 @@ def repair_start_locked(
             "the repair plan widens the approved step: " + str(contained.reason),
             created_at,
             paths=contained.paths,
+        )
+    review = document["review"]
+    left = review.get("findings") if _is_record(review) else None
+    unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
+    if unresolved is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-start",
+            "TICKET_INVALID",
+            unresolved,
+            created_at,
         )
     repo_dir = document["repo"]["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))

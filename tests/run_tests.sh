@@ -10414,6 +10414,7 @@ for name, item, expected in located:
 blocking = machine.blocking_findings(
     1,
     [
+        "not-an-item",
         {"id": "L1", "severity": "LOW", "title": "the non-blocking finding", "location": "src/b.py:1"},
         {"id": "H1", "severity": "HIGH", "title": None, "location": {"path": "src/a.py", "start": 2}},
     ],
@@ -10428,6 +10429,11 @@ none_blocking = machine.blocking_findings(
 check(
     none_blocking == (),
     "T135: the non-blocking item became " + repr(none_blocking),
+)
+non_objects = machine.blocking_findings(1, ["not-an-item"])
+check(
+    non_objects == (),
+    "T135: the non-object item became " + repr(non_objects),
 )
 print("an item seals its display location or its first anchor and only a blocking item becomes a finding")
 '
@@ -10624,7 +10630,7 @@ try:
         "T139: the empty absent repair left " + repr(document_of(absent["run"])["state"]),
     )
 
-    # A sealed findings list that holds one usable row beside three malformed ones.
+    # A sealed findings list that holds one usable row beside seven malformed ones.
     malformed = review_ready(os.path.join(base, "malformed"), items="workflow-items-medium.json")
     work = review_work(malformed, 1, malformed["items"])
     status, output, error = change(malformed["run"], "review-record", "--work", work, request_id="W-1")
@@ -10636,6 +10642,10 @@ try:
         {"round": 1},
         {"id": "M1"},
         {"round": True, "id": "M1"},
+        {"round": 1, "id": ""},
+        "M1",
+        {"round": 0, "id": "M1"},
+        {"round": -1, "id": "M1"},
         {"round": 1, "id": "M1"},
     ]
     write_json(os.path.join(malformed["run"], "run.json"), document)
@@ -10663,6 +10673,36 @@ try:
         "T139: the declared malformed repair left " + repr(document_of(malformed["run"])["state"]),
     )
     print("an absent findings list read as none and a row with no usable round or id was ignored")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T141: a repair manifest that both widens the approved area and leaves its blocking finding undeclared is refused for the widening" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t141-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T141: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T141: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    plan = os.path.join(fixtures, "workflow-repair-plan.md")
+    widened = repair_manifest(
+        ctx, os.path.join(base, "widened.json"), allowed=("src", "docs/notes.md"), resolved=[]
+    )
+    status, output, error = change(
+        ctx["run"], "repair-start", "--plan", plan, "--manifest", widened, request_id="Q-1"
+    )
+    check(status == 1, "T141: the widened repair exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    receipt = json.loads(output)
+    check(receipt["code"] == "TICKET_OUTSIDE_GOAL", "T141: the widened repair carries " + repr(receipt["code"]))
+    check(receipt["paths"] == ["docs/notes.md"], "T141: the widened repair blames " + repr(receipt["paths"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "repair-open", "T141: the widened repair left " + repr(document["state"]))
+    check(document["attempt"] == sealed_attempt, "T141: the widened repair sealed " + repr(document["attempt"]))
+    print("a repair manifest that both widened the approved area and left its blocking finding undeclared was refused for the widening")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
