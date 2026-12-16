@@ -28,7 +28,7 @@ works too. `python3` 3.9 or newer runs the repository checks.
 |---|---|---|
 | `coding` | 6 | 4 |
 | `general` | 4 | 3 |
-| `pi-tooling` | 0 | 1 |
+| `pi-tooling` | 0 | 2 |
 | `research` | 2 | 0 |
 | `writing` | 0 | 1 |
 <!-- GENERATED:END -->

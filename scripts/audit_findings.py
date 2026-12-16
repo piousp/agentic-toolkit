@@ -19,9 +19,9 @@ A report carries what one analyst audited and what it found:
 
 Every finding becomes a question with three options: valid, invalid or
 uncertain. The verdict is the highest probability among them, never the option
-label the model returns, and an exact tie at the top reads as uncertain. The
-`confidence` field is never read, and the probabilities are never assumed to
-sum to 1.
+label the model returns, and an exact tie at the top or a maximum below the
+floor reads as uncertain. The `confidence` field is never read, and the
+probabilities are never assumed to sum to 1.
 
 The artifact, the finding id and its title travel in every question, because a
 decision model may ignore the question id and answer a generic question
@@ -60,7 +60,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_overlap import EvaluationError, judge, sanitize  # noqa: E402
+from check_overlap import (  # noqa: E402
+    MIN_PROBABILITY,
+    EvaluationError,
+    judge,
+    most_probable,
+    sanitize,
+)
 
 CHOICES = ("valid", "invalid", "uncertain")
 ENV_VARS = ("TOOLKIT_JUDGE_BASE_URL", "TOOLKIT_JUDGE_MODEL", "TOOLKIT_JUDGE_API_KEY")
@@ -180,11 +186,8 @@ def probabilities(answer, question_id):
 
 
 def verdict(values):
-    """The most probable option; an exact tie at the top reads as uncertain."""
-    ranked = sorted(CHOICES, key=lambda choice: values[choice], reverse=True)
-    if values[ranked[0]] == values[ranked[1]]:
-        return "uncertain"
-    return ranked[0]
+    """The most probable option under the floor; doubt reads as uncertain."""
+    return most_probable(values, CHOICES, MIN_PROBABILITY, "uncertain")
 
 
 def read_answers(payload_text, ids):

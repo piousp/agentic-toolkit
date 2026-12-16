@@ -535,6 +535,7 @@ else
   fail "check_overlap prints the cost block" "check_overlap did not print the cost block"
 fi
 expect "check_overlap reads an exact tie as high" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/tie.json" skills/demo/demo-a/SKILL.md
+expect "check_overlap reads a maximum below the floor as high" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/low.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects an incomplete response" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/missing-answer.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects non-numeric probabilities" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/bad-probability.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap names missing configuration" 2 env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/check_overlap.py --root "$FIX/overlap/tree" skills/demo/demo-a/SKILL.md
@@ -634,13 +635,15 @@ else
 fi
 
 # The probabilities are printed as they arrive: they do not sum to 1 here, and
-# the confidence block contradicts nothing because it is never read.
+# the confidence block contradicts nothing because it is never read. Finding 1
+# tops out at 0.3, below the floor, so it reads as uncertain.
 out="$(python3 scripts/audit_findings.py --response-file "$af/unsummed.json" "$af/report.json" 2>&1)"
 status=$?
 ok=1
-[ "$status" -eq 0 ] || ok=0
-printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F1 valid valid 0.3000 invalid 0.2000 uncertain 0.1000' || ok=0
-printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 3 valid, 0 invalid, 0 uncertain' || ok=0
+[ "$status" -eq 1 ] || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: agents/coding/code-qa/AGENT.md F1 uncertain valid 0.3000 invalid 0.2000 uncertain 0.1000' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 2 valid, 0 invalid, 1 uncertain' || ok=0
+printf '%s\n' "$out" | grep -qxF -- 'audit_findings: 1 finding(s) to fix' || ok=0
 if [ "$ok" -eq 1 ]; then
   pass "audit_findings reads probabilities that do not sum to 1"
 else

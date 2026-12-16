@@ -14,7 +14,8 @@ The candidate is one of:
 Every other artifact in the repository becomes a question: none, partial, or
 high overlap. The questions travel to a judge model in one request; the verdict
 is the highest probability among the three options, never the choice label the
-model returns.
+model returns. A maximum below the floor, or an exact tie at the top, counts as
+high: a check that cannot read a decisive answer does not pass it.
 
 Each question names the artifact it asks about, and the state repeats that
 name, because a decision model may ignore the question id and answer a generic
@@ -52,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import parse_frontmatter, split_list  # noqa: E402
 
 CHOICES = ("none", "partial", "high")
+MIN_PROBABILITY = 0.5
 ENV_VARS = ("TOOLKIT_JUDGE_BASE_URL", "TOOLKIT_JUDGE_MODEL", "TOOLKIT_JUDGE_API_KEY")
 ACCEPTED_FORMS = (
     "skills/<category>/<name>/SKILL.md",
@@ -300,12 +302,29 @@ def probabilities(answer, question_id):
     return values
 
 
-def verdict(values):
-    """The most probable option; an exact tie at the top counts as high."""
-    ranked = sorted(CHOICES, key=lambda choice: values[choice], reverse=True)
-    if values[ranked[0]] == values[ranked[1]]:
-        return "high"
+def most_probable(values, choices, floor, undecided):
+    """Return the most probable option, or the undecided label when it is not decisive.
+
+    A maximum below the floor is not a decision: the model answered, but not
+    clearly enough for the caller to act on it. An exact tie at the top is read
+    the same way. The caller names the label it treats as undecided, so each
+    check maps doubt to its own conservative outcome.
+    """
+    ranked = sorted(choices, key=lambda choice: values[choice], reverse=True)
+    top = values[ranked[0]]
+    if top < floor or top == values[ranked[1]]:
+        return undecided
     return ranked[0]
+
+
+def verdict(values):
+    """The most probable option under the floor; doubt counts as high.
+
+    An exact tie at the top, or a maximum below the floor, counts as high, the
+    conservative option: failing the check is how a doubtful comparison asks
+    for a look instead of passing.
+    """
+    return most_probable(values, CHOICES, MIN_PROBABILITY, "high")
 
 
 def read_answers(payload_text, ids):
