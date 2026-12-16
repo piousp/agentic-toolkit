@@ -402,7 +402,9 @@ is no longer the evidence of the workspace, the authorization is invalidated wit
 - **open-pr**, from `verified` with the push registered: the remote branch equals the registered local
   head, clean tree, green check, a readable non-empty approved body at the `bodyFile` the sealed
   operation names inside the run directory whose bytes are the projection of the verified ledger, a
-  body check that fails with `WORKSPACE_MISMATCH` otherwise, no base other than the registered
+  body check that fails with the code of that verification (`WORKSPACE_MISMATCH` for bytes that are
+  not the projection, `STORE_INCONSISTENT` for a linked `items.json` that does not hash,
+  `EVIDENCE_TOO_LARGE` over 48 KiB), no base other than the registered
   one, and no pull request yet for that branch. It opens one draft pull request from the run branch
   against that base, publishing the bytes the guard verified, and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved
@@ -425,7 +427,7 @@ execution without a post-state that says the first one did not happen.
 
 | Condition | What the run does |
 |---|---|
-| a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
+| a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `STORE_INCONSISTENT`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
 | the fixed metadata alone exceeds the byte budget | `EVIDENCE_TOO_LARGE` before a request is built, so no call is paid |
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |

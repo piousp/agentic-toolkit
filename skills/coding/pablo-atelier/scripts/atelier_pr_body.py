@@ -57,26 +57,28 @@ LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
 MARKDOWN_SPECIALS: Tuple[str, ...] = ("\\", "`", "*", "_", "[", "]", "<", ">")
 
 SECRET_SHAPES: Tuple[Tuple[str, int, int], ...] = (
-    (r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{%d,}", 16, 4),
-    (r"(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{%d,}", 20, 4),
-    (r"(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{%d,}", 16, 4),
-    (r"(?i)(?<![A-Za-z0-9_-])bearer\s+[A-Za-z0-9._~+/=-]{%d,}", 8, 8),
+    (r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{%d,}", 16, 4),
+    (r"(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{%d,}", 20, 4),
+    (r"(?<![A-Za-z0-9_])AKIA[0-9A-Z]{%d,}", 16, 4),
+    (r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._~+/=-]{%d,}", 8, 8),
     (
-        r"(?i)(?<![A-Za-z0-9_-])(?:api[_-]?key|access[_-]?token|secret|password)"
+        r"(?i)(?<![A-Za-z0-9_])(?:api[_-]?key|access[_-]?token|secret|password)"
         r"\s*[:=]\s*[\"']?[A-Za-z0-9._-]{%d,}",
         6,
         6,
     ),
 )
 
+EMAIL_SHAPE = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+
 SECRET_MARKERS: Tuple[str, ...] = (
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+    EMAIL_SHAPE,
 )
 
 RESIDUE_MARKERS: Tuple[str, ...] = (
     r"PRIVATE KEY-----",
-    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+    EMAIL_SHAPE,
 )
 
 CREDENTIAL_TOKENS: Tuple[re.Pattern, ...] = tuple(

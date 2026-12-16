@@ -3699,7 +3699,7 @@ def guard_open_pr(
         checked = verified_pr_body(document, body.value)
         if isinstance(checked, Failure):
             entries.append(
-                GuardCheckEntry("body", "failed", "WORKSPACE_MISMATCH: " + checked.detail)
+                GuardCheckEntry("body", "failed", checked.code + ": " + checked.detail)
             )
         else:
             verified_body = checked.value.text
@@ -3746,7 +3746,7 @@ def guard_open_pr(
             GuardCheckEntry("base", "passed", "the registered base is " + base.value),
             GuardCheckEntry("clean", "passed", "the tree is clean"),
             GuardCheckEntry("check", "passed", "the approved check is green"),
-            GuardCheckEntry("body", "passed", "the approved body was read"),
+            GuardCheckEntry("body", "passed", "the approved body is the projection of the verified ledger"),
             GuardCheckEntry("pull-request", "passed", "the branch carries no pull request"),
         ),
         frozen,
@@ -6621,18 +6621,10 @@ def command_pr_body(run_dir: str) -> Outcome:
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
     target = open_pr_body_path(run_dir, body_name)
-    if os.path.exists(target):
-        existing = read_bytes(target)
-        if isinstance(existing, Refusal):
-            return refuse("STORE_INCONSISTENT", existing.detail)
-        checked = verify_pr_body(bundle, existing.value)
-        if isinstance(checked, Failure):
-            return refuse(checked.code, checked.detail)
-    else:
-        parent = os.path.dirname(target)
-        if parent != "":
-            os.makedirs(parent, exist_ok=True)
-        write_text_atomic(run_dir, body_name, built.value.text)
+    parent = os.path.dirname(target)
+    if parent != "":
+        os.makedirs(parent, exist_ok=True)
+    write_text_atomic(run_dir, body_name, built.value.text)
     return Outcome(
         0,
         {

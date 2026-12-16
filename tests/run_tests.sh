@@ -10366,13 +10366,24 @@ def gh_shim(base):
             "  shift 2",
             "  head=\"\"",
             "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; *) shift;; esac; done",
+            "  count=0",
+            "  if [ -e \"$state/list-count\" ]; then read -r count < \"$state/list-count\"; fi",
+            "  count=$((count + 1))",
+            "  printf \"%s\\n\" \"$count\" > \"$state/list-count\"",
+            "  if [ -e \"$state/tamper-at\" ] && [ \"$(cat \"$state/tamper-at\")\" = \"$count\" ] && [ -e \"$state/tamper-target\" ]; then",
+            "    printf \"tampered after the guard\\n\" > \"$(cat \"$state/tamper-target\")\"",
+            "    : > \"$state/tampered\"",
+            "    rm -f \"$state/tamper-at\"",
+            "  fi",
             "  if [ -e \"$state/pr-$head.json\" ]; then cat \"$state/pr-$head.json\"; else printf \"[]\\n\"; fi",
             "  exit 0",
             "fi",
             "if [ \"$1 $2\" = \"pr create\" ]; then",
             "  shift 2",
             "  head=\"\"",
-            "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; --base|--title|--body-file) shift 2;; --draft) shift;; *) shift;; esac; done",
+            "  body=\"\"",
+            "  while [ \"$#\" -gt 0 ]; do case \"$1\" in --head) head=\"$2\"; shift 2;; --body-file) body=\"$2\"; shift 2;; --base|--title) shift 2;; --draft) shift;; *) shift;; esac; done",
+            "  if [ \"$body\" != \"\" ] && [ -e \"$body\" ]; then cp \"$body\" \"$state/published-body\"; fi",
             "  cat > \"$state/pr-$head.json\" <<JSON",
             "[{\"number\": 7, \"url\": \"https://example.invalid/repo/pull/7\", \"baseRefName\": \"main\"}]",
             "JSON",
@@ -11512,7 +11523,8 @@ try:
     check(status == 0, "T77: the readable body exited " + str(status) + ": " + repr(output) + " " + repr(error))
     checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
     check(
-        checks["body"]["status"] == "passed" and checks["body"]["detail"] == "the approved body was read",
+        checks["body"]["status"] == "passed"
+        and checks["body"]["detail"] == "the approved body is the projection of the verified ledger",
         "T77: the body check is " + repr(checks.get("body")),
     )
     status, output, error = decide(ctx, "O-1", allowing(base, "allow-pr.json"))
@@ -15853,10 +15865,11 @@ check(status == 0, "T63: the sound ledger exited " + str(status) + ": " + repr(o
 with open(os.path.join(run, "pr-body.md"), "a", encoding="utf-8") as handle:
     handle.write("the body of a model wrote this\n")
 status, output, error = call(run, "pr-body")
-check(status == 2, "T63: a body that is not the projection exited " + str(status))
+check(status == 0, "T63: a stale body exited " + str(status) + ": " + repr(output))
 check(
-    code_of(output) == "WORKSPACE_MISMATCH",
-    "T63: a body that is not the projection reports " + repr(output),
+    read_bytes(os.path.join(run, "pr-body.md"))
+    == pr_body.build_pr_body(bundle(run)).value.text.encode("utf-8"),
+    "T63: a stale body was not replaced by the projection",
 )
 check(
     pr_body.verify_pr_body(bundle(run), b"other bytes").code == "WORKSPACE_MISMATCH",
@@ -17046,6 +17059,214 @@ check(
     "T86: a sealed open-pr without a body file wrote a body",
 )
 print("T86: a missing or non-string bodyFile is refused before writing")
+' "$atelier_fix" "$ROOT"
+expect "atelier pr body T87: a stale body is replaced by pr-body and the next open-pr passes" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t87-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "recovery", (push, pull))
+    body_path = os.path.join(ctx["run"], "pr-body.md")
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T87: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    first = json.loads(output)["bodySha256"]
+    check(
+        hashlib.sha256(read_bytes(body_path)).hexdigest() == first,
+        "T87: the first body does not hash to " + repr(first),
+    )
+    dirty = os.path.join(ctx["repo"], "src", "dirty.txt")
+    write_text(dirty, "a change the ledger records\n")
+    status, output, error = open_document_operation(ctx, pull, "dirty.json", request_id="O-1")
+    check(status == 1, "T87: the dirty tree exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T87: the dirty tree carries " + repr(code_of(output)))
+    os.remove(dirty)
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T87: the stale body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    second = json.loads(output)["bodySha256"]
+    check(second != first, "T87: the stale body reports the same " + repr(second))
+    check(
+        hashlib.sha256(read_bytes(body_path)).hexdigest() == second,
+        "T87: the replaced body does not hash to " + repr(second),
+    )
+    status, output, error = open_document_operation(ctx, pull, "pull.json", request_id="O-1B")
+    check(status == 0, "T87: the next open-pr exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    check(
+        checks["body"]["status"] == "passed"
+        and checks["body"]["detail"] == "the approved body is the projection of the verified ledger",
+        "T87: the body check is " + repr(checks.get("body")),
+    )
+    status, output, error = decide(ctx, "O-1", allowing(base, "allow-t87.json"))
+    check(status == 0, "T87: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = execute(ctx)
+    check(status == 0, "T87: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    creates = [line for line in calls if line.startswith("pr create")]
+    check(len(creates) == 1, "T87: the tool was called " + repr(creates))
+    published = read_bytes(os.path.join(state, "published-body"))
+    check(
+        hashlib.sha256(published).hexdigest() == second,
+        "T87: the published body does not hash to " + repr(second),
+    )
+    check(published == read_bytes(body_path), "T87: the published body is not the body pr-body wrote")
+    print("T87: pr-body replaces a stale body and the next open-pr publishes the verified bytes")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T88: the published body bytes equal the verified projection" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t88-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "tamper", (push, pull))
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T88: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    reported = json.loads(output)["bodyFile"]
+    verified = json.loads(output)["bodySha256"]
+    status, output, error = open_document_operation(ctx, pull, "pull.json", request_id="O-1")
+    check(status == 0, "T88: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    check(
+        checks["body"]["status"] == "passed"
+        and checks["body"]["detail"] == "the approved body is the projection of the verified ledger",
+        "T88: the body check is " + repr(checks.get("body")),
+    )
+    status, output, error = decide(ctx, "O-1", allowing(base, "allow-t88.json"))
+    check(status == 0, "T88: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    counted = int(read_bytes(os.path.join(state, "list-count")).decode("utf-8").strip())
+    write_text(os.path.join(state, "tamper-target"), reported)
+    write_text(os.path.join(state, "tamper-at"), str(counted + 2))
+    status, output, error = execute(ctx)
+    check(status == 0, "T88: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(
+        os.path.exists(os.path.join(state, "tampered")),
+        "T88: the body file was never altered after the body check",
+    )
+    published = read_bytes(os.path.join(state, "published-body"))
+    check(
+        hashlib.sha256(published).hexdigest() == verified,
+        "T88: the published body does not hash to " + repr(verified),
+    )
+    check(published != b"tampered after the guard\n", "T88: the tampered bytes were published")
+    check(published == read_bytes(reported), "T88: the published body is not the body on disk")
+    print("T88: the guard publishes the verified projection and not a later alteration")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+expect "atelier pr body T89: a missing linked items.json refuses operation-open with STORE_INCONSISTENT" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t89-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "store", (push, pull))
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T89: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    work = document_of(ctx["run"])["review"]["workDir"]
+    os.remove(os.path.join(work, "items.json"))
+    status, output, error = open_document_operation(ctx, pull, "pull.json", request_id="O-1")
+    check(
+        status == 1,
+        "T89: the missing items.json exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        code_of(output) == "STORE_INCONSISTENT",
+        "T89: the missing items.json carries " + repr(code_of(output)),
+    )
+    checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    check(checks["body"]["status"] == "failed", "T89: the body check is " + repr(checks.get("body")))
+    detail = checks["body"]["detail"]
+    check(detail.startswith("STORE_INCONSISTENT: "), "T89: the body check says " + repr(detail))
+    check("items.json" in detail, "T89: the body check says " + repr(detail))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    check(
+        [line for line in calls if line.startswith("pr create")] == [],
+        "T89: the tool created " + repr(calls),
+    )
+    print("T89: a missing linked items.json refuses open-pr with STORE_INCONSISTENT")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T90: hyphen-preceded credentials are redacted" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+api = "X-Api-" + "Key: abc123456"
+secret = "client --" + "pass" + "word=hunter2"
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = "headers: " + api + "\nrun: " + secret
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T90: the hyphen-preceded detail was refused: " + repr(built))
+text = built.value.text
+guards = section_of(text, "guards")
+check("abc123456" not in text, "T90: the body carries " + repr("abc123456"))
+check("hunter2" not in text, "T90: the body carries the secret body: " + repr(guards))
+check(
+    guards.count("[redacted:credential]") == 2,
+    "T90: the guards section reports "
+    + repr(guards.count("[redacted:credential]"))
+    + " redaction(s)",
+)
+check(pr_body.residue_of(text) is None, "T90: the body carries a residue: " + repr(pr_body.residue_of(text)))
+print("T90: a credential preceded by a hyphen is redacted")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T91: every secret shape is redacted, preserved and refused at residue length" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+forms = (
+    ("sk-", "a", 16, 4),
+    ("ghp_", "a", 20, 4),
+    ("AKIA", "A", 16, 4),
+    ("bearer ", "a", 8, 8),
+    ("api-key: ", "a", 6, 6),
+    ("access_token=", "a", 6, 6),
+    ("secret=", "a", 6, 6),
+    ("password=", "a", 6, 6),
+)
+for prefix, fill, credential, residue in forms:
+    token = prefix + fill * credential
+    short = prefix + fill * residue
+    started = pr_body.sanitize("-" + token)
+    check(
+        started == "-[redacted:credential]",
+        "T91: the " + repr(prefix) + " token sanitized to " + repr(started),
+    )
+    embedded = pr_body.sanitize("x" + token)
+    check(
+        embedded == "x" + token,
+        "T91: the embedded " + repr(prefix) + " token sanitized to " + repr(embedded),
+    )
+    check(
+        pr_body.residue_of(short) is not None,
+        "T91: the residue of " + repr(prefix) + " was not detected",
+    )
+    document = ledger()
+    document["receipts"][13]["guard"]["checks"][2]["detail"] = "the check read\n" + short
+    built = pr_body.build_pr_body(bundle(open_run(document)))
+    if residue < credential:
+        check(
+            isinstance(built, pr_body.Failure),
+            "T91: the residue of " + repr(prefix) + " rendered " + repr(built),
+        )
+        check(
+            built.code == "TOOL_REFUSED",
+            "T91: the residue of " + repr(prefix) + " reports " + repr(built),
+        )
+    else:
+        check(
+            isinstance(built, pr_body.Pass),
+            "T91: the " + repr(prefix) + " form was refused: " + repr(built),
+        )
+        check(
+            "[redacted:credential]" in section_of(built.value.text, "guards"),
+            "T91: the " + repr(prefix) + " form was not redacted in the guards section",
+        )
+print("T91: every secret shape redacts, preserves and refuses its residue length")
 ' "$atelier_fix" "$ROOT"
 
 # --- summary ---
