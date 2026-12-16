@@ -22,7 +22,7 @@ summary: Reviews a PR or commit range with three agents; a findings report or th
 
 Review one pull request or one git commit range. Three agents review the same diff; scripts parse their reports, merge and order the findings, and write one file per round. Steps 1-6 are the same in both modes:
 
-- code-review: the round ends at step 7 with `findings`, which writes the mechanical report `<out-dir>/<slug>-r<k>-findings.md`: the ids, the severities, the locations, the sources, the detail each agent reported and the prior items. No judgment file, no flowchart, no draft comment. It is a natural input for `code-planner`.
+- code-review: the round ends at step 7 with `findings`, which writes the mechanical report `<out-dir>/<slug>-r<k>-findings.md`: the ids, the severities, the locations, the sources, the detail each agent reported, the confirmations the round was asked about and the prior items. No judgment file, no flowchart, no draft comment. It is a natural input for `code-planner`.
 - pr-review: steps 7-9 add the judgment and write the published report `<out-dir>/<slug>-r<k>.md`: the verdict as the first line, the flowchart of the changed files, the fragment of the diff each item cites, one explanation per item with its suggested fix and one draft comment. Two JSON files carry the judgment the scripts cannot make, and the scripts validate them.
 
 With no mode named in the request, the result is the published report. The two files coexist: one round can be read in both modes and neither file overwrites the other.
@@ -36,6 +36,7 @@ With no mode named in the request, the result is the published report. The two f
 - item: one numbered entry of the report (`B1`, `H2`), made of one or more records;
 - severity: BLOCK, HIGH, MEDIUM, LOW, NIT, GAP, QUESTION, FYI. The verdict is BLOCK with any BLOCK item, NEEDS WORK with any HIGH item or when a report closed with `NEEDS CLARIFICATION` or `UNSOUND`, PASS otherwise; FYI is listed apart and never counted;
 - round: one report of a target (`r1`, `r2`); a prior item is an item of an earlier round, cited `r<j>:<id>`;
+- confirmation: an item of an earlier round that this round was asked to answer, cited `r<j>:<id>`. `prepare --confirm FILE` copies the confirms file of the round to `<work>/confirms.json`; the coordinator answers every finding it names in `<work>/confirm.json`, and `finalize` writes the rows into `items.json.confirmations` with the status `resolved` or `open` and one line of reason;
 - draft: the comment proposed for posting on an item's line;
 - fix: the code block proposed under an item's example, the shape a repair takes; it is advice for the report and never goes to the PR. Declare the language on its opening fence (best effort): the report and the html highlight by it. A bare opening fence is not an error, `render` writes it as `text`; every code fence of the published report declares a language, the fragments by the file suffix (`text` when it has none);
 - fragment: the lines of the diff at an item's location, written by the script under the item's title, markers kept; an item whose location is outside the diff, carries no line, or covers only blank context lines has none;
@@ -59,8 +60,9 @@ With no mode named in the request, the result is the published report. The two f
 
 The order is fixed: each step reads what the previous one wrote. `<work>` is the directory `prepare` prints. Steps 1-6 are shared; the mode names what closes the round.
 
-1. `python3 <skill-dir>/scripts/code_review.py prepare <target> [--out-dir DIR] [--repo DIR]`
+1. `python3 <skill-dir>/scripts/code_review.py prepare <target> [--out-dir DIR] [--repo DIR] [--confirm FILE]`
    - Exit 0, `code-review: prepared r<k>; work: <work>`: a new round; steps 2-6 are still to run.
+   - `--confirm FILE` is the confirms file of a delta round: the findings this round must answer. `prepare` validates it before it builds the round, copies it to `<work>/confirms.json` and refuses a malformed row, a repeated identity or an unknown severity with exit 2, one `code-review: ` line per violation. Without the flag the round confirms nothing and writes no `confirms.json`. The file is a judgment input, never a review artifact: the round reads its own copy at `<work>/confirms.json`, and `items.json.confirmations` is the only record of the answers.
    - Exit 0, `code-review: continue r<k>; work: <work>`: the round of the current head already reached `finalize`, and `prepare` wrote nothing. Steps 2-6 are done: [NEVER] dispatch the three agents again, rewrite `merge.json` or rerun `collect` and `finalize`. Mode code-review resumes at its step 7, `findings`; mode pr-review resumes at its step 7, `comments`, for a PR target, and at its step 8 for a range.
    - Both lines end in `work: <work>`. Use that path literally from here on; shell variables do not survive across tool calls. A warning on stderr that the working tree is not at the reviewed head is not an error: it is not repeated by hand, because the report carries it as its `Working tree:` line.
    - Exit 3: print stdout verbatim and stop; nothing was written.
@@ -69,7 +71,7 @@ The order is fixed: each step reads what the previous one wrote. `<work>` is the
 3. Save each agent's validated draft as `<work>/code-reviewer.md`, `<work>/code-qa.md` and `<work>/tests-reviewer.md`: the file the agent wrote at the path its dispatch names in `validate:`, inside the scratch directory of the round. That file is by construction the text the parser accepted. When an agent's final message is not that text, say so in one line to the user and keep the validated draft. A dispatch with no `validate:` line has no draft; Dispatch says what is saved then.
 4. `python3 <skill-dir>/scripts/code_review.py collect <work>`. Exit 1: follow Re-dispatch. Exit 4: an agent did not review; report stderr and stop. `collect` reads each validated draft from the scratch directory while it is there and from `<work>/<agent>.md` otherwise, holds the `diff:` line to the diff this round handed in, and writes `records.json` with every Integration Coverage line and each agent's residual risk beside the records, so neither survives only in the draft.
 5. When `<work>/groups.json` lists a group, write `<work>/merge.json`: read [references/merge.md](references/merge.md) first. Both modes need it: `finalize` is what groups records, and both reports are built from its items.
-6. `python3 <skill-dir>/scripts/code_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun.
+6. `python3 <skill-dir>/scripts/code_review.py finalize <work>`. Exit 1: correct `merge.json` per each stderr line and rerun. When `<work>/confirms.json` exists, `finalize` also reads `<work>/confirm.json` and writes one row per confirmation into `items.json.confirmations`, in the order the confirms file names them: a missing row, an unknown row, a bad status or a malformed row is exit 1, one stderr line per violation, and no `items.json` is written.
 
 ### Mode code-review
 
@@ -124,20 +126,23 @@ Every script line starts with `code-review: `; relay it literally. An exit 2 fro
 
 ## Judgment files
 
-Two files in the work directory are the coordinator's to write, and no others: `merge.json` and `interpretation.json`. Neither is delegated to a subagent.
+Two files in the work directory are the coordinator's to write, and no others: `merge.json` and `interpretation.json`. Neither is delegated to a subagent. A round that was handed a confirms file has a third: `confirm.json`.
 
 | File | When | It may | It may not | Rules |
 |---|---|---|---|---|
 | `merge.json`, schema `pablo-code-review/merge/v1` | step 5, both modes, only when `groups.json` lists a group | merge or split the records of each group, one line of reason per group | create, drop or rename a record; choose a severity, a title or an order | [references/merge.md](references/merge.md) |
 | `interpretation.json`, schema `pablo-code-review/interpretation/v1` | step 8, mode pr-review only | state the objectives, label the flowchart, explain each item with its example, its suggested fix and its draft, match an existing comment, classify each prior item | add or drop an id; change a severity, a location or the verdict | [references/interpretation.md](references/interpretation.md), [references/draft-comments.md](references/draft-comments.md) |
+| `confirm.json`, schema `pablo-code-review/confirmations/v1` | step 6, both modes, only when `<work>/confirms.json` exists | answer every finding the round was asked to confirm, `resolved` or `open`, with one line of reason | answer a finding the round was not asked about; leave one unanswered; change a severity, a location or a title | the finding, the severity and the location come from `<work>/confirms.json`; only the status and the reason are the coordinator's |
 
 Mode code-review reads one reference, [references/merge.md](references/merge.md), at step 5. Mode pr-review reads that one there too and reads the other two at step 8. A reference file is never split by mode.
 
 `finalize` and `render` reject a missing, repeated or invented id and every rule they can measure. Passing them proves the shape, not the judgment: no script checks the rows each reference marks judgment.
 
+A confirmation is never assumed: a round whose `confirm.json` leaves a finding unanswered is refused with exit 1, and a row the coordinator wrote `open` is carried to the next round as a blocking finding, not dropped.
+
 ## Never
 
-- [NEVER] edit a script-written file: `manifest.json`, `diff.patch`, the dispatch files, `records.json`, `groups.json`, `items.json`, `interpretation.template.json`, `comments.json`, the report, the round document, the added part, the findings report.
+- [NEVER] edit a script-written file: `manifest.json`, `diff.patch`, the dispatch files, `confirms.json`, `records.json`, `groups.json`, `items.json`, `interpretation.template.json`, `comments.json`, the report, the round document, the added part, the findings report.
 - [NEVER] write to the repository under review, and never check out, fetch, pull or stash in it. The temporary clone of a pull request is the script's: the coordinator neither writes in it nor runs git in it, and reads it as the tree `repo:` names.
 - The clones and the scratch directories of the rounds live under the temporary directory of the system, and nothing removes them automatically: a stale clone or scratch is deleted by hand when the space matters.
 - [NEVER] post, resolve or edit anything on the PR without the user's express authorization for this round. The round never posts by itself: ask first, naming the target, how many comments and which ids, and post only what the user approved, as the drafts stand. Authorization for one round covers that round alone, and a draft the user rewrote is posted as the user wrote it.

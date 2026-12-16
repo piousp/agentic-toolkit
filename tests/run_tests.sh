@@ -4754,6 +4754,117 @@ if want "pablo-code-review prepare: a manifest that is not an object does not hi
     "exit $status, output $out"
 fi
 
+if want "pablo-code-review prepare: a confirm file lists the findings a delta round confirms"; then
+  pr_cf_repo="$pr_c_root/confirm-repo"
+  mkdir -p "$pr_cf_repo/src" "$pr_c_root/confirm-out"
+  git -C "$pr_cf_repo" init -q
+  git -C "$pr_cf_repo" symbolic-ref HEAD refs/heads/main
+  printf 'export const a = 1;\n' > "$pr_cf_repo/src/a.ts"
+  git -C "$pr_cf_repo" add -A
+  pr_commit "$pr_cf_repo" base
+  git -C "$pr_cf_repo" checkout -q -b feature
+  printf 'export const a = 2;\n' > "$pr_cf_repo/src/a.ts"
+  git -C "$pr_cf_repo" add -A
+  pr_commit "$pr_cf_repo" change
+  pr_cf_work="$pr_c_root/confirm-out/confirm-repo-main..feature-r1.work"
+  pr_cf_row='{"round": 1, "id": "M1", "severity": "MEDIUM", "location": "src/a.ts:1-2", "title": "the delta finding"}'
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": [%s]}\n' "$pr_cf_row" > "$pr_c_root/confirm-r2.json"
+  out="$(cd "$pr_cf_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_c_root/confirm-out" --confirm "$pr_c_root/confirm-r2.json" 2>&1)"
+  status=$?
+  ok=1
+  [ "$status" -eq 0 ] && cmp -s "$pr_c_root/confirm-r2.json" "$pr_cf_work/confirms.json" || ok=0
+  detail="exit $status, confirms '$(cat "$pr_cf_work/confirms.json" 2>&1)', output $out"
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": [{"round": 1, "id": "M1", "severity": "MEDIUM", "location": "src/a.ts:1-2"}]}\n' > "$pr_c_root/confirm-malformed.json"
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": [%s, %s]}\n' "$pr_cf_row" "$pr_cf_row" > "$pr_c_root/confirm-repeated.json"
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": [{"round": 1, "id": "M1", "severity": "CRITICAL", "location": "src/a.ts:1-2", "title": "the delta finding"}]}\n' > "$pr_c_root/confirm-severity.json"
+  for name in malformed repeated severity; do
+    out="$(cd "$pr_cf_repo" && python3 "$code_review" prepare main..feature --out-dir "$pr_c_root/confirm-out-$name" --confirm "$pr_c_root/confirm-$name.json" 2>&1)"
+    status=$?
+    detail="$detail; $name exit $status ($out)"
+    [ "$status" -eq 2 ] && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 1 ] || ok=0
+    case "$out" in "code-review: "*) ;; *) ok=0 ;; esac
+  done
+  pr_report "pablo-code-review prepare: a confirm file lists the findings a delta round confirms" \
+    "$ok" "$detail"
+fi
+
+if want "pablo-code-review finalize: confirm.json must answer every finding it was asked about"; then
+  ok=1
+  detail=""
+  pr_cf_findings='[{"round": 1, "id": "M1", "severity": "MEDIUM", "location": "src/a.ts:1-2", "title": "the delta finding"}, {"round": 1, "id": "L1", "severity": "LOW", "location": "src/b.ts:3", "title": "the open finding"}]'
+  dir="$(pr_collected fin-confirm-ok "$pr_merge")"
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": %s}\n' "$pr_cf_findings" > "$dir/confirms.json"
+  printf '{"schema": "pablo-code-review/confirmations/v1", "rows": [{"round": 1, "id": "M1", "status": "resolved", "reason": "the repair landed"}, {"round": 1, "id": "L1", "status": "open", "reason": null}]}\n' > "$dir/confirm.json"
+  out="$(python3 "$code_review" finalize "$dir" 2>&1)"
+  status=$?
+  want_rows='[{"round": 1, "id": "M1", "severity": "MEDIUM", "location": "src/a.ts:1-2", "title": "the delta finding", "status": "resolved", "reason": "the repair landed"}, {"round": 1, "id": "L1", "severity": "LOW", "location": "src/b.ts:3", "title": "the open finding", "status": "open", "reason": null}]'
+  got="$(pr_json "$dir/items.json" 'json.dumps(doc["confirmations"])')"
+  [ "$status" -eq 0 ] || ok=0
+  [ "$(printf '%s' "$got" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))' 2>/dev/null)" = "$(printf '%s' "$want_rows" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" ] || ok=0
+  detail="$detail; covering exit $status rows '$got' output $out"
+
+  pr_cf_answers() { # <label> <findings json> <rows json> <expected stderr line>
+    local name="$1" rows="$3" want_line="$4" dir_here
+    dir_here="$(pr_collected "fin-confirm-$name" "$pr_merge")"
+    printf '{"schema": "pablo-code-review/confirms/v1", "findings": %s}\n' "$2" > "$dir_here/confirms.json"
+    printf '{"schema": "pablo-code-review/confirmations/v1", "rows": %s}\n' "$rows" > "$dir_here/confirm.json"
+    local refused
+    refused="$(python3 "$code_review" finalize "$dir_here" 2>&1)"
+    local code=$?
+    detail="$detail; $name exit $code ($refused)"
+    [ "$code" -eq 1 ] || ok=0
+    [ "$refused" = "code-review: $dir_here/confirm.json: $want_line" ] || ok=0
+    [ ! -e "$dir_here/items.json" ] || ok=0
+  }
+  pr_cf_answers "missing-row" "$pr_cf_findings" \
+    '[{"round": 1, "id": "M1", "status": "resolved", "reason": null}]' \
+    'rows: missing id r1:L1'
+  pr_cf_answers "unknown-id" "$pr_cf_findings" \
+    '[{"round": 1, "id": "M1", "status": "resolved", "reason": null}, {"round": 1, "id": "L1", "status": "resolved", "reason": null}, {"round": 1, "id": "H9", "status": "resolved", "reason": null}]' \
+    'rows: unknown id r1:H9'
+  pr_cf_answers "bad-status" "$pr_cf_findings" \
+    '[{"round": 1, "id": "M1", "status": "pending", "reason": null}, {"round": 1, "id": "L1", "status": "resolved", "reason": null}]' \
+    'rows[0].status: must be resolved or open'
+  pr_report "pablo-code-review finalize: confirm.json must answer every finding it was asked about" \
+    "$ok" "$detail"
+fi
+
+if want "pablo-code-review findings: the round reports the confirmations it was asked about"; then
+  ok=1
+  detail=""
+  pr_cf_findings='[{"round": 1, "id": "M1", "severity": "MEDIUM", "location": "src/a.ts:1-2", "title": "the delta finding"}, {"round": 1, "id": "L1", "severity": "LOW", "location": "src/b.ts:3", "title": "the open finding"}]'
+  dir="$(pr_collected fin-find-confirms "$pr_merge")"
+  printf '{"schema": "pablo-code-review/confirms/v1", "findings": %s}\n' "$pr_cf_findings" > "$dir/confirms.json"
+  printf '{"schema": "pablo-code-review/confirmations/v1", "rows": [{"round": 1, "id": "M1", "status": "resolved", "reason": "the repair landed"}, {"round": 1, "id": "L1", "status": "open", "reason": null}]}\n' > "$dir/confirm.json"
+  python3 "$code_review" finalize "$dir" > /dev/null 2>&1
+  out="$(python3 "$code_review" findings "$dir" 2>&1)"
+  status=$?
+  report="$(printf '%s' "$out" | sed -n 's/^code-review: findings \(.*\); verdict: .*$/\1/p')"
+  want_block="$(printf '## Confirmations\n| Finding | Severity | Location | Title | Status |\n|---|---|---|---|---|\n| r1:M1 | MEDIUM | src/a.ts:1-2 | the delta finding | resolved: the repair landed |\n| r1:L1 | LOW | src/b.ts:3 | the open finding | open |')"
+  got_block="$(python3 - "$report" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.find("## Confirmations")
+if start < 0:
+    print("")
+    raise SystemExit
+end = text.find("\n\n", start)
+print(text[start:] if end < 0 else text[start:end])
+PY
+)"
+  detail="$detail; confirmations exit $status report '$report' block '$got_block' output $out"
+  [ "$status" -eq 0 ] && [ -f "$report" ] && [ "$got_block" = "$want_block" ] || ok=0
+  quiet="$(pr_collected fin-find-quiet "$pr_merge")"
+  python3 "$code_review" finalize "$quiet" > /dev/null 2>&1
+  out="$(python3 "$code_review" findings "$quiet" 2>&1)"
+  status=$?
+  report="$(printf '%s' "$out" | sed -n 's/^code-review: findings \(.*\); verdict: .*$/\1/p')"
+  detail="$detail; silent exit $status report '$report'"
+  [ "$status" -eq 0 ] && [ -f "$report" ] && ! grep -q '^## Confirmations' "$report" || ok=0
+  pr_report "pablo-code-review findings: the round reports the confirmations it was asked about" \
+    "$ok" "$detail"
+fi
+
 rm -rf "$pr_g_root"
 rm -rf "$pr_c_root"
 
@@ -9351,7 +9462,10 @@ def review_work(ctx, round_number, items, head=None, base=None):
     )
     with open(os.path.join(work, "diff.patch"), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(patch)
-    write_json(os.path.join(work, "items.json"), read_json(os.path.join(fixtures, items)))
+    write_json(
+        os.path.join(work, "items.json"),
+        items if isinstance(items, dict) else read_json(os.path.join(fixtures, items)),
+    )
     write_json(
         os.path.join(work, "manifest.json"),
         {
@@ -9367,6 +9481,18 @@ def review_work(ctx, round_number, items, head=None, base=None):
         },
     )
     return work
+
+
+def confirming(items, rows):
+    """The item list of a fixture with the confirmation rows a delta round answers with."""
+    document = read_json(os.path.join(fixtures, items))
+    document["confirmations"] = rows
+    return document
+
+
+def confirmation_row(finding, status="resolved", reason="the repair changed it"):
+    """One confirmation row answering a finding the previous round left blocking."""
+    return dict(finding, status=status, reason=reason)
 
 
 def review_ready(base, items="workflow-items-clean.json"):
@@ -9916,7 +10042,13 @@ try:
             document["review"]["head"] == git(ctx["repo"], "rev-parse", "HEAD"),
             "T36: the sealed head is " + repr(document["review"]["head"]),
         )
-        work = review_work(ctx, round_number, "workflow-items-block.json")
+        items_document = confirming(
+            "workflow-items-block.json",
+            [confirmation_row(finding) for finding in document["review"]["confirms"]],
+        )
+        work = review_work(
+            ctx, round_number, items_document, base=document["review"]["rangeBase"]
+        )
         status, output, error = change(
             ctx["run"], "review-record", "--work", work, request_id="W-" + str(round_number)
         )
@@ -10150,9 +10282,9 @@ try:
         "T108: the sealed review is " + repr(sealed),
     )
 
-    # The work dir the review skill leaves after the repair, with the head it names moved
-    # back to the pre-repair commit.
-    work = review_work(ctx, 1, "workflow-items-clean.json")
+    # The work dir the review skill leaves after the repair, over the delta the sealed round
+    # reads, with the head it names moved back to the pre-repair commit.
+    work = review_work(ctx, 1, "workflow-items-clean.json", base=ctx["commit"])
     manifest = read_json(os.path.join(work, "manifest.json"))
     check(
         manifest["head_sha"] == sealed["head"] and manifest["target"]["text"] == sealed["objective"],
@@ -10212,7 +10344,15 @@ try:
 
     # The review skill numbers its rounds per target slug, so the fresh review of the
     # repaired range opens at round 1 over the sealed objective and the sealed head.
-    work = review_work(ctx, 1, "workflow-items-clean.json")
+    work = review_work(
+        ctx,
+        1,
+        confirming(
+            "workflow-items-clean.json",
+            [confirmation_row(finding) for finding in sealed["confirms"]],
+        ),
+        base=ctx["commit"],
+    )
     manifest = read_json(os.path.join(work, "manifest.json"))
     check(manifest["round"] == 1, "T109: the repaired work dir is round " + repr(manifest["round"]))
     check(
@@ -10585,8 +10725,8 @@ try:
     document = document_of(ctx["run"])
     check(document["state"] == "review-open", "T137: the id-less review left " + repr(document["state"]))
     check(
-        "findings" not in document["review"],
-        "T137: the id-less review sealed " + repr(document["review"].get("findings")),
+        document["review"]["findings"] == [],
+        "T137: the id-less review sealed " + repr(document["review"]["findings"]),
     )
     items_path = os.path.join(work, "items.json")
     items_document = read_json(items_path)
@@ -10633,8 +10773,8 @@ try:
     document = document_of(ctx["run"])
     check(document["state"] == "review-open", "T138: the round-less review left " + repr(document["state"]))
     check(
-        "findings" not in document["review"],
-        "T138: the round-less review sealed " + repr(document["review"].get("findings")),
+        document["review"]["findings"] == [],
+        "T138: the round-less review sealed " + repr(document["review"]["findings"]),
     )
     document["review"]["round"] = 0
     write_json(os.path.join(ctx["run"], "run.json"), document)
@@ -10794,6 +10934,281 @@ try:
     check(document["state"] == "repair-open", "T141: the widened repair left " + repr(document["state"]))
     check(document["attempt"] == sealed_attempt, "T141: the widened repair sealed " + repr(document["attempt"]))
     print("a repair manifest that both widened the approved area and left its blocking finding undeclared was refused for the widening")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T146: a delta round that does not answer a finding is REVIEW_BLOCKED" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t146-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T146: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T146: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", []), base=previous["head"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 1,
+        "T146: the unanswered review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T146: the unanswered review carries " + repr(receipt["code"]))
+    check("r1:M1" in receipt["reason"], "T146: the unanswered review reasons " + repr(receipt["reason"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T146: the unanswered review left " + repr(document["state"]))
+    check(
+        document["review"]["verdict"] is None and document["review"]["gate"] is None,
+        "T146: the unanswered review sealed " + repr(document["review"]),
+    )
+    print("a delta round that did not answer a finding was REVIEW_BLOCKED and left the run review-open")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T147: a delta round that answers a finding it was not asked about is REVIEW_BLOCKED" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t147-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T147: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T147: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    asked = previous["findings"][0]
+    rows = [confirmation_row(asked), confirmation_row(dict(asked, id="H9"))]
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", rows), base=previous["head"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 1,
+        "T147: the over-answered review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T147: the over-answered review carries " + repr(receipt["code"]))
+    check("r1:H9" in receipt["reason"], "T147: the over-answered review reasons " + repr(receipt["reason"]))
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T147: the over-answered review left " + repr(document["state"]))
+    check(
+        document["review"]["verdict"] is None and document["review"]["gate"] is None,
+        "T147: the over-answered review sealed " + repr(document["review"]),
+    )
+    print("a delta round that answered a finding it was not asked about was REVIEW_BLOCKED")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T145: a delta round that leaves a finding open blocks the gate and carries it" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t145-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T145: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T145: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    asked = previous["findings"][0]
+    rows = [confirmation_row(asked, status="open", reason="the delta leaves it")]
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", rows), base=previous["head"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 0,
+        "T145: the open confirmation exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(
+        receipt["outcome"] == "advanced" and receipt["code"] is None,
+        "T145: the open confirmation receipt is " + repr(receipt),
+    )
+    check(
+        receipt["reason"].endswith("blocks and a repair cycle is required"),
+        "T145: the open confirmation reasons " + repr(receipt["reason"]),
+    )
+    checks = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    check(
+        checks.get("confirmation-r1-m1", {}).get("status") == "failed",
+        "T145: the open confirmation checks " + repr(sorted(checks)),
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "review-recorded",
+        "T145: the open confirmation left " + repr(document["state"]),
+    )
+    check(
+        document["review"]["gate"] == "blocked",
+        "T145: the open confirmation recorded the gate " + repr(document["review"]["gate"]),
+    )
+    check(
+        document["review"]["findings"] == [asked],
+        "T145: the open confirmation carried " + repr(document["review"]["findings"]),
+    )
+    print("a delta round that left a finding open blocked the gate and carried it with its origin round")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T144: a delta round that confirms every finding resolved leaves the gate clean" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t144-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T144: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T144: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    asked = previous["findings"][0]
+    work = review_work(
+        ctx,
+        1,
+        confirming("workflow-items-clean.json", [confirmation_row(asked)]),
+        base=previous["head"],
+    )
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 0,
+        "T144: the resolved confirmation exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(
+        receipt["outcome"] == "advanced" and receipt["code"] is None,
+        "T144: the resolved confirmation receipt is " + repr(receipt),
+    )
+    checks = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    check(
+        checks.get("confirmation-r1-m1") == {
+            "name": "confirmation-r1-m1",
+            "status": "passed",
+            "detail": "r1:M1 resolved",
+        },
+        "T144: the resolved confirmation checks " + repr(checks.get("confirmation-r1-m1")),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-clean", "T144: the resolved confirmation left " + repr(document["state"]))
+    check(
+        document["review"]["gate"] == "clean",
+        "T144: the resolved confirmation recorded the gate " + repr(document["review"]["gate"]),
+    )
+    check(
+        document["review"]["findings"] == [],
+        "T144: the resolved confirmation carried " + repr(document["review"]["findings"]),
+    )
+    print("a delta round that confirmed every finding resolved left the gate clean")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T142: the round after a repair reviews only the delta and names what it must confirm" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t142-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T142: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    previous = document_of(ctx["run"])["review"]
+    repaired = repair_cycle(ctx, base, 1)
+    status, output, error = change(ctx["run"], "review-start", request_id="V-2")
+    check(
+        status == 0,
+        "T142: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    sealed = document_of(ctx["run"])["review"]
+    check(sealed["round"] == 2, "T142: the round after the repair is " + repr(sealed["round"]))
+    check(
+        sealed["rangeBase"] == previous["head"],
+        "T142: the round after the repair ranges from " + repr(sealed["rangeBase"]),
+    )
+    check(
+        sealed["objective"] == previous["head"] + ".." + repaired and sealed["head"] == repaired,
+        "T142: the round after the repair names " + repr(sealed["objective"]) + " at " + repr(sealed["head"]),
+    )
+    check(
+        sealed["confirms"]
+        == [
+            {
+                "round": 1,
+                "id": "M1",
+                "severity": "MEDIUM",
+                "location": "src/example.py:1-2",
+                "title": "the fixture finding",
+            }
+        ],
+        "T142: the round after the repair confirms " + repr(sealed["confirms"]),
+    )
+    check(sealed["findings"] == [], "T142: the round after the repair sealed " + repr(sealed["findings"]))
+    confirm_path = os.path.join(sealed["outDir"], "confirm-r2.json")
+    check(os.path.isfile(confirm_path), "T142: the round wrote no confirm input at " + confirm_path)
+    check(
+        read_json(confirm_path) == {"schema": "pablo-code-review/confirms/v1", "findings": sealed["confirms"]},
+        "T142: the confirm input of the round is " + repr(read_json(confirm_path)),
+    )
+    print("the round after a repair reviewed only the delta and named the finding it must confirm")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T143: round 1 keeps the whole approved range and confirms nothing" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t143-")
+try:
+    ctx = review_ready(base, items="workflow-items-clean.json")
+    sealed = document_of(ctx["run"])["review"]
+    check(sealed["round"] == 1, "T143: the first review is round " + repr(sealed["round"]))
+    check(
+        sealed["objective"] == ctx["head"] + ".." + ctx["commit"],
+        "T143: the first review names " + repr(sealed["objective"]),
+    )
+    check(sealed["base"] == ctx["head"], "T143: the sealed base is " + repr(sealed["base"]))
+    check(
+        sealed.get("rangeBase") == sealed["base"],
+        "T143: round 1 ranges from " + repr(sealed.get("rangeBase")),
+    )
+    check(sealed.get("confirms") == [], "T143: round 1 confirms " + repr(sealed.get("confirms")))
+    check(sealed.get("findings") == [], "T143: round 1 leaves " + repr(sealed.get("findings")))
+    check(
+        os.path.exists(os.path.join(sealed["outDir"], "confirm-r1.json")) is False,
+        "T143: round 1 wrote a confirm input",
+    )
+    print("round 1 kept the whole approved range, confirmed nothing and wrote no confirm input")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
@@ -16690,7 +17105,7 @@ check(
     "T63: another state says " + repr(output),
 )
 check(not os.path.exists(os.path.join(run, "pr-body.md")), "T63: another state wrote a bodyFile")
-run = open_run(ledger(), items=b"{\"schema\": \"pablo-code-review/items/v1\"}")
+run = open_run(ledger(), items=b"{\"schema\": \"pablo-code-review/items/v1\", \"confirmations\": []}")
 status, output, error = call(run, "pr-body")
 check(status == 2, "T63: a wrong artifact exited " + str(status) + ": " + repr(output))
 check(code_of(output) == "STORE_INCONSISTENT", "T63: a wrong artifact reports " + repr(output))

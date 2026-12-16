@@ -1884,11 +1884,18 @@ def review_start_locked(
     attempts = dict(document["attempts"])
     attempts["review"] += 1
     round_number = attempts["review"]
+    previous = document.get("review")
+    sealed_before = previous if _is_record(previous) else None
+    range_base = str(sealed_before.get("head") or base) if sealed_before is not None else base
+    confirms = finding_rows(sealed_before.get("findings")) if sealed_before is not None else ()
     review = {
-        "objective": base + ".." + head,
+        "objective": range_base + ".." + head,
         "base": base,
+        "rangeBase": range_base,
         "head": head,
         "round": round_number,
+        "confirms": [finding_document(finding) for finding in confirms],
+        "findings": [],
         "outDir": review_out_dir(run_dir),
         "workDir": None,
         "verdict": None,
@@ -1896,6 +1903,13 @@ def review_start_locked(
         "gate": None,
         "itemsSha256": None,
     }
+    if confirms:
+        os.makedirs(review["outDir"], exist_ok=True)
+        write_text_atomic(
+            review["outDir"],
+            "confirm-r" + str(round_number) + ".json",
+            json.dumps(confirm_document(confirms), ensure_ascii=False, indent=2) + "\n",
+        )
     return commit_transition(
         run_dir,
         document,
@@ -1918,9 +1932,19 @@ def review_start_locked(
         attempt_ref=attempt_ref(attempt),
     )
 
-ITEMS_DOCUMENT_KEYS: Tuple[str, ...] = ("schema", "agents", "verdict", "counts", "nodes", "items")
+ITEMS_DOCUMENT_KEYS: Tuple[str, ...] = (
+    "schema",
+    "agents",
+    "verdict",
+    "counts",
+    "nodes",
+    "items",
+    "confirmations",
+)
 
 ITEMS_SCHEMA = "pablo-code-review/items/v1"
+
+CONFIRMS_SCHEMA = "pablo-code-review/confirms/v1"
 
 REVIEW_MANIFEST_KEYS: Tuple[str, ...] = (
     "target",
@@ -1936,6 +1960,18 @@ REVIEW_MANIFEST_KEYS: Tuple[str, ...] = (
 SEVERITIES: Tuple[str, ...] = ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI")
 
 BLOCKING_SEVERITIES: Tuple[str, ...] = ("BLOCK", "HIGH", "MEDIUM")
+
+CONFIRMATION_KEYS: Tuple[str, ...] = (
+    "round",
+    "id",
+    "severity",
+    "location",
+    "title",
+    "status",
+    "reason",
+)
+
+CONFIRMATION_STATUSES: Tuple[str, ...] = ("resolved", "open")
 
 GATING_AGENT_VERDICTS: Tuple[str, ...] = ("NEEDS CLARIFICATION", "UNSOUND")
 
@@ -1964,6 +2000,7 @@ class ReviewEvidence:
     itemsSha256: str
     paths: Tuple[str, ...]
     blocking: Tuple[Finding, ...]
+    confirmations: Tuple[str, ...]
 
 
 def review_gate_guard(evidence: Optional[ReviewEvidence], entries: Tuple[GuardCheckEntry, ...]) -> Mapping[str, Any]:
@@ -2090,6 +2127,41 @@ def finding_document(finding: Finding) -> Dict[str, Any]:
     }
 
 
+def finding_rows(rows: Any) -> Tuple[Finding, ...]:
+    """Return the sealed finding rows that carry a positive round and a non-empty id, in order."""
+    findings: List[Finding] = []
+    for row in rows if isinstance(rows, (list, tuple)) else ():
+        if not _is_record(row):
+            continue
+        round_number = row.get("round")
+        identifier = row.get("id")
+        if (
+            not _is_integer(round_number)
+            or round_number < 1
+            or not isinstance(identifier, str)
+            or identifier == ""
+        ):
+            continue
+        severity = row.get("severity")
+        location = row.get("location")
+        title = row.get("title")
+        findings.append(
+            Finding(
+                round=round_number,
+                id=identifier,
+                severity=severity if isinstance(severity, str) else "",
+                location=location if isinstance(location, str) else "",
+                title=title if isinstance(title, str) else "",
+            )
+        )
+    return tuple(findings)
+
+
+def confirm_document(findings: Sequence[Finding]) -> Dict[str, Any]:
+    """Return the confirm input of a delta round: the findings the review is asked to answer."""
+    return {"schema": CONFIRMS_SCHEMA, "findings": [finding_document(finding) for finding in findings]}
+
+
 def finding_identities(findings: Sequence[Any]) -> Tuple[str, ...]:
     """Return the identity r<round>:<id> of each object row with a positive integer round and a non-empty string id, in order."""
     identities: List[str] = []
@@ -2135,7 +2207,75 @@ def unresolved_finding(
     return None
 
 
-def items_gate(raw: Any, round_number: int) -> Union[Pass[ReviewEvidence], Failure]:
+def confirmation_rows(raw: Any) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the confirmation rows of an item list, or the rejection that refuses a malformed row."""
+    if not isinstance(raw, list):
+        return Failure("REVIEW_BLOCKED", "items.json.confirmations is not an array")
+    rows: List[Mapping[str, Any]] = []
+    for index, row in enumerate(raw):
+        label = "items.json.confirmations[" + str(index) + "]"
+        if not _is_record(row):
+            return Failure("REVIEW_BLOCKED", label + " is not an object")
+        unknown = _unknown_fields(row, CONFIRMATION_KEYS)
+        if unknown:
+            return Failure("REVIEW_BLOCKED", label + " carries the unknown field: " + unknown[0])
+        for key in CONFIRMATION_KEYS:
+            if key not in row:
+                return Failure("REVIEW_BLOCKED", label + " is missing the field: " + key)
+        if not _is_integer(row["round"]) or row["round"] < 1:
+            return Failure("REVIEW_BLOCKED", label + " carries the round " + repr(row["round"]))
+        if not isinstance(row["id"], str) or row["id"] == "":
+            return Failure("REVIEW_BLOCKED", label + " carries no id")
+        if row["severity"] not in SEVERITIES:
+            return Failure("REVIEW_BLOCKED", label + " carries the severity " + repr(row["severity"]))
+        for key in ("location", "title"):
+            if not isinstance(row[key], str):
+                return Failure("REVIEW_BLOCKED", label + "." + key + " must be a string")
+        if row["status"] not in CONFIRMATION_STATUSES:
+            return Failure("REVIEW_BLOCKED", label + ".status: must be resolved or open")
+        reason = row["reason"]
+        if reason is not None and (not isinstance(reason, str) or not reason.strip() or "\n" in reason):
+            return Failure("REVIEW_BLOCKED", label + ".reason: must be null or a single non-empty line")
+        rows.append(row)
+    return Pass(tuple(rows))
+
+
+def confirmation_gate(
+    expected: Sequence[Any], rows: Sequence[Mapping[str, Any]]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the rows of a round that answers every finding it was asked to confirm, or the rejection."""
+    answered = finding_identities(rows)
+    asked = finding_identities(expected)
+    for identity in asked:
+        if identity not in answered:
+            return Failure("REVIEW_BLOCKED", "items.json carries no confirmation row for " + identity)
+    for identity in answered:
+        if identity not in asked:
+            return Failure(
+                "REVIEW_BLOCKED", "items.json confirms " + identity + ", which no sealed review left blocking"
+            )
+    return Pass(tuple(rows))
+
+
+def confirmation_checks(
+    expected: Sequence[Any], open_rows: Sequence[Mapping[str, Any]]
+) -> Tuple[GuardCheckEntry, ...]:
+    """Return one guard entry per finding the round was asked to confirm, in the order it was asked."""
+    open_identities = finding_identities(open_rows)
+    entries: List[GuardCheckEntry] = []
+    for identity in finding_identities(expected):
+        status = "open" if identity in open_identities else "resolved"
+        entries.append(
+            GuardCheckEntry(
+                ("confirmation-" + identity.replace(":", "-")).lower(),
+                "failed" if status == "open" else "passed",
+                identity + " " + status,
+            )
+        )
+    return tuple(entries)
+
+
+def items_gate(raw: Any, round_number: int, expected: Sequence[Any]) -> Union[Pass[ReviewEvidence], Failure]:
     """Return the gate the atelier computes over a fresh item list, never the verdict alone."""
     if not _is_record(raw):
         return Failure("REVIEW_BLOCKED", "items.json is not a JSON object")
@@ -2186,8 +2326,15 @@ def items_gate(raw: Any, round_number: int) -> Union[Pass[ReviewEvidence], Failu
         counts[severity] += 1
     if not isinstance(raw["nodes"], list):
         return Failure("REVIEW_BLOCKED", "items.json.nodes is not an array")
-    blocked = verdict != "PASS" or bool(gating) or any(counts[name] for name in BLOCKING_SEVERITIES)
-    checks = gate_checks(verdict, counts, tuple(sorted(gating)))
+    rows = confirmation_rows(raw["confirmations"])
+    if isinstance(rows, Failure):
+        return rows
+    answered = confirmation_gate(expected, rows.value)
+    if isinstance(answered, Failure):
+        return answered
+    open_rows = tuple(row for row in answered.value if row["status"] == "open")
+    blocked = verdict != "PASS" or bool(gating) or any(counts[name] for name in BLOCKING_SEVERITIES) or bool(open_rows)
+    checks = gate_checks(verdict, counts, tuple(sorted(gating))) + confirmation_checks(expected, open_rows)
     evidence = ReviewEvidence(
         verdict=verdict,
         counts=counts,
@@ -2197,7 +2344,8 @@ def items_gate(raw: Any, round_number: int) -> Union[Pass[ReviewEvidence], Failu
         ]},
         itemsSha256="",
         paths=item_paths(items),
-        blocking=blocking_findings(round_number, items),
+        blocking=blocking_findings(round_number, items) + finding_rows(open_rows),
+        confirmations=finding_identities(open_rows),
     )
     return Pass(evidence)
 
@@ -2286,7 +2434,11 @@ def review_evidence(
         items_document = json.loads(raw_items.value)
     except json.JSONDecodeError as error:
         return Failure("REVIEW_BLOCKED", "items.json is not valid JSON: " + str(error))
-    gate = items_gate(items_document, round_number)
+    gate = items_gate(
+        items_document,
+        round_number,
+        sealed.get("confirms") if isinstance(sealed.get("confirms"), list) else [],
+    )
     if isinstance(gate, Failure):
         return gate
     return Pass(
@@ -2298,6 +2450,7 @@ def review_evidence(
             itemsSha256=sha256_hex(raw_items.value),
             paths=gate.value.paths,
             blocking=gate.value.blocking,
+            confirmations=gate.value.confirmations,
         )
     )
 

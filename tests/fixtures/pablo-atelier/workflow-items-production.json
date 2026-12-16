@@ -91,7 +91,7 @@
       "id": "M3",
       "severity": "MEDIUM",
       "title": "the unlocated finding",
-      "location": "\u2014",
+      "location": "—",
       "locations": [],
       "sources": [
         "code-qa"
@@ -117,5 +117,6 @@
       "members": [],
       "merge_reason": null
     }
-  ]
+  ],
+  "confirmations": []
 }

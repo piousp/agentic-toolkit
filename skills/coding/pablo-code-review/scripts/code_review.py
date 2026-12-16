@@ -32,8 +32,16 @@ import review_render
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
 MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior")
-ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items")
+ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items", "confirmations")
 COMMENTS_KEYS = ("status", "comments")
+CONFIRMS_SCHEMA = "pablo-code-review/confirms/v1"
+CONFIRMS_KEYS = ("schema", "findings")
+CONFIRM_FINDING_KEYS = ("round", "id", "severity", "location", "title")
+CONFIRM_SEVERITIES = tuple(severity.name for severity in report_parsers.Severity)
+CONFIRM_SCHEMA = "pablo-code-review/confirmations/v1"
+CONFIRM_KEYS = ("schema", "rows")
+CONFIRM_ROW_KEYS = ("round", "id", "status", "reason")
+CONFIRM_STATUSES = ("resolved", "open")
 RANGE = re.compile(r"(?P<base>\S+?)(?P<dots>\.\.\.?)(?P<head>\S+)")
 PULL_REQUEST = re.compile(r"https://(?P<host>[^/\s]+)/(?P<org>[^/\s]+)/(?P<repo>[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
 SLUG_NOISE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -216,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("target")
     prepare.add_argument("--out-dir")
     prepare.add_argument("--repo")
+    prepare.add_argument("--confirm", help="the confirms file of a delta round: the findings it must answer")
 
     parse = commands.add_parser("parse", help="parse one agent report")
     parse.add_argument("--agent", choices=tuple(report_parsers.PARSERS), required=True)
@@ -346,6 +355,7 @@ def prepare(args: argparse.Namespace) -> int:
     found = PULL_REQUEST.fullmatch(args.target)
     if found and args.repo is not None:
         raise Guard("--repo is for a range target; a pull request is reviewed from its own temporary clone", 2)
+    confirm = confirm_text(Path(os.path.abspath(args.confirm))) if args.confirm else None
     repo = cwd if found else resolve_repository(args.repo, cwd)
     source = pull_request_source(args.target, found) if found else range_source(args.target, repo)
     head_sha, diff, slug = source.head_sha, source.diff, source.slug
@@ -377,6 +387,8 @@ def prepare(args: argparse.Namespace) -> int:
         recreate_work_dir(work, slug, scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     write_atomic(work / "diff.patch", diff)
+    if confirm is not None:
+        write_atomic(work / "confirms.json", confirm[0])
     heads = heads_line(head_sha, checkout)
     for agent in DEFAULT_AGENTS:
         write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
@@ -458,6 +470,136 @@ def read_manifest(work: Path) -> dict[str, object]:
     if not isinstance(manifest["diff"], str):
         raise Guard(f"cannot read {work / 'manifest.json'}: it names no diff", 2)
     return manifest
+
+
+def confirm_problems(doc: object, label: str) -> list[str]:
+    """The violations of a confirms file: its schema and one well-formed row per finding it names."""
+    if not isinstance(doc, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = [f'{label}: missing key "{key}"' for key in sorted(set(CONFIRMS_KEYS) - set(doc))]
+    problems += [f'{label}: unknown key "{key}"' for key in sorted(set(doc) - set(CONFIRMS_KEYS))]
+    if problems:
+        return problems
+    if doc["schema"] != CONFIRMS_SCHEMA:
+        problems.append(f'{label}: schema: must be "{CONFIRMS_SCHEMA}"')
+    findings = doc["findings"]
+    if not isinstance(findings, list):
+        return problems + [f"{label}: findings: must be a list"]
+    seen: set[str] = set()
+    for index, row in enumerate(findings):
+        where = f"{label}: findings[{index}]"
+        if not isinstance(row, dict):
+            problems.append(f"{where}: must be an object")
+            continue
+        absent = [f'{where}: missing key "{key}"' for key in sorted(set(CONFIRM_FINDING_KEYS) - set(row))]
+        extra = [f'{where}: unknown key "{key}"' for key in sorted(set(row) - set(CONFIRM_FINDING_KEYS))]
+        if absent or extra:
+            problems += absent + extra
+            continue
+        round_number, identifier = row["round"], row["id"]
+        if not isinstance(round_number, int) or isinstance(round_number, bool) or round_number < 1:
+            problems.append(f"{where}.round: must be a positive integer")
+        if not isinstance(identifier, str) or not identifier:
+            problems.append(f"{where}.id: must be a non-empty string")
+        if row["severity"] not in CONFIRM_SEVERITIES:
+            problems.append(f"{where}.severity: must be one of {', '.join(CONFIRM_SEVERITIES)}")
+        for key in ("location", "title"):
+            if not isinstance(row[key], str) or not row[key].strip():
+                problems.append(f"{where}.{key}: must be a non-empty string")
+        identity = f"r{round_number}:{identifier}"
+        if identity in seen:
+            problems.append(f"{label}: findings: duplicate id {identity}")
+        seen.add(identity)
+    return sorted(problems)
+
+
+def confirmation_rows(asked: list[dict], doc: object, label: str) -> list[dict]:
+    """The confirmation rows of a round: one per finding the confirms file asked about, in its order."""
+    if not isinstance(doc, dict):
+        raise refuse([f"{label}: must be a JSON object"], 1)
+    problems = [f'{label}: missing key "{key}"' for key in sorted(set(CONFIRM_KEYS) - set(doc))]
+    problems += [f'{label}: unknown key "{key}"' for key in sorted(set(doc) - set(CONFIRM_KEYS))]
+    if problems:
+        raise refuse(problems, 1)
+    if doc["schema"] != CONFIRM_SCHEMA:
+        problems.append(f'{label}: schema: must be "{CONFIRM_SCHEMA}"')
+    rows = doc["rows"]
+    if not isinstance(rows, list):
+        raise refuse(problems + [f"{label}: rows: must be a list"], 1)
+    answers: dict[str, dict] = {}
+    for index, row in enumerate(rows):
+        where = f"{label}: rows[{index}]"
+        if not isinstance(row, dict):
+            problems.append(f"{where}: must be an object")
+            continue
+        absent = [f'{where}: missing key "{key}"' for key in sorted(set(CONFIRM_ROW_KEYS) - set(row))]
+        extra = [f'{where}: unknown key "{key}"' for key in sorted(set(row) - set(CONFIRM_ROW_KEYS))]
+        if absent or extra:
+            problems += absent + extra
+            continue
+        round_number, identifier = row["round"], row["id"]
+        if not isinstance(round_number, int) or isinstance(round_number, bool) or round_number < 1:
+            problems.append(f"{where}.round: must be a positive integer")
+            continue
+        if not isinstance(identifier, str) or not identifier:
+            problems.append(f"{where}.id: must be a non-empty string")
+            continue
+        identity = f"r{round_number}:{identifier}"
+        if identity in answers:
+            problems.append(f"{label}: rows: duplicate id {identity}")
+            continue
+        if row["status"] not in CONFIRM_STATUSES:
+            problems.append(f"{where}.status: must be resolved or open")
+        reason = row["reason"]
+        if reason is not None and (not isinstance(reason, str) or not reason.strip() or "\n" in reason):
+            problems.append(f"{where}.reason: must be null or a single non-empty line")
+        answers[identity] = row
+    asked_ids = [f"r{row['round']}:{row['id']}" for row in asked]
+    problems += [f"{label}: rows: missing id {identity}" for identity in asked_ids if identity not in answers]
+    problems += [f"{label}: rows: unknown id {identity}" for identity in answers if identity not in asked_ids]
+    if problems:
+        raise refuse(sorted(problems), 1)
+    return [
+        {
+            "round": row["round"],
+            "id": row["id"],
+            "severity": row["severity"],
+            "location": row["location"],
+            "title": row["title"],
+            "status": answers[f"r{row['round']}:{row['id']}"]["status"],
+            "reason": answers[f"r{row['round']}:{row['id']}"]["reason"],
+        }
+        for row in asked
+    ]
+
+
+def confirmations(work: Path) -> list[dict]:
+    """The confirmation rows of a round: the findings its confirms file asked about, answered by confirm.json."""
+    confirms = work / "confirms.json"
+    if not confirms.exists():
+        return []
+    asked = confirm_text(confirms)[1]
+    answer = work / "confirm.json"
+    if not answer.exists():
+        raise refuse([f"{answer}: confirm.json is required for the findings the round was asked to confirm"], 1)
+    try:
+        doc = json.loads(read_text(answer))
+    except ValueError as error:
+        raise Guard(f"cannot read {answer}: {error}", 2) from error
+    return confirmation_rows(asked, doc, str(answer))
+
+
+def confirm_text(path: Path) -> tuple[str, list[dict]]:
+    """The validated text of a confirms file and the findings the round must answer."""
+    text = read_text(path)
+    try:
+        doc = json.loads(text)
+    except ValueError as error:
+        raise Guard(f"cannot read {path}: {error}", 2) from error
+    problems = confirm_problems(doc, str(path))
+    if problems:
+        raise refuse(problems, 2)
+    return text, doc["findings"]
 
 
 def manifest_diff(work: Path, manifest: dict[str, object]) -> Path:
@@ -594,6 +736,7 @@ def finalize(args: argparse.Namespace) -> int:
     except review_model.ContractError as error:
         raise refuse(error.problems, 1) from error
     outcome, counts = review_model.verdict(items, records_doc["agents"])
+    rows = confirmations(work)
     manifest = read_manifest(work)
     files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
     node_list = review_model.nodes(files, items)
@@ -606,6 +749,7 @@ def finalize(args: argparse.Namespace) -> int:
             "counts": counts,
             "nodes": node_list,
             "items": [asdict(item) for item in items],
+            "confirmations": rows,
         },
     )
     write_json(work / "interpretation.template.json", review_model.template(items, node_list, manifest["prior"]))

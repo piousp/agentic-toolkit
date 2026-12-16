@@ -120,7 +120,7 @@ the document.
 | `M implement-start` | seal the approved step and print its dispatch verbatim |
 | `M implement-record --report FILE` | seal a closed implementation report for the open step |
 | `M guard --scope attempt` | measure the current attempt against the guards of its ticket |
-| `M review-start` | seal the round, the head and the objective `<baseCommit>..<head>` of the next review |
+| `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
@@ -224,20 +224,33 @@ the three commands takes the revision the previous receipt printed, never the on
 
 ### 8. Review
 
-`M review-start` seals the round, the committed head and the objective `<baseCommit>..<head>`, and
-registers the sealed output directory `<run-dir>/review/`. Read them back with `M status --json` from
-`review.outDir`,
-`review.objective` and `review.round`, then run `skill:pablo-code-review` in mode `code-review`
-exactly: its `prepare` with `--out-dir <review.outDir>` and the sealed objective as the target, the
-three dispatch files it writes in one turn, the validated drafts, `collect`, the merge it needs and
-`finalize`, then `findings`. Add no instruction to a dispatch the round wrote.
+`M review-start` seals the round, the committed head and the objective of the next review, and
+registers the sealed output directory `<run-dir>/review/`. Round 1 reads the whole approved range,
+`<baseCommit>..<head>`, and confirms nothing: `review.rangeBase` is the approved base, `review.base`
+keeps meaning the approved base, `review.confirms` is `[]` and no confirm input is written. Every round
+after a repair reads only the delta: its objective is `<previous sealed head>..<head>`, `review.rangeBase`
+is that previous head, and `review.confirms` holds the findings the round that blocked left, as
+`{round, id, severity, location, title}` rows. A round with findings to confirm writes them at
+`<run-dir>/review/confirm-r<k>.json`, the input the review skill reads. Read the round back with
+`M status --json` from `review.outDir`, `review.objective`, `review.round` and `review.confirms`, then
+run `skill:pablo-code-review` in mode `code-review` exactly: its `prepare` with
+`--out-dir <review.outDir>` and the sealed objective as the target, `--confirm` with the confirm input of
+the round when `review.confirms` is not empty, the three dispatch files it writes in one turn, the
+validated drafts, `collect`, the merge it needs and `finalize`, the judgment file `confirm.json` of that
+skill answering every finding the round was asked to confirm, then `findings`. Add no instruction to a
+dispatch the round wrote.
 
 `M review-record --work <work>` seals the gate over a fresh round: the work directory must sit inside
 the sealed output directory, its manifest must name the sealed objective and head, its diff must be the
-diff of the sealed range as the repository holds it now, and its `items.json` must be readable. A
-missing, stale or mismatched gate is `REVIEW_BLOCKED`, never clean. A clean gate moves the run to
-`review-clean`. The record seals in `review.findings` the blocking findings the round leaves, as
-`{round, id, severity, location, title}` rows, and a clean round leaves `[]`.
+diff of the sealed range as the repository holds it now, its `items.json` must be readable, and
+`items.json.confirmations` must carry exactly one row per finding the sealed round was asked to confirm.
+A missing, stale or mismatched gate is `REVIEW_BLOCKED`, never clean, and so is a round whose
+`confirmations` leaves a finding unanswered, answers a finding it was not asked about or carries a
+malformed row. A clean gate moves the run to `review-clean`. The record seals in `review.findings` the
+blocking findings the round leaves, as `{round, id, severity, location, title}` rows, and a clean round
+leaves `[]`. A confirmation the round answered `open` blocks the gate like any blocking item, with the
+guard entry `confirmation-r<round>-<id>` failed, and that finding is carried into `review.findings` with
+the round that left it.
 
 ### 9. Repair
 
@@ -251,12 +264,15 @@ this order:
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
    of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
    dispatch, declares in `resolvedFindings` the blocking findings of the round that blocked as
-   `{round, id}` rows and keeps every path inside the approved area. A manifest that does not name
-   exactly those findings is refused there with `TICKET_INVALID`, and one that widens the approved
-   area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
+   `{round, id}` rows and keeps every path inside the approved area. Those findings are the rows
+   `review.findings` holds, a confirmation the round answered `open` included, each with the round that
+   left it. A manifest that does not name exactly those findings is refused there with
+   `TICKET_INVALID`, and one that widens the approved area is refused with `TICKET_OUTSIDE_GOAL` and the
+   paths that left it.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
 5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
-6. Take the guards, the confirmed commit and a fresh review again.
+6. Take the guards, the confirmed commit and a fresh review again: that round reads only the delta
+   `<previous head>..<head>` and must answer the findings the round that blocked left.
 
 After two repair cycles a gate that still blocks fails the run with `ATTEMPT_BUDGET_EXHAUSTED`. Do not
 open a third cycle, a second plan or a refactor lane.
@@ -449,6 +465,7 @@ execution without a post-state that says the first one did not happen.
 | a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle or a still blocking gate after two |
 | a question is unresolved | `DECISION_PENDING` with the `needsHuman` block; the run never blocks waiting for a person, and never authorizes itself |
 | the gate of a review is absent or stale | `REVIEW_BLOCKED`, never clean |
+| a round does not answer a finding it was asked to confirm | `REVIEW_BLOCKED` and the run stays `review-open`; a confirmation the round answered `open` blocks the gate, with the guard entry `confirmation-r<round>-<id>` failed, and its finding carries into the next repair |
 | the run already closed | `RUN_COMPLETED` on every later mutation, with the state and the verdict unchanged |
 | the harness exemption is missing | stop before any command with `HUMAN_APPROVAL_REQUIRED` and edit nothing |
 
