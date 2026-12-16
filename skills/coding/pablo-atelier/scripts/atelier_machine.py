@@ -3641,8 +3641,9 @@ def open_pr_body_path(run_dir: str, body_file: str) -> str:
 
 
 def names_run_store(body_file: str) -> bool:
-    """Return whether an open-pr body file names a file the run store owns."""
-    return os.path.normpath(body_file).lower() in STORE_FILES
+    """Return whether an open-pr body file names a root store file or a path under review/."""
+    normalized = os.path.normpath(body_file).lower()
+    return normalized in STORE_FILES or normalized.split(os.sep)[0] == REVIEW_DIR
 
 
 def guard_open_pr(

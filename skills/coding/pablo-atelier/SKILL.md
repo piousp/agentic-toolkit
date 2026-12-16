@@ -271,8 +271,9 @@ Before the pull request is opened, `M pr-body` writes the body that operation wi
 projection of the verified ledger, never prose written by a model. It requires the `verified` state,
 a registered `push` and exactly one approved `open-pr` in the sealed request, and its target is the
 `bodyFile` that operation names, resolved inside the run directory: the `open-pr` parser refuses an
-absolute path, a `..` segment, `.git` and a run store file (`run.json`, `config.json`, `run.lock`)
-with `TOOL_REFUSED`, and `pr-body` refuses an escaping `bodyFile` or one that names a run store file
+absolute path, a `..` segment, `.git`, a run store file (`run.json`, `config.json`, `run.lock`) and
+any path under the sealed `review/` directory with `TOOL_REFUSED`, and `pr-body` refuses an escaping
+`bodyFile` or one that names a file the run store owns (those three files or a path under `review/`)
 with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
 the body `pr-body` writes, the body the guard reads and the body of the pull request are one file.
 The command adds no receipt and changes no revision, and two runs over the same ledger produce

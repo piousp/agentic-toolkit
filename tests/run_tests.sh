@@ -17261,6 +17261,25 @@ for prefix, fill, credential, residue in forms:
         embedded == "x" + token,
         "T91: the embedded " + repr(prefix) + " token sanitized to " + repr(embedded),
     )
+    below = prefix + fill * (credential - 1)
+    literal = pr_body.sanitize(below)
+    check(
+        literal == below,
+        "T91: the one-short " + repr(prefix) + " token sanitized to " + repr(literal),
+    )
+    check(
+        pr_body.residue_of(prefix + fill * (residue - 1)) is None,
+        "T91: the one-short residue of " + repr(prefix) + " was detected",
+    )
+    blocked = pr_body.sanitize("_" + token)
+    check(
+        blocked == "_" + token,
+        "T91: the underscore-preceded " + repr(prefix) + " token sanitized to " + repr(blocked),
+    )
+    check(
+        pr_body.residue_of("_" + short) is None,
+        "T91: the underscore-preceded residue of " + repr(prefix) + " was detected",
+    )
     check(
         pr_body.residue_of(short) is not None,
         "T91: the residue of " + repr(prefix) + " was not detected",
@@ -17313,7 +17332,16 @@ def store_of(run):
     return entries
 
 
-for name in ("run.json", "config.json", "./run.json", "run.lock"):
+for name in (
+    "run.json",
+    "config.json",
+    "./run.json",
+    "run.lock",
+    "review/round-2/items.json",
+    "review/other.md",
+    "./review/items.json",
+    "REVIEW/items.json",
+):
     run = open_run(sealed_body_file(name))
     before = store_of(run)
     status, output, error = call(run, "pr-body")
@@ -17339,7 +17367,18 @@ expect "atelier operation T93: the open-pr contract refuses a body file that nam
 import atelier_machine
 
 
-for name in ("run.json", "config.json", "./run.json", "run.lock", "RUN.JSON"):
+for name in (
+    "run.json",
+    "config.json",
+    "./run.json",
+    "run.lock",
+    "RUN.JSON",
+    "review/items.json",
+    "review/round-2/items.json",
+    "./review/items.json",
+    "REVIEW/items.json",
+    "review",
+):
     refused = atelier_machine.parse_operation(
         {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
     )
@@ -17349,7 +17388,14 @@ for name in ("run.json", "config.json", "./run.json", "run.lock", "RUN.JSON"):
         "T93: " + repr(name) + " carries " + repr(refused.code),
     )
     check(name in refused.detail, "T93: " + repr(name) + " detail is " + repr(refused.detail))
-for name in ("pr-body.md", "run.json.md", "bodies/run.json"):
+for name in (
+    "pr-body.md",
+    "run.json.md",
+    "bodies/run.json",
+    "reviews/body.md",
+    "review.md",
+    "body/review/items.json",
+):
     accepted = atelier_machine.parse_operation(
         {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
     )
@@ -17381,6 +17427,26 @@ try:
         "T93: the store body file carries " + repr(code_of(output)) + " " + repr(output),
     )
     check("run.json" in output, "T93: the refusal does not name the file: " + repr(output))
+    stored = dict(pull)
+    stored["bodyFile"] = "review/items.json"
+    status, output, error = open_document_operation(ctx, stored, "review-store.json", request_id="O-2")
+    check(
+        status == 1,
+        "T93: the review body file exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error),
+    )
+    check(
+        code_of(output) == "TOOL_REFUSED",
+        "T93: the review body file carries " + repr(code_of(output)) + " " + repr(output),
+    )
+    check(
+        "review/items.json" in output,
+        "T93: the refusal does not name the review file: " + repr(output),
+    )
     print("T93: operation-open refuses a body file that names a run store file")
 finally:
     shutil.rmtree(base, ignore_errors=True)
@@ -17410,6 +17476,24 @@ check(
 check(
     over.detail == "the body is 49153 bytes, the limit is 49152",
     "T94: a body over the limit says " + repr(over.detail),
+)
+refused = pr_body.verify_pr_body(evidence, "x" * 49153)
+check(
+    isinstance(refused, pr_body.Failure),
+    "T94: a non-bytes body over the limit was accepted: " + repr(refused),
+)
+check(
+    refused.code == "TICKET_INVALID",
+    "T94: a non-bytes body over the limit reports " + repr(refused),
+)
+unsized = pr_body.verify_pr_body(evidence, 5)
+check(
+    isinstance(unsized, pr_body.Failure),
+    "T94: a value len cannot size was accepted: " + repr(unsized),
+)
+check(
+    unsized.code == "TICKET_INVALID",
+    "T94: a value len cannot size reports " + repr(unsized),
 )
 print("T94: verify_pr_body admits the exact limit and refuses one byte more with EVIDENCE_TOO_LARGE")
 ' "$atelier_fix" "$ROOT"
