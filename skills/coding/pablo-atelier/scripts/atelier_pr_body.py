@@ -197,8 +197,26 @@ def render_section(section: Section) -> str:
     return section.title + "\n\n" + "\n".join(section.items)
 
 
+def _assemble_section(
+    title: str,
+    kept_head: Sequence[str],
+    kept_tail: Sequence[str],
+    total: int,
+    elided: int,
+    digest: str,
+) -> str:
+    """Return one cut section: its title, the rows it keeps, its elision row and its binding."""
+    kept = (
+        list(kept_head)
+        + [ELIDED_ROWS.format(count=elided)]
+        + list(kept_tail)
+        + ["items=" + str(total), "sectionSha256=" + digest]
+    )
+    return title + "\n\n" + "\n".join(kept)
+
+
 def cut_section(section: Section, budget: int) -> str:
-    """Return a section inside its budget, keeping whole initial and final items.
+    """Return a section inside its budget, keeping whole initial items and the final item.
 
     An elided section keeps the count it had and the hash of the whole text it was,
     so the projection the body names is still reachable from the cut it carries, and
@@ -220,31 +238,20 @@ def cut_section(section: Section, budget: int) -> str:
         )
     )
     title = section.title if byte_size(section.title) <= room else cut_stream(section.title, room)
-    head: List[str] = []
-    tail: List[str] = []
     remaining = list(section.items)
-
-    def assemble(kept_head: Sequence[str], kept_tail: Sequence[str], elided: int) -> str:
-        kept = (
-            list(kept_head)
-            + [ELIDED_ROWS.format(count=elided)]
-            + list(kept_tail)
-            + ["items=" + str(total), "sectionSha256=" + digest]
-        )
-        return title + "\n\n" + "\n".join(kept)
-
-    while len(remaining) > 1:
-        elided = len(remaining) - 1
-        if byte_size(assemble(head + [remaining[0]], tail, elided)) <= budget:
-            head = head + [remaining[0]]
-            remaining = remaining[1:]
-            continue
-        if byte_size(assemble(head, [remaining[-1]] + tail, elided)) <= budget:
-            tail = [remaining[-1]] + tail
-            remaining = remaining[:-1]
-            continue
-        break
-    return assemble(head, tail, len(remaining))
+    tail: List[str] = []
+    if len(remaining) > 1 and byte_size(
+        _assemble_section(title, (), remaining[-1:], total, total - 1, digest)
+    ) <= budget:
+        tail = remaining[-1:]
+        remaining = remaining[:-1]
+    head: List[str] = []
+    while len(remaining) > 1 and byte_size(
+        _assemble_section(title, head + remaining[:1], tail, total, len(remaining) - 1, digest)
+    ) <= budget:
+        head = head + remaining[:1]
+        remaining = remaining[1:]
+    return _assemble_section(title, head, tail, total, len(remaining), digest)
 
 
 def _is_record(value: Any) -> bool:
@@ -267,6 +274,12 @@ def _guard_of(receipt: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     return guard if _is_record(guard) else None
 
 
+def _operation_kind(receipt: Mapping[str, Any]) -> Optional[str]:
+    """Return the kind of the operation one receipt records, or None when it records none."""
+    operation = receipt.get("operation")
+    return operation.get("kind") if _is_record(operation) else None
+
+
 def _checks_of(guard: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
     """Return the check entries of one guard."""
     checks = guard.get("checks")
@@ -286,11 +299,22 @@ def _receipts_of(document: Mapping[str, Any], *requested: str) -> Tuple[Mapping[
     return tuple(entry for entry in kept if entry.get("requested") in requested)
 
 
-def _first_named(
+def _advancing_receipts(
+    document: Mapping[str, Any], requested: str
+) -> Tuple[Mapping[str, Any], ...]:
+    """Return the receipts of one command that advanced, in the order the run records them."""
+    return tuple(
+        receipt
+        for receipt in _receipts_of(document, requested)
+        if receipt.get("outcome") == "advanced"
+    )
+
+
+def _first_advancing(
     document: Mapping[str, Any], requested: str, occurrence: int = 1
 ) -> Optional[Mapping[str, Any]]:
-    """Return one receipt by its requested command and its 1-based occurrence."""
-    found = _receipts_of(document, requested)
+    """Return one advancing receipt by its requested command and its 1-based occurrence."""
+    found = _advancing_receipts(document, requested)
     if len(found) < occurrence:
         return None
     return found[occurrence - 1]
@@ -300,11 +324,7 @@ def _effective_receipt(
     document: Mapping[str, Any], requested: str
 ) -> Optional[Mapping[str, Any]]:
     """Return the last receipt of one command that advanced, the one the run closes on."""
-    advanced = [
-        receipt
-        for receipt in _receipts_of(document, requested)
-        if receipt.get("outcome") == "advanced"
-    ]
+    advanced = _advancing_receipts(document, requested)
     return advanced[-1] if advanced else None
 
 
@@ -384,12 +404,14 @@ def _baseline_section(document: Mapping[str, Any]) -> Section:
 
 
 def _guards_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of every guard the ledger records, with the code of its receipt."""
+    """Return the section of every guard the ledger records, without the open-pr authorization."""
     items: List[str] = []
     for receipt in _receipts_of(document):
         guard = _guard_of(receipt)
         requested = receipt.get("requested")
         if guard is None or requested in ("baseline", "verify"):
+            continue
+        if _operation_kind(receipt) == "open-pr":
             continue
         items.append(
             "receipt "
@@ -411,8 +433,9 @@ def _guards_section(document: Mapping[str, Any]) -> Section:
 
 def _check_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the objective check: its command, its limit, its outcome and streams."""
-    step = document["request"]["step"]
-    ticket = step["ticket"] if _is_record(step.get("ticket")) else {}
+    request = document["request"]
+    step = request.get("step") if _is_record(request.get("step")) else {}
+    ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
     check = ticket.get("check") if _is_record(ticket.get("check")) else {}
     argv = check.get("argv") if isinstance(check.get("argv"), list) else []
     items = [
@@ -420,8 +443,7 @@ def _check_section(document: Mapping[str, Any]) -> Section:
         "cwd: " + inline(check.get("cwd")),
         "timeoutMs: " + inline(check.get("timeoutMs")),
     ]
-    guards = _receipts_of(document, "guard")
-    guard = guards[-1] if guards else None
+    guard = _effective_receipt(document, "guard")
     entries = _check_entries(guard, "ticket-check") if guard is not None else ()
     if entries:
         entry = entries[-1]
@@ -454,7 +476,7 @@ def _repairs_section(document: Mapping[str, Any]) -> Section:
     attempt = document["attempt"]
     items: List[str] = []
     for cycle in (1, 2):
-        opened = _first_named(document, "repair-open", cycle)
+        opened = _first_advancing(document, "repair-open", cycle)
         if opened is None:
             items.append("repair " + str(cycle) + ": none (0)")
             continue
@@ -463,7 +485,7 @@ def _repairs_section(document: Mapping[str, Any]) -> Section:
             ("repair-start", "started"),
             ("repair-record", "recorded"),
         ):
-            found = _first_named(document, requested, cycle)
+            found = _first_advancing(document, requested, cycle)
             items.append(
                 "repair "
                 + str(cycle)
@@ -559,8 +581,7 @@ def _decisions_section(document: Mapping[str, Any]) -> Section:
         decision = receipt.get("decision")
         if not _is_record(decision):
             continue
-        operation = receipt.get("operation")
-        if _is_record(operation) and operation.get("kind") == "open-pr":
+        if _operation_kind(receipt) == "open-pr":
             continue
         index += 1
         items.append(_decision_item(index, receipt))
@@ -644,7 +665,7 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
         return Failure("STORE_INCONSISTENT", "the run document carries no baseline receipt")
     if _effective_receipt(document, "verify") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no final verification")
-    if _first_named(document, "guard") is None:
+    if _effective_receipt(document, "guard") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no guard receipt")
     review = document["review"]
     if review.get("head") != repo.get("head"):

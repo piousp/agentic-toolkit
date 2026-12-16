@@ -2764,7 +2764,7 @@ class GlobalInstall:
 
 @dataclass(frozen=True)
 class OpenPr:
-    """A draft pull request of the run branch against the base the run registered."""
+    """A draft pull request of the run branch against the registered base, from a body file inside the run."""
 
     operationId: str
     title: str
@@ -2886,6 +2886,10 @@ def parse_operation(raw: Any) -> Union[Pass[Operation], Failure]:
     body = _read_operation_text(raw, "bodyFile")
     if isinstance(body, Failure):
         return body
+    if not is_safe_repository_path(body.value):
+        return _operation_refusal(
+            "the pull request body stays inside the run directory: " + repr(body.value)
+        )
     return Pass(OpenPr(identifier.value, title.value, body.value))
 
 
@@ -3625,8 +3629,17 @@ def pull_request(
     return Pass(listed)
 
 
+def open_pr_body_path(run_dir: str, body_file: str) -> str:
+    """Return the one path an open-pr operation names for its body, inside the run directory."""
+    return os.path.join(run_dir, body_file)
+
+
 def guard_open_pr(
-    document: Mapping[str, Any], operation: OpenPr, git: GitRunner, runner: CommandRunner
+    run_dir: str,
+    document: Mapping[str, Any],
+    operation: OpenPr,
+    git: GitRunner,
+    runner: CommandRunner,
 ) -> OperationGuard:
     """Return the guard of a pull request: the pushed branch, the registered base, no merge."""
     if document["state"] != "verified":
@@ -3667,11 +3680,14 @@ def guard_open_pr(
     green = green_check(document, runner)
     if isinstance(green, Failure):
         entries.append(GuardCheckEntry("check", "failed", green.code + ": " + green.detail))
-    body = read_bytes(operation.bodyFile)
+    body = read_bytes(open_pr_body_path(run_dir, operation.bodyFile))
     if isinstance(body, Refusal):
         entries.append(
             GuardCheckEntry(
-                "body", "failed", "TOOL_REFUSED: the approved body is not readable: " + operation.bodyFile
+                "body",
+                "failed",
+                "TOOL_REFUSED: the approved body is not readable: "
+                + open_pr_body_path(run_dir, operation.bodyFile),
             )
         )
     elif body.value.strip() == b"":
@@ -3757,7 +3773,11 @@ def probe_open_pr(
 
 
 def effect_open_pr(
-    document: Mapping[str, Any], operation: OpenPr, frozen: Mapping[str, Any], runner: CommandRunner
+    run_dir: str,
+    document: Mapping[str, Any],
+    operation: OpenPr,
+    frozen: Mapping[str, Any],
+    runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Open the draft pull request of the run branch against the registered base, once."""
     ticket = step_ticket(document)
@@ -3774,7 +3794,7 @@ def effect_open_pr(
         "--title",
         operation.title,
         "--body-file",
-        operation.bodyFile,
+        open_pr_body_path(run_dir, operation.bodyFile),
     )
     created = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
     if not isinstance(created.outcome, Exit) or created.outcome.code != 0:
@@ -3927,7 +3947,11 @@ def effect_global_install(
 
 
 def guard_operation(
-    document: Mapping[str, Any], operation: Operation, git: GitRunner, runner: CommandRunner
+    run_dir: str,
+    document: Mapping[str, Any],
+    operation: Operation,
+    git: GitRunner,
+    runner: CommandRunner,
 ) -> OperationGuard:
     """Return the guard of one operation, before any decision and again before executing it."""
     if isinstance(operation, Commit):
@@ -3939,7 +3963,7 @@ def guard_operation(
     if isinstance(operation, Rebase):
         return guard_rebase(document, operation, git, runner)
     if isinstance(operation, OpenPr):
-        return guard_open_pr(document, operation, git, runner)
+        return guard_open_pr(run_dir, document, operation, git, runner)
     if isinstance(operation, GlobalInstall):
         return guard_global_install(document, operation, git, runner)
     return operation_guard(
@@ -4257,7 +4281,7 @@ def operation_open_locked(
     repo_dir = document["repo"]["dir"]
     git = SubprocessGitRunner(repo_dir)
     runner = SubprocessCommandRunner(repo_dir)
-    guard = guard_operation(document, operation, git, runner)
+    guard = guard_operation(run_dir, document, operation, git, runner)
     guard_doc = guard_document(guard)
     if not guard.ok:
         return reject_transition(
@@ -5989,6 +6013,7 @@ def effect_commit(
 
 
 def effect_operation(
+    run_dir: str,
     document: Mapping[str, Any],
     operation: Operation,
     frozen: Mapping[str, Any],
@@ -6005,7 +6030,7 @@ def effect_operation(
     if isinstance(operation, Rebase):
         return effect_rebase(document, operation, frozen, git)
     if isinstance(operation, OpenPr):
-        return effect_open_pr(document, operation, frozen, runner)
+        return effect_open_pr(run_dir, document, operation, frozen, runner)
     if isinstance(operation, GlobalInstall):
         return effect_global_install(document, operation, frozen, runner)
     return Failure(
@@ -6178,7 +6203,7 @@ def operation_execute_locked(
         post = dict(observed)
         detail = "the post-state of the operation was already there and its effect was not repeated"
     else:
-        guard = guard_operation(document, operation, git, runner)
+        guard = guard_operation(run_dir, document, operation, git, runner)
         replayed_guard = guard_document(guard)
         if not guard.ok:
             return reject_transition(
@@ -6205,7 +6230,7 @@ def operation_execute_locked(
                 created_at,
                 guard=replayed_guard,
             )
-        effected = effect_operation(document, operation, frozen, git, runner)
+        effected = effect_operation(run_dir, document, operation, frozen, git, runner)
         if isinstance(effected, Failure):
             return reject_transition(
                 run_dir,
@@ -6535,7 +6560,7 @@ def linked_artifacts(document: Mapping[str, Any]) -> Union[Pass[Dict[str, bytes]
     return Pass({declared: text.value.encode("utf-8")})
 
 
-def command_pr_body(run_dir: str, body_name: str) -> Outcome:
+def command_pr_body(run_dir: str) -> Outcome:
     """Project the verified ledger into the body of its pull request and write it beside the run."""
     if not os.path.isdir(run_dir):
         return refuse(None, "the run directory does not exist: " + run_dir)
@@ -6545,16 +6570,6 @@ def command_pr_body(run_dir: str, body_name: str) -> Outcome:
     if current.value is None:
         return refuse(None, "there is no run document in " + run_dir)
     document = current.value
-    if not is_safe_repository_path(body_name):
-        return refuse(
-            "TICKET_INVALID",
-            "the body file stays inside the run directory: " + repr(body_name),
-        )
-    if document["state"] != "verified":
-        return refuse(
-            "INVALID_TRANSITION",
-            "the body is projected from verified, the run is " + document["state"],
-        )
     if not push_registered(document):
         return refuse("INVALID_TRANSITION", "the run has not executed the registered push")
     open_pr_operations = [
@@ -6569,6 +6584,12 @@ def command_pr_body(run_dir: str, body_name: str) -> Outcome:
             + str(len(open_pr_operations))
             + " open-pr operation(s), and exactly one is required",
         )
+    body_name = open_pr_operations[0].get("bodyFile")
+    if not isinstance(body_name, str) or not is_safe_repository_path(body_name):
+        return refuse(
+            "TICKET_INVALID",
+            "the body file stays inside the run directory: " + repr(body_name),
+        )
     artifacts = linked_artifacts(document)
     if isinstance(artifacts, Failure):
         return refuse(artifacts.code, artifacts.detail)
@@ -6576,7 +6597,7 @@ def command_pr_body(run_dir: str, body_name: str) -> Outcome:
     built = build_pr_body(bundle)
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    target = os.path.join(run_dir, body_name)
+    target = open_pr_body_path(run_dir, body_name)
     if os.path.exists(target):
         existing = read_bytes(target)
         if isinstance(existing, Refusal):
@@ -6660,10 +6681,9 @@ def build_parser() -> argparse.ArgumentParser:
     decision_human.add_argument("--scope", required=True, dest="scope")
     decision_human.add_argument("--approval", required=True, dest="approval")
     decision_human.add_argument("--plan", required=False, dest="plan")
-    pr_body = commands.add_parser(
+    commands.add_parser(
         "pr-body", help="project the verified ledger into the body of its pull request"
     )
-    pr_body.add_argument("--body-file", required=True, dest="body_file")
     operation_execute = commands.add_parser(
         "operation-execute", help="execute one allowed operation once and record its post-state"
     )
@@ -6795,7 +6815,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 created_at,
             )
         elif arguments.command == "pr-body":
-            outcome = command_pr_body(arguments.run_dir, arguments.body_file)
+            outcome = command_pr_body(arguments.run_dir)
         elif arguments.command == "operation-open":
             outcome = command_operation_open(
                 arguments.run_dir,

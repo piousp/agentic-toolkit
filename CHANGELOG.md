@@ -9,11 +9,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`: a pure module projects a verified run's ledger into the body of its pull request behind a white list, with per-section byte budgets, explicit elision and sanitization before any cut.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`: the `pr-body` subcommand validates the document and the artifacts it links, refuses a stale or incomplete ledger, and writes the projected body inside the run directory without adding a receipt.
 - `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`: the runbook and the guide document the `pr-body` command, its sections, its budgets and the code of each refusal.
-- `tests/run_tests.sh`, `tests/fixtures/pablo-atelier/pr-body/`: seven cases pin the golden body, its repeatability without environment, its refusals, the model policy, the cuts, the elided lists and the redaction.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-atelier/pr-body/`: cases T61 to T76 pin the golden body, its repeatability without environment, its refusals, the model policy, the cuts, the elided lists, the redaction and the guards the projection leaves out, and T77 pins the open-pr body file inside the run directory.
 
 ### Fixed
 
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: the baseline and the final verification project the advancing receipt, the decisions section projects only the seat commands, the section budgets are an immutable table pinned by their literals, a section title over its budget is cut with the elision mark, the residue refusal names the class, a nested body path is written atomically, and the cases T68 and T69 pin the projection rules and the ledger invariants.
+- `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/run_tests.sh`, `tests/fixtures/pablo-atelier/pr-body`: the open-pr body file resolves inside the run directory for `pr-body`, the parser, the guard and `gh pr create`, the guards section leaves the open-pr authorization out, the objective check and the repairs project the advancing receipt, `cut_section` keeps the final item, a sealed request without `step` renders, and the cases T70 to T77 split and strengthen what they pin.
 
 ## 2026-12-14
 

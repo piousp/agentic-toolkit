@@ -890,7 +890,52 @@
       "requested": "operation-open",
       "outcome": "advanced",
       "code": null,
-      "guard": null,
+      "guard": {
+        "name": "operation",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "state",
+            "status": "passed",
+            "detail": "the run is verified"
+          },
+          {
+            "name": "push",
+            "status": "passed",
+            "detail": "the run branch is published at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "identity",
+            "status": "passed",
+            "detail": "atelier/workflow at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "base",
+            "status": "passed",
+            "detail": "the registered base is 1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "clean",
+            "status": "passed",
+            "detail": "the tree is clean"
+          },
+          {
+            "name": "check",
+            "status": "passed",
+            "detail": "the approved check is green"
+          },
+          {
+            "name": "body",
+            "status": "passed",
+            "detail": "the approved body was read"
+          },
+          {
+            "name": "pull-request",
+            "status": "passed",
+            "detail": "the branch carries no pull request"
+          }
+        ]
+      },
       "reason": "the operation and its guard were frozen before any question was asked",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
@@ -918,7 +963,52 @@
       "requested": "operation-decide",
       "outcome": "advanced",
       "code": null,
-      "guard": null,
+      "guard": {
+        "name": "operation",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "state",
+            "status": "passed",
+            "detail": "the run is verified"
+          },
+          {
+            "name": "push",
+            "status": "passed",
+            "detail": "the run branch is published at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "identity",
+            "status": "passed",
+            "detail": "atelier/workflow at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "base",
+            "status": "passed",
+            "detail": "the registered base is 1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "clean",
+            "status": "passed",
+            "detail": "the tree is clean"
+          },
+          {
+            "name": "check",
+            "status": "passed",
+            "detail": "the approved check is green"
+          },
+          {
+            "name": "body",
+            "status": "passed",
+            "detail": "the approved body was read"
+          },
+          {
+            "name": "pull-request",
+            "status": "passed",
+            "detail": "the branch carries no pull request"
+          }
+        ]
+      },
       "reason": "the seat allowed the operation and its execution intent was recorded",
       "paths": [],
       "attemptRef": null,

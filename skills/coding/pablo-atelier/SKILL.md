@@ -132,7 +132,7 @@ the document.
 | `M decision-analyst --scope plan\|operation --recommendation FILE` | record the analyst rows the passes left open |
 | `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | record the escape a person signs |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
-| `M pr-body --body-file PATH` | project the verified ledger into the pull request body and write it beside the run |
+| `M pr-body` | project the verified ledger into the pull request body and write it beside the run |
 
 ## The sequence
 
@@ -267,16 +267,22 @@ branch and nothing else; the draft pull request opens from that branch against t
 that carries the registered base commit. The run closes `completed` with the `verified` verdict when
 the pull request is recorded. A run whose manifest approved neither operation closes with `complete`.
 
-Before the pull request is opened, `M pr-body --body-file PATH` writes the body that operation will
-publish: a projection of the verified ledger, never prose written by a model. It requires the
-`verified` state, a registered `push` and exactly one approved `open-pr` in the sealed request, and
-`PATH` stays inside the run directory: an absolute path, a `..` segment and `.git` are refused with
-`TICKET_INVALID`. The command adds no receipt and changes no revision, and two runs over the same
-ledger produce identical bytes. The body carries nine mandatory sections in a fixed order — the plan
-and the step, the baseline, every guard with the code of its receipt, the objective check with its
-`argv`, `cwd`, `timeoutMs`, outcome and the recorded tail of both streams, the sealed review with its
-verdict, its gate, the `items.json` hash and every severity count, the two repair cycles or `none (0)`,
-the decision-seat decisions with their source, model, pass, probabilities, threshold, computed label
+Before the pull request is opened, `M pr-body` writes the body that operation will publish: a
+projection of the verified ledger, never prose written by a model. It requires the `verified` state,
+a registered `push` and exactly one approved `open-pr` in the sealed request, and its target is the
+`bodyFile` that operation names, resolved inside the run directory: the `open-pr` parser refuses an
+absolute path, a `..` segment and `.git` with `TOOL_REFUSED`, and `pr-body` refuses an escaping
+`bodyFile` with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
+the body `pr-body` writes, the body the guard reads and the body of the pull request are one file.
+The command adds no receipt and changes no revision, and two runs over the same ledger produce
+identical bytes. The body carries nine mandatory sections in a fixed order — the plan
+and the step, the baseline, every guard with the code of its receipt and without the authorization
+of the `open-pr` operation, the objective check with its
+`argv`, `cwd`, `timeoutMs`, the outcome and the recorded tail of both streams of the advancing guard
+receipt, the sealed review with its
+verdict, its gate, the `items.json` hash and every severity count, the two repair cycles or `none (0)`
+of their advancing receipts, the decision-seat decisions with their source, model, pass,
+probabilities, threshold, computed label
 and the request and response hashes, the final verification and the verdict — and it closes with the
 binding that names `evidenceSha256`, the hash of the complete projection before any cut. The bundle is
 a white list: the approved plan text, the repository directory, the review directories, raw diffs, raw
@@ -394,7 +400,8 @@ is no longer the evidence of the workspace, the authorization is invalidated wit
   green, the approved remote, the refspec `<runBranch>:<runBranch>` and a dry run proving the update is
   not forced. It pushes that one refspec, never forced.
 - **open-pr**, from `verified` with the push registered: the remote branch equals the registered local
-  head, clean tree, green check, a readable non-empty approved body, no base other than the registered
+  head, clean tree, green check, a readable non-empty approved body at the `bodyFile` the sealed
+  operation names inside the run directory, no base other than the registered
   one, and no pull request yet for that branch. It opens one draft pull request from the run branch
   against that base and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved

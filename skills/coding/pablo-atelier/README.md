@@ -110,7 +110,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M decision-analyst --scope plan\|operation --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. |
 | `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
-| `M pr-body --body-file PATH` | Projects the verified ledger into the body of the pull request inside the run directory, without a receipt and without moving the revision. |
+| `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read or an exact replay; `1`
 for a domain rejection, which commits a receipt; `2` for an invalid invocation, an unreadable input,
