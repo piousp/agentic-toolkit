@@ -163,6 +163,10 @@ python3 scripts/atelier_machine.py <run-dir> init --repo DIR --request FILE --pl
 `<run-dir>/config.json` unconditionally: the code defaults when the environment names none, and a
 `DECISION_INVALID` refusal when a value the environment does carry is one the seat cannot read.
 
+`init` refuses a manifest that declares `resolvedFindings` with `TICKET_INVALID` before any document
+is sealed, an empty array included: a run request that opens a run resolves nothing, and the
+findings a repair resolves are declared in the manifest `repair-start` seals.
+
 ### 3. baseline
 
 `M baseline` runs the approved check on the sealed base. A red baseline stops the run before any

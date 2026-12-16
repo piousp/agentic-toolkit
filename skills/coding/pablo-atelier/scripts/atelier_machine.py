@@ -976,13 +976,12 @@ def command_init(
     parsed = parse_run_request(request_text.value, plan.value, measured.value.identity())
     if isinstance(parsed, Failure):
         return refuse(parsed.code, parsed.detail)
-    if parsed.value.resolvedFindings:
+    manifest = json.loads(request_text.value)
+    if "resolvedFindings" in manifest:
         return refuse(
             "TICKET_INVALID", "the run request that opens a run declares no resolvedFindings"
         )
-    document = initial_document(
-        parsed.value, json.loads(request_text.value), plan_text.value, measured.value
-    )
+    document = initial_document(parsed.value, manifest, plan_text.value, measured.value)
     resolved_config = decision_configuration(os.environ)
     if isinstance(resolved_config, Failure):
         return refuse(resolved_config.code, resolved_config.detail)
@@ -2092,7 +2091,7 @@ def finding_document(finding: Finding) -> Dict[str, Any]:
 
 
 def finding_identities(findings: Sequence[Any]) -> Tuple[str, ...]:
-    """Return the identity r<round>:<id> of each finding row with a usable round and id, in order."""
+    """Return the identity r<round>:<id> of each object row with a positive integer round and a non-empty string id, in order."""
     identities: List[str] = []
     for row in findings:
         if not _is_record(row):

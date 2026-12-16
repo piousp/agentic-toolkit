@@ -8345,7 +8345,7 @@ finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
-expect "atelier state T27: an id conflict, a stale revision and a repair declaration mutate nothing" 0 \
+expect "atelier state T27: an id conflict, a stale revision and a repair declaration, empty or not, mutate nothing" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c '
 import hashlib
 import json
@@ -8583,7 +8583,44 @@ try:
     with open(document_path, "rb") as handle:
         after_declaring = handle.read()
     check(after_declaring == committed_bytes, "T27: the repair declaration mutated the document")
-    print("a reused id, a stale revision and a repair declaration were refused without touching the document")
+    empty_request = os.path.join(base, "request-empty.json")
+    empty = manifest_for(approved_bytes, head)
+    empty["resolvedFindings"] = []
+    write_json(empty_request, empty)
+    empty_run = os.path.join(base, "run-empty")
+    os.makedirs(empty_run)
+    empty_status, empty_output, empty_error = machine_run(
+        empty_run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        empty_request,
+        "--plan",
+        approved_plan,
+        "--request-id",
+        "R-4",
+        "--expected-revision",
+        "0",
+    )
+    check(
+        empty_status == 2,
+        "T27: the empty repair declaration exited "
+        + str(empty_status)
+        + " printing "
+        + repr(empty_output)
+        + " and "
+        + repr(empty_error),
+    )
+    check(
+        refusal_code(empty_output) == "TICKET_INVALID",
+        "T27: the empty repair declaration reported " + repr(empty_output),
+    )
+    check(
+        os.listdir(empty_run) == [],
+        "T27: the empty repair declaration sealed " + repr(os.listdir(empty_run)),
+    )
+    print("a reused id, a stale revision and a repair declaration, empty or not, were refused without sealing a document")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"

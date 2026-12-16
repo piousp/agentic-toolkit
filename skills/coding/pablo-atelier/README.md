@@ -92,7 +92,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | Command | What it does |
 |---|---|
 | `M status [--json]` | Reads and validates the document. It never writes. |
-| `M init --repo DIR --request FILE --plan FILE` | Validates the approved plan, the manifest and the measured repository identity, freezes the decision configuration, and writes revision 1. |
+| `M init --repo DIR --request FILE --plan FILE` | Validates the approved plan, the manifest (refusing one that declares `resolvedFindings` with `TICKET_INVALID`) and the measured repository identity, freezes the decision configuration, and writes revision 1. |
 | `M baseline` | Runs the approved check on the clean base. A red baseline stops the run before any implementation. |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes the single batch of plan questions, in the pass it is asked for. |
 | `M implement-start` | Seals the approved dispatch and prints its bytes. It refuses to open before its opening transition is recorded. |
