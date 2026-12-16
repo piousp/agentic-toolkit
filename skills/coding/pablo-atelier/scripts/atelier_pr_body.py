@@ -56,17 +56,32 @@ LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
 
 MARKDOWN_SPECIALS: Tuple[str, ...] = ("\\", "`", "*", "_", "[", "]", "<", ">")
 
-CREDENTIAL_TOKENS: Tuple[re.Pattern, ...] = (
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(
-        r"(?i)\b(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*[\"']?[A-Za-z0-9._-]{6,}"
+SECRET_SHAPES: Tuple[Tuple[str, int, int], ...] = (
+    (r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{%d,}", 16, 4),
+    (r"(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{%d,}", 20, 4),
+    (r"(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{%d,}", 16, 4),
+    (r"(?i)(?<![A-Za-z0-9_-])bearer\s+[A-Za-z0-9._~+/=-]{%d,}", 8, 8),
+    (
+        r"(?i)(?<![A-Za-z0-9_-])(?:api[_-]?key|access[_-]?token|secret|password)"
+        r"\s*[:=]\s*[\"']?[A-Za-z0-9._-]{%d,}",
+        6,
+        6,
     ),
-    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
 )
+
+SECRET_MARKERS: Tuple[str, ...] = (
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+)
+
+RESIDUE_MARKERS: Tuple[str, ...] = (
+    r"PRIVATE KEY-----",
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+)
+
+CREDENTIAL_TOKENS: Tuple[re.Pattern, ...] = tuple(
+    re.compile(shape % credential) for shape, credential, _ in SECRET_SHAPES
+) + tuple(re.compile(marker) for marker in SECRET_MARKERS)
 
 ABSOLUTE_PATH_TOKENS: Tuple[re.Pattern, ...] = (
     re.compile(
@@ -77,12 +92,10 @@ ABSOLUTE_PATH_TOKENS: Tuple[re.Pattern, ...] = (
     re.compile(r"[A-Za-z]:[\\/][^\s\"']*"),
 )
 
-RESIDUE_TOKENS: Tuple[re.Pattern, ...] = ABSOLUTE_PATH_TOKENS + (
-    re.compile(r"sk-[A-Za-z0-9_-]{4,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{4,}"),
-    re.compile(r"AKIA[0-9A-Z]{4,}"),
-    re.compile(r"PRIVATE KEY-----"),
-    re.compile(r"(?i)bearer\s+\S{4,}"),
+RESIDUE_TOKENS: Tuple[re.Pattern, ...] = (
+    ABSOLUTE_PATH_TOKENS
+    + tuple(re.compile(shape % residue) for shape, _, residue in SECRET_SHAPES)
+    + tuple(re.compile(marker) for marker in RESIDUE_MARKERS)
 )
 
 BACKTICK_RUN = re.compile(r"`+")

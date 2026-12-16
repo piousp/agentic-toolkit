@@ -10134,6 +10134,40 @@ def commit(repo, message):
     return git(repo, "rev-parse", "HEAD")
 
 
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def review_work(ctx, round_number=1, items="workflow-items-clean.json"):
+    """The work dir one review round leaves, from the real diff and one items fixture."""
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    base = ctx["head"]
+    slug = "repo-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repo"], "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base + ".." + head
+    )
+    write_text(os.path.join(work, "diff.patch"), patch)
+    write_json(os.path.join(work, "items.json"), read_json(os.path.join(fixtures, items)))
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": "repo"},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
 def request_document(plan_sha256, head, check_argv, allowed, area, dispatch, seam, run_id, operations=(), context=()):
     return {
         "schemaVersion": 1,
@@ -10282,7 +10316,7 @@ def bare_remote(base, name="remote.git"):
 
 
 def verified_run(base, name, operations, remote=None, check_argv=("python3", "-V")):
-    """A run the machine committed and whose document stands verified, ready to publish."""
+    """A run the machine walked to a sealed clean review and closed verified, ready to publish."""
     ctx = guarded_run(os.path.join(base, name), operations=operations, check_argv=check_argv)
     if remote is not None:
         git(ctx["repo"], "remote", "add", "origin", remote)
@@ -10294,11 +10328,16 @@ def verified_run(base, name, operations, remote=None, check_argv=("python3", "-V
     check(status == 0, "the verified fixture could not decide its commit: " + str(status) + " " + repr(output) + " " + repr(error))
     status, output, error = execute(ctx, request_id="C-3")
     check(status == 0, "the verified fixture could not commit: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "review-start", request_id="V-1")
+    check(status == 0, "the verified fixture could not open its review: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = change(
+        ctx["run"], "review-record", "--work", review_work(ctx), request_id="V-2"
+    )
+    check(status == 0, "the verified fixture could not record its review: " + str(status) + " " + repr(output) + " " + repr(error))
+    status, output, error = change(ctx["run"], "verify", request_id="W-1")
+    check(status == 0, "the verified fixture could not verify: " + str(status) + " " + repr(output) + " " + repr(error))
     document = document_of(ctx["run"])
-    check(document["state"] == "guarded", "the verified fixture is " + repr(document["state"]))
-    document["state"] = "verified"
-    document["verdict"] = "verified"
-    write_json(os.path.join(ctx["run"], "run.json"), document)
+    check(document["state"] == "verified", "the verified fixture is " + repr(document["state"]))
     ctx["verifiedHead"] = document["repo"]["head"]
     return ctx
 
@@ -10820,8 +10859,8 @@ try:
     pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
 
     def place_body(ctx):
-        with open(os.path.join(ctx["run"], "pr-body.md"), "w", encoding="utf-8") as handle:
-            handle.write("the body of the draft pull request" + chr(10))
+        status, output, error = call(ctx["run"], "pr-body")
+        check(status == 0, "T44: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
 
     state = gh_shim(base)
 
@@ -11454,8 +11493,8 @@ try:
     )
     print("T77: the open-pr guard reads the body inside the run directory")
 
-    with open(body_path, "w", encoding="utf-8") as handle:
-        handle.write("the body of the draft pull request\n")
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T77: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
     status, output, error = call_in(
         decoy,
         ctx["run"],
@@ -16190,7 +16229,7 @@ check(key not in late.value.text, "T67: the credential of the elided stream esca
 check("[redacted:credential]" in late.value.text, "T67: the credential of the elided stream was cut away")
 straddling = ledger()
 straddling["receipts"][13]["guard"]["checks"][2]["detail"] = (
-    "a" * 1511 + "sk-" + "k" * 1600 + "\n" + "b" * 8
+    "a" * 1510 + " sk-" + "k" * 1600 + "\n" + "b" * 8
 )
 built = pr_body.build_pr_body(bundle(open_run(straddling)))
 check(isinstance(built, pr_body.Pass), "T67: the straddling credential was refused: " + repr(built))
@@ -16697,6 +16736,313 @@ check("step: None" in header, "T76: the header carries " + repr(header))
 objective = section_of(text, "objective check")
 check("timeoutMs: None" in objective, "T76: the objective check carries " + repr(objective))
 print("T76: a ledger whose sealed request carries no step renders instead of raising")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T77: credential and residue patterns keep ordinary words whole" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+document = ledger()
+compound = "-".join(("task", "management", "workflow"))
+document["request"]["step"]["ticket"]["title"] = "the task-list renders"
+document["request"]["step"]["ticket"]["objective"] = compound
+document["receipts"][13]["guard"]["checks"][2]["detail"] = "the check leaves the bearer token alone"
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T77: an ordinary word was refused: " + repr(built))
+text = built.value.text
+header = text.split("\n\n## baseline", 1)[0]
+check(
+    "ticket title: the task-list renders" in header,
+    "T77: the header carries " + repr(header),
+)
+check(
+    "ticket objective: " + compound in header,
+    "T77: the header carries " + repr(header),
+)
+check(
+    "the check leaves the bearer token alone" in text,
+    "T77: the body carries " + repr(section_of(text, "guards")),
+)
+check(
+    "[redacted:credential]" not in text,
+    "T77: an ordinary word was redacted: " + repr(text),
+)
+check(pr_body.residue_of(text) is None, "T77: the body carries a residue: " + repr(pr_body.residue_of(text)))
+print("T77: a credential pattern keeps an ordinary word whole")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T78: open-pr publishes the absolute body path pr-body reported" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t78-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "relative", (push, pull))
+    elsewhere = os.path.join(base, "elsewhere")
+    os.makedirs(elsewhere, exist_ok=True)
+    run = os.path.relpath(ctx["run"], elsewhere)
+    request_path = os.path.join(base, "pull.json")
+    write_json(request_path, pull)
+
+    def call_in(*args):
+        completed = subprocess.run(
+            (sys.executable, machine, run) + tuple(args), capture_output=True, text=True, cwd=elsewhere
+        )
+        return completed.returncode, completed.stdout, completed.stderr
+
+    status, output, error = call_in("pr-body")
+    check(status == 0, "T78: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    reported = json.loads(output)["bodyFile"]
+    check(
+        os.path.isabs(reported) and reported == os.path.join(ctx["run"], "pr-body.md"),
+        "T78: pr-body reported " + repr(reported),
+    )
+    status, output, error = call_in(
+        "operation-open",
+        "--operation",
+        request_path,
+        "--request-id",
+        "O-1",
+        "--expected-revision",
+        str(revision_of(ctx["run"])),
+    )
+    check(status == 0, "T78: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = call_in(
+        "operation-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        allowing(base, "allow-t78.json"),
+        "--request-id",
+        "O-2",
+        "--expected-revision",
+        str(revision_of(ctx["run"])),
+    )
+    check(status == 0, "T78: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    status, output, error = call_in(
+        "operation-execute",
+        "--request-id",
+        "O-3",
+        "--expected-revision",
+        str(revision_of(ctx["run"])),
+    )
+    check(status == 0, "T78: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    creates = [line for line in calls if line.startswith("pr create")]
+    check(len(creates) == 1, "T78: the tool was called " + repr(creates))
+    check(
+        creates[0] == "pr create --draft --head run-branch --base main --title the run --body-file " + reported,
+        "T78: the tool was called with " + repr(creates[0]),
+    )
+    print("T78: the draft pull request publishes the absolute body path pr-body reported")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T79: a body written for an earlier ledger never reaches gh" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-pr-body-t79-")
+try:
+    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
+    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+    state = gh_shim(base)
+    ctx = published_run(base, "stale", (push, pull))
+    status, output, error = call(ctx["run"], "pr-body")
+    check(status == 0, "T79: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(os.path.exists(os.path.join(ctx["run"], "pr-body.md")), "T79: pr-body wrote no body")
+    stale = os.path.join(ctx["repo"], "src", "stale.txt")
+    write_text(stale, "a change the ledger records\n")
+    status, output, error = change(ctx["run"], "complete", request_id="W-9")
+    check(
+        status == 1,
+        "T79: completing a dirty tree exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    os.remove(stale)
+    status, output, error = open_document_operation(ctx, pull, "stale.json")
+    check(status == 1, "T79: the stale body exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "WORKSPACE_MISMATCH", "T79: the stale body carries " + repr(code_of(output)))
+    checks = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    check(checks["body"]["status"] == "failed", "T79: the body check is " + repr(checks.get("body")))
+    check(
+        checks["body"]["detail"].startswith("WORKSPACE_MISMATCH: "),
+        "T79: the body check says " + repr(checks["body"]["detail"]),
+    )
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    check(
+        [line for line in calls if line.startswith("pr create")] == [],
+        "T79: the tool created " + repr(calls),
+    )
+    print("T79: a body written for an earlier ledger never reaches gh")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T80: verify_pr_body refuses a body that is not bytes" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+evidence = bundle(open_run(ledger()))
+built = pr_body.build_pr_body(evidence)
+check(isinstance(built, pr_body.Pass), "T80: the ledger was refused: " + repr(built))
+refused = pr_body.verify_pr_body(evidence, "text")
+check(isinstance(refused, pr_body.Failure), "T80: a body that is not bytes was accepted: " + repr(refused))
+check(refused.code == "TICKET_INVALID", "T80: a body that is not bytes reports " + repr(refused))
+print("T80: verify_pr_body refuses a body that is not bytes")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T81: the exact body limit is admitted and one byte more refused" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+items = read_bytes(os.path.join(FIXTURE, "items.json"))
+huge = {name: 10 ** 7 for name in pr_body.SECTION_BUDGETS}
+
+
+def built_of(document):
+    return pr_body.build_pr_body(
+        pr_body.EvidenceBundle(document, {document["review"]["itemsSha256"]: items}), budgets=huge
+    )
+
+
+check(
+    pr_body.PR_BODY_MAX_BYTES == 49152,
+    "T81: the documented limit is " + repr(pr_body.PR_BODY_MAX_BYTES),
+)
+document = ledger()
+document["receipts"] = document["receipts"] + [copy_document(document["receipts"][13]) for _ in range(70)]
+built = built_of(document)
+check(isinstance(built, pr_body.Pass), "T81: the long ledger was refused: " + repr(built))
+size = len(built.value.text.encode("utf-8"))
+while size < 46200:
+    document["receipts"] = document["receipts"] + [copy_document(document["receipts"][13])]
+    built = built_of(document)
+    size = len(built.value.text.encode("utf-8"))
+document["runId"] = "R" * (len(document["runId"]) + pr_body.PR_BODY_MAX_BYTES - size)
+exact = built_of(document)
+check(isinstance(exact, pr_body.Pass), "T81: the body of exactly 49152 bytes was refused: " + repr(exact))
+check(
+    len(exact.value.text.encode("utf-8")) == pr_body.PR_BODY_MAX_BYTES,
+    "T81: the body of exactly 49152 bytes is " + str(len(exact.value.text.encode("utf-8"))),
+)
+document["runId"] = document["runId"] + "R"
+over = built_of(document)
+check(isinstance(over, pr_body.Failure), "T81: a body of 49153 bytes was rendered: " + repr(over))
+check(over.code == "EVIDENCE_TOO_LARGE", "T81: a body of 49153 bytes reports " + repr(over))
+print("T81: the exact body limit is admitted and one byte more refused")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T82: the elision marks are pinned as literals" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+cut = pr_body.cut_stream("\u00f1" * 1536 + "a")
+check("\u2026[elided]\u2026" in cut, "T82: the cut carries " + repr(cut))
+document = ledger()
+document["runId"] = "R" * 1100
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T82: the ledger was refused: " + repr(built))
+header = built.value.text.split("\n\n## baseline", 1)[0]
+check("\u2026[elided]\u2026" in header, "T82: the header carries " + repr(header))
+check("\u2026[11 item(s) elided]\u2026" in header, "T82: the header carries " + repr(header))
+print("T82: the elision marks are pinned as literals")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T83: api key, password and email shapes are redacted" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+secret = "pass" + "word=hunter2"
+email = "ops" + "@" + "example.com"
+document = ledger()
+document["receipts"][13]["guard"]["checks"][2]["detail"] = (
+    "the check read\n" + secret + " and " + email
+)
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T83: the detail was refused: " + repr(built))
+text = built.value.text
+guards = section_of(text, "guards")
+check(secret not in text, "T83: the body carries " + repr(secret))
+check(email not in text, "T83: the body carries " + repr(email))
+check("hunter2" not in text, "T83: the body carries the secret body: " + repr(guards))
+check(
+    guards.count("[redacted:credential]") == 2,
+    "T83: the guards section reports "
+    + repr(guards.count("[redacted:credential]"))
+    + " redaction(s)",
+)
+check(pr_body.residue_of(text) is None, "T83: the body carries a residue: " + repr(pr_body.residue_of(text)))
+print("T83: api key, password and email shapes are redacted")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T84: a rejected receipt after the advancing one never wins" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+document = ledger()
+rejected_verify = copy_document(document["receipts"][19])
+rejected_verify["requestId"] = "R-26"
+rejected_verify["revision"] = 26
+rejected_verify["outcome"] = "rejected"
+rejected_verify["code"] = "OBJECTIVE_RECHECK_FAILED"
+rejected_verify["guard"]["status"] = "failed"
+rejected_baseline = copy_document(document["receipts"][1])
+rejected_baseline["requestId"] = "R-27"
+rejected_baseline["revision"] = 27
+rejected_baseline["outcome"] = "rejected"
+rejected_baseline["code"] = "BASELINE_FAILED"
+rejected_baseline["guard"]["status"] = "failed"
+document["receipts"] = document["receipts"] + [rejected_verify, rejected_baseline]
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T84: the ledger was refused: " + repr(built))
+text = built.value.text
+final = section_of(text, "final verification")
+check(
+    "verification receipt: 20, outcome: advanced" in final,
+    "T84: the final verification is " + repr(final),
+)
+check(
+    "verification guard: passed (verification)" in final,
+    "T84: the final verification guard is " + repr(final),
+)
+baseline = section_of(text, "baseline")
+check("baseline receipt: 2, outcome: advanced" in baseline, "T84: the baseline is " + repr(baseline))
+check("baseline guard: passed (baseline)" in baseline, "T84: the baseline guard is " + repr(baseline))
+check("receipt 26" not in text, "T84: the body projects receipt 26")
+check("receipt 27" not in text, "T84: the body projects receipt 27")
+check("OBJECTIVE_RECHECK_FAILED" not in text, "T84: the body carries a rejected verification code")
+check("BASELINE_FAILED" not in text, "T84: the body carries a failed baseline code")
+print("T84: a rejected receipt after the advancing one never wins")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T85: inline Markdown specials are escaped" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+document = ledger()
+document["request"]["step"]["ticket"]["objective"] = "*em* [x](y) <z> and `tick`"
+built = pr_body.build_pr_body(bundle(open_run(document)))
+check(isinstance(built, pr_body.Pass), "T85: the ledger was refused: " + repr(built))
+header = built.value.text.split("\n\n## baseline", 1)[0]
+rows = [row for row in header.split("\n") if row.startswith("ticket objective: ")]
+check(len(rows) == 1, "T85: the header carries " + repr(header))
+check(
+    rows[0] == "ticket objective: \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\`",
+    "T85: the objective row is " + repr(rows[0]),
+)
+check("<z>" not in rows[0], "T85: the objective row carries " + repr(rows[0]))
+print("T85: inline Markdown specials are escaped")
+' "$atelier_fix" "$ROOT"
+
+expect "atelier pr body T86: a missing or non-string bodyFile is refused before writing" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+document = ledger()
+operations = [copy_document(entry) for entry in document["request"]["operations"]]
+for entry in operations:
+    if entry["kind"] == "open-pr":
+        entry.pop("bodyFile")
+document["request"]["operations"] = operations
+document["requestSha256"] = hashlib.sha256(
+    decision.canonical_json(document["request"]).encode("utf-8")
+).hexdigest()
+run = open_run(document)
+status, output, error = call(run, "pr-body")
+check(
+    status == 2,
+    "T86: a sealed open-pr without a body file exited " + str(status) + ": " + repr(output) + " " + repr(error),
+)
+check(code_of(output) == "TICKET_INVALID", "T86: a sealed open-pr without a body file reports " + repr(output))
+check(
+    not os.path.exists(os.path.join(run, "pr-body.md")),
+    "T86: a sealed open-pr without a body file wrote a body",
+)
+print("T86: a missing or non-string bodyFile is refused before writing")
 ' "$atelier_fix" "$ROOT"
 
 # --- summary ---

@@ -401,9 +401,10 @@ is no longer the evidence of the workspace, the authorization is invalidated wit
   not forced. It pushes that one refspec, never forced.
 - **open-pr**, from `verified` with the push registered: the remote branch equals the registered local
   head, clean tree, green check, a readable non-empty approved body at the `bodyFile` the sealed
-  operation names inside the run directory, no base other than the registered
+  operation names inside the run directory whose bytes are the projection of the verified ledger, a
+  body check that fails with `WORKSPACE_MISMATCH` otherwise, no base other than the registered
   one, and no pull request yet for that branch. It opens one draft pull request from the run branch
-  against that base and records its number and URL.
+  against that base, publishing the bytes the guard verified, and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved
   base. It rebases, updates base and head, invalidates the review, returns the run to `guarded` and
   keeps the repair count.

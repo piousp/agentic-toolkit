@@ -3631,7 +3631,7 @@ def pull_request(
 
 def open_pr_body_path(run_dir: str, body_file: str) -> str:
     """Return the one path an open-pr operation names for its body, inside the run directory."""
-    return os.path.join(run_dir, body_file)
+    return os.path.abspath(os.path.join(run_dir, body_file))
 
 
 def guard_open_pr(
@@ -3681,6 +3681,7 @@ def guard_open_pr(
     if isinstance(green, Failure):
         entries.append(GuardCheckEntry("check", "failed", green.code + ": " + green.detail))
     body = read_bytes(open_pr_body_path(run_dir, operation.bodyFile))
+    verified_body: Optional[str] = None
     if isinstance(body, Refusal):
         entries.append(
             GuardCheckEntry(
@@ -3694,6 +3695,14 @@ def guard_open_pr(
         entries.append(
             GuardCheckEntry("body", "failed", "TOOL_REFUSED: the approved body is empty")
         )
+    else:
+        checked = verified_pr_body(document, body.value)
+        if isinstance(checked, Failure):
+            entries.append(
+                GuardCheckEntry("body", "failed", "WORKSPACE_MISMATCH: " + checked.detail)
+            )
+        else:
+            verified_body = checked.value.text
     remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + document["repo"]["branch"]))
     if isinstance(remote, Failure):
         entries.append(GuardCheckEntry("push", "failed", remote.code + ": " + remote.detail))
@@ -3727,7 +3736,8 @@ def guard_open_pr(
     frozen = frozen_evidence(document, branch, head, base.value, (), None, green.value[0], True)
     frozen["baseRef"] = base.value
     frozen["remote"] = APPROVED_REMOTE
-    frozen["bodySha256"] = sha256_hex(body.value.decode("utf-8", "replace"))
+    frozen["body"] = verified_body
+    frozen["bodySha256"] = sha256_hex(verified_body)
     return operation_guard(
         (
             GuardCheckEntry("state", "passed", "the run is verified"),
@@ -3782,6 +3792,11 @@ def effect_open_pr(
     """Open the draft pull request of the run branch against the registered base, once."""
     ticket = step_ticket(document)
     timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
+    body = frozen.get("body")
+    if not isinstance(body, str):
+        return Failure("WORKSPACE_MISMATCH", "the operation carries no verified pull request body")
+    target = open_pr_body_path(run_dir, operation.bodyFile)
+    write_text_atomic(run_dir, operation.bodyFile, body)
     argv = (
         "gh",
         "pr",
@@ -3794,7 +3809,7 @@ def effect_open_pr(
         "--title",
         operation.title,
         "--body-file",
-        open_pr_body_path(run_dir, operation.bodyFile),
+        target,
     )
     created = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
     if not isinstance(created.outcome, Exit) or created.outcome.code != 0:
@@ -6558,6 +6573,14 @@ def linked_artifacts(document: Mapping[str, Any]) -> Union[Pass[Dict[str, bytes]
             "the linked items.json does not hash to the sha256 the review sealed",
         )
     return Pass({declared: text.value.encode("utf-8")})
+
+
+def verified_pr_body(document: Mapping[str, Any], body: bytes) -> Union[Pass[Any], Failure]:
+    """Return the projection the approved body bytes prove they are, or the refusal."""
+    artifacts = linked_artifacts(document)
+    if isinstance(artifacts, Failure):
+        return artifacts
+    return verify_pr_body(EvidenceBundle(document, artifacts.value), body)
 
 
 def command_pr_body(run_dir: str) -> Outcome:
