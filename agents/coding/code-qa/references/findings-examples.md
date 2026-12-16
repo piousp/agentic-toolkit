@@ -9,23 +9,23 @@ example instead of constructing a scenario, you are manufacturing.
 
 ## Anatomy of a finding
 
-Take example 1 below and note its parts: the six every finding carries, plus the prescription a
+Take example 1 below and note its parts: the six every finding carries, plus the `Fix` a
 BLOCK or HIGH adds.
 
 1. **Severity** - `[BLOCK]`. It meets the BLOCK clause: the default path loses data (the audit
-   record) for ordinary inputs, and the caller is named on the Premises line.
+   record) for ordinary inputs, and the caller is named on the Evidence line.
 2. **Anchor** - `services/orders/ShipmentService.kt:88:`. Path with extension, line, colon.
 3. **One-line defect** - names the wrongness without proposing a fix.
 4. **Failure scenario** - named inputs and state, an entry path that exists, and the wrong
    output they produce. This is the load-bearing part. "Could produce wrong totals" is not a
    scenario; `admin = false, isInternalIp = true` is.
-5. **Premises** - every fact the scenario rests on, each with its `file:line` tagged `(diff)`
+5. **Evidence** - every fact the scenario rests on, each with its `file:line` tagged `(diff)`
    or `(1 hop, read)`, plus the quoted rule when the severity rests on one. A premise that
    fits neither tag makes the item an Open Question (AGENT.md Scope law).
 6. **Lens** - the hunting category it came from.
-7. **Prescription** - required on every BLOCK and HIGH: the branch (API change, deterministic
+7. **Fix** - the prescription, required on every BLOCK and HIGH: the branch (API change, deterministic
    check, regression test), the one-sentence remedy and where it lives, and the seam when the
-   branch is a regression test. Never on a LOW finding or a doubt, and on a MEDIUM only at your
+   branch is a regression test. Never on a LOW or a NIT finding or a doubt, and on a MEDIUM only at your
    judgment.
 
 A scenario is concrete when every variable has a value, the state is named, and a real caller
@@ -48,10 +48,10 @@ ship()
    Failure scenario: a regular employee on the office network (admin = false,
    isInternalIp = true) ships order 1042; the AND gate skips writeAudit() and ship() still
    runs → every order shipped by a non-admin internal user leaves no audit record.
-   Premises: ShipmentService.kt:86-89 (diff); OrderController.kt:57 calls ship() on every
+   Evidence: ShipmentService.kt:86-89 (diff); OrderController.kt:57 calls ship() on every
    checkout (1 hop, read)
    Lens: logic
-   Prescription: API change - ship(order, audit: AuditRecord) makes the audit a precondition in
+   Fix: API change - ship(order, audit: AuditRecord) makes the audit a precondition in
      the signature, so the call cannot compile without it.
 ```
 
@@ -77,10 +77,10 @@ When `fetch()` is defined in the same repo and read (1 hop), it is a finding:
    Failure scenario: syncPage(7) while the upstream answers 503; fetch() throws
    HttpServerError before line 42 runs, so retry(7) never fires → the job stops on its
    first transient error.
-   Premises: SyncJob.kt:40-43 (diff); SyncClient.kt:27 throws HttpServerError on status
+   Evidence: SyncJob.kt:40-43 (diff); SyncClient.kt:27 throws HttpServerError on status
    >= 500 (1 hop, read); NightlyScheduler.kt:12 calls syncPage() (1 hop, read)
    Lens: logic
-   Prescription: API change - SyncClient.fetch returns a Result instead of throwing, so every
+   Fix: API change - SyncClient.fetch returns a Result instead of throwing, so every
      caller must handle the failure branch to compile.
 ```
 
@@ -99,10 +99,10 @@ Price quote = cache.get(key).get();   // Optional<Price>
    Failure scenario: first quote for SKU-9981 after a restart (cold cache); cache.get(key)
    is empty and .get() throws NoSuchElementException → checkout returns 500 where the
    removed fallback read the price from the database.
-   Premises: CacheQuoteProvider.java:57 (diff, fallback removed); CheckoutController.java:44
+   Evidence: CacheQuoteProvider.java:57 (diff, fallback removed); CheckoutController.java:44
    calls quote() (1 hop, read)
    Lens: data
-   Prescription: API change - the cache exposes quoteOrLoad(key), which owns the fallback, so no
+   Fix: API change - the cache exposes quoteOrLoad(key), which owns the fallback, so no
      caller can unwrap an empty Optional.
 ```
 
@@ -120,7 +120,7 @@ def applyPromo(order):
    Failure scenario: order A has one line with qty 3 (subtotal 300), order B three lines
    with qty 1 (subtotal 300); both are 3 units and both got the promo before, now A gets 0
    and B keeps it → before → after: intended?
-   Premises: Applicator.kt:23 (diff); no ticket line covers the change
+   Evidence: Applicator.kt:23 (diff); no ticket line covers the change
    Lens: data
 ```
 
@@ -139,11 +139,11 @@ def gate(order):
    Failure scenario: a customer billed in a sanctioned country (billing = IR) ships to the
    US (ship = US); GeoGate.kt:112 allows the order → a sanctioned customer completes the
    purchase the ticket exists to stop.
-   Premises: GeoGate.kt:112 (diff); the ticket, Goal: "customers billed in a sanctioned
+   Evidence: GeoGate.kt:112 (diff); the ticket, Goal: "customers billed in a sanctioned
    country must not complete a purchase"; AC 1 ("reject when the shipping country is
    sanctioned") is met to the letter only
    Lens: business-rule
-   Prescription: API change - gate(billingCountry) takes the country that defines eligibility as
+   Fix: API change - gate(billingCountry) takes the country that defines eligibility as
      its parameter, so a caller cannot pass the ship country by mistake.
 ```
 HIGH, not BLOCK: a quoted-rule violation is rated at least HIGH, and no data is lost.
@@ -159,7 +159,7 @@ if account.balance >= 0:          # before: balance > 0
 6. [MEDIUM] services/accounts/Withdrawal.kt:31: zero-balance accounts can now withdraw
    Failure scenario: balance = 0, withdrawal = 50; the gate passes and the balance becomes
    -50, where before the request was rejected → before → after: intended?
-   Premises: Withdrawal.kt:31 (diff); Withdrawal.kt:40 allowWithdrawal() debits without a
+   Evidence: Withdrawal.kt:31 (diff); Withdrawal.kt:40 allowWithdrawal() debits without a
    balance check (1 hop, read); no ticket or wiki line states the rule
    Lens: business-rule
 ```
@@ -198,10 +198,10 @@ Consumer in the same repo, read (1 hop): a finding:
    Failure scenario: order 1042 is published as {"id": "1042"}; InvoiceMapper reads
    json["orderId"], gets null and stores the invoice with orderId = null → every invoice
    after deploy loses its order link.
-   Premises: OrderEvent.kt:33 (diff); billing/InvoiceMapper.kt:41 reads "orderId"
+   Evidence: OrderEvent.kt:33 (diff); billing/InvoiceMapper.kt:41 reads "orderId"
    (1 hop, read)
    Lens: regression
-   Prescription: deterministic check - pin the wire contract in the event schema (orderId
+   Fix: deterministic check - pin the wire contract in the event schema (orderId
      required), so renaming the field fails the build instead of the invoice.
 ```
 
@@ -221,10 +221,10 @@ def credit(acct, amount):
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes and both write 150 → final balance 150 instead of 200, one
    credit lost.
-   Premises: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()
+   Evidence: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()
    on the multi-threaded request pool (1 hop, read)
    Lens: concurrency
-   Prescription: API change - route the credit through repository.credit(acct, amount), which
+   Fix: API change - route the credit through repository.credit(acct, amount), which
      issues the atomic increment, so a read-modify-write has no expression in the domain API.
 ```
 Without the controller line there is no evidenced concurrent caller, and the race is an Open
@@ -243,10 +243,10 @@ def applyPayment(order):
 10. [MEDIUM] services/payments/Charger.kt:63: idempotency key dropped from the charge call
     Failure scenario: the gateway call for order 881 times out after the charge lands; the
     retry calls applyPayment(881) again with no key → the customer is charged twice.
-    Premises: Charger.kt:63 (diff, key removed); Charger.kt:58 wraps applyPayment() in
+    Evidence: Charger.kt:63 (diff, key removed); Charger.kt:58 wraps applyPayment() in
     retry(maxAttempts = 3) on timeout (1 hop, read)
     Lens: concurrency
-    Prescription: API change - charge() takes the idempotency key as a
+    Fix: API change - charge() takes the idempotency key as a
       required parameter, so the call that drops it cannot compile.
 ```
 
@@ -265,10 +265,10 @@ def bestDeal(deals):
     Failure scenario: deals A and B, both priced 10, arrive as [A, B] in one quote and
     [B, A] in the next; the stable sort keeps input order → the same input set wins A, then
     B, and the customer sees two different quotes.
-    Premises: DealPicker.kt:28 (diff); QuoteService.kt:40 passes deals in the order the two
+    Evidence: DealPicker.kt:28 (diff); QuoteService.kt:40 passes deals in the order the two
     pricing feeds respond (1 hop, read)
     Lens: oracle
-    Prescription: regression test - a property test asserting the winning deal is invariant under
+    Fix: regression test - a property test asserting the winning deal is invariant under
       permutation of the input set, through bestDeal()'s public seam.
 ```
 
@@ -285,7 +285,7 @@ def search(q, filters):
     Failure scenario: 25 rows match q and the 5 that also match filter f sit beyond row 20;
     search(q, f) filters page 1 only → it returns 0 rows, although every unfiltered row
     that matches f must appear in the filtered result.
-    Premises: Resolver.kt:52-53 (diff); SearchIndex.kt:18 returns 20 rows per page
+    Evidence: Resolver.kt:52-53 (diff); SearchIndex.kt:18 returns 20 rows per page
     (1 hop, read)
     Lens: oracle
 ```
@@ -306,10 +306,10 @@ def enrich(order):
     Failure scenario: the catalog answers order 5531 with a body that has no items field;
     rows.items is null and withLines() dereferences it → the order page returns 500
     instead of the order without lines.
-    Premises: Enricher.kt:90 (diff, orEmpty() removed); CatalogResponse.kt:12 declares
+    Evidence: Enricher.kt:90 (diff, orEmpty() removed); CatalogResponse.kt:12 declares
     items nullable (1 hop, read); OrderPageController.kt:31 calls enrich() (1 hop, read)
     Lens: degradation
-    Prescription: API change - CatalogResponse.items becomes a non-null list defaulting to empty,
+    Fix: API change - CatalogResponse.items becomes a non-null list defaulting to empty,
       so a partial body cannot produce null.
 ```
 
@@ -320,17 +320,17 @@ def enrich(order):
 ```
 
 The changed output contract, with no consumer found, is a LOW finding; the search goes on
-the Premises line:
+the Evidence line:
 ```
 14. [LOW] services/ingest/Handler.kt:61: missing-file response changed from 404 to 400
     Failure scenario: a request for /in/missing.csv, absent from the store, now gets 400
     instead of 404 → a caller can no longer tell "not found" from "bad request";
     before → after: intended?
-    Premises: Handler.kt:61 (diff); no caller in this repo branches on either code
+    Evidence: Handler.kt:61 (diff); no caller in this repo branches on either code
     (grep "404|400" over services/, read)
     Lens: degradation
 ```
-No prescription: LOW findings carry none by design, and for an intentional contract change the
+No `Fix`: LOW findings carry none by design, and for an intentional contract change the
 remedy is the owner's decision, not a mechanical fix.
 
 Operator dashboards live outside the repo, so the bigger impact stays a doubt:
@@ -355,10 +355,16 @@ Suspicion: "the dedup guard may double-apply when a message is redelivered."
      Failure scenario: the consumer restarts after apply(msg 314) but before the ack; the
      broker re-sends msg 314 and the empty in-memory set does not recognize it → the
      change is applied twice.
-     Premises: QueueConsumer.kt:22 (diff, in-memory set); QueueConsumer.kt:30 acks after
+     Evidence: QueueConsumer.kt:22 (diff, in-memory set); QueueConsumer.kt:30 acks after
      apply() (1 hop, read)
      Lens: concurrency
   ```
+
+A doubt whose answer decides the merge, because intent cannot be established for a risky change,
+carries the `[GATING]` prefix and moves the verdict to NEEDS WORK:
+```
+- [GATING] services/queue/QueueConsumer.kt:22 - redelivered messages are applied twice if the ticket requires at-least-once delivery; does it? - ask the ticket owner which delivery guarantee applies
+```
 
 Some doubts never resolve, and that is fine. They stay open, named, with the lookup that
 would settle them. A report with a sharp Open Questions section and zero findings is a valid

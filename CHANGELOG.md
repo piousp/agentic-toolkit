@@ -2,6 +2,24 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-16
+
+### Added
+
+- `scripts/check_report_contract.py`, `tests/fixtures/report-contract/`: a check that the report contract block of code-reviewer, code-qa and tests-reviewer is byte for byte identical.
+
+### Changed
+
+- `agents/coding/code-reviewer/AGENT.md`: the report follows the shared contract with BLOCK to NIT, Open Questions, notes and a PASS, NEEDS WORK or BLOCK verdict.
+- `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md`, `agents/coding/code-qa/references/prescriptions-examples.md`: the report follows the shared contract with the Evidence and Fix labels.
+- `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/findings-examples.md`, `agents/coding/tests-reviewer/references/doctrine.md`: the report follows the shared contract and cost-and-style findings are NIT.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: one shared reader parses the three reports and checks the verdict rule.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: an item marked by two agents rises one tier and by three agents two tiers, capped at BLOCK, and the report names the severity it rose from.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/merge.md`: the docs describe convergence, the verdict rule, notes as FYI items and the single declined line.
+- `AGENTS.md`, `scripts/pre_push.sh`, `.github/workflows/ci.yml`, `docs/conventions.md`, `docs/installation.md`: the report contract check joins the checks, the hook and CI, and the docs count seven offline checks.
+- `agents/coding/README.md`: a MEDIUM, LOW or NIT finding never opens a fix dispatch.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/`, `tests/fixtures/pablo-code-review/pipeline/`: the tests and fixtures cover the shared contract, convergence and the verdict rule.
+
 ## 2026-12-15
 
 ### Added

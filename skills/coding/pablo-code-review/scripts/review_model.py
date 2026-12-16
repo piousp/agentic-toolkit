@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
-from report_parsers import NO_LOCATION, Location, Record, Severity
+from report_parsers import NO_LOCATION, SCALE, Location, Record, Severity
 
 SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "tests-reviewer": 3}
 MERGE_SCHEMA = "pablo-code-review/merge/v1"
@@ -181,6 +181,7 @@ class Item:
     members: tuple[Record, ...]
     demoted_from: str | None
     merge_reason: str | None
+    raised_from: str | None = None
 
 
 def display(where: Location) -> str:
@@ -196,14 +197,26 @@ def lead_of(members: tuple[Record, ...]) -> Record:
     return min(members, key=lambda record: (Severity[record.severity].rank, SOURCE_RANK[record.source]))
 
 
+def converged(members: tuple[Record, ...]) -> tuple[str, str | None]:
+    """The severity of an item and the severity it rose from: it climbs one tier per distinct agent beyond the first, from the
+    lead's severity, capped at BLOCK; only the severities of the scale count, so a question, a gap or a note never lifts it."""
+    lead = lead_of(members).severity
+    if lead not in SCALE:
+        return lead, None
+    agents = {record.source for record in members if record.severity in SCALE}
+    climbed = SCALE[max(0, SCALE.index(lead) - (len(agents) - 1))]
+    return climbed, None if climbed == lead else lead
+
+
 def make_item(members: list[Record], reason: str | None) -> Item:
     """One item from records given in report position order."""
     ordered_members = tuple(sorted(members, key=lambda record: SOURCE_RANK[record.source]))
     lead = lead_of(ordered_members)
     where = sorted({loc for record in ordered_members for loc in record.locations}, key=lambda loc: (loc.path, loc.start or 0, loc.end or 0))
+    severity, raised_from = converged(ordered_members)
     return Item(
         "",
-        lead.severity,
+        severity,
         lead.title,
         display(lead.locations[0]) if lead.locations else NO_LOCATION,
         tuple(where),
@@ -211,6 +224,7 @@ def make_item(members: list[Record], reason: str | None) -> Item:
         ordered_members,
         lead.demoted_from,
         reason,
+        raised_from,
     )
 
 
@@ -336,11 +350,10 @@ def number(items: tuple[Item, ...]) -> tuple[Item, ...]:
 def verdict(items: tuple[Item, ...], agents: dict[str, dict[str, object]] | None = None) -> tuple[str, dict[str, int]]:
     """The report verdict and the item count of every severity; FYI never moves the verdict.
 
-    A report that closed with NEEDS CLARIFICATION or UNSOUND gates the merge the way a HIGH item does:
-    the change carries a risk the review could not settle, or a test suite the review does not trust, so
-    it is published as NEEDS WORK, never PASS."""
+    A BLOCK item is BLOCK. A HIGH item, or an agent whose own verdict is NEEDS WORK or BLOCK, is NEEDS WORK: an agent
+    verdict never lifts the result above NEEDS WORK. Anything else is PASS."""
     counts = {severity.name: sum(1 for item in items if item.severity == severity.name) for severity in Severity}
-    gated = bool(agents) and any(one.get("verdict") in ("NEEDS CLARIFICATION", "UNSOUND") for one in agents.values())
+    gated = bool(agents) and any(one.get("verdict") in ("NEEDS WORK", "BLOCK") for one in agents.values())
     if counts["BLOCK"]:
         return "BLOCK", counts
     return ("NEEDS WORK" if counts["HIGH"] or gated else "PASS"), counts

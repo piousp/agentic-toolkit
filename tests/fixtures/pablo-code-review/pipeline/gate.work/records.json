@@ -6,11 +6,11 @@
     },
     "code-reviewer": {
       "status": "reviewed",
-      "verdict": "READY"
+      "verdict": "PASS"
     },
     "tests-reviewer": {
       "status": "reviewed",
-      "verdict": "UNSOUND"
+      "verdict": "BLOCK"
     }
   },
   "records": [
@@ -23,7 +23,7 @@
           "an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order."
         ],
         [
-          "Premises",
+          "Evidence",
           "src/order.ts:10-14 (diff)"
         ],
         [
@@ -45,7 +45,7 @@
       "title": "a discount larger than the subtotal produces a negative total"
     },
     {
-      "agent_severity": "Minor",
+      "agent_severity": "LOW",
       "demoted_from": null,
       "fields": [
         [
@@ -78,7 +78,7 @@
         ],
         [
           "Gate",
-          "G2 kept it as Minor"
+          "G2 kept it as LOW"
         ]
       ],
       "key": "cr.F3",

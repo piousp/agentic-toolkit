@@ -1060,6 +1060,8 @@ def item_head(item: dict, places: Places) -> list[str]:
         lines.append("Locations: " + ", ".join(places.link(Location(**location)) for location in item["locations"]))
     if item["demoted_from"]:
         lines.append(f"Outside the diff: reported as {item['demoted_from']}")
+    if item.get("raised_from"):
+        lines.append(f"Converged: raised from {item['raised_from']}")
     return lines
 
 

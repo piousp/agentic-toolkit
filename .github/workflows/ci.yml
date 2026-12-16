@@ -27,6 +27,8 @@ jobs:
         run: python3 scripts/check_links.py
       - name: Prompt mirror
         run: python3 scripts/check_mirror.py
+      - name: Report contract
+        run: python3 scripts/check_report_contract.py
       - name: Checks have tests
         run: tests/run_tests.sh
 

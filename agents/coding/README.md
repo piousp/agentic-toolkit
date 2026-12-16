@@ -106,7 +106,7 @@ deterministic check that catches it, or a regression test with its seam, and
 the mutation that turns it red and the oracle that keeps it independent of the
 code it exercises. None reads another's report and none modifies the diff, so a
 fix is a new dispatch to `code-implementer` with the finding as the seam it has
-to observe, and the diff returns to all three passes. A Minor or a Nit never
+to observe, and the diff returns to all three passes. A MEDIUM, LOW or NIT never
 opens one.
 
 The change pipeline ends at commit. It carries no arrow into detection: a change

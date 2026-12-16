@@ -2,10 +2,10 @@
 diff: handed-in: /work/diff.patch
 
 ### Findings
-
-| ID | Tier | Tag | Section | Location | Rule | Summary |
-|---|---|---|---|---|---|---|
-| F1 | Nit |  | Config vs Code | src/config.ts | Config vs Code, version bump | The lockfile moved a dependency |
+1. [NIT] src/config.ts: The lockfile moved a dependency
+   Section: Config vs Code
+   Rule: Config vs Code, version bump
+   Evidence: `"left-pad": "1.3.0"` at src/config.ts:4, read in this run
 
 ### Coverage
 
@@ -32,4 +32,7 @@ diff: handed-in: /work/diff.patch
 | src/order.ts | run |
 | src/other.ts | run |
 
-### Verdict: READY (0 blockers, 0 major, 0 minor, 1 nits, 0 questions)
+### Open Questions
+- (none)
+
+### Verdict: PASS

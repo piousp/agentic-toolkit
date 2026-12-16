@@ -2,11 +2,11 @@
   "agents": {
     "code-qa": {
       "status": "reviewed",
-      "verdict": "BLOCK"
+      "verdict": "NEEDS WORK"
     },
     "code-reviewer": {
       "status": "reviewed",
-      "verdict": "NEEDS WORK"
+      "verdict": "PASS"
     }
   },
   "records": [
@@ -28,7 +28,7 @@
       "title": "Discount can exceed the subtotal"
     },
     {
-      "agent_severity": "Nit",
+      "agent_severity": "NIT",
       "demoted_from": null,
       "fields": [],
       "key": "cr.F1",

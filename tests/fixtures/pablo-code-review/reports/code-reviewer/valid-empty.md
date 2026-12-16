@@ -2,8 +2,7 @@
 diff: handed-in: /work/diff.patch
 
 ### Findings
-
-No findings.
+No confirmed defects.
 
 ### Coverage
 
@@ -30,4 +29,7 @@ No findings.
 | src/order.ts | run |
 | src/other.ts | run |
 
-### Verdict: READY (0 blockers, 0 major, 0 minor, 0 nits, 0 questions)
+### Open Questions
+- (none)
+
+### Verdict: PASS

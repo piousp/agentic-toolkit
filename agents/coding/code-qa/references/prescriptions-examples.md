@@ -4,16 +4,16 @@ A finding says what breaks. A prescription says what stops it from coming back. 
 detection; the second is prevention, and it is what separates this agent from a review that only
 files complaints.
 
-A prescription is never code. It names a branch, a remedy in one sentence, where the remedy lives,
-and the two facts a regression test needs: the seam it controls and where the expected value comes
-from. The author writes the code.
+A prescription is written on the finding's `Fix` label and is never code. It names a branch, a
+remedy in one sentence, where the remedy lives, and the two facts a regression test needs: the seam
+it controls and where the expected value comes from. The author writes the code.
 
 ## Anatomy of a prescription
 
 Take the [HIGH] concurrency finding of [findings-examples.md](findings-examples.md):
 
 ```
-Prescription: API change - route the credit through repository.credit(acct, amount), which
+Fix: API change - route the credit through repository.credit(acct, amount), which
   issues the atomic increment, so a read-modify-write has no expression in the domain API.
 ```
 
@@ -74,7 +74,7 @@ Each case shows the bad shape, why it fails, and the same remedy written properl
 
 **Bad:**
 ```
-Prescription: add a comment warning that the gate is now AND, not OR.
+Fix: add a comment warning that the gate is now AND, not OR.
 ```
 
 **Why it fails:** a comment, a convention or a warning prevents nothing. Prose in a rule file or
@@ -88,7 +88,7 @@ makes the audit a precondition in the signature`.
 
 **Bad:**
 ```
-Prescription: regression test - assert the invoice total equals expectedTotal(invoice).
+Fix: regression test - assert the invoice total equals expectedTotal(invoice).
 ```
 
 **Why it fails:** `expectedTotal` recomputes the value the same way the production code does, so
@@ -102,7 +102,7 @@ come from somewhere else: a known-good literal, a worked example, the spec.
 
 **Bad:**
 ```
-Prescription: regression test - assert the retry waits between 1 s and 30 s.
+Fix: regression test - assert the retry waits between 1 s and 30 s.
 ```
 
 **Why it fails:** no intent source establishes that range. The test pins a behavior nobody asked
@@ -117,7 +117,7 @@ first, assert exactly that; if no source exists, the observation is a doubt, not
 **Bad:**
 ```
 - services/queue/QueueConsumer.kt:22 - a redelivered message may be applied twice; can redelivery reach this consumer? - read the ack order in QueueConsumer.kt
-  Prescription: regression test - assert the dedup guard survives a restart.
+  Fix: regression test - assert the dedup guard survives a restart.
 ```
 
 **Why it fails:** the doubt is not a confirmed defect, so the remedy is speculative work on a

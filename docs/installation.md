@@ -229,7 +229,7 @@ writes to the tree.
 
 ## Optional: checks before a push
 
-`scripts/pre_push.sh` runs the six offline checks in one command and can be
+`scripts/pre_push.sh` runs the seven offline checks in one command and can be
 installed as the pre-push hook:
 
 ```sh
