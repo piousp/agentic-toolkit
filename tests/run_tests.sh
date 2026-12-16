@@ -109,6 +109,42 @@ expect "check_mirror accepts two mirrored prompts" 0 python3 scripts/check_mirro
 expect "check_mirror rejects a drifted pair" 1 python3 scripts/check_mirror.py --en "$FIX/mirror/invalid/PROMPT.md" --es "$FIX/mirror/invalid/PROMPT.es.md"
 expect "check_mirror accepts this repository" 0 python3 scripts/check_mirror.py
 
+RC="$FIX/report-contract"
+out="$(python3 scripts/check_report_contract.py --root "$RC/valid" 2>&1)"
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qF 'check_report_contract: ok (3 files)'; then
+  pass "check_report_contract: accepts three identical blocks"
+else
+  fail "check_report_contract: accepts three identical blocks" "check_report_contract: accepts three identical blocks: exit $status"
+fi
+out="$(python3 scripts/check_report_contract.py --root "$RC/drift" 2>&1)"
+status=$?
+if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qF 'agents/coding/tests-reviewer/AGENT.md'; then
+  pass "check_report_contract: rejects a one-character drift"
+else
+  fail "check_report_contract: rejects a one-character drift" "check_report_contract: rejects a one-character drift: exit $status"
+fi
+out="$(python3 scripts/check_report_contract.py --root "$RC/no-begin" 2>&1)"
+status=$?
+if [ "$status" -eq 1 ] && printf '%s\n' "$out" | grep -qF 'agents/coding/code-qa/AGENT.md'; then
+  pass "check_report_contract: rejects a missing BEGIN"
+else
+  fail "check_report_contract: rejects a missing BEGIN" "check_report_contract: rejects a missing BEGIN: exit $status"
+fi
+expect "check_report_contract: rejects END before BEGIN" 1 python3 scripts/check_report_contract.py --root "$RC/reversed"
+expect "check_report_contract: rejects a repeated BEGIN" 1 python3 scripts/check_report_contract.py --root "$RC/twice"
+out="$(python3 scripts/check_report_contract.py 2>&1)"
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qF 'check_report_contract: ok (3 files)'; then
+  pass "check_report_contract: accepts this repository"
+else
+  fail "check_report_contract: accepts this repository" "check_report_contract: accepts this repository: exit $status"
+fi
+expect "check_report_contract: a missing AGENT.md is an environment error" 2 python3 scripts/check_report_contract.py --root "$RC/missing-file"
+tmp="$(mktemp -d)"
+expect "check_report_contract: a root that is not a directory is an environment error" 2 python3 scripts/check_report_contract.py --root "$tmp/none"
+rm -rf "$tmp"
+
 expect "check_overlap reports a high overlap" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/high.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap accepts distinct artifacts" 0 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/none.json" skills/demo/demo-a/SKILL.md
 
@@ -1163,8 +1199,8 @@ out="$(python3 "$code_review" parse --agent code-qa "$pr_qa/valid.md" 2>"$pr_par
 status=$?
 printf '%s\n' "$out" > "$pr_parse_root/valid.json"
 keys="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' < "$pr_parse_root/valid.json" 2>/dev/null)"
-pr_report "pablo-code-review parse code-qa: one record per finding, gap and question" \
-  "$([ "$status" -eq 0 ] && [ "$keys" = "qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2" ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review parse code-qa: one record per finding, gap, question and note" \
+  "$([ "$status" -eq 0 ] && [ "$keys" = "qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2,qa.N1" ] && echo 1 || echo 0)" \
   "exit $status, keys '$keys', stderr $(cat "$pr_parse_root/stderr")"
 
 want='an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order.'
@@ -1252,8 +1288,8 @@ pr_qa_rejects "severity that is not non-increasing is rejected" "most severe" va
   't = t.replace("1. [BLOCK]", "1. [LOW]")'
 pr_qa_rejects "finding numbering other than 1..n is rejected" "numbered 1..n" valid.md \
   't = t.replace("2. [BLOCK]", "3. [BLOCK]")'
-pr_qa_rejects "a missing mandatory label is rejected" "lacks Premises" valid.md \
-  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Premises: src/order.ts"))'
+pr_qa_rejects "a missing mandatory label is rejected" "lacks Evidence" valid.md \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Evidence: src/order.ts"))'
 pr_qa_rejects "an invalid Lens value is rejected" "Lens is one of" valid.md \
   't = t.replace("Lens: data", "Lens: gravity")'
 pr_qa_rejects "a backwards range is rejected" "ends before it starts" valid.md \
@@ -1273,7 +1309,7 @@ got="$(printf '%s\n' "$out" | python3 -c 'import json, sys
 records = json.load(sys.stdin)["records"]
 print(",".join(r["key"] for r in records) + " | " + [r for r in records if r["key"] == "qa.C1"][0]["title"])' 2>/dev/null)"
 pr_report "pablo-code-review parse code-qa: a coverage line ending in a period is accepted" \
-  "$([ "$status" -eq 0 ] && [ "$dotted_line" = '- src/order.ts:10: PARTIAL (checkout with a discount code is tested, the discount above the subtotal is not).' ] && [ "$got" = 'qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2 | checkout with a discount code is tested, the discount above the subtotal is not' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$dotted_line" = '- src/order.ts:10: PARTIAL (checkout with a discount code is tested, the discount above the subtotal is not).' ] && [ "$got" = 'qa.F1,qa.F2,qa.F3,qa.C1,qa.C3,qa.Q1,qa.Q2,qa.N1 | checkout with a discount code is tested, the discount above the subtotal is not' ] && echo 1 || echo 0)" \
   "exit $status, coverage line '$dotted_line', got '$got', stderr $(cat "$pr_parse_root/stderr")"
 
 qa_words="$pr_parse_root/prose.md"
@@ -1285,10 +1321,8 @@ qa_error="$(cat "$pr_parse_root/stderr")"
 pr_report "pablo-code-review parse code-qa: words after the coverage parentheses are rejected" \
   "$([ "$status" -eq 1 ] && [[ "$qa_error" == "code-review: $qa_words:27: a coverage line is "* ]] && echo 1 || echo 0)" \
   "exit $status, stderr '$qa_error'"
-pr_qa_rejects "a declined review followed by a section is rejected" "expected the heading" diff-unavailable.md \
-  't = t.replace("### Verdict", "### Integration Coverage\n- (no integration suite): NOT COVERED (x)\n\n### Verdict")'
-pr_qa_rejects "a declined review followed by a line is rejected" "stands alone" diff-unavailable.md \
-  't = t.replace("### Verdict", "one more line\n\n### Verdict")'
+pr_qa_rejects "a declined reply followed by a line is rejected" "the first line is" diff-unavailable.md \
+  't = t + "one more line\n"'
 
 python3 -c 'import sys; open(sys.argv[2], "wb").write(open(sys.argv[1], "rb").read().replace(b"\n", b"\r\n"))' "$pr_qa/valid.md" "$pr_parse_root/crlf.md"
 out="$(python3 "$code_review" parse --agent code-qa "$pr_parse_root/crlf.md" 2>&1)"
@@ -1363,6 +1397,80 @@ pr_report "pablo-code-review parse code-qa: one pass reports every violation, no
   "$([ "$status" -eq 1 ] && [ "$lines" -eq 3 ] && [[ "$out" == "code-review: $qa_multi:3: the header holds one"* ]] && [[ "$out" == *"14: the labels come once each"* ]] && [[ "$out" == *"16: findings are numbered 1..n, this one should be 3"* ]] && echo 1 || echo 0)" \
   "exit $status, lines $lines, output '$out'"
 
+# pr_qa_is <label> <fixture> <key> <record field> <expected JSON> <python edit of the text t>: the edited report parses and the record field equals <expected>.
+pr_qa_is() {
+  local label="$1" fixture="$2" key="$3" field="$4" expected="$5" edit="$6" file out status got
+  want "pablo-code-review parse code-qa: $label" || return 0
+  file="$pr_parse_root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_qa/$fixture" "$file" "$edit"
+  out="$(python3 "$code_review" parse --agent code-qa "$file" 2>"$pr_parse_root/stderr")"
+  status=$?
+  printf '%s\n' "$out" > "$pr_parse_root/variant.json"
+  got="$(pr_record "$pr_parse_root/variant.json" "$key" "$field")"
+  pr_report "pablo-code-review parse code-qa: $label" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$expected" ] && echo 1 || echo 0)" \
+    "exit $status, got '$got', stderr $(cat "$pr_parse_root/stderr")"
+}
+
+pr_report "pablo-code-review parse code-qa: a finding's ref is its ID" \
+  "$([ "$(pr_record "$pr_parse_root/valid.json" qa.F2 ref)" = '"F2"' ] && [ "$(pr_record "$pr_parse_root/valid.json" qa.Q1 ref)" = '"Q1"' ] && echo 1 || echo 0)" \
+  "refs '$(pr_record "$pr_parse_root/valid.json" qa.F2 ref)' '$(pr_record "$pr_parse_root/valid.json" qa.Q1 ref)'"
+
+got="$(python3 -c 'import json, sys
+record = [r for r in json.load(open(sys.argv[1]))["records"] if r["key"] == "qa.F1"][0]
+print(",".join(label for label, _ in record["fields"]))' "$pr_parse_root/valid.json" 2>/dev/null)"
+pr_report "pablo-code-review parse code-qa: the finding labels are Failure scenario, Evidence, Lens and Fix" \
+  "$([ "$got" = 'Failure scenario,Evidence,Lens,Fix' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+pr_qa_rejects "a HIGH finding closed with the verdict BLOCK is rejected" "the verdict is BLOCK with a BLOCK finding, NEEDS WORK with a HIGH finding, a HIGH entry or a [GATING] question, PASS otherwise" valid.md \
+  't = t.replace("[BLOCK]", "[HIGH]")'
+pr_qa_is "a HIGH finding closed with NEEDS WORK is accepted" valid.md qa.F1 severity '"HIGH"' \
+  't = t.replace("[BLOCK]", "[HIGH]").replace("- [GATING] (no file)", "- (no file)").replace("### Verdict: BLOCK", "### Verdict: NEEDS WORK")'
+pr_qa_rejects "a [GATING] question beside MEDIUM findings and the verdict PASS is rejected" "the verdict is BLOCK with a BLOCK finding" valid.md \
+  't = t.replace("[BLOCK]", "[MEDIUM]").replace("### Verdict: BLOCK", "### Verdict: PASS")'
+pr_qa_rejects "NEEDS WORK with no HIGH finding and no [GATING] question is rejected" "the verdict is BLOCK with a BLOCK finding" valid-empty.md \
+  't = t.replace("### Verdict: PASS", "### Verdict: NEEDS WORK")'
+pr_qa_is "a [GATING] question closed with NEEDS WORK is accepted and marked" valid-empty.md qa.Q1 fields '[["Gating", "yes"]]' \
+  't = t.replace("- (none)", "- [GATING] (no file) - Is the rule in the ticket? - ask the owner").replace("### Verdict: PASS", "### Verdict: NEEDS WORK")'
+pr_qa_rejects "a BLOCK finding without Fix is rejected" "finding 1 lacks Fix" valid.md \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Fix: deterministic check"))'
+got="$(python3 -c 'import json, sys
+record = [r for r in json.load(open(sys.argv[1]))["records"] if r["key"] == "qa.F3"][0]
+print(record["severity"], ",".join(label for label, _ in record["fields"]))' "$pr_parse_root/valid.json" 2>/dev/null)"
+pr_report "pablo-code-review parse code-qa: a LOW finding without Fix parses" \
+  "$([ "$got" = 'LOW Failure scenario,Evidence,Lens' ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_qa_rejects "a finding without Evidence is rejected" "finding 3 lacks Evidence" valid.md \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Evidence: src/pay.ts:31-33"))'
+pr_qa_rejects "a Fix outside the four branches is rejected" "Fix is" valid.md \
+  't = t.replace("Fix: API change - charge", "Fix: rewrite it - charge")'
+pr_qa_rejects "a NIT before a LOW is out of order" "findings run from the most severe to the least" valid.md \
+  't = t.replace("2. [BLOCK]", "2. [NIT]")'
+pr_qa_rejects "the verdict NEEDS CLARIFICATION is rejected" "the verdict line is" valid.md \
+  't = t.replace("### Verdict: BLOCK", "### Verdict: NEEDS CLARIFICATION")'
+pr_qa_rejects "the heading Open Questions / Doubts is rejected" "expected the heading \`### Open Questions\`" valid.md \
+  't = t.replace("### Open Questions", "### Open Questions / Doubts")'
+pr_qa_rejects "the label Premises is rejected" "finding 1 lacks Evidence" valid.md \
+  't = t.replace("   Evidence: src/order.ts", "   Premises: src/order.ts")'
+
+declined="$pr_qa/no-changes.md"
+out="$(python3 "$code_review" parse --agent code-qa "$declined" 2>"$pr_parse_root/stderr")"
+status=$?
+got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
+pr_report "pablo-code-review parse code-qa: No changes to review. is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = no_changes ] && [ "$(cat "$pr_parse_root/stderr")" = "code-review: code-qa did not review: No changes to review." ] && echo 1 || echo 0)" \
+  "exit $status, status '$got', stderr $(cat "$pr_parse_root/stderr")"
+pr_qa_rejects "No diff to review. is no declined line" "the first line is" no-changes.md \
+  't = "No diff to review.\n"'
+
+pr_qa_is "a note under the verdict becomes one FYI record" valid.md qa.N1 title '"Residual risk: src/new-util.ts is NOT COVERED."' \
+  't = t'
+pr_qa_is "a note continues on an indented line" valid.md qa.N1 title '"Residual risk: src/new-util.ts is NOT COVERED. Nothing else."' \
+  't = t.replace("NOT COVERED.\n", "NOT COVERED.\n  Nothing else.\n")'
+pr_qa_rejects "a note without its bullet is rejected" "a note under the verdict is" valid.md \
+  't = t.replace("- Residual risk:", "Residual risk:")'
+
 rm -rf "$pr_parse_root"
 
 # pablo-code-review parse: the code-reviewer report.
@@ -1372,44 +1480,65 @@ pr_cr_root="$(cd "$(mktemp -d)" && pwd -P)"
 out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/valid.md" 2>"$pr_cr_root/stderr")"
 status=$?
 printf '%s\n' "$out" > "$pr_cr_root/valid.json"
+got="$(python3 -c 'import json, sys; doc = json.load(sys.stdin); print(doc["verdict"] + " " + ",".join(r["key"] for r in doc["records"]))' < "$pr_cr_root/valid.json" 2>/dev/null)"
+pr_report "pablo-code-review parse code-reviewer: one record per finding and note" \
+  "$([ "$status" -eq 0 ] && [ "$got" = "NEEDS WORK cr.F1,cr.F2,cr.F3,cr.F4,cr.N1,cr.N2,cr.N3,cr.N4" ] && echo 1 || echo 0)" \
+  "exit $status, got '$got', stderr $(cat "$pr_cr_root/stderr")"
+
 got="$(python3 -c 'import json, sys; print(",".join(r["severity"] for r in json.load(sys.stdin)["records"]))' < "$pr_cr_root/valid.json" 2>/dev/null)"
-pr_report "pablo-code-review parse code-reviewer: tiers map to severities" \
-  "$([ "$status" -eq 0 ] && [ "$got" = "HIGH,HIGH,LOW,NIT,FYI,FYI,FYI,FYI" ] && echo 1 || echo 0)" \
-  "exit $status, severities '$got', stderr $(cat "$pr_cr_root/stderr")"
+pr_report "pablo-code-review parse code-reviewer: severities map one to one, a note is an FYI" \
+  "$([ "$got" = "HIGH,HIGH,LOW,NIT,FYI,FYI,FYI,FYI" ] && echo 1 || echo 0)" \
+  "severities '$got'"
 
 got="$(pr_record "$pr_cr_root/valid.json" cr.F3 title)"
-pr_report "pablo-code-review parse code-reviewer: an escaped pipe stays in its cell" \
+pr_report "pablo-code-review parse code-reviewer: a pipe in a summary stays in the title" \
   "$([ "$got" = '"Branch a | b can be one lookup"' ] && echo 1 || echo 0)" \
   "got '$got'"
 
-got="$(for key in cr.F1 cr.F7 cr.F6 cr.F5; do pr_record "$pr_cr_root/valid.json" "$key" locations; done | tr '\n' ' ')"
-want='[{"end": 7, "path": "src/other.ts", "start": 7}] [{"end": 24, "path": "src/order.ts", "start": 20}] [{"end": null, "path": "src/config.ts", "start": null}] [] '
-pr_report "pablo-code-review parse code-reviewer: the four Location forms parse" \
+got="$(for key in cr.F1 cr.F3 cr.N1; do pr_record "$pr_cr_root/valid.json" "$key" locations; done | tr '\n' ' ')"
+want='[{"end": 7, "path": "src/other.ts", "start": 7}] [{"end": 18, "path": "src/order.ts", "start": 15}] [] '
+pr_report "pablo-code-review parse code-reviewer: the Location forms parse and a note has none" \
   "$([ "$got" = "$want" ] && echo 1 || echo 0)" \
   "got '$got'"
 
-miscounted="$pr_cr/invalid-counts.md"
-out="$(python3 "$code_review" parse --agent code-reviewer "$miscounted" 2>&1)"
-status=$?
-pr_report "pablo-code-review parse code-reviewer: a miscounted verdict is rejected" \
-  "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $miscounted:69: "* ]] && echo 1 || echo 0)" \
-  "exit $status, output '$out'"
+# pr_cr_is <label> <key> <record field> <expected JSON> <python edit of the text t>: the edited valid.md parses and the record field equals <expected>.
+pr_cr_is() {
+  local label="$1" key="$2" field="$3" expected="$4" edit="$5" file out status got
+  want "pablo-code-review parse code-reviewer: $label" || return 0
+  file="$pr_cr_root/variant.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_cr/valid.md" "$file" "$edit"
+  out="$(python3 "$code_review" parse --agent code-reviewer "$file" 2>"$pr_cr_root/stderr")"
+  status=$?
+  printf '%s\n' "$out" > "$pr_cr_root/variant.json"
+  got="$(pr_record "$pr_cr_root/variant.json" "$key" "$field")"
+  pr_report "pablo-code-review parse code-reviewer: $label" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$expected" ] && echo 1 || echo 0)" \
+    "exit $status, got '$got', stderr $(cat "$pr_cr_root/stderr")"
+}
 
-unblocked="$pr_cr/invalid-missing-block.md"
-out="$(python3 "$code_review" parse --agent code-reviewer "$unblocked" 2>&1)"
-status=$?
-pr_report "pablo-code-review parse code-reviewer: a Major without its block is rejected" \
-  "$([ "$status" -eq 1 ] && [[ "$out" == "code-review: $unblocked:25: F2 "* ]] && echo 1 || echo 0)" \
-  "exit $status, output '$out'"
+pr_cr_is "a location that is a path alone parses" cr.F4 locations '[{"end": null, "path": "src/new-util.ts", "start": null}]' \
+  't = t.replace("[NIT] src/new-util.ts:3:", "[NIT] src/new-util.ts:")'
+pr_cr_is "a [GATING] open question carries Gating yes" cr.Q1 fields '[["Gating", "yes"]]' \
+  't = t.replace("- (none)", "- [GATING] (no file) - Is the currency parameter dropped on purpose? - ask the author of src/other.ts")'
+pr_cr_is "an open question without [GATING] carries no field and is a QUESTION" cr.Q1 severity '"QUESTION"' \
+  't = t.replace("- (none)", "- src/other.ts:7 - Is the currency parameter dropped on purpose? - ask the author")'
+pr_cr_is "a NIT needs only Section, Rule and Evidence" cr.F4 fields '[["Section", "Naming clarity"], ["Rule", "Naming clarity, vague name"], ["Evidence", "`const tmp = Math.round(x * 100);` at src/new-util.ts:3, read in this run"]]' \
+  't = t'
+pr_cr_is "a BLOCK in Red Flags parses and closes with the verdict BLOCK" cr.F1 severity '"BLOCK"' \
+  't = t.replace("1. [HIGH] src/other.ts:7:", "1. [BLOCK] src/other.ts:7:").replace("   Section: Design & Functionality\n", "   Section: Red Flags\n").replace("### Verdict: NEEDS WORK", "### Verdict: BLOCK")'
+pr_cr_is "a MEDIUM with a three-word Fix parses" cr.F3 severity '"MEDIUM"' \
+  't = t.replace("3. [LOW]", "3. [MEDIUM]")'
 
 for entry in \
+  "invalid-verdict.md|the verdict is BLOCK with a BLOCK finding, NEEDS WORK with a HIGH finding, a HIGH entry or a [GATING] question, PASS otherwise" \
+  "invalid-missing-label.md|finding 2 lacks Trigger" \
   "invalid-coverage-missing.md|the Check table holds the 14 checklist sections, in order" \
   "invalid-coverage-state.md|a Check state is" \
   "invalid-file-state.md|a File state is" \
-  "invalid-section-tier.md|the tier Nit does not print under Config vs Code" \
+  "invalid-section-tier.md|the severity NIT does not print under Config vs Code" \
   "invalid-section-tag.md|the tag FP does not belong to Complexity" \
-  "invalid-section-order.md|rows of one tier run in checklist order" \
-  "invalid-minor-fix.md|a Minor's Fix names the replacement in at least three words" \
+  "invalid-section-order.md|findings of one severity run in checklist order" \
+  "invalid-short-fix.md|the Fix of a MEDIUM or LOW finding names the replacement in at least three words" \
   "invalid-derived-source.md|the header holds one" \
   "invalid-heading-colon.md|expected the heading"; do
   pr_file="${entry%%|*}"
@@ -1421,7 +1550,12 @@ for entry in \
     "exit $status, output '$out'"
 done
 
-for entry in "valid-coverage-skipped.md|8" "valid-tab-continuation.md|8"; do
+out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/invalid-missing-label.md" 2>&1)"
+pr_report "pablo-code-review parse code-reviewer: a HIGH without Trigger is rejected at its header line" \
+  "$([[ "$out" == "code-review: $pr_cr/invalid-missing-label.md:13: finding 2 lacks Trigger"* ]] && echo 1 || echo 0)" \
+  "output '$out'"
+
+for entry in "valid-coverage-skipped.md|8" "valid-tab-continuation.md|8" "valid-empty.md|0"; do
   pr_file="${entry%%|*}"
   pr_want="${entry#*|}"
   out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/$pr_file" 2>&1)"
@@ -1431,13 +1565,6 @@ for entry in "valid-coverage-skipped.md|8" "valid-tab-continuation.md|8"; do
     "$([ "$status" -eq 0 ] && [ "$got" = "$pr_want" ] && echo 1 || echo 0)" \
     "exit $status, records '$got', output '$(printf '%s' "$out" | head -2)'"
 done
-
-out="$(python3 "$code_review" parse --agent code-reviewer "$pr_cr/valid-empty.md" 2>&1)"
-status=$?
-got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["records"]))' 2>/dev/null)"
-pr_report "pablo-code-review parse code-reviewer: No findings parses to no records" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 0 ] && echo 1 || echo 0)" \
-  "exit $status, records '$got'"
 
 declined="$pr_cr/no-changes.md"
 out="$(python3 "$code_review" parse --agent code-reviewer "$declined" 2>"$pr_cr_root/stderr")"
@@ -1466,17 +1593,40 @@ import re, sys
 sys.path.insert(0, sys.argv[1])
 import report_parsers
 text = open(sys.argv[2], encoding="utf-8").read()
-tags = re.search(r"principle tag when its section or item has one, after its\n\s*tier: (.+?)\.", text, re.S)
+tags = re.search(r"principle\s+tag\s+in\s+its\s+`Tag`\s+label\s+when\s+its\s+section\s+or\s+item\s+has\s+one:\s+(.+?)\.", text, re.S)
 tags = tuple(re.findall(r"`([A-Za-z]+)`", tags.group(1))) if tags else ()
-labels = re.search(r"the field labels (Rule(?:,\s*[A-Za-z]+)*(?:\s+and\s+[A-Za-z]+)?)", text, re.S)
-labels = tuple(re.findall(r"[A-Z][a-z]+", labels.group(1))) if labels else ()
-blocks = re.search(r"One block per (Blocker(?:,\s*[A-Za-z]+)*(?:\s+and\s+[A-Za-z]+)?) finding", text, re.S)
-blocks = tuple(re.findall(r"[A-Z][a-z]+", blocks.group(1))) if blocks else ()
-same = tags == report_parsers.TAGS and labels == report_parsers.BULLETS and blocks == report_parsers.BLOCK_TIERS
-print("same" if same else f"differ tags {tags} labels {labels} blocks {blocks} against {report_parsers.TAGS} {report_parsers.BULLETS} {report_parsers.BLOCK_TIERS}")
+output = text[text.index("\n## Output format"):text.index("\n## Hard limits")]
+template = output[output.index("```"):output.index("```", output.index("```") + 3)]
+ordered = tuple(re.findall(r"^   ([A-Z][a-z]+):", template[template.index("1. ["):template.index("2. [")], re.M))
+rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in text[text.index("| Section | Default"):text.index("\n\n", text.index("| Section | Default"))].split("\n")[2:]]
+severities = lambda cell: tuple(word.strip() for word in cell.split(","))
+blocks = tuple(row[0] for row in rows if "BLOCK" in severities(row[2]))
+nits = tuple(row[0] for row in rows if "NIT" in severities(row[2]))
+same = (tags == report_parsers.TAGS and ordered == report_parsers.CR_LABELS and blocks == report_parsers.BLOCK_SECTIONS
+        and nits == report_parsers.NIT_SECTIONS and tuple(row[0] for row in rows) == report_parsers.SECTIONS)
+print("same" if same else f"differ tags {tags} labels {ordered} blocks {blocks} nits {nits} against {report_parsers.TAGS} {report_parsers.CR_LABELS} {report_parsers.BLOCK_SECTIONS} {report_parsers.NIT_SECTIONS}")
 PY
 )"
-pr_report "pablo-code-review parse code-reviewer: parser tags, labels and blocked tiers match the prompt" \
+pr_report "pablo-code-review parse code-reviewer: parser tags, labels and the BLOCK and NIT sections match the prompt" \
+  "$([ "$got" = same ] && echo 1 || echo 0)" \
+  "$got"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" "$ROOT/agents/coding/code-reviewer/AGENT.md" <<'PY' 2>&1
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import report_parsers
+text = open(sys.argv[2], encoding="utf-8").read()
+tags_by_section = {}
+for line in text[text.index("## Checklist"):text.index("## Final verification pass")].split("\n"):
+    cells = [cell.strip() for cell in line.strip("|").split("|")]
+    if line.startswith("| ") and len(cells) == 5 and cells[0] in report_parsers.SECTIONS:
+        tags_by_section[cells[0]] = cells[3]
+default_tag = {name: (tag if tag != "none" else None) for name, tag in tags_by_section.items()}
+wrong = [name for name, tag in default_tag.items() if tag and tag not in report_parsers.SECTION_TAGS[name]]
+print("same" if not wrong and len(default_tag) == 14 else f"differ {wrong} {len(default_tag)}")
+PY
+)"
+pr_report "pablo-code-review parse code-reviewer: the default tag of each section is one the parser allows for it" \
   "$([ "$got" = same ] && echo 1 || echo 0)" \
   "$got"
 
@@ -1499,19 +1649,14 @@ report = "\n".join([
     "diff: handed-in: /work/diff.patch",
     "",
     "### Findings",
-    "",
-    "| ID | Tier | Tag | Section | Location | Rule | Summary |",
-    "|---|---|---|---|---|---|---|",
-    "| F1 | Major |  | Data Shape | src/a.ts:5 | Data Shape, lookup | The map key has no value equality |",
-    "",
-    "#### F1 — Major — Data Shape",
-    "",
-    "- Rule: Data Shape, lookup",
-    "- Evidence: `m[key]` at src/a.ts:5, read in this run",
-    "- Trigger: a lookup on a copied key",
-    "- Impact: the lookup silently misses",
-    "- Fix: give the key value equality",
-    "- Gate: none",
+    "1. [HIGH] src/a.ts:5: The map key has no value equality",
+    "   Section: Data Shape",
+    "   Rule: Data Shape, lookup",
+    "   Evidence: `m[key]` at src/a.ts:5, read in this run",
+    "   Trigger: a lookup on a copied key",
+    "   Impact: the lookup silently misses",
+    "   Fix: give the key value equality",
+    "   Gate: none",
     "",
     "### Coverage",
     "",
@@ -1536,7 +1681,10 @@ report = "\n".join([
     "|---|---|",
     "| src/a.ts | run |",
     "",
-    "### Verdict: NEEDS WORK (0 blockers, 1 major, 0 minor, 0 nits, 0 questions)",
+    "### Open Questions",
+    "- (none)",
+    "",
+    "### Verdict: NEEDS WORK",
 ])
 parsed = report_parsers.parse_report("code-reviewer", report)
 ranges = code_review.changed_lines(patch)
@@ -1561,20 +1709,46 @@ pr_cr_rejects() {
     "exit $status, output '$out'"
 }
 
-pr_cr_rejects "a tier out of order in the index is rejected" "tier order" \
-  't = t.replace("| F4 | Nit |", "| F4 | Blocker |")'
-pr_cr_rejects "finding numbering other than F1..Fn is rejected" "numbered F1..Fn" \
-  't = t.replace("| F2 | Major |", "| F3 | Major |")'
+pr_cr_rejects "a BLOCK outside Red Flags is rejected" "the severity BLOCK does not print under Design & Functionality" \
+  't = t.replace("1. [HIGH] src/other.ts:7:", "1. [BLOCK] src/other.ts:7:").replace("### Verdict: NEEDS WORK", "### Verdict: BLOCK")'
+pr_cr_rejects "a NIT outside the four NIT sections is rejected" "the severity NIT does not print under Complexity" \
+  't = t.replace("   Section: Naming clarity\n", "   Section: Complexity\n")'
+pr_cr_rejects "a Tag the section does not carry is rejected" "the tag FP does not belong to Complexity" \
+  't = t.replace("   Tag: KISS", "   Tag: FP")'
+pr_cr_rejects "a Tag outside the seven principle tags is rejected" "the tag is one of" \
+  't = t.replace("   Tag: KISS", "   Tag: WET")'
 pr_cr_rejects "an unknown Section is rejected" "the section is one of the 14" \
-  't = t.replace("| Nit |  | Naming clarity |", "| Nit |  | Naming |")'
-pr_cr_rejects "an unknown Tag is rejected" "the tag is empty or one of" \
-  't = t.replace("| Minor | KISS |", "| Minor | WET |")'
-pr_cr_rejects "a copied instruction line is rejected" "a block opens with" \
-  't = t.replace("\n#### F1 — Major — Design & Functionality\n", "\nOne row per finding, in tier order (Blocker, Major, Minor, Nit, Question, FYI),\n\n#### F1 — Major — Design & Functionality\n")'
-pr_cr_rejects "a block for a Nit row is rejected" "has a block but its row is a Nit" \
-  't = t.replace("### Coverage", "#### F4 — Nit — Naming clarity\n\n- Rule: Naming clarity, vague name\n\n### Coverage", 1)'
-pr_cr_rejects "more than one Data trailer is rejected" 'only one `Data:' \
-  't = t.rstrip("\n") + "\nData: a second trailer\n"'
+  't = t.replace("   Section: Naming clarity", "   Section: Naming")'
+pr_cr_rejects "a NIT without Rule is rejected" "finding 4 lacks Rule" \
+  't = t.replace("   Rule: Naming clarity, vague name\n", "")'
+pr_cr_rejects "a LOW without Impact is rejected" "finding 3 lacks Impact" \
+  't = t.replace("   Impact: the next reader traces two branches for one decision\n", "")'
+pr_cr_rejects "a HIGH without Fix is rejected" "finding 1 lacks Fix" \
+  't = t.replace("   Fix: keep the currency parameter on total or update the caller at src/checkout.ts:41\n", "")'
+pr_cr_rejects "a Fix of three words is the floor and two words are rejected on a MEDIUM" "at least three words" \
+  't = t.replace("3. [LOW]", "3. [MEDIUM]").replace("Fix: replace the two ifs with `const rate = rates[kind] ?? 0;`", "Fix: use lookup")'
+pr_cr_rejects "the old index table is rejected" "a finding header is" \
+  't = t.replace("### Findings\n", "### Findings\n\n| ID | Tier | Tag | Section | Location | Rule | Summary |\n|---|---|---|---|---|---|---|\n", 1)'
+pr_cr_rejects "the old tier name Major is rejected" "a finding header is" \
+  't = t.replace("1. [HIGH]", "1. [Major]")'
+pr_cr_rejects "the old READY verdict with counts is rejected" "the verdict line is" \
+  't = t.replace("### Verdict: NEEDS WORK", "### Verdict: READY (0 blockers, 0 major, 0 minor, 0 nits, 0 questions)")'
+pr_cr_rejects "counts after a valid verdict token are rejected" "the verdict line is" \
+  't = t.replace("### Verdict: NEEDS WORK", "### Verdict: NEEDS WORK (2 HIGH)")'
+pr_cr_rejects "the line No findings is rejected" "a finding header is" \
+  't = t.replace("1. [HIGH]", "No findings.\n1. [HIGH]", 1)'
+pr_cr_rejects "a missing Open Questions section is rejected" "expected the heading \`### Open Questions\`" \
+  't = t.replace("### Open Questions\n- (none)\n\n", "")'
+pr_cr_rejects "a [GATING] question beside a verdict PASS is rejected" "the verdict is BLOCK with a BLOCK finding" \
+  't = t.replace("- (none)", "- [GATING] (no file) - Is the drop intended? - ask the author").replace("2. [HIGH]", "2. [MEDIUM]").replace("1. [HIGH]", "1. [MEDIUM]").replace("### Verdict: NEEDS WORK", "### Verdict: PASS")'
+pr_cr_rejects "a trailing Data line without its bullet is rejected" "a note under the verdict is" \
+  't = t.replace("- Data: package", "Data: package")'
+pr_cr_rejects "a copied instruction line between findings is rejected" "a finding header is" \
+  't = t.replace("2. [HIGH]", "One finding per root cause.\n2. [HIGH]", 1)'
+pr_cr_rejects "findings numbered other than 1..n are rejected" "numbered 1..n" \
+  't = t.replace("2. [HIGH]", "3. [HIGH]")'
+pr_cr_rejects "findings out of severity order are rejected" "findings run from the most severe to the least" \
+  't = t.replace("1. [HIGH]", "1. [LOW]")'
 pr_cr_rejects "a missing diff header line is rejected" "header holds one" \
   't = t.replace("diff: handed-in: /work/diff.patch\n", "")'
 
@@ -1586,12 +1760,12 @@ pr_report "pablo-code-review parse code-reviewer: DIFF_UNAVAILABLE is a declined
   "$([ "$status" -eq 4 ] && [ "$got" = diff_unavailable ] && [ "$(cat "$pr_cr_root/stderr")" = "code-review: code-reviewer did not review: DIFF_UNAVAILABLE: git diff exited 128" ] && echo 1 || echo 0)" \
   "exit $status, status '$got', stderr $(cat "$pr_cr_root/stderr")"
 
-pr_field_is code-reviewer "$pr_cr/valid.md" "$pr_cr_root" "a bullet with its text on the next lines joins them" cr.F1 Evidence \
+pr_field_is code-reviewer "$pr_cr/valid.md" "$pr_cr_root" "a label with its text on the next lines joins them" cr.F1 Evidence \
   '`export function total(items)` at src/other.ts:7, read in this run' \
-  't = t.replace("- Evidence: `export function total(items)` at src/other.ts:7,", "- Evidence:\n  `export function total(items)`\n  at src/other.ts:7,")'
+  't = t.replace("   Evidence: `export function total(items)` at src/other.ts:7,", "   Evidence:\n     `export function total(items)`\n     at src/other.ts:7,")'
 
-pr_cr_rejects "a bullet with no text and no continuation line is rejected" "the label Impact has no text" \
-  't = t.replace("- Impact: every checkout call receives a total in the wrong currency\n", "- Impact:\n")'
+pr_cr_rejects "a label with no text and no continuation line is rejected" "the label Impact has no text" \
+  't = t.replace("   Impact: every checkout call receives a total in the wrong currency\n", "   Impact:\n")'
 
 rm -rf "$pr_cr_root"
 
@@ -1616,17 +1790,17 @@ f1_fields="$(pr_record "$pr_tr_root/valid.json" tr.F1 fields)"
 g1_severity="$(pr_record "$pr_tr_root/valid.json" tr.G1 severity)"
 g1_tier="$(pr_record "$pr_tr_root/valid.json" tr.G1 fields)"
 t1_title="$(pr_record "$pr_tr_root/valid.json" tr.T1 title)"
-f1_want='[["Evidence", "`assertNotNull(total)` at tests/pricing/QuoteTotalTest.kt:52, read in this run"], ["Mutation", "none exists: swapping the multiplicands at src/pricing/QuoteTotal.kt:40 leaves a non-null total"], ["Remedy", "assert the total of the worked example in the specification."]]'
+f1_want='[["Evidence", "`assertNotNull(total)` at tests/pricing/QuoteTotalTest.kt:52, read in this run"], ["Mutation", "none exists: swapping the multiplicands at src/pricing/QuoteTotal.kt:40 leaves a non-null total"], ["Fix", "assert the total of the worked example in the specification."]]'
 ok=1
 [ "$status" -eq 0 ] || ok=0
-[ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1" ] || ok=0
-[ "$verdict" = UNSOUND ] || ok=0
+[ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1,tr.N1" ] || ok=0
+[ "$verdict" = BLOCK ] || ok=0
 [ "$f1_tier" = '"BLOCK"' ] || ok=0
 [ "$f1_fields" = "$f1_want" ] || ok=0
 [ "$g1_severity" = '"GAP"' ] || ok=0
 [ "$g1_tier" = '[["Tier", "HIGH"]]' ] || ok=0
 [ "$t1_title" = '"retriesOnceAfterTimeout (MUTABLE)"' ] || ok=0
-pr_report "pablo-code-review parse tests-reviewer: one record per finding, gap and test row" \
+pr_report "pablo-code-review parse tests-reviewer: one record per finding, gap, test row and note" \
   "$ok" \
   "exit $status, keys '$keys', verdict '$verdict', tr.F1 '$f1_tier' '$f1_fields', tr.G1 '$g1_severity' '$g1_tier', tr.T1 '$t1_title', stderr $(cat "$pr_tr_root/stderr")"
 
@@ -1636,26 +1810,26 @@ printf '%s\n' "$out" > "$pr_tr_root/gaps.json"
 got="$(python3 -c 'import json, sys
 doc = json.load(sys.stdin)
 print(doc["status"], doc["verdict"], ",".join(r["key"] for r in doc["records"]))' < "$pr_tr_root/gaps.json" 2>/dev/null)"
-pr_report "pablo-code-review parse tests-reviewer: a gaps-only report holds no finding and no test row" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed UNSOUND tr.G1' ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review parse tests-reviewer: a gaps-only report holds no finding and no test row, only the gap and its note" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed NEEDS WORK tr.G1,tr.N1' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
 
 python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$pr_tr_root/medium.md" \
-  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44").replace("### Verdict: UNSOUND", "### Verdict: SOUND")'
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44").replace("### Verdict: BLOCK", "### Verdict: PASS")'
 out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr_root/medium.md" 2>"$pr_tr_root/stderr")"
 status=$?
 printf '%s\n' "$out" > "$pr_tr_root/medium.json"
 got="$(pr_field "$pr_tr_root/medium.json" verdict)"
 keys="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(sys.stdin)["records"]))' < "$pr_tr_root/medium.json" 2>/dev/null)"
-pr_report "pablo-code-review parse tests-reviewer: MEDIUM findings and a MEDIUM gap are SOUND" \
-  "$([ "$status" -eq 0 ] && [ "$got" = SOUND ] && [ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1" ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review parse tests-reviewer: MEDIUM findings and a MEDIUM gap are PASS" \
+  "$([ "$status" -eq 0 ] && [ "$got" = PASS ] && [ "$keys" = "tr.F1,tr.F2,tr.G1,tr.T1,tr.N1" ] && echo 1 || echo 0)" \
   "exit $status, verdict '$got', keys '$keys', stderr $(cat "$pr_tr_root/stderr")"
 
-out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/no-tests.md" 2>"$pr_tr_root/stderr")"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/no-changes.md" 2>"$pr_tr_root/stderr")"
 status=$?
 got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)"
-pr_report "pablo-code-review parse tests-reviewer: No tests to review is a declined review" \
-  "$([ "$status" -eq 4 ] && [ "$got" = no_changes ] && [ "$(cat "$pr_tr_root/stderr")" = 'code-review: tests-reviewer did not review: No tests to review.' ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review parse tests-reviewer: No changes to review. is a declined review" \
+  "$([ "$status" -eq 4 ] && [ "$got" = no_changes ] && [ "$(cat "$pr_tr_root/stderr")" = 'code-review: tests-reviewer did not review: No changes to review.' ] && echo 1 || echo 0)" \
   "exit $status, status '$got', stderr $(cat "$pr_tr_root/stderr")"
 
 out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_tr/diff-unavailable.md" 2>"$pr_tr_root/stderr")"
@@ -1704,7 +1878,7 @@ pr_report "pablo-code-review parse tests-reviewer: a malformed suite line is rep
   "$([ "$status" -eq 1 ] && [ "$out" = "code-review: $suite_line:3: $suite_rule" ] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
-diff_rule='the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line'
+diff_rule='the header holds one `diff: handed-in: <source>` or `diff: derived: <source>` line'
 twice_diff="$(pr_tr_variant second-diff 't = t.replace("red: 2 tests failing", "diff: handed-in: /work/second.patch\nred: 2 tests failing")')"
 diff_out="$(python3 "$code_review" parse --agent tests-reviewer "$twice_diff" 2>&1)"
 diff_status=$?
@@ -1720,13 +1894,13 @@ out="$(python3 "$code_review" parse --agent tests-reviewer "$mutation_line" 2>&1
 status=$?
 mutation_rule='a Mutation value is `none exists: <why every candidate fails>`, or starts with the `path:lines: ` it edits'
 pr_report "pablo-code-review parse tests-reviewer: a malformed Mutation value is reported at the Mutation line" \
-  "$([ "$status" -eq 1 ] && [ "$out" = "code-review: $mutation_line:14: $mutation_rule" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 1 ] && [ "$out" = "code-review: $mutation_line:9: $mutation_rule" ] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
 
 two_rules="$(pr_tr_variant row-two-rules 't = t.replace("| 1 | tests/pay/RetryTest.kt:48", "| 2 | tests/pay/RetryTest.kt:48").replace("| MUTABLE |", "| MAGNIFICENT |")')"
 out="$(python3 "$code_review" parse --agent tests-reviewer "$two_rules" 2>&1)"
 status=$?
-want_two="$(printf 'code-review: %s:9: test rows are numbered 1..n, this one should be 1\n9: the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED' "$two_rules")"
+want_two="$(printf 'code-review: %s:19: test rows are numbered 1..n, this one should be 1\n19: the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED' "$two_rules")"
 pr_report "pablo-code-review parse tests-reviewer: a Tests row breaking two rules reports both at its line" \
   "$([ "$status" -eq 1 ] && [ "$out" = "$want_two" ] && echo 1 || echo 0)" \
   "exit $status, output '$out'"
@@ -1744,30 +1918,71 @@ pr_tr_rejects() {
     "exit $status, output '$out'"
 }
 
-# Line 13 is Evidence, 14 Mutation and 15 Remedy of finding 1; the permutation below puts Remedy first.
-pr_tr_rejects "labels out of order, Evidence after Remedy, are rejected at the Evidence line" 14 "in the order Evidence, Mutation, Remedy" \
-  'L = t.split("\n"); L[12], L[13], L[14] = L[14], L[12], L[13]; t = "\n".join(L)'
-pr_tr_rejects "findings numbered 1. and 3. are rejected naming the numbering rule" 16 "findings are numbered 1..n, this one should be 2" \
+# pr_tr_is <label> <key> <record field> <expected JSON> <python edit of the text t>: the edited valid.md parses and the record field equals <expected>.
+pr_tr_is() {
+  local label="$1" key="$2" field="$3" expected="$4" edit="$5" file out status got
+  want "pablo-code-review parse tests-reviewer: $label" || return 0
+  file="$pr_tr_root/variant-is.md"
+  python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); exec(sys.argv[3]); open(sys.argv[2], "w", encoding="utf-8").write(t)' "$pr_tr/valid.md" "$file" "$edit"
+  out="$(python3 "$code_review" parse --agent tests-reviewer "$file" 2>"$pr_tr_root/stderr")"
+  status=$?
+  printf '%s\n' "$out" > "$pr_tr_root/variant-is.json"
+  got="$(pr_record "$pr_tr_root/variant-is.json" "$key" "$field")"
+  pr_report "pablo-code-review parse tests-reviewer: $label" \
+    "$([ "$status" -eq 0 ] && [ "$got" = "$expected" ] && echo 1 || echo 0)" \
+    "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
+}
+
+# Line 8 is Evidence, 9 Mutation and 10 Fix of finding 1; the permutation below puts Fix first.
+pr_tr_rejects "labels out of order, Evidence after Fix, are rejected at the Evidence line" 9 "in the order Evidence, Mutation, Fix" \
+  'L = t.split("\n"); L[7], L[8], L[9] = L[9], L[7], L[8]; t = "\n".join(L)'
+pr_tr_rejects "findings numbered 1. and 3. are rejected naming the numbering rule" 11 "findings are numbered 1..n, this one should be 2" \
   't = t.replace("2. [MEDIUM]", "3. [MEDIUM]")'
-pr_tr_rejects "findings out of severity order, MEDIUM before BLOCK, are rejected" 16 "findings run from the most severe to the least" \
+pr_tr_rejects "findings out of severity order, MEDIUM before BLOCK, are rejected" 11 "findings run from the most severe to the least" \
   't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("2. [MEDIUM]", "2. [BLOCK]")'
-pr_tr_rejects "a Mutation value that is neither none exists nor a location is reported at that Mutation line" 18 'a Mutation value is `none exists: <why every candidate fails>`' \
+pr_tr_rejects "a Mutation value that is neither none exists nor a location is reported at that Mutation line" 13 'a Mutation value is `none exists: <why every candidate fails>`' \
   't = t.replace("Mutation: src/pay/Retry.kt:31:", "Mutation:")'
-pr_tr_rejects "SOUND beside a BLOCK finding is rejected naming the verdict rule" 24 "UNSOUND exactly when the report holds a BLOCK or HIGH finding" \
-  't = t.replace("### Verdict: UNSOUND", "### Verdict: SOUND")'
-pr_tr_rejects "UNSOUND with no BLOCK or HIGH finding and no HIGH gap is rejected" 24 "UNSOUND exactly when the report holds a BLOCK or HIGH finding" \
-  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44")'
-pr_tr_rejects "a NEEDS CLARIFICATION verdict token is rejected" 24 'the verdict line is `### Verdict: SOUND` or `### Verdict: UNSOUND`' \
-  't = t.replace("### Verdict: UNSOUND", "### Verdict: NEEDS CLARIFICATION")'
-pr_tr_rejects "a PASS verdict token is rejected" 24 'the verdict line is `### Verdict: SOUND` or `### Verdict: UNSOUND`' \
-  't = t.replace("### Verdict: UNSOUND", "### Verdict: PASS")'
+verdict_rule='the verdict is BLOCK with a BLOCK finding, NEEDS WORK with a HIGH finding, a HIGH entry or a [GATING] question, PASS otherwise'
+verdict_line='the verdict line is `### Verdict: PASS`, `### Verdict: NEEDS WORK` or `### Verdict: BLOCK`'
+pr_tr_rejects "PASS beside a BLOCK finding is rejected naming the verdict rule" 27 "$verdict_rule" \
+  't = t.replace("### Verdict: BLOCK", "### Verdict: PASS")'
+pr_tr_rejects "BLOCK with no BLOCK finding is rejected naming the verdict rule" 27 "$verdict_rule" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]")'
+pr_tr_rejects "a HIGH gap beside MEDIUM findings and the verdict PASS is rejected" 27 "$verdict_rule" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("### Verdict: BLOCK", "### Verdict: PASS")'
+pr_tr_is "a HIGH gap beside MEDIUM findings and the verdict NEEDS WORK is accepted" tr.F1 severity '"MEDIUM"' \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("### Verdict: BLOCK", "### Verdict: NEEDS WORK")'
+pr_tr_rejects "NEEDS WORK with no HIGH finding, no HIGH gap and no [GATING] question is rejected" 27 "$verdict_rule" \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44").replace("### Verdict: BLOCK", "### Verdict: NEEDS WORK")'
+pr_tr_is "a [GATING] question beside MEDIUM entries and the verdict NEEDS WORK is accepted" tr.Q1 fields '[["Gating", "yes"]]' \
+  't = t.replace("1. [BLOCK]", "1. [MEDIUM]").replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44").replace("- (none)", "- [GATING] (no file) - Is the retry cap in the ticket? - ask the owner").replace("### Verdict: BLOCK", "### Verdict: NEEDS WORK")'
+pr_tr_rejects "a NEEDS CLARIFICATION verdict token is rejected" 27 "$verdict_line" \
+  't = t.replace("### Verdict: BLOCK", "### Verdict: NEEDS CLARIFICATION")'
+pr_tr_rejects "an UNSOUND verdict token is rejected" 27 "$verdict_line" \
+  't = t.replace("### Verdict: BLOCK", "### Verdict: UNSOUND")'
+pr_tr_rejects "a SOUND verdict token is rejected" 27 "$verdict_line" \
+  't = t.replace("### Verdict: BLOCK", "### Verdict: SOUND")'
+pr_tr_is "a NIT finding parses" tr.F2 severity '"NIT"' \
+  't = t.replace("2. [MEDIUM]", "2. [NIT]")'
+pr_tr_rejects "Tests before Findings is rejected" 6 'expected the heading `### Findings`' \
+  'L = t.split("\n"); L[5:20] = L[15:20] + L[5:15]; t = "\n".join(L)'
+pr_tr_rejects "the label Remedy is rejected" 7 "finding 1 lacks Fix" \
+  't = t.replace("   Fix: assert the total", "   Remedy: assert the total")'
+pr_tr_rejects "a finding without Mutation is rejected" 11 "finding 2 lacks Mutation" \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Mutation: src/pay/Retry.kt:31"))'
+pr_tr_rejects "a finding without Fix is rejected even below HIGH" 11 "finding 2 lacks Fix" \
+  't = "".join(line for line in t.splitlines(True) if not line.startswith("   Fix: count the calls"))'
+pr_tr_rejects "Open Questions is required" 24 'expected the heading `### Open Questions`' \
+  'L = t.split("\n"); del L[23:26]; t = "\n".join(L)'
+pr_tr_rejects "the heading Findings (most severe first) is rejected" 6 'expected the heading `### Findings`' \
+  't = t.replace("### Findings", "### Findings (most severe first)")'
 
 suite_none="$(pr_tr_variant suite-none 't = t.replace("suite: run: npm test (exit 1, 12s)\nred: 2 tests failing; unattributed: no stale reference found", "suite: none found (searched: package.json, pom.xml)")')"
 out="$(python3 "$code_review" parse --agent tests-reviewer "$suite_none" 2>"$pr_tr_root/stderr")"
 status=$?
 got="$(printf '%s\n' "$out" | python3 -c 'import json, sys; doc = json.load(sys.stdin); print(doc["status"], doc["verdict"], ",".join(r["key"] for r in doc["records"]))' 2>/dev/null)"
 pr_report "pablo-code-review parse tests-reviewer: the suite form none found (searched: ...) parses" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed UNSOUND tr.F1,tr.F2,tr.G1,tr.T1' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'reviewed BLOCK tr.F1,tr.F2,tr.G1,tr.T1,tr.N1' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', stderr $(cat "$pr_tr_root/stderr")"
 
 red_rule='a `red:` line prints only after a suite run whose exit code is not 0'
@@ -1777,14 +1992,14 @@ pr_tr_rejects "a red line with no run suite is rejected" 4 "$red_rule" \
   't = t.replace("suite: run: npm test (exit 1, 12s)", "suite: none found (searched: package.json)")'
 pr_tr_rejects "a second red line is reported at that line" 5 'the header holds at most one `red:` line' \
   't = t.replace("red: 2 tests failing", "red: 1 test failing; unattributed: no stale reference found\nred: 2 tests failing")'
-pr_tr_rejects "a Tests row whose Verdict cell is IGNORED is rejected naming the three tokens" 9 "the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED" \
+pr_tr_rejects "a Tests row whose Verdict cell is IGNORED is rejected naming the three tokens" 19 "the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED" \
   't = t.replace("| MUTABLE |", "| IGNORED |")'
 
-three_rules="$(pr_tr_variant rules-three-sections 'L = t.split("\n"); L[12], L[13], L[14] = L[14], L[12], L[13]; L[8] = L[8].replace("| MUTABLE |", "| IGNORED |"); L[21] = L[21].replace(" (branch)", ""); t = "\n".join(L)')"
+three_rules="$(pr_tr_variant rules-three-sections 'L = t.split("\n"); L[7], L[8], L[9] = L[9], L[7], L[8]; L[18] = L[18].replace("| MUTABLE |", "| IGNORED |"); L[21] = L[21].replace(" (branch)", ""); t = "\n".join(L)')"
 out="$(python3 "$code_review" parse --agent tests-reviewer "$three_rules" 2>&1)"
 status=$?
-want_three="$(printf 'code-review: %s:14: %s\n22: %s\n9: %s' "$three_rules" \
-  'the labels come once each, in the order Evidence, Mutation, Remedy' \
+want_three="$(printf 'code-review: %s:9: %s\n22: %s\n19: %s' "$three_rules" \
+  'the labels come once each, in the order Evidence, Mutation, Fix' \
   'a gap is `- [HIGH|MEDIUM] <path>:<lines>: <input> → <outcome> (<branch|boundary>)`, or `- (no gaps)` alone' \
   'the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED')"
 pr_report "pablo-code-review parse tests-reviewer: rules broken in three sections yield one stderr line per violation" \
@@ -1795,17 +2010,17 @@ pr_tr_rejects "a title that is not the Tests Review heading is rejected" 1 'the 
   't = t.replace("## Tests Review: feature/pay-totals", "# Tests Review: feature/pay-totals")'
 pr_tr_rejects "a section heading other than the Gaps heading is rejected" 21 'expected the heading `### Gaps`' \
   't = t.replace("### Gaps", "### Missing Tests")'
-pr_tr_rejects "No tests in the diff. that does not stand alone is rejected" 8 '`No tests in the diff.` stands alone under `### Tests`' \
-  'L = t.split("\n"); L[6:9] = ["No tests in the diff.", "one more line"]; t = "\n".join(L)'
-pr_tr_rejects "No confirmed defects. that does not stand alone is rejected" 13 '`No confirmed defects.` stands alone under `### Findings (most severe first)`' \
-  'L = t.split("\n"); L[11:19] = ["No confirmed defects.", "one more line"]; t = "\n".join(L)'
+pr_tr_rejects "No tests in the diff. that does not stand alone is rejected" 18 '`No tests in the diff.` stands alone under `### Tests`' \
+  'L = t.split("\n"); L[16:19] = ["No tests in the diff.", "one more line"]; t = "\n".join(L)'
+pr_tr_rejects "No confirmed defects. that does not stand alone is rejected" 8 '`No confirmed defects.` stands alone under Findings' \
+  'L = t.split("\n"); L[6:14] = ["No confirmed defects.", "one more line"]; t = "\n".join(L)'
 pr_tr_rejects "- (no gaps) that does not stand alone is rejected" 23 '`- (no gaps)` stands alone under `### Gaps`' \
   'L = t.split("\n"); L[21:22] = ["- (no gaps)", "one more gap"]; t = "\n".join(L)'
-pr_tr_rejects "an empty Mutation cell is rejected naming the cell rule" 9 "the Mutation and Assertion cells are not empty" \
+pr_tr_rejects "an empty Mutation cell is rejected naming the cell rule" 19 "the Mutation and Assertion cells are not empty" \
   't = t.replace("src/pay/Retry.kt:31: `attempts < 3` → `attempts < 1`", "")'
-pr_tr_rejects "an empty Assertion cell is rejected naming the cell rule" 9 "the Mutation and Assertion cells are not empty" \
+pr_tr_rejects "an empty Assertion cell is rejected naming the cell rule" 19 "the Mutation and Assertion cells are not empty" \
   't = t.replace("assertEquals(2, client.calls) fails", "")'
-pr_tr_rejects "a Test cell whose location carries no test name is rejected naming the cell rule" 9 'the Test cell is `<path>:<line> <test name>`' \
+pr_tr_rejects "a Test cell whose location carries no test name is rejected naming the cell rule" 19 'the Test cell is `<path>:<line> <test name>`' \
   't = t.replace(" retriesOnceAfterTimeout", "")'
 
 # pablo-code-review collect.
@@ -1834,7 +2049,7 @@ PY
 python3 "$code_review" collect "$dir" > "$pr_c_root/non-utf8-diff.out" 2>&1
 status=$?
 pr_report "pablo-code-review collect: a diff with a byte outside UTF-8 keeps the round" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/non-utf8-diff.out")" = 'code-review: collect ok; records: 15; groups: 1' ] && [ -e "$dir/records.json" ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/non-utf8-diff.out")" = 'code-review: collect ok; records: 17; groups: 1' ] && [ -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/non-utf8-diff.out")"
 
 dir="$(pr_work determinism)"
@@ -1900,14 +2115,13 @@ pr_report "pablo-code-review collect: a gap is never grouped" \
   "exit $status, group of qa.C1 '$gap', of cr.F2 '$mate', output $(cat "$pr_c_root/gap.out")"
 
 dir="$(pr_work fyi)"
-sed 's#| Config vs Code | — |#| Config vs Code | src/pay.ts:31 |#' "$pr_pipe/code-reviewer.md" | sed "s#@WORK@#$dir#g" > "$dir/code-reviewer.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/fyi.out" 2>&1
 status=$?
-fyi="$(pr_group_of "$dir/groups.json" cr.F5)"
+fyi="$(pr_group_of "$dir/groups.json" cr.N1)"
 mate="$(pr_group_of "$dir/groups.json" cr.F2)"
-pr_report "pablo-code-review collect: an FYI is never grouped" \
+pr_report "pablo-code-review collect: a note is never grouped" \
   "$([ "$status" -eq 0 ] && [ "$fyi" = none ] && [ "$mate" = qa.F2,cr.F2 ] && echo 1 || echo 0)" \
-  "exit $status, group of cr.F5 '$fyi', of qa.F1 '$mate', output $(cat "$pr_c_root/fyi.out")"
+  "exit $status, group of cr.N1 '$fyi', of qa.F1 '$mate', output $(cat "$pr_c_root/fyi.out")"
 
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
 import sys
@@ -1968,8 +2182,8 @@ pr_report "pablo-code-review collect: a finding outside the diff becomes a quest
 
 dir="$(pr_work non-ascii)"
 printf 'diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"\nindex 1111111..2222222 100644\n@@ -1 +1 @@\n-a\n+b\n' >> "$dir/diff.patch"
-sed -e 's#^2\. \[MEDIUM\] src/order\.ts:10-14: .*#2. [HIGH] src/café.ts:1: a discount larger than the subtotal produces a negative total#' \
-  -e 's#^   Lens: data$#   Lens: data\n   Prescription: deterministic check - clamp the subtraction at zero.#' \
+sed -e 's#^2\. \[LOW\] src/order\.ts:10-14: .*#2. [HIGH] src/café.ts:1: a discount larger than the subtotal produces a negative total#' \
+  -e 's#^   Lens: data$#   Lens: data\n   Fix: deterministic check - clamp the subtraction at zero.#' \
   "$pr_pipe/code-qa.md" | sed "s#@WORK@#$dir#g" > "$dir/code-qa.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/non-ascii.out" 2>&1
 status=$?
@@ -1996,9 +2210,9 @@ pr_report "pablo-code-review collect: a derived-diff report is rejected" \
   "exit $status, output $(cat "$pr_c_root/derived.out")"
 
 dir="$(pr_work malformed)"
-cp "$pr_cr/invalid-counts.md" "$dir/code-reviewer.md"
+cp "$pr_cr/invalid-verdict.md" "$dir/code-reviewer.md"
 cp "$pr_qa/invalid-verdict.md" "$dir/code-qa.md"
-sed 's/### Verdict: UNSOUND/### Verdict: SOUND/' "$pr_pipe/tests-reviewer.md" | sed "s#@WORK@#$dir#g" > "$dir/tests-reviewer.md"
+sed 's/### Verdict: BLOCK/### Verdict: SOUND/' "$pr_pipe/tests-reviewer.md" | sed "s#@WORK@#$dir#g" > "$dir/tests-reviewer.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/malformed.out" 2>&1
 status=$?
 pr_report "pablo-code-review collect: one line per malformed report, in agent order" \
@@ -2007,10 +2221,10 @@ pr_report "pablo-code-review collect: one line per malformed report, in agent or
 
 dir="$(pr_work declined)"
 cp "$pr_cr/no-changes.md" "$dir/code-reviewer.md"
-cp "$pr_tr/no-tests.md" "$dir/tests-reviewer.md"
+cp "$pr_tr/no-changes.md" "$dir/tests-reviewer.md"
 python3 "$code_review" collect "$dir" > "$pr_c_root/declined.out" 2>&1
 status=$?
-want="$(printf 'code-review: code-reviewer did not review: No changes to review.\ncode-review: tests-reviewer did not review: No tests to review.')"
+want="$(printf 'code-review: code-reviewer did not review: No changes to review.\ncode-review: tests-reviewer did not review: No changes to review.')"
 pr_report "pablo-code-review collect: a declined review is exit 4" \
   "$([ "$status" -eq 4 ] && [ "$(cat "$pr_c_root/declined.out")" = "$want" ] && [ ! -e "$dir/records.json" ] && echo 1 || echo 0)" \
   "exit $status, output $(cat "$pr_c_root/declined.out")"
@@ -2040,7 +2254,7 @@ got="$(python3 -c 'import json, sys
 agents = json.load(open(sys.argv[1]))["agents"]
 print(",".join(sorted(agents)) + "|" + agents["tests-reviewer"]["verdict"] + "|" + ",".join(sorted(agents["code-qa"])))' "$dir/records.json" 2>/dev/null)"
 pr_report "pablo-code-review collect: a manifest naming no agent falls back to the three reviewers and records no summary" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'code-qa,code-reviewer,tests-reviewer|UNSOUND|status,verdict' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'code-qa,code-reviewer,tests-reviewer|BLOCK|status,verdict' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', output $(cat "$pr_c_root/agents.out")"
 
 dir="$(pr_work full)"
@@ -2049,8 +2263,16 @@ status=$?
 order="$(python3 -c 'import json, sys; print(",".join(r["key"] for r in json.load(open(sys.argv[1]))["records"]))' "$dir/records.json")"
 numbered="$(python3 -c 'import json, sys; print(";".join(g["group"] + "=" + ",".join(m["key"] for m in g["members"]) for g in json.load(open(sys.argv[1]))["groups"]))' "$dir/groups.json")"
 pr_report "pablo-code-review collect: the pipeline fixture matches EXPECTED.txt" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/full.out")" = 'code-review: collect ok; records: 15; groups: 1' ] && [ "$order" = 'tr.F2,cr.F4,qa.Q1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,qa.F3,tr.F1,qa.C3,qa.Q2,cr.F5,cr.D1' ] && [ "$numbered" = 'g1=qa.F2,cr.F2' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/full.out")" = 'code-review: collect ok; records: 17; groups: 1' ] && [ "$order" = 'tr.F2,cr.F4,qa.Q1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,qa.F3,tr.F1,qa.C3,qa.Q2,qa.N1,cr.N1,cr.N2,tr.N1' ] && [ "$numbered" = 'g1=qa.F2,cr.F2' ] && echo 1 || echo 0)" \
   "exit $status, records '$order', groups '$numbered', output $(cat "$pr_c_root/full.out")"
+
+got="$(python3 -c 'import json, sys
+doc = json.load(open(sys.argv[1]))
+note = [r for r in doc["records"] if r["key"] == "qa.N1"][0]
+print(doc["agents"]["code-qa"]["verdict"], note["severity"], note["agent_severity"], note["ref"], doc["residual_risk"]["code-qa"])' "$dir/records.json" 2>/dev/null)"
+pr_report "pablo-code-review collect: the migrated code-qa report is read, its verdict and its note" \
+  "$([ "$got" = 'BLOCK FYI NOTE N1 Residual risk: src/new-util.ts is NOT COVERED.' ] && echo 1 || echo 0)" \
+  "got '$got'"
 
 dir="$(pr_work missing-report)"
 rm "$dir/tests-reviewer.md"
@@ -2098,12 +2320,12 @@ python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-ids.out" 2>&1
 status=$?
 got="$(pr_json "$dir/items.json" '",".join(item["id"] for item in doc["items"])')"
 pr_report "pablo-code-review finalize: ids follow severity then location" \
-  "$([ "$status" -eq 0 ] && [ "$got" = 'B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$got" = 'B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2,F3,F4' ] && echo 1 || echo 0)" \
   "exit $status, ids '$got', output $(cat "$pr_c_root/fin-ids.out")"
 
 got="$(pr_json "$dir/items.json" 'doc["verdict"] + " " + ",".join(f"{k}={v}" for k, v in doc["counts"].items())')"
 pr_report "pablo-code-review finalize: the verdict comes from final severities" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-ids.out")" = 'code-review: finalize ok; items: 14; verdict: BLOCK' ] && [ "$got" = 'BLOCK BLOCK=1,FYI=2,GAP=2,HIGH=2,LOW=2,MEDIUM=0,NIT=1,QUESTION=4' ] && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-ids.out")" = 'code-review: finalize ok; items: 16; verdict: BLOCK' ] && [ "$got" = 'BLOCK BLOCK=1,FYI=4,GAP=2,HIGH=2,LOW=2,MEDIUM=0,NIT=1,QUESTION=4' ] && echo 1 || echo 0)" \
   "exit $status, got '$got', output $(cat "$pr_c_root/fin-ids.out")"
 
 pr_inv="$FIX/pablo-code-review/pipeline/invalid"
@@ -2203,6 +2425,13 @@ pr_report "pablo-code-review finalize: a merged item holds the sorted union of i
   "$([ "$got" = 'True' ] && echo 1 || echo 0)" \
   "got '$got'"
 
+got="$(pr_json "$pr_c_root/fin-ids/items.json" '"|".join(
+    i["id"] + ";" + i["severity"] + ";" + str(i["raised_from"]) + ";" + ",".join(i["sources"]) + ";" + i["title"] + ";" + ",".join(m["key"] for m in i["members"])
+    for i in doc["items"] if i["id"] in ("B1", "H2", "L1"))')"
+pr_report "pablo-code-review finalize: the acme pair converges, H2 is HIGH raised from MEDIUM and the single-source items are untouched" \
+  "$([ "$got" = 'B1;BLOCK;None;code-qa;a retry after a gateway timeout charges the card twice;qa.F1|H2;HIGH;MEDIUM;code-qa,code-reviewer;The catch block returns an empty total;qa.F2,cr.F2|L1;LOW;None;code-reviewer;Branch a | b can be one lookup;cr.F3' ] && echo 1 || echo 0)" \
+  "got '$got'"
+
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -2234,18 +2463,86 @@ got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
 import sys
 sys.path.insert(0, sys.argv[1])
 from report_parsers import Location, Record
-from review_model import apply_merge, number, verdict
+from review_model import converged
 
-def low(key):
-    return Record(key, "code-qa", key, "x", "LOW", key, (Location("src/a.ts", 3, 3),), (), None)
+def one(source, severity):
+    return Record(f"{source}.{severity}", source, "F1", "x", severity, "x", (Location("src/a.ts", 3, 3),), (), None)
 
-items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
-gated = {"code-qa": {"status": "reviewed", "verdict": "NEEDS CLARIFICATION"}}
-print(verdict(items)[0], verdict(items, gated)[0])
+def case(*pairs):
+    return converged(tuple(one(source, severity) for source, severity in pairs))
+
+print(case(("code-reviewer", "HIGH"), ("code-qa", "MEDIUM")))
+print(case(("code-reviewer", "LOW"), ("code-qa", "NIT"), ("tests-reviewer", "NIT")))
+print(case(("code-reviewer", "NIT"), ("code-qa", "NIT")))
+print(case(("code-reviewer", "BLOCK"), ("code-qa", "LOW")))
+print(case(("code-reviewer", "HIGH"), ("code-qa", "QUESTION")))
+print(case(("code-reviewer", "MEDIUM")))
+print(case(("code-reviewer", "BLOCK"), ("code-qa", "BLOCK"), ("tests-reviewer", "BLOCK")))
+print(case(("code-reviewer", "MEDIUM"), ("code-qa", "FYI"), ("tests-reviewer", "GAP")))
+print(case(("code-reviewer", "HIGH"), ("code-qa", "LOW")))
+print(case(("code-qa", "HIGH"), ("code-qa", "MEDIUM")))
 PY
 )"
-pr_report "pablo-code-review finalize: a code-qa NEEDS CLARIFICATION gates the merged verdict" \
-  "$([ "$got" = "PASS NEEDS WORK" ] && echo 1 || echo 0)" \
+pr_converged_line() { printf '%s\n' "$got" | sed -n "$1p"; }
+pr_report "pablo-code-review finalize: converged raises a code-reviewer HIGH and a code-qa MEDIUM to BLOCK, naming HIGH" \
+  "$([ "$(pr_converged_line 1)" = "('BLOCK', 'HIGH')" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: converged climbs two tiers for three agents, from the highest member" \
+  "$([ "$(pr_converged_line 2)" = "('HIGH', 'LOW')" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: converged lifts NIT with NIT to LOW" \
+  "$([ "$(pr_converged_line 3)" = "('LOW', 'NIT')" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: converged caps at BLOCK and reports no rise" \
+  "$([ "$(pr_converged_line 4)" = "('BLOCK', None)" ] && [ "$(pr_converged_line 7)" = "('BLOCK', None)" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: a QUESTION member never counts toward convergence" \
+  "$([ "$(pr_converged_line 5)" = "('HIGH', None)" ] && [ "$(pr_converged_line 8)" = "('MEDIUM', None)" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: one record converges to its own severity" \
+  "$([ "$(pr_converged_line 6)" = "('MEDIUM', None)" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: two records of one agent count as one source" \
+  "$([ "$(pr_converged_line 10)" = "('HIGH', None)" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: converged climbs one tier for two agents whatever the gap between their severities" \
+  "$([ "$(pr_converged_line 9)" = "('BLOCK', 'HIGH')" ] && echo 1 || echo 0)" \
+  "got '$got'"
+
+got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from report_parsers import Location, Record
+from review_model import apply_merge, number, verdict
+
+def one(key, severity, source="code-qa"):
+    return Record(key, source, key, "x", severity, key, (Location("src/a.ts", 3, 3),), (), None)
+
+def items_of(severity):
+    return number(apply_merge((one("qa.F1", severity), one("qa.F2", severity)), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
+
+def agents(**verdicts):
+    return {name.replace("_", "-"): {"status": "reviewed", "verdict": token} for name, token in verdicts.items()}
+
+medium = items_of("MEDIUM")
+print(verdict(medium)[0], verdict(medium, agents(code_qa="NEEDS WORK"))[0])
+questions = items_of("QUESTION")
+print(verdict(questions, agents(tests_reviewer="BLOCK"))[0])
+print(verdict(items_of("FYI"), agents(code_qa="PASS", code_reviewer="PASS", tests_reviewer="PASS"))[0], verdict(medium, agents(code_qa="PASS", code_reviewer="PASS", tests_reviewer="PASS"))[0])
+print(verdict(items_of("BLOCK"), agents(code_qa="BLOCK"))[0], verdict(items_of("HIGH"), agents(code_qa="PASS"))[0])
+PY
+)"
+pr_report "pablo-code-review finalize: a code-qa NEEDS WORK gates the merged verdict" \
+  "$([ "$(printf '%s\n' "$got" | sed -n 1p)" = "PASS NEEDS WORK" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: a tests-reviewer BLOCK over question items gates to NEEDS WORK, never to BLOCK" \
+  "$([ "$(printf '%s\n' "$got" | sed -n 2p)" = "NEEDS WORK" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: MEDIUM and FYI items under three PASS agent verdicts are PASS" \
+  "$([ "$(printf '%s\n' "$got" | sed -n 3p)" = "PASS PASS" ] && echo 1 || echo 0)" \
+  "got '$got'"
+pr_report "pablo-code-review finalize: a BLOCK item is BLOCK and a HIGH item is NEEDS WORK whatever the agents say" \
+  "$([ "$(printf '%s\n' "$got" | sed -n 4p)" = "BLOCK NEEDS WORK" ] && echo 1 || echo 0)" \
   "got '$got'"
 
 got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
@@ -2259,29 +2556,7 @@ def low(key):
 
 items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
 agents = {
-    "code-reviewer": {"status": "reviewed", "verdict": "READY"},
-    "code-qa": {"status": "reviewed", "verdict": "PASS"},
-    "tests-reviewer": {"status": "reviewed", "verdict": "UNSOUND"},
-}
-print(verdict(items, agents)[0])
-PY
-)"
-pr_report "pablo-code-review finalize: a tests-reviewer UNSOUND gates the merged verdict the way a HIGH item does" \
-  "$([ "$got" = "NEEDS WORK" ] && echo 1 || echo 0)" \
-  "got '$got'"
-
-got="$(python3 - "$ROOT/skills/coding/pablo-code-review/scripts" <<'PY' 2>&1
-import sys
-sys.path.insert(0, sys.argv[1])
-from report_parsers import Location, Record
-from review_model import apply_merge, number, verdict
-
-def low(key):
-    return Record(key, "code-qa", key, "x", "LOW", key, (Location("src/a.ts", 3, 3),), (), None)
-
-items = number(apply_merge((low("qa.F1"), low("qa.F2")), (), {"schema": "pablo-code-review/merge/v1", "decisions": []}))
-agents = {
-    "code-reviewer": {"status": "reviewed", "verdict": "READY"},
+    "code-reviewer": {"status": "reviewed", "verdict": "PASS"},
     "code-qa": {"status": "reviewed", "verdict": "PASS"},
 }
 print(verdict(items, agents)[0])
@@ -2304,7 +2579,7 @@ items = [i["id"] for i in json.load(open(sys.argv[1] + "/items.json"))["items"] 
 template = json.load(open(sys.argv[1] + "/interpretation.template.json"))["items"]
 print(",".join(items), [i for i in items if i in template])' "$dir")"
 pr_report "pablo-code-review finalize: FYI ids are in items.json and not in the template" \
-  "$([ "$got" = 'F1,F2 []' ] && echo 1 || echo 0)" \
+  "$([ "$got" = 'F1,F2,F3,F4 []' ] && echo 1 || echo 0)" \
   "got '$got'"
 
 dir="$(pr_handwork fin-nogroups-empty no-groups.work)"
@@ -2406,8 +2681,8 @@ dir="$(pr_handwork fin-mixed-merge merge.work)"
 python3 "$code_review" finalize "$dir" > "$pr_c_root/fin-mixed-merge.out" 2>&1
 status=$?
 got="$(pr_json "$dir/items.json" '"|".join(i["id"] + ":" + i["severity"] + ":" + ",".join(i["sources"]) + ":" + i["location"] + ":" + ",".join(m["key"] for m in i["members"]) for i in doc["items"])')"
-pr_report "pablo-code-review finalize: a subset mixing a tests-reviewer record with another agent's names both sources; a lone tests-reviewer subset keeps its tier" \
-  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-mixed-merge.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$got" = 'H1:HIGH:tests-reviewer:src/order.ts:13:tr.F2|M1:MEDIUM:code-qa,tests-reviewer:src/order.ts:10-14:qa.F1,tr.F1' ] && echo 1 || echo 0)" \
+pr_report "pablo-code-review finalize: a subset mixing a tests-reviewer record with another agent's names both sources and rises one tier; a lone tests-reviewer subset keeps its tier" \
+  "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-mixed-merge.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$got" = 'H1:HIGH:code-qa,tests-reviewer:src/order.ts:10-14:qa.F1,tr.F1|H2:HIGH:tests-reviewer:src/order.ts:13:tr.F2' ] && echo 1 || echo 0)" \
   "exit $status, items '$got', output $(cat "$pr_c_root/fin-mixed-merge.out")"
 
 # The same records without the tests-reviewer entry: the round dispatched no tests-reviewer, so nothing gates the verdict.
@@ -2425,7 +2700,7 @@ json.dump(doc, open(path, "w"), indent=2, sort_keys=True)
 PY
 python3 "$code_review" finalize "$three" > "$pr_c_root/fin-gate-notests.out" 2>&1
 status2=$?
-pr_report "pablo-code-review finalize: an UNSOUND tests-reviewer round with no BLOCK or HIGH item is NEEDS WORK" \
+pr_report "pablo-code-review finalize: a tests-reviewer BLOCK round with no BLOCK or HIGH item is NEEDS WORK" \
   "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$counts" = 'BLOCK=0,HIGH=0,MEDIUM=1,LOW=1,NIT=0,GAP=0,QUESTION=0,FYI=0' ] && [ "$status2" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate-notests.out")" = 'code-review: finalize ok; items: 2; verdict: PASS' ] && echo 1 || echo 0)" \
   "exit $status/$status2, counts '$counts', outputs $(cat "$pr_c_root/fin-gate.out") / $(cat "$pr_c_root/fin-gate-notests.out")"
 
@@ -3092,6 +3367,18 @@ def without_front(path):
 '
 pr_report "pablo-code-review render: the html payload is the widened report minus its front matter, and equals the golden of every tier" \
   "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a == without_front(sys.argv[4]) and a is not None and a.startswith(\"# Verdict: BLOCK (\") else 0)" "$pr_html_payload" "$pr_html" "$FIX/pablo-code-review/pipeline/expected-report-all.md")" "payload differs"
+pr_detail_of() { awk -v id="$1" '$0 ~ "^### " id " " {inside = 1; print; next} /^### / {inside = 0} inside' "$2"; }
+pr_report "pablo-code-review render: the detail of H2 says it was raised from MEDIUM, directly under its heading and sources" \
+  "$([ "$(pr_detail_of H2 "$pr_rep" | sed -n 1,4p)" = "### H2 HIGH order.ts:12: The catch block returns an empty total
+Sources: code-qa F2 (LOW); code-reviewer F2 (MEDIUM)
+Locations: [order.ts:10-14]($pr_blob/src/order.ts#L10-L14), [order.ts:12]($pr_blob/src/order.ts#L12)
+Converged: raised from MEDIUM" ] && [ "$(grep -c '^Converged:' "$pr_rep")" = 1 ] && echo 1 || echo 0)" \
+  "$(pr_detail_of H2 "$pr_rep" | head -6)"
+pr_report "pablo-code-review render: the detail of B1 has no Converged line" \
+  "$([ -n "$(pr_detail_of B1 "$pr_rep")" ] && ! pr_detail_of B1 "$pr_rep" | grep -q 'Converged:' && echo 1 || echo 0)" \
+  "$(pr_detail_of B1 "$pr_rep" | head -6)"
+pr_report "pablo-code-review render: the html payload carries the Converged line of H2 and of no other item" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and a.count('Converged: raised from MEDIUM') == 1 and a.count('Converged:') == 1 else 0)" "$pr_html_payload" "$pr_html")" "payload lost or repeated the Converged line"
 pr_report "pablo-code-review render: the html carries tiers the default .md leaves out" \
   "$(grep -q '^### L1 LOW' "$pr_html" 2>/dev/null; [ $? -ne 0 ] && echo 0 || echo 1)" "html lacks the LOW item"
 pr_report "pablo-code-review render: the default .md still hides the tiers the html carries" \
@@ -3673,7 +3960,7 @@ pr_report "pablo-code-review render: two full runs are byte-identical" \
 rm -rf "$pr_d1" "$pr_d2"
 
 # Both reports name the three reviewers with their verdicts, in one fixed order.
-pr_agents_line="- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer UNSOUND"
+pr_agents_line="- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer BLOCK"
 pr_report "pablo-code-review render: the report names the three reviewers with their verdicts, in one fixed order" \
   "$(grep -qxF -- "$pr_agents_line" "$pr_rep" && grep -qxF -- "$pr_agents_line" "$FIX/pablo-code-review/pipeline/expected-findings.md" && echo 1 || echo 0)" \
   "report: $(grep -n '^- Agents' "$pr_rep" 2>&1 | head -3)"
@@ -3758,9 +4045,9 @@ pr_report "pablo-code-review render: the default tiers leave the lower ones out 
 pr_report "pablo-code-review render: the machine half of the round is written beside the report" \
   "$([ -f "$pr_g/acme-widget-pr12-r1.items.json" ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$pr_g/acme-widget-pr12-r1.items.json")" = 12 ] && ! grep -q '^items: ' "$pr_rep" && echo 1 || echo 0)" "machinery file missing or the header still carries the items"
 pr_report "pablo-code-review render: the published report carries the synthesis, not the fields of each agent" \
-  "$([ -f "$pr_rep" ] && ! grep -qx '\*\*code-qa #1\*\*' "$pr_rep" && ! grep -q '^- Failure scenario: ' "$pr_rep" && echo 1 || echo 0)" "member fields present"
+  "$([ -f "$pr_rep" ] && ! grep -qx '\*\*code-qa F1\*\*' "$pr_rep" && ! grep -q '^- Failure scenario: ' "$pr_rep" && echo 1 || echo 0)" "member fields present"
 pr_report "pablo-code-review findings: the mechanical report still carries the fields of each agent" \
-  "$(grep -qxF -- '**code-qa #1**' "$FIX/pablo-code-review/pipeline/expected-findings.md" && echo 1 || echo 0)" "member fields missing"
+  "$(grep -qxF -- '**code-qa F1**' "$FIX/pablo-code-review/pipeline/expected-findings.md" && echo 1 || echo 0)" "member fields missing"
 
 pr_render_expr "a node shows the file name when no other file shares it" \
   'review_render.short_paths(["a/b/c.ts", "a/d.ts"])' \
@@ -3939,6 +4226,12 @@ pr_variant_golden() {
     "exit $status, $(diff "$pr_golden" "$pr_vrep" 2>&1 | head -10)"
 }
 
+pr_variant no-raised-from 'for item in items_doc["items"]:
+    item.pop("raised_from", None)'
+pr_report "pablo-code-review render: an items.json with no raised_from key renders, with no Converged line" \
+  "$([ "$status" -eq 0 ] && [ -s "$pr_vrep" ] && ! grep -q 'Converged:' "$pr_vrep" && grep -qx '### H2 HIGH order.ts:12: The catch block returns an empty total' "$pr_vrep" && echo 1 || echo 0)" \
+  "exit $status, output $pr_render_out"
+
 pr_variant_has working-tree "the working tree line appears when the worktree is not at the reviewed head" \
   'manifest["worktree_head"] = "fedcba9876543210fedcba9876543210fedcba98"' \
   '- Working tree: fedcba9, not the reviewed head 0123456'
@@ -3958,19 +4251,21 @@ doc["items"] = {}' \
   'No findings.' \
   '### FYI (not counted)' \
   '| ID | Location | Sources | Title |' \
-  '| F1 | — | code-reviewer | A dependency version moved in the lockfile |' \
-  '| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |' \
-  '# Verdict: PASS (0 block, 0 high, 0 medium, 0 low, 0 nit, 0 gap, 0 question; FYI not counted: 2)'
+  '| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |' \
+  '| F2 | — | code-reviewer | A dependency version moved in the lockfile |' \
+  '| F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |' \
+  '| F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |' \
+  '# Verdict: PASS (0 block, 0 high, 0 medium, 0 low, 0 nit, 0 gap, 0 question; FYI not counted: 4)'
 
 pr_variant_has fyi-escape "an FYI title with a pipe is escaped in its table row and the old bullet form is gone" \
   'next(i for i in items_doc["items"] if i["severity"] == "FYI")["title"] = "Lock | file moved"' \
   '| ID | Location | Sources | Title |' \
-  '| F1 | — | code-reviewer | Lock \| file moved |'
+  '| F1 | — | code-qa | Lock \| file moved |'
 pr_report "pablo-code-review render: the FYI section holds a table with one row per FYI item and no bullet" \
   "$(pr_py 'text = open(sys.argv[2]).read().split("\n"); n = text.index("### FYI (not counted)"); rows = []; k = n + 1
 while k < len(text) and text[k].startswith("|"):
     rows.append(text[k]); k += 1
-print(1 if rows[0] == "| ID | Location | Sources | Title |" and rows[1] == "|---|---|---|---|" and len(rows) == 4 and not any(l.startswith("- F") for l in text) else 0)' "$pr_rep")" "FYI table wrong"
+print(1 if rows[0] == "| ID | Location | Sources | Title |" and rows[1] == "|---|---|---|---|" and len(rows) == 6 and not any(l.startswith("- F") for l in text) else 0)' "$pr_rep")" "FYI table wrong"
 pr_variant script-in-finding \
   'doc["items"]["H1"]["explanation"] = "Quote </script><script>alert(1)</script> and <!-- here <img src=x onerror=alert(2)>"
 next(i for i in items_doc["items"] if i["id"] == "H1")["title"] = "T </script><script>alert(3)</script>"'
@@ -3992,7 +4287,7 @@ def check(path, title, html=None):
     lines = open(path).read().split("\n")
     body = [l for l in lines[lines.index("---", 1) + 1 :] if l != ""]
     first = body[0]
-    verdict = re.fullmatch(r"# Verdict: (BLOCK|HIGH|NEEDS WORK|PASS|[A-Z ]+) \(1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2\)", first)
+    verdict = re.fullmatch(r"# Verdict: (BLOCK|HIGH|NEEDS WORK|PASS|[A-Z ]+) \(1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 4\)", first)
     bullets = [l for l in body[1:] if l.startswith("- ")]
     if html:
         if body[1] != "## [Open the interactive version (HTML)](./" + html + ")":
@@ -4065,7 +4360,7 @@ pr_variant_has link-pr "a pull request round links each location to the head in 
   "| B1 | BLOCK | [pay.ts:30-32]($pr_blob/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |" \
   "Locations: [order.ts:10-14]($pr_blob/src/order.ts#L10-L14), [order.ts:12]($pr_blob/src/order.ts#L12)" \
   "| G2 | GAP | — | code-qa | src/new-util.ts has no test |" \
-  "| F1 | — | code-reviewer | A dependency version moved in the lockfile |" \
+  "| F2 | — | code-reviewer | A dependency version moved in the lockfile |" \
   "### G2 GAP —: src/new-util.ts has no test"
 pr_variant_has link-old-manifest "a pull request manifest with no web_base key still gets links" \
   'manifest.pop("web_base", None)' \
@@ -4103,7 +4398,7 @@ pr_report "pablo-code-review render: the html gives finding headings their id an
 pr_report "pablo-code-review render: the html opens the sections that hold the target on load and on hash navigation" \
   "$(grep -q 'addEventListener("hashchange", reveal)' "$pr_html" && grep -q 'closest("details")' "$pr_html" && grep -q 'box.open = true' "$pr_html" && grep -q 'scrollIntoView()' "$pr_html" && echo 1 || echo 0)" "hash handling missing"
 pr_report "pablo-code-review render: the html puts Sources and Locations on separate lines through the renderer, with the .md untouched" \
-  "$(grep -q 'breaks: true' "$pr_html" && grep -qx '^Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)$' "$pr_rep" && grep -q '^Locations: \[order.ts:10-14\]' "$pr_rep" && echo 1 || echo 0)" "line break handling missing"
+  "$(grep -q 'breaks: true' "$pr_html" && grep -qx '^Sources: code-qa F2 (LOW); code-reviewer F2 (MEDIUM)$' "$pr_rep" && grep -q '^Locations: \[order.ts:10-14\]' "$pr_rep" && echo 1 || echo 0)" "line break handling missing"
 pr_report "pablo-code-review render: the html links open outside the page and only http and https urls survive the renderer" \
   "$(grep -q 'link.rel = "noopener noreferrer"' "$pr_html" && grep -q 'SAFE_URL = /^https?:' "$pr_html" && echo 1 || echo 0)" "link hardening missing"
 pr_report "pablo-code-review render: the markdown links of the report reach the html payload" \
@@ -5728,7 +6023,7 @@ if (kind === "modal-hidden") {
   const explained = Object.keys(spec.expected).length;
   const ids = built.map((box) => box.children[0].id);
   const atBuild = built.length === explained && built.every((box) => box.hidden === true);
-  const noFyi = spec.fyi.length === 2 && spec.fyi.every((id) => !ids.includes(id));
+  const noFyi = spec.fyi.length === 4 && spec.fyi.every((id) => !ids.includes(id));
   fire(rowOf("H1").cells[1], "click");
   const active = built.filter((box) => box.hidden === false);
   say(dialog.open === true && atBuild && noFyi && active.length === 1 && active[0] === sectionOf("H1"));
@@ -8772,6 +9067,10 @@ pr_report "pablo-code-review findings: the findings report equals the golden" \
   "$([ "$status" -eq 0 ] && cmp -s "$found" "$pr_findings_golden" && echo 1 || echo 0)" \
   "exit $status, output '$out', $(diff "$pr_findings_golden" "$found" 2>&1 | head -10)"
 
+pr_report "pablo-code-review findings: the H2 detail of the findings report says it was raised from MEDIUM" \
+  "$([ "$(awk '/^### H2 /{inside = 1; print; next} /^### /{inside = 0} inside' "$found" | grep -c '^Converged: raised from MEDIUM$')" = 1 ] && [ "$(grep -c '^Converged:' "$found")" = 1 ] && echo 1 || echo 0)" \
+  "$(awk '/^### H2 /{inside = 1; print; next} /^### /{inside = 0} inside' "$found" | head -6)"
+
 dir="$(pr_finalized find-line)"
 found="$pr_c_root/find-line/acme-widget-pr12-r1-findings.md"
 out="$(python3 "$code_review" findings "$dir" 2>&1)"
@@ -9199,8 +9498,8 @@ pr_report "pablo-code-review prepare: the validate line of each dispatch accepts
   "exit $status$detail"
 
 sed 's/Lens: data/Lens: guess/' "$FIX/pablo-code-review/reports/code-qa/valid.md" > "$pr_g_root/broken-code-qa.md"
-sed 's/^|---|---|---|---|---|---|---|$/|---|---|---|---|---|/' "$FIX/pablo-code-review/reports/code-reviewer/valid.md" > "$pr_g_root/broken-code-reviewer.md"
-sed 's/### Verdict: UNSOUND/### Verdict: SOUND/' "$FIX/pablo-code-review/reports/tests-reviewer/valid.md" > "$pr_g_root/broken-tests-reviewer.md"
+sed 's/### Verdict: NEEDS WORK/### Verdict: MAYBE/' "$FIX/pablo-code-review/reports/code-reviewer/valid.md" > "$pr_g_root/broken-code-reviewer.md"
+sed 's/### Verdict: BLOCK/### Verdict: SOUND/' "$FIX/pablo-code-review/reports/tests-reviewer/valid.md" > "$pr_g_root/broken-tests-reviewer.md"
 ok=1
 detail=""
 for agent in code-reviewer code-qa tests-reviewer; do
@@ -9640,14 +9939,14 @@ pr_qa_ref_files=("$pr_qa_refs/findings-examples.md" "$pr_qa_refs/bad-findings-ex
 pr_docs_wrapped_headers() {
   awk '
     FNR == 1 { pending = 0 }
-    pending && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+(Failure scenario|Premises|Lens|Prescription): / { print FILENAME ":" pending ": the header continues on the next line" }
+    pending && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+(Failure scenario|Evidence|Lens|Fix): / { print FILENAME ":" pending ": the header continues on the next line" }
     { pending = 0 }
-    /^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW)\] / { pending = FNR }
+    /^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW|NIT)\] / { pending = FNR }
   ' "$@"
 }
 # pr_docs_headers_without_location <file>: one line per header of a good example that does not carry a location and a defect.
 pr_docs_headers_without_location() {
-  grep -nE '^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW)\] ' "$1" | grep -vE '\] [^ |`:]+:[1-9][0-9]*(-[1-9][0-9]*)?: [^ ]'
+  grep -nE '^ *[0-9]+\. \[(BLOCK|HIGH|MEDIUM|LOW|NIT)\] ' "$1" | grep -vE '\] [^ |`:]+:[1-9][0-9]*(-[1-9][0-9]*)?: [^ ]'
 }
 # pr_docs_bad_coverage <files>: one line per coverage example that does not match the coverage grammar.
 pr_docs_bad_coverage() {
@@ -9658,9 +9957,9 @@ pr_docs_bad_coverage() {
 pr_docs_wrapped_questions() {
   awk '
     FNR == 1 { pending = 0 }
-    pending && $0 ~ /^[[:space:]]+[^[:space:]]/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+Prescription: / { print FILENAME ":" pending ": the Open Question continues on the next line" }
+    pending && $0 ~ /^[[:space:]]+[^[:space:]]/ && $0 !~ /^[[:space:]]*```/ && $0 !~ /^[[:space:]]+Fix: / { print FILENAME ":" pending ": the Open Question continues on the next line" }
     { pending = 0 }
-    /^ *- ([^ :]+:[0-9]+(-[0-9]+)?|\(no file\)) - / { pending = FNR }
+    /^ *- (\[GATING\] )?([^ :]+:[0-9]+(-[0-9]+)?|\(no file\)) - / { pending = FNR }
   ' "$@"
 }
 
@@ -9682,11 +9981,11 @@ pr_report "pablo-code-review agent-docs: every code-qa Open Question example is 
 # The example report is assembled from lines of the references: finding 1 of findings-examples.md, a coverage line and a doubt.
 pr_docs_root="$(cd "$(mktemp -d)" && pwd -P)"
 {
-  printf '## Code QA: example\ndiff: handed-in: example.patch\n\n### Findings (most severe first)\n'
+  printf '## Code QA: example\ndiff: handed-in: example.patch\n\n### Findings\n'
   awk '$0 == "1. [BLOCK] services/orders/ShipmentService.kt:88: audit gate narrowed from OR to AND" { on = 1 } on && /^```/ { exit } on' "$pr_qa_refs/findings-examples.md"
   printf '\n### Integration Coverage\n'
   grep -E '^- services/notifications/Backoff\.kt:74: NOT COVERED \(' "$pr_qa_refs/findings-examples.md"
-  printf '\n### Open Questions / Doubts\n'
+  printf '\n### Open Questions\n'
   grep -E '^- services/sync/SyncJob\.kt:41 - ' "$pr_qa_refs/findings-examples.md"
   printf '\n### Verdict: BLOCK\n'
 } > "$pr_docs_root/report.md"
@@ -9694,6 +9993,21 @@ out="$(python3 "$code_review" parse --agent code-qa "$pr_docs_root/report.md" 2>
 status=$?
 pr_report "pablo-code-review agent-docs: the example reports parse" \
   "$([ "$status" -eq 0 ] && echo 1 || echo 0)" \
+  "exit $status, output $out"
+rm -rf "$pr_docs_root"
+
+# The tests-reviewer examples: the three findings of findings-examples.md, closed into a report, parse and carry the Fix label.
+pr_tr_refs="$ROOT/agents/coding/tests-reviewer/references"
+pr_docs_root="$(cd "$(mktemp -d)" && pwd -P)"
+{
+  printf '## Tests Review: example\ndiff: handed-in: example.patch\nsuite: not run: no manifest declares a suite\n\n'
+  awk '$0 == "### Findings" { on = 1 } on && /^```/ { exit } on' "$pr_tr_refs/findings-examples.md"
+  printf '\n### Tests\nNo tests in the diff.\n\n### Gaps\n- (no gaps)\n\n### Open Questions\n- (none)\n\n### Verdict: BLOCK\n'
+} > "$pr_docs_root/report.md"
+out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_docs_root/report.md" 2>&1)"
+status=$?
+pr_report "pablo-code-review agent-docs: the tests-reviewer example findings parse" \
+  "$([ "$status" -eq 0 ] && ! grep -q 'Remedy' "$pr_tr_refs/findings-examples.md" && echo 1 || echo 0)" \
   "exit $status, output $out"
 rm -rf "$pr_docs_root"
 
@@ -10260,6 +10574,36 @@ pr_report "pablo-code-review contract: the three prompts read only the tree the 
 
 got="$(pc_unportable "${pc_prompts[@]}")"
 pr_report "pablo-code-review contract: no prompt carries an absolute path or a file host" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+# pc_retired_tokens: one line per retired report token a prompt, a reference or a skill document still names.
+pc_retired_tokens() {
+  python3 - "$ROOT" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+retired = [
+    r"NEEDS CLARIFICATION", r"UNSOUND", r"\bSOUND\b", r"\bREADY\b", r"\bBlocker\b", r"\bMajor\b", r"\bMinor\b",
+    r"Open Questions / Doubts", r"No diff to review\.", r"No tests to review\.",
+]
+files = []
+for agent in ("code-reviewer", "code-qa", "tests-reviewer"):
+    base = root / "agents" / "coding" / agent
+    files.append(base / "AGENT.md")
+    files.extend(sorted(path for path in (base / "references").rglob("*") if path.is_file()))
+skill = root / "skills" / "coding" / "pablo-code-review"
+files.extend([skill / "SKILL.md", skill / "README.md", skill / "references" / "merge.md"])
+for path in files:
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for token in retired:
+            if re.search(token, line):
+                print(f"{path.relative_to(root)}:{number}: {token}")
+PY
+}
+
+got="$(pc_retired_tokens)"
+pr_report "pablo-code-review contract: no prompt, reference or skill document names a retired token" \
   "$([ -z "$got" ] && echo 1 || echo 0)" \
   "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
 

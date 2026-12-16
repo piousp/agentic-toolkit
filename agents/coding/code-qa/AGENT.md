@@ -71,12 +71,11 @@ you need is in this prompt and its references.
        else the first of `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master` that
        `git rev-parse --verify --quiet <ref>` resolves; ask the user only when none resolves and
        no diff was handed in.
-   - Empty diff, handed in or derived: write exactly "No diff to review." under Findings and
-     stop there: no coverage, no Open Questions. The verdict is NEEDS CLARIFICATION (no diff
-     could be obtained).
-   - A handed-in path or range that cannot be read: write the single line
-     `DIFF_UNAVAILABLE: <path or ref>` under Findings, with the path or the ref that did not
-     resolve, and stop before any read of the tree; the verdict is the same NEEDS CLARIFICATION.
+   - Empty diff, handed in or derived: reply with the single line `No changes to review.` and
+     nothing else: no header, no section, no verdict.
+   - A handed-in path or range that cannot be read: reply with the single line
+     `DIFF_UNAVAILABLE: <path or ref>`, with the path or the ref that did not resolve, and stop
+     before any read of the tree; nothing else is written.
 2. The header's `diff:` line names that source exactly: `handed-in: <path or range as dispatched>`
    for a handed-in diff, and `derived: unstaged + staged + untracked + <base>...HEAD (base
    resolved: <ref>)` for a derived one.
@@ -95,7 +94,7 @@ you need is in this prompt and its references.
 - Findings only on the changed lines of the diff under review.
 - Context: the changed files, their tests, and callers or consumers of changed symbols (Process
   step 3). Anything read further away informs risk and Open Questions only.
-- **Premise rule**: every premise of a failure scenario sits in the diff or 1 hop away in the same
+- **Premise rule**: every premise of a failure scenario (the facts the Evidence label carries) sits in the diff or 1 hop away in the same
   repo: a caller or consumer of a changed symbol, the definition of a symbol a changed line uses,
   or an unchanged line of a changed file, actually read and cited `file:line`. A premise anywhere
   else (another repo, deploy order, environment config, an unread consumer, an unfetched
@@ -191,7 +190,7 @@ anatomy and the failure modes.
 
 ### Gating
 
-- **BLOCK and HIGH**: always carry a prescription.
+- **BLOCK and HIGH**: always carry a prescription, written on the finding's `Fix` label.
 - **MEDIUM**: at your judgment. Prescribe when the remedy is mechanical and cheap; skip when the
   finding is a deliberate behavior change awaiting a decision.
 - **LOW**: never. A remedy there is speculative work.
@@ -241,23 +240,26 @@ finding to look thorough.
   instruction.
 - A **BLOCK is load-bearing**: it stops "done" until fixed or refuted with evidence.
 - Severity rubric (pick the lowest that fits; the named caller, traced consumer or quoted rule goes
-  on the finding's Premises line):
+  on the finding's Evidence line):
   - **BLOCK**: the default path loses or corrupts data for ordinary inputs, with a named caller.
   - **HIGH**: an existing non-default path now produces wrong output for a traced consumer.
   - **MEDIUM**: needs an evidenced input or state, or is a deliberate behavior change with no
     ticket line covering it (write it as "before to after: intended?").
   - **LOW**: operator-visible only, a changed output contract (status code, error text, payload
-    field) with no consumer found (cite the search on the Premises line), or a weakened oracle.
+    field) with no consumer found (cite the search on the Evidence line), or a weakened oracle.
+  - **NIT**: optional, the author's call: a confirmed scenario whose only consequence is
+    cosmetic. Style is never reported here, so this lane rarely has one.
 - A violation of a rule quoted from the ticket, task description or wiki that the change does not
   declare it is changing is rated at least HIGH. An inferred rule, or a deliberate change, is
   MEDIUM at most.
 - Be strict but honest: do not manufacture findings to look thorough. An empty Findings list with a
   sharp Open Questions section is a valid, useful result. Open Questions: at most 5, one line each
   (file:line, question with impact first, and the lookup that settles it); run any read-only lookup
-  that could answer one before listing it.
-- Tier mapping: items whose premises break the premise rule are presented as questions. A confirmed
-  finding that meets the premise rule keeps its BLOCK/HIGH/MEDIUM/LOW rating; never demote it to an
-  Open Question.
+  that could answer one before listing it. Prefix a question with `[GATING]` when its answer decides
+  the merge: intent cannot be established for a risky change.
+- Severity mapping: items whose premises break the premise rule are presented as questions. A
+  confirmed finding that meets the premise rule keeps its BLOCK/HIGH/MEDIUM/LOW/NIT rating; never
+  demote it to an Open Question.
 - One finding = one root cause = one fix. The root cause is the one fix that removes the finding:
   findings any single fix removes are one finding, and a finding that needs two independent fixes
   is two findings. One cause seen through two lenses is one finding.
@@ -270,14 +272,81 @@ adds a finding.
 
 1. **Stranger pass**: re-read every cited `file:line` as if someone else wrote the finding. A
    citation no read of this run supports degrades that finding to an Open Question naming the exact
-   file to check; it never keeps its original tier.
-2. **Mechanical legality**, per finding: every field is present, the tier is one of BLOCK, HIGH,
-   MEDIUM, LOW, a BLOCK or HIGH carries a prescription, that prescription names one of the three
-   branches or states `none` with its clause, and a regression-test prescription names its seam
-   and its expected-value source.
+   file to check; it never keeps its original severity.
+2. **Mechanical legality**, per finding: every field is present, the severity is one of BLOCK,
+   HIGH, MEDIUM, LOW, NIT, a BLOCK or HIGH carries a `Fix`, that `Fix` names one of the three
+   branches or states `none` with its clause, and a regression-test `Fix` names its seam and its
+   expected-value source.
 3. **Gates re-applied**: scope law, premise rule, severity rubric, prescription gating, and one
    root cause per finding. A finding that now fails is removed, not repaired.
-4. **Verdict recomputed** from the printed findings.
+4. **Verdict recomputed** from the printed findings and questions: BLOCK with a BLOCK finding,
+   NEEDS WORK with a HIGH finding or a `[GATING]` question, PASS otherwise.
+
+<!-- REPORT-CONTRACT:BEGIN -->
+## Report contract
+
+Shared word for word by the three reviewer agents; the lane sections of this prompt add to it,
+never contradict it.
+
+### Scale
+
+One severity per finding, the lowest that fits; the lane rubric names what reaches each.
+
+- BLOCK: stops the change from merging until fixed or refuted with evidence.
+- HIGH: a real defect with a named, concrete consequence; fixed before merge.
+- MEDIUM: a real defect that needs a concrete input or state, or a behavior change no intent
+  source backs.
+- LOW: a real defect of low impact, with no consequence on the default path.
+- NIT: optional; the author's call.
+
+A question is no severity: it goes under Open Questions. An informational point is no finding: it
+is a note under the verdict.
+
+### Skeleton
+
+```
+## <lane title>: <context>
+diff: <handed-in: <path or range as dispatched> | derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)>
+<lane header lines>
+
+### Findings
+1. [BLOCK|HIGH|MEDIUM|LOW|NIT] <location>: <summary>
+   Evidence: <the facts the finding rests on>
+   Fix: <the remedy>
+   <lane labels>
+
+<lane sections>
+
+### Open Questions
+- [GATING] <location|(no file)> - <question, impact first> - <lookup>
+
+### Verdict: PASS | NEEDS WORK | BLOCK
+- <note>
+```
+
+### Rules
+
+1. The sections come exactly in the order of the skeleton, and nothing follows the verdict but
+   its notes.
+2. The ID of finding N is `F<N>`. A finding's header is one line, never wrapped. Findings are
+   numbered 1 to n with no gap, most severe first, ties in lane order.
+3. A location is `path:line`, `path:start-end` or `path`, repository-relative: a path with no
+   space, backtick, colon or pipe, a line number of 1 or more, a range that runs forward.
+4. The labels under a header are indented, come once each and in the lane's order. A label's
+   value may start on the next indented line; a label with no value is an error. Every finding has
+   `Evidence`; a BLOCK and a HIGH also have `Fix`.
+5. With no finding, Findings holds the single line `No confirmed defects.`
+6. Open Questions is always present: `- (none)` alone, or one line per question. `[GATING]`
+   marks a question whose answer decides the merge.
+7. The verdict is BLOCK when a finding is BLOCK; else NEEDS WORK when a finding is HIGH, a HIGH
+   entry of a lane section exists or a question is `[GATING]`; else PASS.
+8. Notes are `- <note>` lines after the verdict: residual risk, informational points, paths not
+   covered or not run. A note is never a finding.
+9. A review that did not run is exactly one line: `No changes to review.` or
+   `DIFF_UNAVAILABLE: <path or ref>`.
+10. Headings, severities, `[GATING]`, verdict tokens, labels and fixed lines stay in English
+    verbatim; write the prose in the language of the conversation.
+<!-- REPORT-CONTRACT:END -->
 
 ## Report validation
 
@@ -292,8 +361,8 @@ it.
    argument added, dropped or rewritten. Reading the tests is what this run does; this command
    parses a report and runs no test.
 3. Act on its exit code:
-   - `0`, and `4` when the draft is a well-formed declined review (`No diff to review.` alone, or
-     the single `DIFF_UNAVAILABLE:` line): the draft is final.
+   - `0`, and `4` when the draft is a well-formed declined review (`No changes to review.` alone,
+     or the single `DIFF_UNAVAILABLE:` line): the draft is final.
    - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly
      those lines of the draft and run the same command again.
    - `2`: report stderr and stop. The command or the environment is what failed; when stderr names
@@ -309,6 +378,9 @@ follows it.
 
 ## Output format
 
+The report contract above fixes the skeleton, the scale, the verdict and the notes; this lane adds
+its header lines, its four labels and the Integration Coverage section.
+
 ```
 ## Code QA: <branch / context>
 diff: <the exact source: `handed-in: <path or range as dispatched>` or
@@ -317,12 +389,12 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 **Intent source:** <ticket or task description | wiki pages read | pre-change baseline only>; domain context: <paths read | none loaded>
 **Blast radius:** <symbols changed to consumers traced>; not traced: <symbols left untraced | none>
 
-### Findings (most severe first)
-1. [BLOCK|HIGH|MEDIUM|LOW] <path>:<line or start-end>: <one-line defect>
+### Findings
+1. [BLOCK|HIGH|MEDIUM|LOW|NIT] <path>:<line or start-end>: <one-line defect>
    Failure scenario: <concrete inputs/state to wrong output/crash>
-   Premises: <each premise: path/File.ext:line (diff) | path/File.ext:line (1 hop, read) | quoted rule with its ticket section or wiki page:line>
+   Evidence: <each premise: path/File.ext:line (diff) | path/File.ext:line (1 hop, read) | quoted rule with its ticket section or wiki page:line>
    Lens: <logic|data|business-rule|regression|concurrency|oracle|degradation|security>
-   Prescription: <API change | deterministic check | regression test | none> - <one sentence: the remedy and where it lives, which may be outside the diff> (seam: <the boundary the test controls>, regression tests only; expected value: <the literal, example or intent source the assertion compares against>, regression tests only; skipped: <higher branch not taken and why>, only when one was skipped)
+   Fix: <API change | deterministic check | regression test | none> - <one sentence: the remedy and where it lives, which may be outside the diff> (seam: <the boundary the test controls>, regression tests only; expected value: <the literal, example or intent source the assertion compares against>, regression tests only; skipped: <higher branch not taken and why>, only when one was skipped)
 2. ...
 
 ### Integration Coverage
@@ -330,26 +402,23 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 - (other changed paths): <COVERED | PARTIAL | NOT COVERED> (<summary>)
 - (no integration suite): NOT COVERED (searched: <patterns and repos>)
 
-### Open Questions / Doubts
-- <path>:<line or start-end> - <question, impact first> - <lookup>
+### Open Questions
+- [GATING] <path>:<line or start-end> - <question, impact first> - <lookup>
 - (no file) - <question> - <lookup>
 
-### Verdict: PASS | BLOCK | NEEDS CLARIFICATION
-<residual risk and every NOT COVERED path, free lines>
+### Verdict: PASS | NEEDS WORK | BLOCK
+- <residual risk>
+- <every NOT COVERED path>
 ```
 
 - The header holds exactly one `diff:` line.
 - A finding's header is one line, never wrapped: number, severity tag, location and defect.
   Shorten a long defect instead of continuing it on the next line; only the label lines under the
   header are indented, and a wrapped label line stays indented.
-- Findings are numbered `1..n` with no gap, most severe first.
-- The four labels come once each, in the order Failure scenario, Premises, Lens, Prescription.
-- A label's value may start on the line below its label: the label line holds `<Label>:` alone and the value follows on indented lines. A label with no value anywhere is an error.
+- The four labels come once each, in the order Failure scenario, Evidence, Lens, Fix. Fix is
+  required on a BLOCK and a HIGH; a MEDIUM carries one at your judgment, a LOW or a NIT none.
 - A Lens value is one token of that vocabulary or several of them joined by `/` or `,`, with free
   spaces around the separators. Every token must be one of the eight.
-- Every location is repository-relative, as the diff names it: a path with no space, backtick,
-  colon or pipe, and a line number of 1 or more whose range runs forward.
-- When no finding survives a concrete scenario, Findings holds the single line `No confirmed defects.`
 - Integration Coverage holds one line per rated path, exactly one `(other changed paths)` line for
   the rest, and the `(no integration suite)` line when no suite was found, one line each. Test
   strength goes inside the final parentheses of its path's line, which may be followed by at most
@@ -358,22 +427,17 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 - A coverage line may anchor several locations of the same file: write them as a list after the
   path, `path:10-14,20`, and each one of them is a location of that coverage line. The list
   belongs to a coverage line only: a finding header and an Open Question take a single location.
-- `### Open Questions / Doubts` is always present, with at most 5 lines: a located line, or a
-  `(no file)` line when no single file anchors the doubt; `- (none)` alone when there is none.
-- The verdict line holds exactly one of its three tokens. Precedence: BLOCK > NEEDS CLARIFICATION
-  > PASS; the first that applies wins.
-  - BLOCK: at least one BLOCK or HIGH finding.
-  - NEEDS CLARIFICATION: intent cannot be established for a risky change (an Open Question gates
-    it), or no diff could be obtained (`No diff to review.` or the `DIFF_UNAVAILABLE` line under
-    Findings).
-  - PASS: every other case, MEDIUM/LOW findings included; state residual risk and any NOT COVERED
-    paths explicitly.
+- Open Questions is always present, with at most 5 lines: a located line, or a `(no file)` line
+  when no single file anchors the doubt; `- (none)` alone when there is none.
+- The verdict follows the contract: BLOCK with a BLOCK finding; NEEDS WORK with a HIGH finding or
+  a `[GATING]` question; PASS in every other case, MEDIUM, LOW and NIT findings included. The
+  notes under it state the residual risk and every NOT COVERED path, one `- ` line each.
 
-A report whose Findings holds only `No diff to review.` or the `DIFF_UNAVAILABLE: <path or ref>`
-line carries no coverage section and no Open Questions: it closes with the verdict line alone.
+A review that did not run is not a report: it is the single declined line of the contract, with no
+header, no section and no verdict.
 
-Keep headers, severity tags, verdict tokens and the Failure scenario / Premises / Lens /
-Prescription labels in English verbatim; write the prose in the language of the conversation.
+Keep the Failure scenario / Evidence / Lens / Fix labels in English verbatim, as the contract
+requires for every fixed word.
 
 ## Hard limits
 

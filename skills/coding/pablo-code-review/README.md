@@ -34,7 +34,11 @@ loses it from the next round. Asking for a tier of a report already delivered wr
 
 Inside `## Findings`, the published report lists its items in four sections instead of one table:
 `Convergent` holds the items more than one agent marked, and `Code-review`, `Code-QA` and
-`Test-review` hold the items only one agent marked. Inside a section the order is the severity and
+`Test-review` hold the items only one agent marked. An item more than one agent marked also rises:
+two agents raise its severity one tier and three agents raise it two, from the highest severity among its
+members and capped at BLOCK, and the item reports `Converged: raised from <severity>`. A question, a gap or a
+note under a verdict never converges. The verdict is BLOCK with a BLOCK item, NEEDS WORK with a HIGH item or
+when any agent's own verdict is NEEDS WORK or BLOCK, and PASS otherwise. Inside a section the order is the severity and
 then the id, a section with no item is left out, and a round with nothing to report keeps
 `## Findings` followed by `No findings.`; `FYI` keeps its table apart, and `--add` writes only the
 sections of the tiers it brings. The findings file keeps its single table, because an LLM reads it: a
