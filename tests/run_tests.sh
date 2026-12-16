@@ -17665,6 +17665,133 @@ check(
 print("T98: a hyphen-preceded short credential fragment is refused as residue")
 ' "$atelier_fix" "$ROOT"
 
+expect "atelier operation T99: open_pr_body_path refuses a run store name and an escaping name with TOOL_REFUSED" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_machine
+
+run_root = os.path.join(tempfile.gettempdir(), "atelier-open-pr-body-t99")
+refused = atelier_machine.open_pr_body_path(run_root, "run.lock/x")
+check(
+    isinstance(refused, atelier_machine.Failure),
+    "T99: the validator admitted a run store name: " + repr(refused),
+)
+check(refused.code == "TOOL_REFUSED", "T99: the refusal carries " + repr(refused.code))
+check("run.lock/x" in refused.detail, "T99: the refusal detail is " + repr(refused.detail))
+escaping = atelier_machine.open_pr_body_path(run_root, "../outside.md")
+check(
+    isinstance(escaping, atelier_machine.Failure),
+    "T99: the validator admitted an escaping name: " + repr(escaping),
+)
+check(escaping.code == "TOOL_REFUSED", "T99: the escaping refusal carries " + repr(escaping.code))
+check(
+    escaping.detail.startswith("stays inside the run directory:"),
+    "T99: the escaping refusal detail is " + repr(escaping.detail),
+)
+print("T99: open_pr_body_path refuses a run store name and an escaping name with TOOL_REFUSED")
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T100: the open-pr guard and effect refuse a body file under a run store path with TOOL_REFUSED" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_machine
+import atelier_kernel as kernel
+
+
+class StubGit:
+    """A git runner that answers the five reads the open-pr guard makes from one table."""
+
+    def __init__(self, root, answers):
+        self.root = root
+        self.answers = answers
+        self.calls = []
+
+    def run(self, args):
+        self.calls.append(tuple(args))
+        return kernel.GitResult(status=0, stdout=self.answers.get(tuple(args), ""), stderr="")
+
+
+class RecordingRunner:
+    """A command runner that records every request and lists no pull request."""
+
+    def __init__(self, root):
+        self.root = root
+        self.requests = []
+
+    def run(self, request):
+        self.requests.append(request)
+        if tuple(request.argv[:2]) == ("gh", "pr"):
+            return kernel.CommandResult(kernel.Exit(0), "[]", "")
+        return kernel.CommandResult(kernel.Exit(0), "", "")
+
+
+head = "1" * 40
+base = "2" * 40
+run_dir = tempfile.mkdtemp(prefix="atelier-open-pr-t100-")
+try:
+    document = {
+        "state": "verified",
+        "repo": {"dir": run_dir, "branch": "run-branch", "head": head},
+        "workspace": {"baseCommit": base},
+        "receipts": [{"operation": {"operationId": "O-P", "kind": "push", "status": "executed"}}],
+        "request": request_document(
+            "0" * 64,
+            base,
+            ("python3", "-V"),
+            ("src",),
+            ("src",),
+            "mode: tdd",
+            "S12 pr-body-contract",
+            "run-operation",
+        ),
+    }
+    answers = {
+        ("rev-parse", "--abbrev-ref", "HEAD"): "run-branch",
+        ("rev-parse", "HEAD"): head,
+        ("for-each-ref", "--format=%(refname:short)", "--points-at", base, "refs/heads"): "main",
+        ("status", "--porcelain", "--untracked-files=all"): "",
+        ("ls-remote", "origin", "refs/heads/run-branch"): head + "\trefs/heads/run-branch",
+    }
+    quote = chr(39)
+    expected_detail = "TOOL_REFUSED: names a run store file: " + quote + "run.lock/x" + quote
+    guard = atelier_machine.guard_open_pr(
+        run_dir,
+        document,
+        atelier_machine.OpenPr("O-1", "the run", "run.lock/x"),
+        StubGit(run_dir, answers),
+        RecordingRunner(run_dir),
+    )
+    check(not guard.ok, "T100: the guard passed a body file under a run store path: " + repr(guard))
+    check(
+        [entry.name for entry in guard.checks] == ["body"],
+        "T100: the guard entries are " + repr([entry.name for entry in guard.checks]),
+    )
+    check(guard.checks[0].status == "failed", "T100: the body entry is " + repr(guard.checks[0]))
+    check(
+        guard.checks[0].detail == expected_detail,
+        "T100: the body entry detail is " + repr(guard.checks[0].detail),
+    )
+    check(guard.code == "TOOL_REFUSED", "T100: the guard carries " + repr(guard.code))
+    check(guard.frozen == {}, "T100: the guard froze " + repr(guard.frozen))
+    effect_runner = RecordingRunner(run_dir)
+    refused = atelier_machine.effect_open_pr(
+        run_dir,
+        document,
+        atelier_machine.OpenPr("O-1", "the run", "run.lock/x"),
+        {"body": "the verified body\n", "baseRef": "main"},
+        effect_runner,
+    )
+    check(
+        isinstance(refused, atelier_machine.Failure),
+        "T100: the effect admitted a body file under a run store path: " + repr(refused),
+    )
+    check(refused.code == "TOOL_REFUSED", "T100: the effect refusal carries " + repr(refused.code))
+    check("run.lock/x" in refused.detail, "T100: the effect refusal detail is " + repr(refused.detail))
+    check(effect_runner.requests == [], "T100: the effect asked for " + repr(effect_runner.requests))
+    check(os.listdir(run_dir) == [], "T100: the effect left " + repr(os.listdir(run_dir)))
+    print("T100: the open-pr guard and effect refuse a body file under a run store path with TOOL_REFUSED")
+finally:
+    shutil.rmtree(run_dir, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
 # --- summary ---
 if [ -s "$nf_log" ]; then
   while IFS= read -r name; do
