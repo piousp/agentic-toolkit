@@ -256,6 +256,11 @@ class FindingIdentity:
     id: str
 
 
+def finding_identity(round_number: int, identifier: str) -> str:
+    """Return the identity one finding carries across the kernel and the machine: r<round>:<id>."""
+    return "r" + str(round_number) + ":" + identifier
+
+
 @dataclass(frozen=True)
 class RunRequest:
     """The artifact that opens one run."""
@@ -420,7 +425,7 @@ def _read_resolved_findings(value: Any) -> Union[Tuple[FindingIdentity, ...], Fa
         if identity in identities:
             return Failure(
                 "TICKET_INVALID",
-                "resolvedFindings repeats the finding r" + str(round_number) + ":" + identifier,
+                "resolvedFindings repeats the finding " + finding_identity(round_number, identifier),
             )
         identities.append(identity)
     return tuple(identities)

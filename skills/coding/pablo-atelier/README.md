@@ -101,7 +101,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M review-start` | Seals the objective, the head, the round and the review output directory. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |
-| `M repair-start --plan FILE --manifest FILE` | Seals a contained TDD repair plan before any step of it is dispatched. |
+| `M repair-start --plan FILE --manifest FILE` | Seals a contained TDD repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed review left, and refuses one that does not before any step of it is dispatched. |
 | `M repair-record --reports DIR` | Requires exactly one closed report per sealed step. |
 | `M verify` | Repeats the containment of the full diff and the objective check with fresh output. |
 | `M complete` | Closes the run on its own branch, only from `verified` and with a clean tree. |

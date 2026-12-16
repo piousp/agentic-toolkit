@@ -123,7 +123,7 @@ the document.
 | `M review-start` | seal the round, the head and the objective `<baseCommit>..<head>` of the next review |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
-| `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest names the blocking findings it resolves, before any of its steps is dispatched |
+| `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
 | `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
 | `M verify` | take the objective verification again and produce `verified` |
 | `M complete` | close the run on its branch, from `verified` with a clean tree |
@@ -248,7 +248,8 @@ this order:
    of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
    dispatch, declares in `resolvedFindings` the blocking findings of the round that blocked as
    `{round, id}` rows and keeps every path inside the approved area. A manifest that does not name
-   exactly those findings, or that widens the repair, is refused there with `TICKET_INVALID`.
+   exactly those findings is refused there with `TICKET_INVALID`, and one that widens the approved
+   area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
 5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
 6. Take the guards, the confirmed commit and a fresh review again.

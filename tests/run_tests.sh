@@ -5985,6 +5985,10 @@ refused = (
     ("a round that is no integer", [{"round": "1", "id": "H1"}]),
     ("an empty id", [{"round": 1, "id": ""}]),
     ("an unknown row key", [{"round": 1, "id": "H1", "severity": "HIGH"}]),
+    ("a declaration that is no array", {"round": 1, "id": "H1"}),
+    ("a row that is no object", ["H1"]),
+    ("a boolean round", [{"round": True, "id": "H1"}]),
+    ("an id that is no string", [{"round": 1, "id": 1}]),
 )
 for name, rows in refused:
     result = kernel.parse_run_request(request(rows), plan, identity)
@@ -5992,7 +5996,59 @@ for name, rows in refused:
         isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID",
         "T128: " + name + " gave " + repr(result),
     )
-print("the run request carries the findings a repair resolves and refuses five malformed declarations")
+print("the run request carries the findings a repair resolves and refuses nine malformed declarations")
+' "$atelier_fix"
+
+expect "atelier kernel T133: the finding identity is spelled r<round>:<id> by one helper" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+import os
+import sys
+
+import atelier_machine as machine
+import atelier_kernel as kernel
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def document(name):
+    with open(os.path.join(sys.argv[1], name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+helper = getattr(kernel, "finding_identity", None)
+check(callable(helper), "T133: the kernel exposes no finding_identity helper: " + repr(helper))
+check(helper(1, "H1") == "r1:H1", "T133: the identity of round 1 H1 is " + repr(helper(1, "H1")))
+check(helper(12, "M9") == "r12:M9", "T133: the identity of round 12 M9 is " + repr(helper(12, "M9")))
+check(
+    getattr(machine, "finding_identity", None) is helper,
+    "T133: the machine spells its own identity: " + repr(getattr(machine, "finding_identity", None)),
+)
+sealed_rows = ({"round": 2, "id": "M9"},)
+check(
+    machine.finding_identities(sealed_rows) == ("r2:M9",),
+    "T133: the sealed identities are " + repr(machine.finding_identities(sealed_rows)),
+)
+declared = (kernel.FindingIdentity(1, "H1"),)
+check(
+    machine.declared_identities(declared) == ("r1:H1",),
+    "T133: the declared identities are " + repr(machine.declared_identities(declared)),
+)
+plan = document("plan.txt").encode("utf-8")
+identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+manifest = json.loads(document("request-valid.json"))
+manifest["resolvedFindings"] = [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]
+repeated = kernel.parse_run_request(json.dumps(manifest), plan, identity)
+check(
+    isinstance(repeated, kernel.Failure)
+    and repeated.code == "TICKET_INVALID"
+    and repeated.detail == "resolvedFindings repeats the finding r1:H1",
+    "T133: the repeated declaration gave " + repr(repeated),
+)
+print("the kernel spells one finding identity r<round>:<id> through one helper")
 ' "$atelier_fix"
 
 # pablo-atelier S2 objective-guards: the objective guards of one implementation
@@ -9845,6 +9901,19 @@ try:
                 "T36: the budget left the counters at " + repr(document["attempts"]),
             )
             check(document["review"]["round"] == 3, "T36: the closed run holds round " + repr(document["review"]["round"]))
+            check(
+                document["review"].get("findings")
+                == [
+                    {
+                        "round": 3,
+                        "id": "B1",
+                        "severity": "BLOCK",
+                        "location": "src/example.py:1-2",
+                        "title": "the fixture finding",
+                    }
+                ],
+                "T36: the exhausted budget sealed " + repr(document["review"].get("findings")),
+            )
 
             # No fourth round opens, and the terminal state refuses every mutation.
             status, output, error = change(ctx["run"], "review-start", request_id="V-9")
@@ -10295,6 +10364,305 @@ try:
         "T132: the sealed attempt is " + repr(document["attempt"]),
     )
     print("a repair manifest naming every blocking finding was sealed before dispatch")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+# pablo-atelier S11 sealed-finding: the shape of one sealed finding, at the seams the
+# kernel and the machine expose. T135 reads the machine helpers directly; T136 to T139
+# drive the two commands that seal and read the findings of a round.
+expect "atelier workflow T135: an item seals its display location and only a blocking item becomes a finding" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+located = (
+    (
+        "a display location string",
+        {"location": "src/a.py:9", "locations": [{"path": "src/z.py", "start": 1, "end": 2}]},
+        "src/a.py:9",
+    ),
+    (
+        "a location whose end equals its start",
+        {"location": {"path": "src/a.py", "start": 3, "end": 3}},
+        "src/a.py:3",
+    ),
+    ("a location without an end", {"location": {"path": "src/a.py", "start": 4}}, "src/a.py:4"),
+    ("a location without a start", {"location": {"path": "src/a.py"}}, "src/a.py"),
+    (
+        "the first anchor of a location-less item",
+        {"locations": [{"path": "src/a.py", "start": 5}]},
+        "src/a.py:5",
+    ),
+    (
+        "the first anchor with its end",
+        {"locations": [{"path": "src/a.py", "start": 5, "end": 8}]},
+        "src/a.py:5-8",
+    ),
+    ("an item without a location", {}, ""),
+    ("an empty display location", {"location": "", "locations": []}, ""),
+    ("a location without a path", {"location": {"start": 5}}, ""),
+)
+for name, item, expected in located:
+    got = machine.item_location(item)
+    check(got == expected, "T135: " + name + " gave " + repr(got) + ", expected " + repr(expected))
+blocking = machine.blocking_findings(
+    1,
+    [
+        {"id": "L1", "severity": "LOW", "title": "the non-blocking finding", "location": "src/b.py:1"},
+        {"id": "H1", "severity": "HIGH", "title": None, "location": {"path": "src/a.py", "start": 2}},
+    ],
+)
+check(
+    blocking == (machine.Finding(1, "H1", "HIGH", "src/a.py:2", ""),),
+    "T135: the blocking findings are " + repr(blocking),
+)
+none_blocking = machine.blocking_findings(
+    1, [{"id": "L1", "severity": "LOW", "title": "the non-blocking finding"}]
+)
+check(
+    none_blocking == (),
+    "T135: the non-blocking item became " + repr(none_blocking),
+)
+print("an item seals its display location or its first anchor and only a blocking item becomes a finding")
+'
+
+expect "atelier workflow T136: a blocking round seals one row per blocking item in the shape the pipeline writes" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t136-")
+try:
+    ctx = review_ready(base, items="workflow-items-production.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 0,
+        "T136: the production review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    document = document_of(ctx["run"])
+    check(
+        document["state"] == "review-recorded",
+        "T136: the production round left " + repr(document["state"]),
+    )
+    sealed = document["review"]
+    check(sealed.get("gate") == "blocked", "T136: the production gate is " + repr(sealed.get("gate")))
+    check(
+        sealed.get("findings")
+        == [
+            {
+                "round": 1,
+                "id": "H1",
+                "severity": "HIGH",
+                "location": "src/example.py:1-2",
+                "title": "the display finding",
+            },
+            {
+                "round": 1,
+                "id": "M1",
+                "severity": "MEDIUM",
+                "location": "src/beta.py:7",
+                "title": "the merged finding",
+            },
+            {
+                "round": 1,
+                "id": "M2",
+                "severity": "MEDIUM",
+                "location": "src/gamma.py:4",
+                "title": "the anchor-only finding",
+            },
+            {
+                "round": 1,
+                "id": "M3",
+                "severity": "MEDIUM",
+                "location": "\u2014",
+                "title": "the unlocated finding",
+            },
+        ],
+        "T136: the production round sealed " + repr(sealed.get("findings")),
+    )
+    print("a blocking round sealed one row per blocking item with the location findings.md shows")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T137: an item without a non-empty string id is refused before any finding is sealed" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t137-")
+try:
+    ctx = review_ready(base, items="workflow-items-noid.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 1,
+        "T137: the id-less review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T137: the id-less review carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "items.json.items[0] carries no id",
+        "T137: the id-less review reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T137: the id-less review left " + repr(document["state"]))
+    check(
+        "findings" not in document["review"],
+        "T137: the id-less review sealed " + repr(document["review"].get("findings")),
+    )
+    items_path = os.path.join(work, "items.json")
+    items_document = read_json(items_path)
+    items_document["items"][0]["id"] = ""
+    write_json(items_path, items_document)
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 1,
+        "T137: the empty id review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T137: the empty id review carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "items.json.items[0] carries no id",
+        "T137: the empty id review reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T137: the empty id review left " + repr(document["state"]))
+    print("an item without a non-empty string id was refused before any finding was sealed")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T138: a sealed review without a positive round is refused at review-record" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t138-")
+try:
+    ctx = review_ready(base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    document = document_of(ctx["run"])
+    document["review"].pop("round")
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-1")
+    check(
+        status == 1,
+        "T138: the round-less review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T138: the round-less review carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "the sealed review carries no round",
+        "T138: the round-less review reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T138: the round-less review left " + repr(document["state"]))
+    check(
+        "findings" not in document["review"],
+        "T138: the round-less review sealed " + repr(document["review"].get("findings")),
+    )
+    document["review"]["round"] = 0
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(ctx["run"], "review-record", "--work", work, request_id="W-2")
+    check(
+        status == 1,
+        "T138: the zero round review exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    receipt = json.loads(output)
+    check(receipt["code"] == "REVIEW_BLOCKED", "T138: the zero round review carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "the sealed review carries no round",
+        "T138: the zero round review reasons " + repr(receipt["reason"]),
+    )
+    document = document_of(ctx["run"])
+    check(document["state"] == "review-open", "T138: the zero round review left " + repr(document["state"]))
+    print("a sealed review without a positive round was refused before its round was stamped")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier workflow T139: repair-start reads an absent findings list as none and ignores a row with no usable round or id" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_workflow_python"'
+base = tempfile.mkdtemp(prefix="atelier-workflow-t139-")
+try:
+    plan = os.path.join(fixtures, "workflow-repair-plan.md")
+
+    # A sealed review left by the version before the findings list: no key, no finding.
+    absent = review_ready(os.path.join(base, "absent"), items="workflow-items-medium.json")
+    work = review_work(absent, 1, absent["items"])
+    status, output, error = change(absent["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T139: the absent review exited " + str(status) + ": " + repr(output))
+    status, output, error = change(absent["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T139: the absent repair-open exited " + str(status) + ": " + repr(output))
+    document = document_of(absent["run"])
+    document["review"].pop("findings")
+    write_json(os.path.join(absent["run"], "run.json"), document)
+    named = repair_manifest(absent, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    status, output, error = change(
+        absent["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-1"
+    )
+    check(status == 1, "T139: the undeclared absent repair exited " + str(status) + ": " + repr(output))
+    receipt = json.loads(output)
+    check(receipt["code"] == "TICKET_INVALID", "T139: the absent repair carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "the repair manifest names r1:M1, which no sealed review left blocking",
+        "T139: the absent repair reasons " + repr(receipt["reason"]),
+    )
+    check(
+        document_of(absent["run"])["state"] == "repair-open",
+        "T139: the absent repair left " + repr(document_of(absent["run"])["state"]),
+    )
+    empty = repair_manifest(absent, os.path.join(base, "empty.json"), resolved=[])
+    status, output, error = change(
+        absent["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-2"
+    )
+    check(
+        status == 0,
+        "T139: the empty absent repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        document_of(absent["run"])["state"] == "repair-dispatched",
+        "T139: the empty absent repair left " + repr(document_of(absent["run"])["state"]),
+    )
+
+    # A sealed findings list that holds one usable row beside three malformed ones.
+    malformed = review_ready(os.path.join(base, "malformed"), items="workflow-items-medium.json")
+    work = review_work(malformed, 1, malformed["items"])
+    status, output, error = change(malformed["run"], "review-record", "--work", work, request_id="W-1")
+    check(status == 0, "T139: the malformed review exited " + str(status) + ": " + repr(output))
+    status, output, error = change(malformed["run"], "repair-open", request_id="P-1")
+    check(status == 0, "T139: the malformed repair-open exited " + str(status) + ": " + repr(output))
+    document = document_of(malformed["run"])
+    document["review"]["findings"] = [
+        {"round": 1},
+        {"id": "M1"},
+        {"round": True, "id": "M1"},
+        {"round": 1, "id": "M1"},
+    ]
+    write_json(os.path.join(malformed["run"], "run.json"), document)
+    empty = repair_manifest(malformed, os.path.join(base, "malformed-empty.json"), resolved=[])
+    status, output, error = change(
+        malformed["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-1"
+    )
+    check(status == 1, "T139: the undeclared malformed repair exited " + str(status) + ": " + repr(output))
+    receipt = json.loads(output)
+    check(receipt["code"] == "TICKET_INVALID", "T139: the malformed repair carries " + repr(receipt["code"]))
+    check(
+        receipt["reason"] == "the repair manifest leaves the blocking finding r1:M1 of the sealed review undeclared",
+        "T139: the malformed repair reasons " + repr(receipt["reason"]),
+    )
+    named = repair_manifest(malformed, os.path.join(base, "malformed-named.json"), resolved=[{"round": 1, "id": "M1"}])
+    status, output, error = change(
+        malformed["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-2"
+    )
+    check(
+        status == 0,
+        "T139: the declared malformed repair exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(
+        document_of(malformed["run"])["state"] == "repair-dispatched",
+        "T139: the declared malformed repair left " + repr(document_of(malformed["run"])["state"]),
+    )
+    print("an absent findings list read as none and a row with no usable round or id was ignored")
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
@@ -13427,6 +13795,65 @@ if problems:
         print(problem)
     sys.exit(1)
 print("the index row and the dated changelog block both describe pablo-atelier, and each one alone turns the case red")
+' "$ROOT"
+
+expect "atelier artifact T140: the runbook pairs the widening refusal with TICKET_OUTSIDE_GOAL and both repair-start rows name resolvedFindings" 0 \
+  python3 -c '
+import os
+import sys
+
+root = sys.argv[1]
+skill = os.path.join(root, "skills", "coding", "pablo-atelier")
+REPAIR = "### 9. Repair"
+ROW = "| `M repair-start"
+
+
+def read(name):
+    with open(os.path.join(skill, name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def repair_section(text):
+    at = text.index(REPAIR)
+    after = text.find("### ", at + len(REPAIR))
+    return flat(text[at:after if after != -1 else len(text)])
+
+
+def command_rows(text):
+    return [flat(line) for line in text.split("\n") if flat(line).startswith(ROW)]
+
+
+problems = []
+skill_text = read("SKILL.md")
+readme_text = read("README.md")
+if REPAIR not in skill_text:
+    problems.append("T140: the runbook carries no " + REPAIR + " section")
+else:
+    section = repair_section(skill_text)
+    if "widen" not in section:
+        problems.append("T140: the repair step states no widening refusal")
+    else:
+        at = section.index("widen")
+        clause = section[at:section.index(".", at)]
+        if "TICKET_OUTSIDE_GOAL" not in clause:
+            problems.append("T140: the widening clause names no TICKET_OUTSIDE_GOAL: " + clause)
+        if "TICKET_INVALID" in clause:
+            problems.append("T140: the widening clause names TICKET_INVALID: " + clause)
+for name, text in (("SKILL.md", skill_text), ("README.md", readme_text)):
+    rows = command_rows(text)
+    if len(rows) != 1:
+        problems.append("T140: " + name + " carries " + str(len(rows)) + " repair-start command rows")
+    elif "resolvedFindings" not in rows[0]:
+        problems.append("T140: the repair-start row of " + name + " names no resolvedFindings: " + rows[0])
+if problems:
+    for problem in problems:
+        print(problem)
+    sys.exit(1)
+print("the widening refusal names TICKET_OUTSIDE_GOAL and both repair-start rows name resolvedFindings")
 ' "$ROOT"
 
 expect "atelier artifact T59: no configured provider or model identity enters a versioned file" 0 \

@@ -78,6 +78,7 @@ from atelier_kernel import (
     classify_check,
     evaluate_implementation,
     contain_step,
+    finding_identity,
     is_safe_repository_path,
     parse_run_request,
     recheck_objective,
@@ -2029,8 +2030,10 @@ def item_paths(items: Sequence[Any]) -> Tuple[str, ...]:
 
 
 def item_location(item: Mapping[str, Any]) -> str:
-    """Return the primary location of an item as path:start-end, path:start or path."""
+    """Return the location the item shows, or its first anchor as path:start-end, path:start or path."""
     location = item.get("location")
+    if isinstance(location, str) and location != "":
+        return location
     if not _is_record(location):
         locations = item.get("locations")
         first = locations[0] if isinstance(locations, list) and locations else None
@@ -2055,12 +2058,11 @@ def blocking_findings(round_number: int, items: Sequence[Any]) -> Tuple[Finding,
     for item in items:
         if not _is_record(item) or item.get("severity") not in BLOCKING_SEVERITIES:
             continue
-        identifier = item.get("id")
         title = item.get("title")
         findings.append(
             Finding(
                 round=round_number,
-                id=identifier if isinstance(identifier, str) else "",
+                id=str(item["id"]),
                 severity=str(item.get("severity")),
                 location=item_location(item),
                 title=title if isinstance(title, str) else "",
@@ -2090,13 +2092,13 @@ def finding_identities(findings: Sequence[Any]) -> Tuple[str, ...]:
         identifier = row.get("id")
         if not _is_integer(round_number) or not isinstance(identifier, str) or identifier == "":
             continue
-        identities.append("r" + str(round_number) + ":" + identifier)
+        identities.append(finding_identity(round_number, identifier))
     return tuple(identities)
 
 
 def declared_identities(resolved: Sequence[FindingIdentity]) -> Tuple[str, ...]:
     """Return the identity r<round>:<id> of each finding a repair manifest resolves."""
-    return tuple("r" + str(item.round) + ":" + item.id for item in resolved)
+    return tuple(finding_identity(item.round, item.id) for item in resolved)
 
 
 def unresolved_finding(
@@ -2165,6 +2167,9 @@ def items_gate(raw: Any, round_number: int) -> Union[Pass[ReviewEvidence], Failu
                 "REVIEW_BLOCKED",
                 "items.json.items[" + str(index) + "] carries the severity " + repr(severity),
             )
+        identifier = item.get("id")
+        if not isinstance(identifier, str) or identifier == "":
+            return Failure("REVIEW_BLOCKED", "items.json.items[" + str(index) + "] carries no id")
         counts[severity] += 1
     if not isinstance(raw["nodes"], list):
         return Failure("REVIEW_BLOCKED", "items.json.nodes is not an array")
