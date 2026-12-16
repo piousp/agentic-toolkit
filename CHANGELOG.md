@@ -2,6 +2,39 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-15
+
+### Added
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a rendered diagram opens full screen in a zoom dialog with the wheel, drag, `+`, `-`, `reset`, keys, `Esc`, backdrop and `Close`, and returns focus to the `Zoom` button.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: `comments` writes the candidate comments of each item into `interpretation.template.json`, and every item with candidates must carry `existing_comment` or `no_match_reason`.
+- `skills/coding/pablo-code-review/scripts/review_server.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `serve` command opens the page of a pull request round on a detached loopback server that posts through `gh` what the user confirms, once, and writes `posted-<n>.json`.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the finding dialog holds an `Include suggestion` checkbox, unchecked by default, that appends the item's fix as a GitHub suggestion block to the draft of an item with a fix and an inline line, and refuses a suggestion block in a general comment or in the review body.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `Review...` button opens a confirm dialog that lists every comment with its body and offers Comment, Approve and Request changes with an optional review body, and `Post review: <action>` posts one atomic review through `gh api ... pulls/<n>/reviews`.
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `tests/run_tests.sh`: every checkbox of the page is drawn by the sheet (1.6rem, thick border, drawn tick, focus ring, legible dashed disabled state), the finding dialog trades its post box for an `Add to review` or `Remove from review` button that toggles the post state and closes the dialog, and ticking `Include suggestion` marks the item for posting.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the page uses 18px type with a `.85rem` floor, AA contrast in both themes and a fluid layout up to `90rem` that falls to one column under `40rem`.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the interpretation schema is `pablo-code-review/interpretation/v2`, and a candidate is any inline comment on the item's path or a related path at any line plus every review and issue comment.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/interpretation.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe the page zoom, type and layout, the candidates, the per-item decision, schema v2 and that no match means no `+1`.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/comments.json`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/interpretation.json`, `tests/fixtures/pablo-code-review/rounds/acme-widget-pr12-r2.work/interpretation.json`: the checks and fixtures cover the candidates, schema v2, the type scale, the layout, the zoom and the doc contract.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: render, page and postit make every item of a pull request target other than FYI postable with an empty field when it has no draft, tag rows already raised and replace the Copy button with `Post checked`.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/references/interpretation.md`: the docs name `serve`, the confirm click as the only authorization and `postit` as a dry run.
+- `skills/coding/pablo-code-review/scripts/review_server.py`: the session records the posting as soon as `submit` answers 200, before it writes the reply, so a client that resets the connection cannot keep the session open.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: the detached server writes its own pid first and a crash ends `posted-<n>.json` as `failed` with an `error` text and a nonzero exit instead of leaving it at `serving`.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `comment_request` builds the body with `update` instead of the `|=` operator, which Python 3.8 lacks.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the posted/v1 file has no interim pid 0 and carries `error` only on a crashed session.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/serve-client.py`: the serve, post and page checks cover a reset client, a crashed server, the pid while serving, the body limits, the odd gh answers and the page guards.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_server.py`: the selection is `pablo-code-review/postit/v3` with `event` and `body`, `posted-<n>.json` is `pablo-code-review/posted/v2` with `review` and `attempts`, and a review GitHub refuses (HTTP 502) leaves the session open with the attempt recorded.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe `Include suggestion`, `Review...`, the action choice, the review body, the zero-comment rules, the GitHub limits and `Post review: <action>` as the only authorization.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/gh/bin/gh`: the checks and the gh stub cover the suggestion, the review dialog, the one-call review, schema v3 and v2 and the doc contract.
+
+### Fixed
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: `serve` and `postit` refuse an inline comment whose lines are not inside one hunk of its file in the diff of the round, naming its id, before any `gh` call, and the page disables the box of such an item as `Post it <id> (not on a changed line)`, because GitHub refuses the whole review for one such comment.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: a suggestion fence is recognised whatever its case, with a trailing carriage return or an info string after `suggestion`, so a general comment or a review body cannot carry one.
+
 ## 2026-12-12
 
 ### Changed

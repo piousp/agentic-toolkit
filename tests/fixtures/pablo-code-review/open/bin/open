@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Fake open for the pablo-code-review tests: records its arguments and opens nothing.
+#   FAKE_OPEN_LOG=<f>   every call appends its arguments as one line
+#   FAKE_OPEN_FAIL=1    every call fails
+set -u
+if [ -n "${FAKE_OPEN_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"$FAKE_OPEN_LOG"
+fi
+if [ "${FAKE_OPEN_FAIL:-}" = 1 ]; then
+  echo "fake open: simulated failure" >&2
+  exit 1
+fi
