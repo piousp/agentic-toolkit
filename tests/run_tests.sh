@@ -19277,6 +19277,52 @@ finally:
     shutil.rmtree(run_dir, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
 
+expect "atelier pr body T151: a review whose rangeBase is null or empty measures its objective against the approved base" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+golden = read_bytes(os.path.join(FIXTURE, "body.md"))
+runs = []
+try:
+    for name, value in (("null", None), ("empty", "")):
+        document = ledger()
+        document["review"]["rangeBase"] = value
+        run = open_run(document)
+        runs.append(run)
+        status, output, error = call(run, "pr-body")
+        check(
+            status == 0,
+            "T151: a " + name + " rangeBase exited " + str(status) + ": " + repr(output) + " " + repr(error),
+        )
+        written = os.path.join(run, "pr-body.md")
+        check(os.path.isfile(written), "T151: a " + name + " rangeBase wrote no body")
+        check(
+            read_bytes(written) == golden,
+            "T151: a " + name + " rangeBase projected " + repr(read_bytes(written)[:600]),
+        )
+    document = ledger()
+    document["review"]["rangeBase"] = ""
+    document["review"]["objective"] = ".." + document["review"]["head"]
+    run = open_run(document)
+    runs.append(run)
+    status, output, error = call(run, "pr-body")
+    check(
+        status == 2,
+        "T151: an empty rangeBase prefix exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    check(code_of(output) == "STORE_INCONSISTENT", "T151: an empty rangeBase prefix reports " + repr(output))
+    check(
+        "the sealed review names the objective .." + document["review"]["head"] in output,
+        "T151: an empty rangeBase prefix says " + repr(output),
+    )
+    check(
+        not os.path.exists(os.path.join(run, "pr-body.md")),
+        "T151: an empty rangeBase prefix wrote a bodyFile",
+    )
+    print("T151: a null or empty rangeBase measures the sealed objective against the approved base")
+finally:
+    for run in runs:
+        shutil.rmtree(run, ignore_errors=True)
+' "$atelier_fix" "$ROOT"
+
 expect "atelier operation T148: a repaired run verifies and writes the body of its delta review" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
 base = tempfile.mkdtemp(prefix="atelier-operation-t148-")
