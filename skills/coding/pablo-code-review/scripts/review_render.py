@@ -1248,7 +1248,7 @@ HTML_STYLE = """
   --s-nit: #57606a; --s-gap: #6639ba; --s-question: #116329; --s-fyi: #57606a;
   --fs-min: .85rem; --fs-ui: .9rem; --fs-h3: clamp(1.05rem, 1rem + .25vw, 1.2rem);
   --fs-h2: clamp(1.2rem, 1.1rem + .4vw, 1.4rem); --fs-h1: clamp(1.35rem, 1.2rem + .6vw, 1.7rem);
-  --track-caps: .05em; --track-head: -.015em; --hit: 2.25rem;
+  --track-caps: .05em; --track-head: -.015em; --hit: 2.25rem; --box: 1.6rem;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -1336,14 +1336,23 @@ h1 .note { display: block; margin-top: .3rem; color: var(--muted); font-size: va
 .place-cell, .source-cell, .f-place { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-ui); }
 .source-cell, .place-cell { white-space: nowrap; }
 .title-cell { width: 100%; min-width: min(16rem, 60vw); }
-.postit-head, .postit-cell { width: 1%; padding-right: .35rem; padding-left: .35rem; text-align: center; white-space: nowrap; }
+.postit-head, .postit-cell { width: 1%; padding-right: .6rem; padding-left: .6rem; text-align: center; white-space: nowrap; }
 .raised-tag { margin-left: .4rem; padding: 0 .45em; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: var(--fs-min); white-space: nowrap; }
-.postit-box { margin: 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
-.postit-box:disabled { cursor: not-allowed; opacity: .45; accent-color: var(--accent); }
+input[type=checkbox] { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: var(--box); height: var(--box); margin: 0; vertical-align: middle; border: .2rem solid var(--fg); border-radius: .3rem; background: var(--bg); cursor: pointer; }
+input[type=checkbox]::after { content: ""; position: absolute; left: 50%; top: 46%; width: .45rem; height: .85rem; border: solid var(--bg); border-width: 0 .22rem .22rem 0; transform: translate(-50%, -50%) rotate(45deg); opacity: 0; }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { opacity: 1; }
+input[type=checkbox]:hover:not(:disabled) { border-color: var(--accent); }
+input[type=checkbox]:focus-visible { outline: .2rem solid var(--accent); outline-offset: .2rem; }
+input[type=checkbox]:disabled { opacity: .6; border-style: dashed; background: var(--surface-2); cursor: not-allowed; }
+.finding-review { display: block; width: 100%; min-height: 3rem; margin: .4rem 0 .9rem; padding: .5rem 1rem; font: inherit; font-size: 1rem; font-weight: 600; color: var(--bg); background: var(--accent); border: .15rem solid var(--accent); border-radius: 10px; cursor: pointer; }
+.finding-review.marked { color: var(--accent); background: var(--bg); }
+.finding-review:hover:not(:disabled) { box-shadow: 0 0 0 .15rem color-mix(in srgb, var(--accent) 35%, transparent); }
+.finding-review:disabled { color: var(--muted); background: var(--surface-2); border-style: dashed; border-color: var(--muted); cursor: not-allowed; }
 .postit-editor { display: block; margin: .9rem 0; }
 .postit-editor-label { display: block; margin-bottom: .25rem; color: var(--muted); font-size: var(--fs-min); letter-spacing: var(--track-caps); }
 .postit-suggestion { margin: .9rem 0 .4rem; }
-.postit-suggest-label { display: inline-flex; align-items: center; gap: .4rem; font-size: var(--fs-ui); }
+.postit-suggest-label { display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem; font-size: var(--fs-ui); cursor: pointer; }
 .postit-suggest-note, .postit-hint { margin: .25rem 0 0; color: var(--muted); font-size: var(--fs-min); }
 .postit-editor-area { box-sizing: border-box; width: 100%; min-height: 6rem; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-ui); line-height: 1.45; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; }
 .finding { border-left: 3px solid var(--sev, var(--line)); border-radius: 0 6px 6px 0; background: var(--surface); padding: .55rem .9rem .6rem 1rem; margin: 1.4rem 0; }
@@ -1430,6 +1439,7 @@ const SESSION_TOKEN = new URLSearchParams(location.search || "").get("token") ||
 const SERVED = location.protocol === "http:" && Boolean(SESSION_TOKEN);
 const POST_URL = "/post";
 const postitBoxes = new Map();
+const reviewButtons = new Map();
 let postitButton = null;
 let postitStatus = null;
 let postitResult = null;
@@ -1637,11 +1647,10 @@ function findingBlocks() {
       span("f-place", cut < 0 ? rest : rest.slice(0, cut)),
       span("f-title", cut < 0 ? "" : rest.slice(cut + 2)),
     );
-    heading.prepend(postitBox(found[1]));
     const box = document.createElement("section");
     box.className = "finding sev-" + severity;
     heading.before(box);
-    box.append(heading);
+    box.append(heading, reviewButton(found[1]));
     for (let node = box.nextSibling; node; ) {
       const next = node.nextSibling;
       if (node.nodeType === 1 && (node.tagName === "H3" || node.tagName === "H2")) break;
@@ -1658,6 +1667,7 @@ function findingFor(id) {
 function openFinding(box, invoker) {
   if (!findingDialog || !box) return;
   for (const node of findingSections) node.hidden = node !== box;
+  refreshReview();
   if (findingDialog.open) return;
   modalInvoker = invoker;
   findingDialog.showModal();
@@ -1774,6 +1784,32 @@ function postitBox(id) {
   postitBoxes.get(id).push(box);
   return box;
 }
+function reviewButton(id) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "finding-review";
+  if (!POSTIT_IDS.has(id)) {
+    button.disabled = true;
+    button.textContent = "Add to review (" + (OFFDIFF.includes(id) ? "not on a changed line" : "range target") + ")";
+    return button;
+  }
+  button.textContent = "Add to review";
+  button.addEventListener("click", () => {
+    setPostitBoxes(id, !checkedIds().includes(id));
+    refreshReview();
+    closeFinding();
+  });
+  reviewButtons.set(id, button);
+  return button;
+}
+function refreshReview() {
+  const marked = checkedIds();
+  for (const [id, button] of reviewButtons) {
+    const on = marked.includes(id);
+    button.textContent = on ? "Remove from review" : "Add to review";
+    button.className = on ? "finding-review marked" : "finding-review";
+  }
+}
 function setPostitBoxes(id, checked) {
   for (const box of postitBoxes.get(id) || []) box.checked = checked;
   refreshPostit();
@@ -1793,7 +1829,13 @@ function isFindingsTable(table) {
 function postitCell(id) {
   const cell = document.createElement("td");
   cell.className = "postit-cell";
-  cell.append(postitBox(id));
+  const box = postitBox(id);
+  cell.append(box);
+  cell.addEventListener("click", (event) => {
+    if (event.target !== cell) return;
+    event.stopPropagation();
+    if (!box.disabled) setPostitBoxes(id, !box.checked);
+  });
   return cell;
 }
 function postitColumns() {
@@ -1896,6 +1938,10 @@ function postitSuggestion(id, area) {
     area.value = box.checked ? withSuggestion(area.value, SUGGESTIONS[id]) : withoutSuggestion(area.value);
     drafts.set(id, area.value);
     box.checked = SUGGESTION_BLOCK.test(area.value);
+    if (box.checked && POSTIT_IDS.has(id)) {
+      setPostitBoxes(id, true);
+      refreshReview();
+    }
   });
   area.addEventListener("input", () => { box.checked = SUGGESTION_BLOCK.test(area.value); });
   const note = document.createElement("p");

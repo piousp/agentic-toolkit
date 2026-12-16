@@ -14,6 +14,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `tests/run_tests.sh`: every checkbox of the page is drawn by the sheet (1.6rem, thick border, drawn tick, focus ring, legible dashed disabled state), the finding dialog trades its post box for an `Add to review` or `Remove from review` button that toggles the post state and closes the dialog, and ticking `Include suggestion` marks the item for posting.
 - `skills/coding/pablo-code-review/scripts/review_render.py`: the page uses 18px type with a `.85rem` floor, AA contrast in both themes and a fluid layout up to `90rem` that falls to one column under `40rem`.
 - `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the interpretation schema is `pablo-code-review/interpretation/v2`, and a candidate is any inline comment on the item's path or a related path at any line plus every review and issue comment.
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/interpretation.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe the page zoom, type and layout, the candidates, the per-item decision, schema v2 and that no match means no `+1`.

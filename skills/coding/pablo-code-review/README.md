@@ -84,10 +84,15 @@ section, and keeps a finding, a code block and a table from splitting across pag
 explanations are not printed at all, because they live in the dialog.
 
 The page is also where a comment gets picked and posted. Every row of the Findings tables carries a
-`Post it` box, and so does the title of every explanation: unticked and operable for every item of a
-pull request target other than FYI, and disabled on a range target, where its accessible label reads
-`Post it <id> (range target)`, and for an item whose location is not on a changed line of the diff,
-where it reads `Post it <id> (not on a changed line)`. The finding dialog opens the draft of a postable item in a field the
+`Post it` box. The finding dialog holds no box: a large button under the heading reads `Add to review`
+while the item is not ticked and `Remove from review` once it is, toggles the same state as the box of
+the row and closes the dialog. The box and the button are unticked and operable for every item of a
+pull request target other than FYI, and disabled on a range target, where the box label reads
+`Post it <id> (range target)` and the button `Add to review (range target)`, and for an item whose
+location is not on a changed line of the diff, where they read `Post it <id> (not on a changed line)`
+and `Add to review (not on a changed line)`. Every checkbox of the page is drawn by the page itself,
+big, with a thick border, a drawn tick and a visible focus ring, and a disabled one is dashed and
+dimmed but legible. The finding dialog opens the draft of a postable item in a field the
 reader can edit; an item with no draft opens an empty field, and typing there is what gives it a
 comment. An item whose comment is already on the pull request keeps its box and carries the tag
 `already raised by <login>` in its row (`already raised` when that comment has no author); its `+1`
@@ -111,7 +116,8 @@ server that is gone reads `The server is not running: the session ended after po
 timeout.` A page opened from disk cannot post: its button stays disabled and the status says
 `Posting needs this page opened by code_review.py serve.` A commit range has no button.
 The finding dialog of an item with a fix and an inline line holds an `Include suggestion`
-checkbox, unchecked by default, that appends the fix as a GitHub suggestion block to the draft; the
+checkbox, unchecked by default, that appends the fix as a GitHub suggestion block to the draft and
+ticks the item for posting (unticking it leaves the item ticked); the
 fix is illustrative, and committing it replaces the commented lines. The checkbox is disabled, with
 the reason in its label, for a general comment and for an item with no fix, and a suggestion block in
 a general comment or in the review body is refused, whatever the case of `suggestion`, a trailing

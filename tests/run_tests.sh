@@ -3235,43 +3235,87 @@ def check(style):
 pr_report "pablo-code-review render: the style layer declares white-space: nowrap for the sources and the location cells" \
   "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_nowrap_check")" "the sources or the location cell still wraps"
 
-# The box of a posteable item is a native checkbox: the layer hands it the accent token of the page through
-# accent-color, so it follows the palette of the light scheme and of the dark one instead of the default black,
-# it leaves its size to the browser, and it still reaches for no !important.
+# Every checkbox of the page is drawn by the sheet: appearance none, a box of the --box token (1.6rem), a thick border in the
+# foreground token, a tick drawn with a pseudo-element and no image, a filled accent when checked, a focus ring, a hover, and a
+# disabled state that stays legible (opacity not below .55, dashed border, not-allowed cursor). Both schemes carry the tokens.
 pr_postit_box_check="$pr_css_analyzer"'
-def token(scope, name):
-    found = re.search(r"--" + re.escape(name) + r":\s*([^;}]+)", scope)
-    return found.group(1).strip() if found else ""
+def number(value):
+    found = re.search(r"([0-9]*[.]?[0-9]+)", value or "")
+    return float(found.group(1)) if found else 0.0
 
 def check(style):
     if "!important" in style:
         return 0
-    boxes = [decl for selector, decl in css_declarations(style).items() if "postit-box" in selector]
-    if not boxes or not all(decl.get("accent-color") == "var(--accent)" for decl in boxes):
-        return 0
-    if any(prop in decl for decl in boxes for prop in ("width", "height", "font-size", "transform", "zoom")):
-        return 0
+    rules = css_declarations(style)
+    pick = lambda selector: rules.get("input[type=checkbox]" + selector, {})
+    box, tick, on, ontick = pick(""), pick("::after"), pick(":checked"), pick(":checked::after")
+    focus, off, hover = pick(":focus-visible"), pick(":disabled"), pick(":hover:not(:disabled)")
     light, _, dark = style.partition("@media (prefers-color-scheme: dark)")
-    mine = [token(light, "accent"), token(dark, "accent")]
-    return 1 if all(mine) and mine[0] != mine[1] else 0
+    size = re.search(r"--box:\s*([0-9.]+)rem", light)
+    if not size or not 1.5 <= float(size.group(1)) <= 1.8 or "--box:" in dark:
+        return 0
+    if box.get("appearance") != "none" or box.get("-webkit-appearance") != "none":
+        return 0
+    if box.get("width") != "var(--box)" or box.get("height") != "var(--box)":
+        return 0
+    border = box.get("border", "")
+    if "var(--fg)" not in border or "solid" not in border or number(border) < 0.15 or "rem" not in border:
+        return 0
+    if tick.get("content") != "\"\"" or "rotate" not in tick.get("transform", "") or tick.get("opacity") != "0":
+        return 0
+    if ontick.get("opacity") != "1" or on.get("background") != "var(--accent)" or "var(--accent)" not in on.get("border-color", ""):
+        return 0
+    if "var(--accent)" not in focus.get("outline", "") or "border-color" not in hover:
+        return 0
+    if not 0.55 <= number(off.get("opacity")) < 1 or off.get("border-style") != "dashed" or off.get("cursor") != "not-allowed":
+        return 0
+    if "url(" in style:
+        return 0
+    return 1 if all(token in dark for token in ("--fg:", "--bg:", "--accent:")) else 0
 '
-pr_report "pablo-code-review render: the style layer gives the postit boxes the accent of the page, in both schemes, at their own size and without !important" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_box_check")" "a postit box keeps the default accent, takes a size of its own, or the layer reaches for !important"
+pr_report "pablo-code-review render: the style layer draws every checkbox of the page with its own CSS: appearance none, the box token, a thick border, a drawn tick, a checked, focus, hover and legible disabled state, in both schemes and without an image or !important" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_box_check")" "a checkbox rule misses appearance none, the --box size, the thick border, the CSS tick, the checked fill, the focus ring, the hover, or the disabled opacity/dashed/not-allowed, or the sheet carries an image or !important"
 
-# The box of an item the payload left out stays in its row, so the rows read alike: the layer dims it and tells the
-# pointer it takes no click, and it still reaches for no !important.
+# The box of an item the payload left out stays in its row, so the rows read alike: it is dashed and dimmed without going
+# below .55, which keeps it legible, and it tells the pointer it takes no click.
 pr_postit_off_check='
 def check(style):
     if "!important" in style:
         return 0
-    found = re.search(r"[.]postit-box:disabled\s*\{([^}]*)\}", style)
+    found = re.search(r"input\[type=checkbox\]:disabled\s*\{([^}]*)\}", style)
     if not found:
         return 0
     body = found.group(1).replace(" ", "")
-    return 1 if re.search(r"opacity:[.0-9]+", body) and "cursor:not-allowed" in body else 0
+    opacity = re.search(r"opacity:([.0-9]+)", body)
+    return 1 if opacity and 0.55 <= float(opacity.group(1)) < 1 and "cursor:not-allowed" in body and "border-style:dashed" in body else 0
 '
-pr_report "pablo-code-review render: the style layer dims the box of an item the payload left out and tells the pointer so, without !important" \
-  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_off_check")" "the box of an item the payload left out looks like one that can be posted, or the layer reaches for !important"
+pr_report "pablo-code-review render: the style layer dashes and dims the box of an item the payload left out without losing legibility and tells the pointer so, without !important" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_postit_off_check")" "the box of an item the payload left out is dimmer than .55, is not dashed, or looks like one that can be posted, or the layer reaches for !important"
+
+# The review button of the finding modal is large and prominent in both states, and a disabled one stays legible without
+# opacity; the hit area of a box is 44px where the layout allows (the cell and the suggestion label carry the padding).
+pr_review_button_style_check="$pr_css_analyzer"'
+def number(value):
+    found = re.search(r"([0-9]*[.]?[0-9]+)", value or "")
+    return float(found.group(1)) if found else 0.0
+
+def check(style):
+    rules = css_declarations(style)
+    button, marked, off = rules.get(".finding-review", {}), rules.get(".finding-review.marked", {}), rules.get(".finding-review:disabled", {})
+    cell, label = rules.get(".postit-cell", {}), rules.get(".postit-suggest-label", {})
+    if not button or number(button.get("min-height")) < 2.75 or "rem" not in button.get("min-height", "") or button.get("font-size") != "1rem":
+        return 0
+    if button.get("background") != "var(--accent)" or not marked.get("background") or marked.get("background") == button.get("background"):
+        return 0
+    if off.get("cursor") != "not-allowed" or off.get("border-style") != "dashed" or "opacity" in off:
+        return 0
+    pad = re.findall(r"([0-9.]+)rem", cell.get("padding-left", "") + " " + cell.get("padding-right", ""))
+    if len(pad) != 2 or min(float(x) for x in pad) < 0.6:
+        return 0
+    return 1 if number(label.get("min-height")) >= 2.45 and "rem" in label.get("min-height", "") and "!important" not in style else 0
+'
+pr_report "pablo-code-review render: the style layer makes the review button large in both states, legible when disabled, and gives the post cell and the suggestion label a 44px hit area" \
+  "$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render; exec(sys.argv[3]); print(check(review_render.HTML_STYLE))' "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_review_button_style_check")" "the review button is small, has no marked state, fades to illegible when disabled, or the post cell and the suggestion label offer less than 44px"
 
 pr_raised_tag_check='
 def check(style):
@@ -5067,17 +5111,6 @@ if (kind === "off-boxes") {
   live.change();
   say(apart && counted && on && postitButton.disabled === false && checkedIds().length === 0);
 }
-if (kind === "sync") {
-  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox"].map((name) => block(js, name)).join("\n"));
-  const first = postitBox("B1");
-  const second = postitBox("B1");
-  first.checked = true;
-  first.change();
-  const bothOn = second.checked === true;
-  second.checked = false;
-  second.change();
-  say(bothOn && first.checked === false && first !== second);
-}
 if (kind === "panel-empty") {
   locate("http:", "?token=t");
   eval(pageConstants() + "\n" + block(js, "postitPanel"));
@@ -5610,7 +5643,7 @@ function payloadPage(doc = real, offdiff = null) {
 }
 // The labels the page shows for one finding, read off the tree the modal holds.
 function labelsOf(box) {
-  return box.children.filter((node) => node.tagName !== "H3").map((node) => {
+  return box.children.filter((node) => node.tagName !== "H3" && !hasClass(node, "finding-review")).map((node) => {
     if (!node.tagName) return "text";
     if (node.tagName === "PRE") return "code";
     if (node.tagName === "BLOCKQUOTE") return labelOf(node.textContent, true);
@@ -5633,6 +5666,10 @@ function sectionOf(id) {
 function dialogOf() {
   return document.querySelectorAll("dialog")[0] || null;
 }
+const reviewOf = (id) => sectionOf(id).children.find((node) => hasClass(node, "finding-review")) || { tagName: "MISSING", textContent: "missing", handlers: {}, click() {} };
+const rowFor = (id) => document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === id);
+const tableBox = (id) => rowFor(id).cells[0].children[0];
+const openRow = (id) => fire(rowFor(id).cells[2], "click");
 if (kind === "modal-dialog") {
   const spec = buildPage();
   eval(pageSource(js));
@@ -6008,16 +6045,16 @@ if (kind === "editor-mixed") {
     fire(area, "input");
   }
   mark("L2");
-  const modalBox = sectionOf("B1").children[0].children[0];
-  modalBox.checked = true;
-  modalBox.change();
+  openRow("B1");
+  const modalButton = reviewOf("B1");
+  modalButton.click();
   const picked = postitSelection().comments.map((comment) => comment.id + ":" + comment.edited);
   const drafts = postitSelection().comments.map((comment) => comment.draft);
   const original = (id) => real.comments.find((comment) => comment.id === id).draft;
   const tapped = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "B1").cells[0].children[0];
   say(picked.join(",") === "B1:false,L2:true" && drafts[0] === original("B1")
     && drafts[1] === "Maybe this branch can become a table of its own?"
-    && tapped.checked === true && modalBox.checked === true);
+    && tapped.checked === true && modalButton.textContent === "Remove from review");
 }
 // The body of the fetch is the document of the selection, the edited draft included, and a refusal of the server leaves the
 // button enabled for another press.
@@ -6069,11 +6106,12 @@ if (kind === "editor-unpostable") {
   if (typeof postitEditors === "function") postitEditors();
   if (typeof postitPanel === "function") postitPanel();
   const rangeEditors = document.querySelectorAll("label").length;
-  const rangeBoxes = document.querySelectorAll("input").filter((node) => hasClass(node, "postit-box"));
+  const rangeBoxes = document.querySelectorAll("button").filter((node) => hasClass(node, "finding-review"));
   const rangeBars = document.body.children.filter((child) => hasClass(child, "postit-bar")).length;
   const rangeOk = rangeEditors === 0 && rangeBoxes.length > 0 && rangeBoxes.every((node) => node.disabled === true) && rangeBars === 0;
-  const labelled = rangeBoxes.every((node) => node["aria-label"] === "Post it " + node.value + " (range target)");
-  say(rangeOk && labelled);
+  const modalBoxes = document.querySelectorAll("input").filter((node) => hasClass(node, "postit-box")).length;
+  const labelled = rangeBoxes.every((node) => node.textContent === "Add to review (range target)" && (node.handlers.click || []).length === 0);
+  say(rangeOk && labelled && modalBoxes === 0);
 }
 // An item with no draft has no blockquote in its explanation: its editor goes at the end of the section, empty, labelled,
 // and the selection of a ticked item nobody typed in carries a null draft and edited false, a typed one the text.
@@ -6153,7 +6191,7 @@ function suggestionPage(doc) {
     box.change();
   };
   const pick = (id) => postitSelection().comments.find((comment) => comment.id === id) || {};
-  return { of, tick, pick };
+  return { of, tick, pick, ids: () => checkedIds(), panel: () => postitPanel() };
 }
 const withBlock = (text, code) => (text === "" ? "" : text + "\n\n") + "```suggestion\n" + code + "\n```";
 // T5: the helpers that put the block in a text and take it out, over the constants of the script.
@@ -6252,6 +6290,127 @@ if (kind === "sugg-empty") {
   const picked = pick("L1");
   say(l1.area.value === "```suggestion\n" + L1_CODE + "\n```" && picked.edited === true && picked.draft === l1.area.value
     && kids[kids.length - 1] === l1.editor && kids[kids.length - 2] === l1.control && hasClass(l1.editor, "postit-editor"));
+}
+// The review button of the finding modal: it replaces the box of the modal, reads Add to review or Remove from review, toggles
+// the same state as the box of the table and closes the modal.
+if (kind === "review-dom") {
+  suggestionPage();
+  const sections = document.querySelectorAll("section.finding");
+  const oneEach = sections.length > 0 && sections.every((box) => {
+    const found = box.children.filter((node) => hasClass(node, "finding-review"));
+    return found.length === 1 && found[0].tagName === "BUTTON" && found[0].type === "button"
+      && box.children[0].tagName === "H3" && box.children[1] === found[0];
+  });
+  const noBox = sections.every((box) => !descendants(box).some((node) => node.tagName === "INPUT" && hasClass(node, "postit-box")));
+  const tableBoxes = document.querySelectorAll("tbody input").filter((node) => hasClass(node, "postit-box"));
+  const b1 = reviewOf("B1");
+  say(oneEach && noBox && tableBoxes.length > 0 && b1.textContent === "Add to review" && b1.disabled !== true
+    && b1["aria-pressed"] === undefined && (b1.handlers.click || []).length === 1);
+}
+if (kind === "sync") {
+  const { tick, ids } = suggestionPage();
+  const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "B1");
+  const box = row.cells[0].children[0];
+  const button = reviewOf("B1");
+  const modalBoxes = document.querySelectorAll("section.finding").flatMap((node) => descendants(node)).filter((node) => node.tagName === "INPUT" && hasClass(node, "postit-box"));
+  tick("B1");
+  fire(row.cells[2], "click");
+  const seen = button.textContent === "Remove from review";
+  button.click();
+  const back = box.checked === false && ids().length === 0;
+  say(modalBoxes.length === 0 && seen && back);
+}
+if (kind === "review-suggest") {
+  locate("http:", "?token=t");
+  const { of, pick, ids, panel } = suggestionPage();
+  panel();
+  const b1 = of("B1");
+  const button = reviewOf("B1");
+  const before = ids().length === 0 && button.textContent === "Add to review" && tableBox("B1").checked === false;
+  b1.box.checked = true;
+  fire(b1.box, "change");
+  const marked = ids().join(",") === "B1" && tableBox("B1").checked === true && button.textContent === "Remove from review"
+    && pick("B1").id === "B1" && pick("B1").edited === true;
+  const bar = document.body.children.filter((child) => hasClass(child, "postit-bar"))[0];
+  bar.children[0].click();
+  const dialog = document.querySelectorAll("dialog").find((node) => hasClass(node, "postit-confirm"));
+  const heads = dialog.querySelectorAll(".postit-confirm-head").map((node) => node.textContent);
+  const listed = heads.length === 1 && heads[0].startsWith("B1 \u00b7 ");
+  dialog.close();
+  b1.box.checked = false;
+  fire(b1.box, "change");
+  const kept = ids().join(",") === "B1" && tableBox("B1").checked === true && button.textContent === "Remove from review";
+  say(before && marked && listed && kept);
+}
+if (kind === "review-toggle") {
+  const { pick, ids } = suggestionPage();
+  const dialog = dialogOf();
+  openRow("B1");
+  const button = reviewOf("B1");
+  const opened = dialog.open === true && button.textContent === "Add to review";
+  button.click();
+  const done = dialog.open === false && ids().join(",") === "B1" && tableBox("B1").checked === true && pick("B1").id === "B1";
+  openRow("B1");
+  const again = dialog.open === true && dialog.showModalCalls === 2 && button.textContent === "Remove from review";
+  button.click();
+  const undone = dialog.open === false && ids().length === 0 && tableBox("B1").checked === false;
+  tableBox("H1").checked = true;
+  tableBox("H1").change();
+  openRow("H1");
+  const preset = reviewOf("H1").textContent === "Remove from review";
+  say(opened && done && again && undone && preset);
+}
+if (kind === "review-raised") {
+  const { ids } = suggestionPage();
+  const raised = Object.prototype.hasOwnProperty.call(realRaised, "H2");
+  const button = reviewOf("H2");
+  const dialog = dialogOf();
+  openRow("H2");
+  button.click();
+  say(raised && button.disabled !== true && button.textContent === "Remove from review" && ids().join(",") === "H2" && dialog.open === false);
+}
+if (kind === "review-off") {
+  payloadPage({ ...real, comments: real.comments.filter((comment) => comment.id !== "Q2") }, ["Q2"]);
+  eval(pageSource(js));
+  anchors();
+  structure();
+  findingBlocks();
+  findingModal();
+  postitColumns();
+  postitEditors();
+  const q2 = reviewOf("Q2");
+  const holder = sectionOf("Q2");
+  const off = q2.disabled === true && q2.textContent === "Add to review (not on a changed line)" && (q2.handlers.click || []).length === 0
+    && !holder.children.some((node) => hasClass(node, "postit-suggestion"));
+  const cell = rowFor("Q2").cells[0];
+  const dialog = dialogOf();
+  fire(cell, "click");
+  const inert = tableBox("Q2").checked === false && checkedIds().length === 0 && dialog.open === false;
+  const small = [reviewOf("B1"), reviewOf("G2")].every((node) => node.disabled !== true);
+  say(off && inert && small);
+}
+if (kind === "review-nosuggest") {
+  const { of, ids } = suggestionPage();
+  for (const id of ["N1", "G2"]) {
+    const box = of(id).box;
+    box.checked = true;
+    fire(box, "change");
+  }
+  const none = ids().length === 0 && reviewOf("N1").textContent === "Add to review" && of("N1").box.disabled === true && of("G2").box.disabled === true;
+  say(none);
+}
+if (kind === "cell-hit") {
+  const { ids } = suggestionPage();
+  const cell = rowFor("B1").cells[0];
+  const dialog = dialogOf();
+  fire(cell, "click");
+  const on = tableBox("B1").checked === true && ids().join(",") === "B1" && dialog.open === false;
+  fire(cell, "click");
+  const off = tableBox("B1").checked === false && ids().length === 0;
+  fire(tableBox("B1"), "click");
+  const skipped = dialog.open === false;
+  openRow("B1");
+  say(on && off && skipped && dialog.open === true);
 }
 // The row of an item already raised carries a tag in its Title cell, drawn as text: the login when the comment has one,
 // the bare words when it has none, and no markup of a login becomes a node.
@@ -6526,7 +6685,7 @@ JS
 # pr_node <script> <page> <case>: the node check prints 1 or 0; a machine without node reports the case as passing.
 pr_node() {
   command -v node > /dev/null 2>&1 || { printf '1\n'; return 0; }
-  node "$1" "$2" "$3" 2> /dev/null | tail -n 1
+  node "$1" "$2" "$3" 2> "${PR_NODE_STDERR:-/dev/null}" | tail -n 1
 }
 
 # The tables: the column of boxes belongs to the findings tables, the ones whose head is the five names of a section.
@@ -6547,7 +6706,7 @@ pr_report "pablo-code-review render: the head and the cells of the column go to 
 # A row: every id carries a box of its own, enabled when the payload holds it whatever its locations, its draft or a comment
 # already raised on it.
 pr_report "pablo-code-review render: every row carries an unchecked box, enabled for the item the payload holds whatever its locations, its draft and a comment already raised" \
-  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" cells)" = 1 ] && grep -qF 'box.disabled = !postable;' "$pr_html" && grep -qF 'cell.append(postitBox(id));' "$pr_html" && echo 1 || echo 0)" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" cells)" = 1 ] && grep -qF 'box.disabled = !postable;' "$pr_html" && grep -qF 'const box = postitBox(id);' "$pr_html" && grep -qF 'cell.append(box);' "$pr_html" && echo 1 || echo 0)" \
   "the cell of a row is not the box of its id, an item the payload holds carries no box or a disabled one, an item it left out carries an operable box, or the label of a disabled box names no reason"
 
 # The postable boxes, the one of an item with no draft and the raised one included, are enabled and labelled with the id; the
@@ -6579,9 +6738,33 @@ pr_report "pablo-code-review render: the box of an item the payload left out sta
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" off-boxes)" = 1 ] && echo 1 || echo 0)" \
   "a box the payload left out follows the checked state of its id, counts as ticked, or the button follows the ticks"
 
-pr_report "pablo-code-review render: the explanation of every item carries its own box, disabled when the payload left the item out, and the two boxes of one posteable id are kept in step" \
-  "$(grep -qF 'heading.prepend(postitBox(found[1]));' "$pr_html" && ! grep -qF 'if (POSTIT_IDS.has(found[1]))' "$pr_html" && [ "$(pr_node "$pr_postit_page_js" "$pr_html" sync)" = 1 ] && echo 1 || echo 0)" \
-  "the explanation of an item the payload left out carries no box, the heading gates its box on the payload, or the boxes of one id do not follow each other"
+pr_report "pablo-code-review render: the finding modal carries no checkbox: one Add to review button after each heading, the table box staying in step with it" \
+  "$(! grep -qF 'heading.prepend(postitBox(found[1]));' "$pr_html" && ! grep -qF 'if (POSTIT_IDS.has(found[1]))' "$pr_html" && [ "$(pr_node "$pr_postit_page_js" "$pr_html" review-dom)" = 1 ] && [ "$(pr_node "$pr_postit_page_js" "$pr_html" sync)" = 1 ] && echo 1 || echo 0)" \
+  "the heading still prepends a box, a section lacks its one button right after the heading, a box remains in the modal, or the button and the table box do not follow each other"
+
+pr_report "pablo-code-review render: ticking Include suggestion on a postable finding marks it for posting, the button flips to Remove from review, the Review dialog lists it, and unticking leaves it marked" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" review-suggest)" = 1 ] && echo 1 || echo 0)" \
+  "the suggestion tick did not set the post state, the button label, the table box or the Review dialog, or the untick cleared the post state"
+
+pr_report "pablo-code-review render: Include suggestion on a finding with no suggestion control marks nothing" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" review-nosuggest)" = 1 ] && echo 1 || echo 0)" \
+  "a disabled suggestion box marked a finding for posting"
+
+pr_report "pablo-code-review render: the review button toggles the post state of the table box, closes the modal and reads Add to review or Remove from review each time the modal opens" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" review-toggle)" = 1 ] && echo 1 || echo 0)" \
+  "the button left the modal open, did not toggle the table box and the selection, or its label did not follow the state"
+
+pr_report "pablo-code-review render: the button of a finding already raised by someone stays enabled and toggles it" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" review-raised)" = 1 ] && echo 1 || echo 0)" \
+  "the button of an already raised finding is disabled or does not mark it"
+
+pr_report "pablo-code-review render: the button of a finding not on a changed line is disabled, carries the reason, has no handler and the finding has no suggestion control" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" review-off)" = 1 ] && echo 1 || echo 0)" \
+  "the button of an off-diff finding is enabled, lacks the reason, is wired, or the finding offers a suggestion"
+
+pr_report "pablo-code-review render: a click on the padding of the post cell toggles its box without opening the modal, a click on the row still opens it" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" cell-hit)" = 1 ] && echo 1 || echo 0)" \
+  "the post cell did not toggle its box, opened the modal, or the row stopped opening it"
 
 pr_report "pablo-code-review render: the floating button is absent when the payload holds no comment" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" panel-empty)" = 1 ] && echo 1 || echo 0)" \
@@ -10330,6 +10513,13 @@ elif check == "schemas":
         for stale in ("postit/v1", "postit/v2", "posted/v1"):
             if stale in text:
                 print(f"{name}: still names {stale}")
+        for needle in ("Add to review", "Remove from review"):
+            if needle not in text:
+                print(f"{name}: does not name the button '{needle}'")
+    if "ticks the item" not in readme or "also ticks the item" not in skill:
+        print("SKILL.md and README.md: do not say that Include suggestion ticks the item for posting")
+    if "also marks the item for posting" not in drafts:
+        print("draft-comments.md: does not say that Include suggestion marks the item for posting")
     for needle in ("Include suggestion", "unchecked by default", "illustrative", "a line"):
         if needle not in drafts:
             print(f"draft-comments.md: does not hold '{needle}'")
