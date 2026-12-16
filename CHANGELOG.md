@@ -29,6 +29,11 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe `Include suggestion`, `Review...`, the action choice, the review body, the zero-comment rules, the GitHub limits and `Post review: <action>` as the only authorization.
 - `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/gh/bin/gh`: the checks and the gh stub cover the suggestion, the review dialog, the one-call review, schema v3 and v2 and the doc contract.
 
+### Fixed
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: `serve` and `postit` refuse an inline comment whose lines are not inside one hunk of its file in the diff of the round, naming its id, before any `gh` call, and the page disables the box of such an item as `Post it <id> (not on a changed line)`, because GitHub refuses the whole review for one such comment.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: a suggestion fence is recognised whatever its case, with a trailing carriage return or an info string after `suggestion`, so a general comment or a review body cannot carry one.
+
 ## 2026-12-12
 
 ### Changed

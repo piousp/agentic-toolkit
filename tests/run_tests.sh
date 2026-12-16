@@ -3045,10 +3045,11 @@ pr_report "pablo-code-review render: the docstring of render_html says the page 
 
 # pr_script_diff <page> <bare page>: 1 when the page carries the element of the payload, the element of the items already
 # raised and the element of the suggestions, each once, and exactly three script elements and three closing elements more than the same page without them,
-# whatever else the page loads.
+# whatever else the page loads; a fourth one, the optional postit-offdiff, is allowed once and counted.
 pr_script_diff() {
   pr_py 'page, bare = open(sys.argv[2]).read(), open(sys.argv[3]).read()
-print(1 if page.count("<script") == bare.count("<script") + 3 and page.count("</script") == bare.count("</script") + 3
+extra = 3 + page.count("id=\"postit-offdiff\"")
+print(1 if page.count("id=\"postit-offdiff\"") <= 1 and page.count("<script") == bare.count("<script") + extra and page.count("</script") == bare.count("</script") + extra
       and page.count("id=\"postit\"") == 1 and page.count("id=\"postit-raised\"") == 1 and page.count("id=\"postit-suggestions\"") == 1
       and "id=\"postit\"" not in bare and "id=\"postit-raised\"" not in bare and "id=\"postit-suggestions\"" not in bare and "postit-blocked" not in page else 0)' "$1" "$2"
 }
@@ -3931,7 +3932,7 @@ pr_variant script-in-finding \
 next(i for i in items_doc["items"] if i["id"] == "H1")["title"] = "T </script><script>alert(3)</script>"'
 pr_xss_html="${pr_vrep%.md}.html"
 pr_report "pablo-code-review render: a finding with </script> and <script> does not become live markup in the html" \
-  "$([ "$status" -eq 0 ] && [ -s "$pr_xss_html" ] && ! grep -qF '<script>alert' "$pr_xss_html" && ! grep -qF '<!--' "$pr_xss_html" && ! grep -qF '<img src=x' "$pr_xss_html" && [ "$(grep -o '</script>' "$pr_xss_html" | wc -l | tr -d ' ')" = 11 ] && [ "$(grep -o '<script' "$pr_xss_html" | wc -l | tr -d ' ')" = 11 ] && grep -qF '&lt;script&gt;alert(1)' "$pr_xss_html" && echo 1 || echo 0)" \
+  "$([ "$status" -eq 0 ] && [ -s "$pr_xss_html" ] && ! grep -qF '<script>alert' "$pr_xss_html" && ! grep -qF '<!--' "$pr_xss_html" && ! grep -qF '<img src=x' "$pr_xss_html" && [ "$(grep -o '</script>' "$pr_xss_html" | wc -l | tr -d ' ')" = 12 ] && [ "$(grep -o '<script' "$pr_xss_html" | wc -l | tr -d ' ')" = 12 ] && grep -qF '&lt;script&gt;alert(1)' "$pr_xss_html" && echo 1 || echo 0)" \
   "exit $status, output $pr_render_out"
 pr_report "pablo-code-review render: the escaped payload still round-trips to the widened report text, script markup included" \
   "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and '</script><script>alert(1)</script>' in a and '<!-- here' in a else 0)" "$pr_html_payload" "$pr_xss_html")" "payload lost the text"
@@ -4685,7 +4686,9 @@ def check(bare, page):
         return 0
     if any(sorted(comment) != ["draft", "edited", "end", "id", "path", "severity", "start"] or comment["edited"] is not False for comment in got["comments"]):
         return 0
-    if ",".join(comment["id"] for comment in got["comments"]) != "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4":
+    if ",".join(comment["id"] for comment in got["comments"]) != "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q4":
+        return 0
+    if element(with_payload, "postit-offdiff") != ["Q2", "Q3"] or element(without, "postit-offdiff") is not None:
         return 0
     if raised != {"H2": "jdoe"}:
         return 0
@@ -4758,6 +4761,7 @@ let postit = real;
 let POSTIT = real.comments;
 let POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
 let RAISED = realRaised;
+let OFFDIFF = [];
 const postitBoxes = new Map();
 let postitButton = null;
 let postitStatus = null;
@@ -4971,6 +4975,7 @@ function setup(payload, raised) {
   POSTIT = payload ? payload.comments : [];
   POSTIT_IDS = new Set(POSTIT.map((comment) => comment.id));
   RAISED = raised === undefined ? realRaised : raised;
+  OFFDIFF = [];
   postitBoxes.clear();
   postitButton = null;
   postitStatus = null;
@@ -5020,6 +5025,17 @@ if (kind === "labels") {
   setup({ ...real, comments: [] });
   const range = postitBox("B1");
   say(postable && range.disabled === true && range["aria-label"] === "Post it B1 (range target)");
+}
+if (kind === "offdiff-box") {
+  eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox"].map((name) => block(js, name)).join("\n"));
+  setup({ ...real, comments: real.comments.filter((comment) => comment.id !== "Q2") });
+  OFFDIFF = ["Q2"];
+  const off = postitBox("Q2");
+  const range = postitBox("Q9");
+  const open = postitBox("B1");
+  say(off.disabled === true && off["aria-label"] === "Post it Q2 (not on a changed line)" && !postitBoxes.has("Q2")
+    && range.disabled === true && range["aria-label"] === "Post it Q9 (range target)"
+    && open.disabled !== true && open["aria-label"] === "Post it B1");
 }
 if (kind === "payload-locations") {
   eval(["checkedIds", "refreshPostit", "setPostitBoxes", "postitBox"].map((name) => block(js, name)).join("\n"));
@@ -5087,7 +5103,8 @@ if (kind.startsWith("post-")) {
   const addresses = { "post-file": ["file:", ""], "post-notoken": ["http:", ""], "post-filetoken": ["file:", "?token=t"] };
   const [protocol, search] = addresses[kind] || ["http:", "?token=t"];
   locate(protocol, search);
-  payloadPage();
+  if (kind === "post-offdiff") payloadPage({ ...real, comments: real.comments.filter((comment) => comment.id !== "Q2") }, ["Q2"]);
+  else payloadPage();
   eval(pageSource(js));
   anchors();
   structure();
@@ -5158,6 +5175,17 @@ if (kind.startsWith("post-")) {
       await wait();
       say(status.textContent === "The server refused the request (403)." && button.disabled === false
         && descendants(bar).filter((node) => node.tagName === "LI").length === 0);
+    }
+    if (kind === "post-offdiff") {
+      const row = document.querySelectorAll("tbody tr").find((one) => one["data-finding"] === "Q2");
+      const off = row.cells[0].children[0];
+      mark("G2");
+      const dialog = pressed();
+      const everything = texts(dialog).join("\n");
+      say(off.disabled === true && off["aria-label"] === "Post it Q2 (not on a changed line)"
+        && textOf(dialog, ".postit-confirm-title") === "Post a review to " + real.target + " with 1 comment?"
+        && dialog.querySelectorAll(".postit-confirm-head").map((node) => node.textContent).join("|") === "G2 · GAP · general"
+        && !everything.includes("Q2"));
     }
     if (kind === "post-dialog") {
       fakeFetch(reviewAnswer("COMMENT", null));
@@ -5560,7 +5588,7 @@ function buildPage() {
 }
 // The page a round with a payload opens over: the tree of the report plus the two script elements the page reads its
 // payload and the logins of the items already raised from, so the script sees what the browser hands it.
-function payloadPage(doc = real) {
+function payloadPage(doc = real, offdiff = null) {
   const spec = buildPage();
   const payload = el("script");
   payload.id = "postit";
@@ -5572,6 +5600,12 @@ function payloadPage(doc = real) {
   suggestions.id = "postit-suggestions";
   suggestions.textContent = JSON.stringify(JSON.stringify(realSuggestions));
   document.body.append(payload, raised, suggestions);
+  if (offdiff) {
+    const off = el("script");
+    off.id = "postit-offdiff";
+    off.textContent = JSON.stringify(JSON.stringify(offdiff));
+    document.body.append(off);
+  }
   return spec;
 }
 // The labels the page shows for one finding, read off the tree the modal holds.
@@ -6518,6 +6552,12 @@ pr_report "pablo-code-review render: every row carries an unchecked box, enabled
 
 # The postable boxes, the one of an item with no draft and the raised one included, are enabled and labelled with the id; the
 # box of a page whose payload is empty is disabled and says it is a range target.
+pr_report "pablo-code-review render: the box of an item the payload left out for a line outside the diff is disabled and labelled not on a changed line, and a range target keeps its own label" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" offdiff-box)" = 1 ] && grep -qF 'not on a changed line' "$pr_html" && echo 1 || echo 0)" \
+  "the box of an off-diff item is enabled or mislabelled, or the range target label changed"
+pr_report "pablo-code-review render: the page of a round with an off-diff item reads the postit-offdiff element, the item has no postable box and the review dialog never lists it" \
+  "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" post-offdiff)" = 1 ] && grep -qF 'postit-offdiff' "$pr_html" && echo 1 || echo 0)" \
+  "the off-diff item is postable, listed in the dialog, or the page ignores the postit-offdiff element"
 pr_report "pablo-code-review render: the boxes of an item with no draft and of a raised one are enabled, and a box of a page with no payload is disabled and labelled as a range target" \
   "$([ "$(pr_node "$pr_postit_page_js" "$pr_html" labels)" = 1 ] && echo 1 || echo 0)" \
   "a postable box came out disabled or mislabelled, or the box of a round that admits no posting is not labelled a range target"
@@ -7258,6 +7298,23 @@ pr_selection "a tilde suggestion block in a general comment is refused" 'doc["co
 pr_selection "a suggestion block in an inline comment is accepted" 'doc["comments"][0]["edited"] = True; doc["comments"][0]["draft"] = "Why?\n\n```suggestion\nx\n```"' ''
 pr_selection "a suggestion block in the review body is refused" 'doc["body"] = "Hi\n```suggestion\nx\n```"' \
   "${S}body: a suggestion block needs an inline comment, never the review body"
+G="${S}comments[7].draft: G2 is a general comment: a suggestion block needs a line"
+B="${S}body: a suggestion block needs an inline comment, never the review body"
+pr_selection "a CRLF-terminated suggestion fence in a general comment is refused" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\r\n\r\n```suggestion\r\nx\r\n```"' "$G"
+pr_selection "a capitalised Suggestion fence in a general comment is refused" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```Suggestion\nx\n```"' "$G"
+pr_selection "an upper-case SUGGESTION tilde fence in a general comment is refused" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n~~~SUGGESTION\nx\n~~~"' "$G"
+pr_selection "a suggestion fence with a range in its info string is refused in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```suggestion:-0+1\nx\n```"' "$G"
+pr_selection "a suggestion fence with a trailing token is refused in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```suggestion extra\nx\n```"' "$G"
+pr_selection "a suggestion fence indented three spaces is refused in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n   ```suggestion\nx\n   ```"' "$G"
+pr_selection "a tilde suggestion fence indented three spaces is refused in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n   ~~~suggestion\nx\n~~~"' "$G"
+pr_selection "a suggestion fence indented four spaces is a code block and is accepted in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n    ```suggestion\n    x\n    ```"' ''
+pr_selection "a ts fence in a general comment is accepted" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```ts\nx\n```"' ''
+pr_selection "a fence whose info string only starts like suggestion is accepted in a general comment" 'doc["comments"][7]["edited"] = True; doc["comments"][7]["draft"] = "Could we?\n\n```suggestions\nx\n```"' ''
+pr_selection "a CRLF-terminated suggestion fence in the review body is refused" 'doc["body"] = "Hi\r\n```suggestion\r\nx\r\n```"' "$B"
+pr_selection "a capitalised Suggestion fence in the review body is refused" 'doc["body"] = "Hi\n```Suggestion\nx\n```"' "$B"
+pr_selection "a suggestion fence with a range in the review body is refused" 'doc["body"] = "Hi\n~~~suggestion:-0+1\nx\n~~~"' "$B"
+pr_selection "a ts fence in the review body is accepted" 'doc["body"] = "Hi\n```ts\nx\n```"' ''
+pr_selection "a CRLF-terminated suggestion fence in an inline comment is accepted" 'doc["comments"][0]["edited"] = True; doc["comments"][0]["draft"] = "Why?\r\n\r\n```suggestion\r\nx\r\n```"' ''
 pr_selection "a review-level rule waits for the other problems (invalid severity plus empty COMMENT)" 'doc["comments"][1]["severity"] = "LOW"; doc["comments"] = doc["comments"][1:2]; doc["body"] = ""' \
   "${S}comments[0].severity: must be \"HIGH\""
 pr_selection "a target other than the one of the manifest is rejected" 'doc["target"] = "https://git.example.test/acme/widget/pull/9"' \
@@ -7427,7 +7484,9 @@ exec(edit)
 json.dump(doc, open(target, "w"), indent=2)
 PY
 }
-pr_write_selection "$pr_postit_work/selection.json"
+pr_write_selection "$pr_postit_work/selection-full.json"
+# The selection of the dry run: Q2 and Q3 cite files the diff does not touch, which the preflight refuses, so it leaves them out.
+pr_write_selection "$pr_postit_work/selection.json" 'doc["comments"] = [entry for entry in doc["comments"] if entry["id"] not in ("Q2", "Q3")]'
 
 # A gh that records every call and then answers as the fixture does, so a command that shells out cannot pass unseen.
 pr_postit_bin="$pr_c_root/postit-bin"
@@ -7486,12 +7545,33 @@ N1|NIT|src/new-util.ts:3|false
 G1|GAP|src/order.ts:10|false
 G2|GAP|general|false
 Q1|QUESTION|src/new-util.ts:5|false
-Q2|QUESTION|src/other.ts:7|false
-Q3|QUESTION|tests/checkout.spec.ts:14|false
 Q4|QUESTION|general|false'
 pr_report "pablo-code-review postit: a valid selection prints the plan line, one line per comment in the order of the file, the range of a line, location: general for an item that cites none, the edited mark of each and the body of the report, and no stderr" \
   "$([ "$status" -eq 0 ] && [ "$(pr_py "exec(sys.argv[2]); print(check(sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]))" "$pr_postit_plan" "$pr_postit_out" "$pr_postit_want" "$pr_postit_work/selection.json" "$pr_postit_work/interpretation.json")" = 1 ] && [ ! -s "$pr_postit_err" ] && echo 1 || echo 0)" \
   "exit $status, output '$(cat "$pr_postit_out")', stderr '$(cat "$pr_postit_err")'"
+
+# The preflight of the dry run: a comment whose lines sit in no hunk of the round diff is refused with its id, before any
+# plan, and gh is never called. Q2 and Q3 of the fixture cite files the diff does not touch.
+: > "$pr_postit_calls"
+out="$(env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_postit_work" --selection "$pr_postit_work/selection-full.json" 2> "$pr_c_root/postit-offdiff.err")"
+status=$?
+pr_report "pablo-code-review postit: a comment on a file the diff does not touch is exit 1 with one sorted line per comment naming its id and path, no plan, and gh never called" \
+  "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-offdiff.err")" = "code-review: $pr_postit_work/selection-full.json: comments[10].start: Q3 is not on a changed line of tests/checkout.spec.ts
+code-review: $pr_postit_work/selection-full.json: comments[9].start: Q2 is not on a changed line of src/other.ts" ] && [ ! -s "$pr_postit_calls" ] && echo 1 || echo 0)" \
+  "exit $status, stdout '$out', stderr '$(cat "$pr_c_root/postit-offdiff.err")', gh calls '$(cat "$pr_postit_calls" 2>/dev/null)'"
+cp -R "$pr_postit_work" "$pr_c_root/postit-offhunk"
+python3 - "$pr_c_root/postit-offhunk/diff.patch" <<'PY'
+import sys
+text = open(sys.argv[1]).read()
+assert "+27,9 @@" in text
+open(sys.argv[1], "w").write(text.replace("+27,9 @@", "+50,9 @@"))
+PY
+pr_write_selection "$pr_c_root/postit-offhunk-sel.json" 'doc["comments"] = doc["comments"][:1]'
+out="$(env PATH="$pr_postit_bin:$PATH" python3 "$code_review" postit "$pr_c_root/postit-offhunk" --selection "$pr_c_root/postit-offhunk-sel.json" 2> "$pr_c_root/postit-offhunk.err")"
+status=$?
+pr_report "pablo-code-review postit: a range that sits outside every hunk of the diff of the round is exit 1 with the line naming B1 and src/pay.ts, no plan, and gh never called" \
+  "$([ "$status" -eq 1 ] && [ -z "$out" ] && [ "$(cat "$pr_c_root/postit-offhunk.err")" = "code-review: $pr_c_root/postit-offhunk-sel.json: comments[0].start: B1 is not on a changed line of src/pay.ts" ] && [ ! -s "$pr_postit_calls" ] && echo 1 || echo 0)" \
+  "exit $status, stdout '$out', stderr '$(cat "$pr_c_root/postit-offhunk.err")', gh calls '$(cat "$pr_postit_calls" 2>/dev/null)'"
 
 # A body the user rewrote goes out as written, whatever the report holds, and a comment the user left alone keeps the
 # draft of the report; both follow the order of the selection file, not the order of the report.
@@ -7519,10 +7599,10 @@ pr_postit_head='code-review: postit plan; target: https://git.example.test/acme/
 pr_postit_check_review='
 lines = open(sys.argv[2]).read().split("\n")
 body = "**G2 \u00b7 GAP**\nCould the rounding helper get a test for a value with more than two decimals?\n\n**Q4 \u00b7 QUESTION**\nIs a negative total an accepted refund flow here?"
-last = "code-review: postit review; event: COMMENT; inline: 10; general: 2; body: " + json.dumps(body, ensure_ascii=False)
-print(1 if len(lines) == 15 and lines[0] == sys.argv[3] + "; event: COMMENT; comments: 12" and lines[13] == last and lines[14] == "" else 0)
+last = "code-review: postit review; event: COMMENT; inline: 8; general: 2; body: " + json.dumps(body, ensure_ascii=False)
+print(1 if len(lines) == 13 and lines[0] == sys.argv[3] + "; event: COMMENT; comments: 10" and lines[11] == last and lines[12] == "" else 0)
 '
-pr_report "pablo-code-review postit: the plan line names the event and 12 comments, the last line counts 10 inline and 2 general comments and carries the review body with the two general comments, and no stderr" \
+pr_report "pablo-code-review postit: the plan line names the event and 10 comments, the last line counts 8 inline and 2 general comments and carries the review body with the two general comments, and no stderr" \
   "$([ "$(pr_py "$pr_postit_check_review" "$pr_postit_out" "$pr_postit_head")" = 1 ] && [ ! -s "$pr_postit_err" ] && echo 1 || echo 0)" \
   "output '$(cat "$pr_postit_out" 2>/dev/null)'"
 pr_write_selection "$pr_c_root/postit-approve.json" 'doc["event"] = "APPROVE"; doc["body"] = "Ship it."; doc["comments"] = []'
@@ -7648,10 +7728,10 @@ pr_report "pablo-code-review serve: the command is a subcommand of the module an
 
 # The wiring: the page takes the payload of the round and the reasons of the boxes it left out, and the render step computes
 # both and hands them over.
-pr_postit_page_check='sys.path.insert(0, sys.argv[2]); import review_render; text = open(sys.argv[3]).read(); bare = review_render.render_html(text); page = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {"B1": "x"}); empty = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {}); print(1 if page != bare and page.count("<script") == bare.count("<script") + 3 and page.count("id=\"postit\"") == 1 and "id=\"postit\"" not in bare and page.count("id=\"postit-raised\"") == 1 and "id=\"postit-raised\"" not in bare and page.count("id=\"postit-suggestions\"") == 1 and "id=\"postit-suggestions\"" not in bare and page.index("id=\"postit-raised\"") < page.index("id=\"postit-suggestions\"") and "id=\"postit-suggestions\">\"{\\\"B1\\\":\\\"x\\\"}\"</script>" in page and "id=\"postit-suggestions\">\"{}\"</script>" in empty and "postit-blocked" not in page else 0)'
+pr_postit_page_check='sys.path.insert(0, sys.argv[2]); import review_render; text = open(sys.argv[3]).read(); bare = review_render.render_html(text); page = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {"B1": "x"}); empty = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {}); off = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {}, ["Q2", "Q3"]); none = review_render.render_html(text, {"comments": []}, {"H2": "jdoe"}, {}, []); kw = review_render.render_html(text, {"comments": []}, offdiff=["Q2"]); print(1 if off.count("<script") == bare.count("<script") + 4 and "id=\"postit-offdiff\">\"[\\\"Q2\\\",\\\"Q3\\\"]\"</script>" in off and off.index("id=\"postit-suggestions\"") < off.index("id=\"postit-offdiff\"") and none == empty and "id=\"postit-offdiff\"" not in page and "id=\"postit-offdiff\"" in kw and "id=\"postit-offdiff\"" not in review_render.render_html(text, None, None, None, ["Q2"]) and page != bare and page.count("<script") == bare.count("<script") + 3 and page.count("id=\"postit\"") == 1 and "id=\"postit\"" not in bare and page.count("id=\"postit-raised\"") == 1 and "id=\"postit-raised\"" not in bare and page.count("id=\"postit-suggestions\"") == 1 and "id=\"postit-suggestions\"" not in bare and page.index("id=\"postit-raised\"") < page.index("id=\"postit-suggestions\"") and "id=\"postit-suggestions\">\"{\\\"B1\\\":\\\"x\\\"}\"</script>" in page and "id=\"postit-suggestions\">\"{}\"</script>" in empty and "postit-blocked" not in page else 0)'
 pr_postit_page="$(pr_py "$pr_postit_page_check" "$ROOT/skills/coding/pablo-code-review/scripts" "$pr_golden")"
 pr_report "pablo-code-review postit: the page takes the payload of the round and the logins of the items already raised, and render computes both and passes them on" \
-  "$([ "$pr_postit_page" = 1 ] && grep -q 'review_render.postit_payload(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.raised_by(manifest, items_doc, interpretation, comments)' "$code_review" && ! grep -q 'postit_blocked' "$code_review" && grep -qF 'review_render.postit_suggestions(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.render_html(everything, postit, raised, suggestions)' "$code_review" && echo 1 || echo 0)" \
+  "$([ "$pr_postit_page" = 1 ] && grep -q 'review_render.postit_payload(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.raised_by(manifest, items_doc, interpretation, comments)' "$code_review" && ! grep -q 'postit_blocked' "$code_review" && grep -qF 'review_render.postit_suggestions(manifest, items_doc, interpretation)' "$code_review" && grep -qF 'review_render.render_html(everything, postit, raised, suggestions, offdiff)' "$code_review" && grep -qF 'offdiff = off_diff_ids(' "$code_review" && echo 1 || echo 0)" \
   "the page took the payload: '$pr_postit_page', render passes them: $(grep -c 'render_html(everything, postit, raised, suggestions)' "$code_review")"
 
 # pablo-code-review post: the one review a selection turns into and the posting through the fake gh, nothing else.
@@ -7804,6 +7884,64 @@ del old["event"], old["body"]
 old["schema"] = "pablo-code-review/postit/v2"
 status, answer = code_review.submit_selection(work, json.dumps(old).encode())
 result("old schema", status == 422 and answer.get("status") == "rejected" and len(answer.get("problems", [])) >= 1 and calls() == [], f"{status} {answer}")
+def alt_work(name, hunks):
+    """A copy of the round whose diff keeps every file but src/pay.ts, which the given text replaces."""
+    dest = spool / name
+    shutil.copytree(work, dest)
+    diff = dest / manifest["diff"]
+    diff.write_text(diff.read_text().split("diff --git a/src/pay.ts")[0] + hunks)
+    return dest
+PAY = "diff --git a/src/pay.ts b/src/pay.ts\n--- a/src/pay.ts\n+++ b/src/pay.ts\n"
+def hunk(start, count):
+    return f"@@ -1,2 +{start},{count} @@\n"
+off_b1 = ["selection: comments[0].start: B1 is not on a changed line of src/pay.ts"]
+def refused(path, ids, lines):
+    reset()
+    status, answer = code_review.submit_selection(path, body(ids))
+    return status == 422 and answer == {"status": "rejected", "problems": lines} and calls() == [], f"{status} {answer} {calls()}"
+
+reset()
+real_ids = [c["id"] for c in payload["comments"]]
+inside = [i for i in real_ids if i not in ("Q2", "Q3")]
+status, answer = code_review.submit_selection(work, body(inside))
+result("preflight inside", status == 200 and len(calls()) == 1 and len(sent()[0]["comments"]) == 8, f"{status} {answer} {calls()}")
+ok, detail = refused(work, real_ids, sorted(["selection: comments[9].start: Q2 is not on a changed line of src/other.ts",
+                                              "selection: comments[10].start: Q3 is not on a changed line of tests/checkout.spec.ts"]))
+result("preflight untouched files", ok, detail)
+ok, detail = refused(alt_work("far", PAY + hunk(50, 9)), ["B1"], off_b1)
+result("preflight outside hunk", ok, detail)
+ok, detail = refused(alt_work("end-short", PAY + hunk(27, 5)), ["B1"], off_b1)
+ok2, detail2 = refused(alt_work("start-late", PAY + hunk(31, 9)), ["B1"], off_b1)
+result("preflight range edges refused", ok and ok2, detail + detail2)
+reset()
+status, answer = code_review.submit_selection(alt_work("end-exact", PAY + hunk(27, 6)), body(["B1"]))
+status2, answer2 = code_review.submit_selection(alt_work("start-exact", PAY + hunk(30, 3)), body(["B1"]))
+result("preflight range edges accepted", status == 200 and status2 == 200 and len(calls()) == 2, f"{status} {answer} {status2} {answer2}")
+ok, detail = refused(alt_work("straddle", PAY + hunk(27, 4) + hunk(31, 5)), ["B1"], off_b1)
+result("preflight range split across two hunks", ok, detail)
+other = "diff --git a/src/other-file.ts b/src/other-file.ts\n--- a/src/other-file.ts\n+++ b/src/other-file.ts\n"
+ok, detail = refused(alt_work("wrong-file", other + hunk(1, 90)), ["B1"], off_b1)
+result("preflight other file hunk", ok, detail)
+deleted = "diff --git a/src/pay.ts b/src/pay.ts\ndeleted file mode 100644\n--- a/src/pay.ts\n+++ /dev/null\n@@ -27,9 +0,0 @@\n"
+ok, detail = refused(alt_work("deleted", deleted), ["B1"], off_b1)
+result("preflight deleted file", ok, detail)
+ok, detail = refused(alt_work("two", PAY + hunk(50, 9)), ["B1", "H1", "L2"],
+                     sorted(["selection: comments[0].start: B1 is not on a changed line of src/pay.ts",
+                             "selection: comments[2].start: L2 is not on a changed line of src/pay.ts"]))
+result("preflight names every comment", ok, detail)
+reset()
+status, answer = code_review.submit_selection(alt_work("general", PAY + hunk(50, 9)), body(["G2", "Q4"], event="APPROVE"))
+result("preflight leaves general comments alone", status == 200 and len(calls()) == 1, f"{status} {answer}")
+reset()
+status, answer = code_review.submit_selection(work, body(["G2"], event="COMMENT"))
+result("preflight keeps empty body COMMENT", status == 200 and len(calls()) == 1, f"{status} {answer}")
+reset()
+status, answer = code_review.submit_selection(alt_work("empty", PAY + hunk(50, 9)), body([], event="APPROVE", body=""))
+result("preflight on an empty selection", status == 200 and len(calls()) == 1, f"{status} {answer}")
+payload_all = review_render.postit_payload(manifest, items_doc, interpretation)
+result("twelve items", [c["id"] for c in payload_all["comments"]] == real_ids and len(real_ids) == 12, "")
+patch = code_review.read_patch(code_review.manifest_diff(work, manifest))
+result("off diff ids", code_review.off_diff_ids(payload_all, patch) == ["Q2", "Q3"], f"{code_review.off_diff_ids(payload_all, patch)}")
 shutil.rmtree(spool)
 PY
 )"
@@ -7832,6 +7970,20 @@ pr_post_check "odd answers text" "an answer that is not JSON from a gh that exit
 pr_post_check "hostile" "a body that looks like gh arguments reaches gh on stdin byte for byte and in no argument"
 pr_post_check "unreadable" "a selection with a repeated key is a 422 with the parse line and gh is never called"
 pr_post_check "not utf8" "a selection that is not UTF-8 is a 422 with one not-UTF-8 line and gh is never called"
+pr_post_check "preflight inside" "a selection of every fixture item whose lines sit in a hunk is posted in one call with its eight inline comments"
+pr_post_check "preflight untouched files" "a selection with the two fixture items citing files the diff does not touch is a 422 naming each id and path, sorted, and gh is never called"
+pr_post_check "preflight outside hunk" "an inline comment outside every hunk of its file is a 422 naming the comment, with no gh call"
+pr_post_check "preflight range edges refused" "a range that ends one line past the hunk or starts one line after it is refused"
+pr_post_check "preflight range edges accepted" "a range that fits the hunk exactly at either edge is accepted"
+pr_post_check "preflight range split across two hunks" "a range that straddles two hunks is refused: both ends must sit in one range"
+pr_post_check "preflight other file hunk" "a hunk of another file never covers the comment, whatever its lines"
+pr_post_check "preflight deleted file" "a file the diff deletes has no right side and the comment on it is refused"
+pr_post_check "preflight names every comment" "every refused comment gets its own sorted line, and an accepted one gets none"
+pr_post_check "preflight leaves general comments alone" "a general comment has no line to check and is posted whatever the diff holds"
+pr_post_check "preflight keeps empty body COMMENT" "the preflight changes nothing about a COMMENT with comments and an empty body"
+pr_post_check "preflight on an empty selection" "a review with no inline comment never reads a line"
+pr_post_check "twelve items" "the payload of the fixture round holds the twelve items the validator still accepts as eligible"
+pr_post_check "off diff ids" "the off-diff ids of the fixture payload are Q2 and Q3, in report order"
 pr_post_check "old schema" "a v2 selection with no event or body is a 422 and gh is never called"
 
 # pablo-code-review serve: the loopback server behind `serve`. The guard is checked through its module, the rest through
@@ -10148,7 +10300,7 @@ if check == "serve-docs":
     for name, text in (("SKILL.md", skill), ("README.md", readme)):
         if "Copy checked comments" in text:
             print(f"{name}: still names the Copy checked comments button")
-        for needle in ("`Review...`", "Post review: <action>", "Approve", "Request changes", "pulls/<n>/reviews", "serve <work>"):
+        for needle in ("`Review...`", "Post review: <action>", "Approve", "Request changes", "pulls/<n>/reviews", "serve <work>", "(not on a changed line)"):
             if needle not in text:
                 print(f"{name}: does not hold '{needle}'")
         for stale in ("never posts by itself", "Posted <k> of <n>", "partial", "one comment per ticked item",

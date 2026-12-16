@@ -509,6 +509,34 @@ def changed_lines(patch: str) -> dict[str, list[tuple[int, int]]]:
     return ranges
 
 
+def on_changed_lines(ranges: dict[str, list[tuple[int, int]]], path: str, start: int, end: int | None) -> bool:
+    """True when start..end (end defaults to start) sits entirely inside one right-side range of the file."""
+    last = start if end is None else end
+    return any(first <= start and last <= final for first, final in ranges.get(path, []))
+
+
+def off_diff_ids(payload: dict, patch: str) -> list[str]:
+    """The ids of the inline comments of a payload whose lines are not on a changed line of the diff, in payload order."""
+    ranges = changed_lines(patch)
+    return [
+        comment["id"]
+        for comment in payload["comments"]
+        if comment["start"] is not None
+        and not on_changed_lines(ranges, comment["path"], comment["start"], comment["end"])
+    ]
+
+
+def off_diff_problems(label: str, doc: dict, patch: str) -> list[str]:
+    """One line per inline comment of a valid selection that GitHub would refuse the whole review for."""
+    ranges = changed_lines(patch)
+    return [
+        f"{label}: comments[{index}].start: {comment['id']} is not on a changed line of {comment['path']}"
+        for index, comment in enumerate(doc["comments"])
+        if comment["start"] is not None
+        and not on_changed_lines(ranges, comment["path"], comment["start"], comment["end"])
+    ]
+
+
 def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> list[str]:
     """One warning per code-reviewer finding whose cited line sits outside every hunk of its file."""
     ranges = changed_lines(patch)
@@ -709,7 +737,9 @@ def render(args: argparse.Namespace) -> int:
         raise Guard("--show and --add are one call each: --show rewrites the report, --add brings a tier into it", 2)
     shown = added if added is not None else asked
     diff = read_patch(manifest_diff(work, manifest))
-    postit = review_render.postit_payload(manifest, items_doc, interpretation)
+    everyone = review_render.postit_payload(manifest, items_doc, interpretation)
+    offdiff = off_diff_ids(everyone, diff)
+    postit = {**everyone, "comments": [comment for comment in everyone["comments"] if comment["id"] not in offdiff]}
     raised = review_render.raised_by(manifest, items_doc, interpretation, comments)
     suggestions = review_render.postit_suggestions(manifest, items_doc, interpretation)
     try:
@@ -728,7 +758,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything, postit, raised, suggestions))
+    write_atomic(page, review_render.render_html(everything, postit, raised, suggestions, offdiff))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -751,6 +781,8 @@ def postit(args: argparse.Namespace) -> int:
     doc, problems = review_render.parse_selection(read_text(selection), args.selection)
     if not problems:
         problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=args.selection)
+    if not problems:
+        problems = sorted(off_diff_problems(args.selection, doc, read_patch(manifest_diff(work, manifest))))
     if problems:
         raise refuse(problems, 1)
     print(
@@ -853,6 +885,8 @@ def submit_selection(work: Path, body_bytes: bytes) -> tuple[int, dict]:
         doc, problems = review_render.parse_selection(body_bytes.decode("utf-8"), label)
         if not problems:
             problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=label)
+        if not problems:
+            problems = sorted(off_diff_problems(label, doc, read_patch(manifest_diff(work, manifest))))
     except UnicodeDecodeError as error:
         problems = [f"{label}: $: not UTF-8: {error}"]
     except Guard as error:

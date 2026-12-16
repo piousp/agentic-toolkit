@@ -27,7 +27,9 @@ POSTIT_SCHEMA = "pablo-code-review/postit/v3"
 SELECTION_FILE = "selection.json"
 SELECTION_KEYS = {"schema", "target", "round", "head_sha", "report", "event", "body", "comments"}
 REVIEW_EVENTS = ("COMMENT", "APPROVE", "REQUEST_CHANGES")
-SUGGESTION_FENCE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})[ \t]*suggestion[ \t]*$", re.MULTILINE)
+SUGGESTION_FENCE = re.compile(
+    r"^ {0,3}(?:`{3,}|~{3,})[ \t]*suggestion(?=[\s:]|$)[^\r\n]*\r?$", re.MULTILINE | re.IGNORECASE
+)
 SELECTION_COMMENT_KEYS = {"id", "severity", "path", "start", "end", "edited", "draft"}
 SELECTION_HINTS = {
     "target": "the target of the manifest",
@@ -1414,6 +1416,8 @@ const raisedNode = document.getElementById("postit-raised");
 const RAISED = raisedNode ? JSON.parse(JSON.parse(raisedNode.textContent)) : {};
 const suggestionsNode = document.getElementById("postit-suggestions");
 const SUGGESTIONS = suggestionsNode ? JSON.parse(JSON.parse(suggestionsNode.textContent)) : {};
+const offdiffNode = document.getElementById("postit-offdiff");
+const OFFDIFF = offdiffNode ? JSON.parse(JSON.parse(offdiffNode.textContent)) : [];
 const SUGGESTION_BLOCK = /(?:\\n\\n)?^```suggestion\\n[\\s\\S]*?\\n```$/m;
 const ACTION_LABEL = { COMMENT: "Comment", APPROVE: "Approve", REQUEST_CHANGES: "Request changes" };
 const ACTION_WARNING = { COMMENT: "", APPROVE: "Approve is a stronger action: GitHub records your approval under your name, and it can let the pull request merge.", REQUEST_CHANGES: "Request changes is a stronger action: GitHub records a review under your name that asks for changes before merging." };
@@ -1762,7 +1766,8 @@ function postitBox(id) {
   box.value = id;
   box.checked = false;
   box.disabled = !postable;
-  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (range target)");
+  const reason = OFFDIFF.includes(id) ? "not on a changed line" : "range target";
+  box.setAttribute("aria-label", postable ? "Post it " + id : "Post it " + id + " (" + reason + ")");
   if (!postable) return box;
   box.addEventListener("change", () => setPostitBoxes(id, box.checked));
   if (!postitBoxes.has(id)) postitBoxes.set(id, []);
@@ -2264,11 +2269,14 @@ def render_html(
     postit: dict | None = None,
     raised: dict[str, str | None] | None = None,
     suggestions: dict[str, str] | None = None,
+    offdiff: list[str] | None = None,
 ) -> str:
     """The companion page of a report: its Markdown without the front matter, rendered in the browser; `postit` is the
     payload of the round's comments, which the page posts through the server `serve` opens once the user confirms the
     checked boxes, `raised` is the login that already raised the comment of each item, which the page tags in the
-    Findings row, and `suggestions` is the code each item can offer as a suggestion block, by item id."""
+    Findings row, `suggestions` is the code each item can offer as a suggestion block, by item id, and `offdiff` is the
+    ids of the items left out of the payload because their lines sit outside every hunk of the diff, which the page
+    labels on their disabled box."""
     markdown = without_html_link(without_front_matter(report))
     payload = ""
     if postit is not None:
@@ -2278,6 +2286,8 @@ def render_html(
             f'<script type="application/json" id="postit-suggestions">'
             f"{script_json(postit_text(suggestions or {}))}</script>\n"
         )
+        if offdiff:
+            payload += f'<script type="application/json" id="postit-offdiff">{script_json(postit_text(offdiff))}</script>\n'
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>

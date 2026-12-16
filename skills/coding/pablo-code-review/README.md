@@ -86,7 +86,8 @@ explanations are not printed at all, because they live in the dialog.
 The page is also where a comment gets picked and posted. Every row of the Findings tables carries a
 `Post it` box, and so does the title of every explanation: unticked and operable for every item of a
 pull request target other than FYI, and disabled on a range target, where its accessible label reads
-`Post it <id> (range target)`. The finding dialog opens the draft of a postable item in a field the
+`Post it <id> (range target)`, and for an item whose location is not on a changed line of the diff,
+where it reads `Post it <id> (not on a changed line)`. The finding dialog opens the draft of a postable item in a field the
 reader can edit; an item with no draft opens an empty field, and typing there is what gives it a
 comment. An item whose comment is already on the pull request keeps its box and carries the tag
 `already raised by <login>` in its row (`already raised` when that comment has no author); its `+1`
@@ -113,7 +114,8 @@ The finding dialog of an item with a fix and an inline line holds an `Include su
 checkbox, unchecked by default, that appends the fix as a GitHub suggestion block to the draft; the
 fix is illustrative, and committing it replaces the commented lines. The checkbox is disabled, with
 the reason in its label, for a general comment and for an item with no fix, and a suggestion block in
-a general comment or in the review body is refused.
+a general comment or in the review body is refused, whatever the case of `suggestion`, a trailing
+carriage return or an info string after it.
 The selection the page builds carries `schema` (`pablo-code-review/postit/v3`), the target, the
 round, the head sha, the report name, the `event`, the review `body` and one entry per ticked item
 with its id, severity, path, start, end, `edited` and draft, and `path`, `start` and `end` are null
@@ -129,8 +131,8 @@ and prints neither. The server answers the page, takes selections, posts each as
 ends after the first review GitHub accepts, or after 60 minutes (`--timeout SECONDS`); a selection
 the server rejects (422) or a review GitHub refuses (502) leaves the session open, and a failure does
 not extend the timeout. You cannot approve or request changes on your own pull request, and one
-inline comment on a line outside the diff makes GitHub refuse the whole review, so nothing is posted
-then. A network failure after GitHub created the review can duplicate it on a retry: after a 502
+inline comment on a line outside the diff makes GitHub refuse the whole review, so the server
+refuses such a comment first, naming its id, with no `gh` call, and so does `postit`; nothing is posted then. A network failure after GitHub created the review can duplicate it on a retry: after a 502
 from a dropped connection, check the pull request before posting again. A request that lacks the token, or carries another `Host` or
 `Origin`, is refused. Those checks prove that a request came from the page the server served, not
 that a person clicked `Post review: <action>`; the integrity hashes of the page's scripts are what protect that page.
