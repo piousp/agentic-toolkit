@@ -1,0 +1,208 @@
+{
+  "agents": {},
+  "coverage": {},
+  "records": [
+    {
+      "agent_severity": "HIGH",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Section",
+          "Correctness"
+        ],
+        [
+          "Rule",
+          "bounded-arithmetic"
+        ],
+        [
+          "Evidence",
+          "src/cart.ts:6 subtracts discount(sum) from sum and nothing clamps the result"
+        ],
+        [
+          "Trigger",
+          "a discount larger than the sum"
+        ],
+        [
+          "Impact",
+          "the total becomes negative and the cart pays the customer"
+        ],
+        [
+          "Fix",
+          "clamp the total at zero after the subtraction"
+        ]
+      ],
+      "key": "cr.F1",
+      "locations": [
+        {
+          "end": 6,
+          "path": "src/cart.ts",
+          "start": 6
+        }
+      ],
+      "ref": "#1",
+      "severity": "HIGH",
+      "source": "code-reviewer",
+      "title": "the discount is subtracted after the loop with no lower bound"
+    },
+    {
+      "agent_severity": "MEDIUM",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Failure scenario",
+          "a cart with no items reaches discount(0) and the total is read as a number below zero"
+        ],
+        [
+          "Premises",
+          "the loop at src/cart.ts:3-5 runs zero times"
+        ],
+        [
+          "Prescription",
+          "return zero before the loop when the list is empty"
+        ],
+        [
+          "Lens",
+          "data"
+        ]
+      ],
+      "key": "qa.F1",
+      "locations": [
+        {
+          "end": 5,
+          "path": "src/cart.ts",
+          "start": 3
+        }
+      ],
+      "ref": "#1",
+      "severity": "MEDIUM",
+      "source": "code-qa",
+      "title": "an empty cart reaches the discount call"
+    },
+    {
+      "agent_severity": "MEDIUM",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Evidence",
+          "src/cart.ts:6 is covered by no assertion on the total"
+        ],
+        [
+          "Mutation",
+          "src/cart.ts:6: `sum -= discount(sum)` becomes `sum -= 0` and no test fails"
+        ],
+        [
+          "Remedy",
+          "assert the total of a cart with a discount"
+        ]
+      ],
+      "key": "tr.F1",
+      "locations": [
+        {
+          "end": 6,
+          "path": "src/cart.ts",
+          "start": 6
+        }
+      ],
+      "ref": "#1",
+      "severity": "MEDIUM",
+      "source": "tests-reviewer",
+      "title": "no test pins the discount subtraction"
+    },
+    {
+      "agent_severity": "Minor",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Section",
+          "Style"
+        ],
+        [
+          "Rule",
+          "no-repeat-constants"
+        ],
+        [
+          "Evidence",
+          "src/util.ts:2 builds the same gap string on each call"
+        ],
+        [
+          "Fix",
+          "hoist the gap to a module constant"
+        ]
+      ],
+      "key": "cr.F2",
+      "locations": [
+        {
+          "end": 3,
+          "path": "src/util.ts",
+          "start": 2
+        }
+      ],
+      "ref": "#2",
+      "severity": "LOW",
+      "source": "code-reviewer",
+      "title": "pad builds a constant gap on every call"
+    },
+    {
+      "agent_severity": "LOW",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Evidence",
+          "src/util.ts:2 fixes the gap"
+        ]
+      ],
+      "key": "rf.F1",
+      "locations": [
+        {
+          "end": 2,
+          "path": "src/util.ts",
+          "start": 2
+        }
+      ],
+      "ref": "#1",
+      "severity": "LOW",
+      "source": "refactor-planner",
+      "title": "pad could take the gap as a parameter"
+    },
+    {
+      "agent_severity": "MEDIUM",
+      "demoted_from": "MEDIUM",
+      "fields": [
+        [
+          "Evidence",
+          "src/ghost.ts:4 is not part of the diff"
+        ]
+      ],
+      "key": "cr.F3",
+      "locations": [
+        {
+          "end": 4,
+          "path": "src/ghost.ts",
+          "start": 4
+        }
+      ],
+      "ref": "#3",
+      "severity": "QUESTION",
+      "source": "code-reviewer",
+      "title": "a helper in another module reads the old gap"
+    },
+    {
+      "agent_severity": "GAP",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Evidence",
+          "no source states how the total rounds"
+        ]
+      ],
+      "key": "qa.C1",
+      "locations": [],
+      "ref": "#2",
+      "severity": "GAP",
+      "source": "code-qa",
+      "title": "the rounding of the total is not specified"
+    }
+  ],
+  "residual_risk": {},
+  "schema": "pablo-code-review/records/v1"
+}

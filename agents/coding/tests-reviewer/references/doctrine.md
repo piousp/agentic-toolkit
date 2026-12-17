@@ -156,6 +156,6 @@ gives it.
   justify it, never in anticipation of tests nobody wrote. A fixture with one user is cost without
   a benefit.
 - **Fail loud.** The failure names what was expected, what was found and where. An assertion whose
-  message does not localize the defect is a NIT finding, and an assertion that fails with the
+  message does not localize the defect is a LOW finding, and an assertion that fails with the
   framework's default message on a complex value is the usual case.
 - One logical assertion per test, and a name that describes WHAT it verifies.

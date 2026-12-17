@@ -11,7 +11,7 @@ description: >
   modification.
 summary: Reviews an artifact against explicit criteria and labels every claim.
 tools: read, bash, grep, find, ls, subagent, codemode
-timeoutMs: 1800000
+timeoutMs: 5400000
 systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: true

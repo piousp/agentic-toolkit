@@ -106,7 +106,7 @@ another's mutation to earn its verdict.
 
 A test is `STERILE` when every candidate mutation fails to redden it. Name the candidates and say
 why each one leaves the test green; the block's `Mutation` field carries `none exists: <why every
-candidate fails>` and the finding is a BLOCK when the test claims to cover production code.
+candidate fails>` and the finding is a HIGH when the test claims to cover production code.
 
 Three causes account for almost every sterile test:
 
@@ -117,7 +117,8 @@ Three causes account for almost every sterile test:
   leaves every assertion untouched.
 - **Skipped**: the test is marked skipped, disabled or excluded by configuration, so nothing it
   asserts is ever evaluated. This is `SKIPPED` on the verdict, and it is a MEDIUM finding unless a
-  pending decision is named beside the marker.
+  pending decision is named beside the marker, and a HIGH finding when what it covered is a path
+  real use takes.
 
 Two near misses are not sterility, and reporting them as such is a false finding:
 
@@ -134,7 +135,7 @@ by design.
 
 It is judged a finding only when the diff claims it guards changed behavior: a test added or edited
 beside a changed line, described as the coverage of that change, which no mutation of the changed
-code can redden. There the claim is false, and a false claim of coverage is a BLOCK like any other
+code can redden. There the claim is false, and a false claim of coverage is a HIGH like any other
 sterile test.
 
 With no such claim, the test is `MUTABLE` at best by the accident of the value it pins, or it is a

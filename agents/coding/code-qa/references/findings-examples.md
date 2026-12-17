@@ -95,7 +95,7 @@ Price quote = cache.get(key).get();   // Optional<Price>
 ```
 
 ```
-3. [HIGH] services/pricing/CacheQuoteProvider.java:57: Optional.get without presence check
+3. [MEDIUM] services/pricing/CacheQuoteProvider.java:57: Optional.get without presence check
    Failure scenario: first quote for SKU-9981 after a restart (cold cache); cache.get(key)
    is empty and .get() throws NoSuchElementException → checkout returns 500 where the
    removed fallback read the price from the database.
@@ -217,7 +217,7 @@ def credit(acct, amount):
 ```
 
 ```
-9. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
+9. [MEDIUM] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes and both write 150 → final balance 150 instead of 200, one
    credit lost.
@@ -261,7 +261,7 @@ def bestDeal(deals):
 ```
 
 ```
-11. [HIGH] services/pricing/DealPicker.kt:28: tie-breaker removed, the winning deal now depends on input order
+11. [MEDIUM] services/pricing/DealPicker.kt:28: tie-breaker removed, the winning deal now depends on input order
     Failure scenario: deals A and B, both priced 10, arrive as [A, B] in one quote and
     [B, A] in the next; the stable sort keeps input order → the same input set wins A, then
     B, and the customer sees two different quotes.
@@ -302,7 +302,7 @@ def enrich(order):
 ```
 
 ```
-13. [HIGH] services/orders/Enricher.kt:90: empty-items guard removed, a partial upstream response now crashes the order page
+13. [MEDIUM] services/orders/Enricher.kt:90: empty-items guard removed, a partial upstream response now crashes the order page
     Failure scenario: the catalog answers order 5531 with a body that has no items field;
     rows.items is null and withLines() dereferences it → the order page returns 500
     instead of the order without lines.

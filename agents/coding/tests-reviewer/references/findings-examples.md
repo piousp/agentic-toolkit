@@ -8,7 +8,7 @@ front of you, not matched against an example.
 
 ```
 ### Findings
-1. [BLOCK] tests/pricing/QuoteTotalTest.kt:52: the assertion only checks that a total came back
+1. [HIGH] tests/pricing/QuoteTotalTest.kt:52: the assertion only checks that a total came back
    Evidence: `assertNotNull(quoteTotal.forOrder(order))` at tests/pricing/QuoteTotalTest.kt:52, read in this run
    Mutation: none exists: swapping the multiplicands at src/pricing/QuoteTotal.kt:40, changing the discount constant at src/pricing/QuoteTotal.kt:44 from `0.10` to `0.20`, and inverting the branch at src/pricing/QuoteTotal.kt:38 all leave a non-null total, so no edit of the pricing logic reaches the assertion
    Fix: assert the total against the worked example in the specification, two lines at 30.00 with a ten percent discount → 54.00.
@@ -25,7 +25,7 @@ front of you, not matched against an example.
 What each one shows:
 
 - The first is a sterile test: the assertion cannot disagree with the code, so the candidate list
-  is a list of failures and the `Mutation` field says so. It is a BLOCK because the test claims to
+  is a list of failures and the `Mutation` field says so. It is a HIGH because the test claims to
   cover production code the diff changed.
 - The second is a loosened oracle. The mutation is real, and it is the one the assertion used to
   catch: the finding is that the tightened delta that caught it was widened away.
@@ -34,7 +34,7 @@ What each one shows:
 
 ## Three findings that are rejected
 
-- `[MEDIUM] tests/pricing/QuoteTotalTest.kt:12: the setup repeats four lines`: a style opinion
+- `[LOW] tests/pricing/QuoteTotalTest.kt:12: the setup repeats four lines`: a style opinion
   with no mutation behind it, below the third copy the rubric names, and no test's strength
   changes.
 - `[HIGH] src/checkout/Discounts.kt:26: a blank code is now discounted`: a product behavior bug,

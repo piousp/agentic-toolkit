@@ -169,7 +169,7 @@ the ordering group it carries. An equality shortcut placed before the zero check
 moved after it returns a wrong answer the boundary list alone never catches.
 
 A gap is stated as concrete input to expected outcome, so its author can write it:
-`[HIGH] src/pricing/Quote.kt:44: quantity 0 → rejected, not billed as a free line (boundary)`.
+`[MEDIUM] src/pricing/Quote.kt:44: quantity 0 → rejected, not billed as a free line (boundary)`.
 
 Two absences are not gaps. A changed seam that has tests but misses a boundary value or a branch
 is a MEDIUM finding, or the HIGH of a changed default path left without a test any mutation
@@ -187,7 +187,7 @@ reddens. A gap is reserved for behavior the diff changed and no test touches at 
 - YAGNI on fixtures, factories and base test classes: they exist because tests already justify
   them, never in anticipation of tests nobody wrote.
 - Fail loud: a failure names what was expected, what was found and where. An assertion whose
-  message does not localize the defect is a NIT finding.
+  message does not localize the defect is a LOW finding.
 
 ## Test-suite integrity
 
@@ -233,19 +233,17 @@ effect, not this run's writes.
 ## Findings discipline
 
 - **Severity rubric**, pick the lowest tier that fits:
-  - **BLOCK**: a diff test passes regardless of any mutation of the production code it claims to
-    cover; or the diff leaves the suite broken with the stale reference cited at `path:line`.
-  - **HIGH**: an assertion that guarded a changed line is deleted or loosened; a test that is not
+  - **BLOCK**: the diff leaves the suite broken with the stale reference cited at `path:line`.
+  - **HIGH**: a diff test passes regardless of any mutation of the production code it claims to
+    cover; an assertion that guarded a changed line is deleted or loosened; a test that is not
     reproducible (uncontrolled clock, randomness, shared state); a mocked internal collaborator
     replacing the behavior a changed default path needs; a changed default-path behavior with no
     test that any mutation would turn red.
-  - **MEDIUM**: an implementation-coupled test; a missing boundary value or branch of a changed
-    seam; more than one logical assertion; a skipped test with no reason tied to a pending
-    decision; a test named for HOW.
-  - **LOW**: no check of this lane ends here; the tier stays in the scale the report contract
-    shares.
-  - **NIT**: cost and style: duplication past the third copy, a failure message that does not
-    localize the defect, a fixture built in anticipation of tests nobody wrote.
+  - **MEDIUM**: a missing boundary value or branch of a changed seam; a skipped test with no reason
+    tied to a pending decision (HIGH when what it covered is a path real use takes).
+  - **LOW**: an implementation-coupled test; more than one logical assertion; a test named for HOW;
+    a failure message that does not localize the defect; duplication past the third copy.
+  - **NIT**: a fixture, factory or base test class built in anticipation of tests nobody wrote.
 - One finding = one root cause = one fix. Two findings any single fix removes are one finding, and
   one finding that needs two independent fixes is two.
 - **Premise rule**: every premise of a finding sits in the diff, in the tests of the changed files,
@@ -282,12 +280,21 @@ never contradict it.
 
 One severity per finding, the lowest that fits; the lane rubric names what reaches each.
 
-- BLOCK: stops the change from merging until fixed or refuted with evidence.
-- HIGH: a real defect with a named, concrete consequence; fixed before merge.
-- MEDIUM: a real defect that needs a concrete input or state, or a behavior change no intent
-  source backs.
-- LOW: a real defect of low impact, with no consequence on the default path.
-- NIT: optional; the author's call.
+- BLOCK: the change exposes a secret or stops the build, the tests, a deploy or the service, or
+  every input on a path real use takes loses, corrupts or exposes data.
+- HIGH: every input on a path real use takes (the default path, or an error, retry or fallback path)
+  gets a wrong result, with no data lost or exposed and nothing stopped.
+- MEDIUM: a wrong result only for particular values, states or timings the finding names (an edge or
+  missing value, a race, a rare setting), or a structure the finding shows will produce one.
+- LOW: the finding names no wrong result: a name, value, message or test detail is unclear or
+  unchecked, or the code is only harder to read or change.
+- NIT: only comments, documentation, formatting or unused code change, even when a comment or
+  document is wrong.
+
+A path real use takes is the default path, or an error, retry or fallback path that ordinary
+traffic reaches. A missing or weak test takes the level of what its mutation would let go wrong
+unnoticed, at most HIGH. A BLOCK stops the merge until fixed or refuted with evidence; a HIGH is
+fixed before merge.
 
 A question is no severity: it goes under Open Questions. An informational point is no finding: it
 is a note under the verdict.

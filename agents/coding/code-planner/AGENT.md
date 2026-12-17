@@ -11,7 +11,7 @@ description: >
   already planned (code-implementer). Never implements or changes state.
 summary: "Plans a change to code: decisions, contracts, test seams, ordered steps."
 tools: read, grep, find, ls, bash, subagent
-timeoutMs: 1800000
+timeoutMs: 5400000
 systemPromptMode: replace
 thinking: max
 inheritProjectContext: false

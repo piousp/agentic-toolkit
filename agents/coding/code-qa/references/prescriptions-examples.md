@@ -10,7 +10,7 @@ it controls and where the expected value comes from. The author writes the code.
 
 ## Anatomy of a prescription
 
-Take the [HIGH] concurrency finding of [findings-examples.md](findings-examples.md):
+Take the [MEDIUM] concurrency finding of [findings-examples.md](findings-examples.md):
 
 ```
 Fix: API change - route the credit through repository.credit(acct, amount), which
