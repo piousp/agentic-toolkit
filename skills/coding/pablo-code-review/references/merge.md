@@ -8,7 +8,7 @@ Read at step 5, when `groups.json` lists at least one group. The coordinator wri
 
 - A group links records of different agents on the same file whose lines intersect. GAP and FYI records never appear in one.
 - A group can chain: two records of one agent may sit in a group because a third record of another agent overlaps both.
-- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion.
+- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion and before any rating.
 
 ## Shape
 
@@ -30,16 +30,18 @@ One decision per group. `items` partitions the group's keys into subsets; each s
 
 ## What the scripts decide
 
-- The item severity is the highest severity of its members. code-reviewer has no `MEDIUM`: a defect it
-  calls Major and one code-qa calls MEDIUM both publish as `HIGH`, so a report that only code-reviewer
-  touched is read as more severe than the same defect found by both.
+- The item severity follows convergence. It starts at the highest severity among the members, each counted at its rated severity when [severity.md](severity.md) rated it and at the agent's otherwise, `NIT` included,
+  and climbs one tier per distinct agent beyond the first: two agents raise it one tier, three raise it two,
+  capped at `BLOCK`. Only members whose severity is `BLOCK`, `HIGH`, `MEDIUM`, `LOW` or `NIT` count: a question,
+  a gap or a note never converges, and never lifts an item. An item that rose reports
+  `Converged: raised from <SEV>`, with the severity it started at.
 - The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then tests-reviewer.
 - The `Tag` field of a code-reviewer record travels with the record and no rule here reads it: it never
   changes a severity, a title or an order.
-- The verdict is `BLOCK` with a `BLOCK` item, `NEEDS WORK` with a `HIGH` item or when a report
-  closed with `NEEDS CLARIFICATION` (the change carries a risk the review could not settle) or with
-  `UNSOUND` (a test suite the round does not trust), and `PASS` otherwise. `MEDIUM`, `LOW`, `NIT`,
-  `QUESTION`, `GAP` and `FYI` never move it.
+- A note under an agent's verdict is an `FYI` item. It is listed apart and never converges.
+- The verdict is `BLOCK` with a `BLOCK` item. It is `NEEDS WORK` with a `HIGH` item or when any agent's own
+  verdict is `NEEDS WORK` or `BLOCK`; an agent verdict never lifts the result above `NEEDS WORK`. It is `PASS`
+  otherwise. `MEDIUM`, `LOW`, `NIT`, `QUESTION`, `GAP` and `FYI` never move it by themselves.
 - Ids (`B1`, `H2`), order and verdict follow from those.
 
 ## Checked by finalize

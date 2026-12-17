@@ -5,17 +5,19 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 
-from report_parsers import NO_LOCATION, Location, Record, Severity
+from report_parsers import NO_LOCATION, SCALE, Location, Record, Severity
 
 SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "tests-reviewer": 3}
 MERGE_SCHEMA = "pablo-code-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}
 DECISION_SHAPE = '{"group": <string>, "items": [[<record key>, ...], ...], "reason": <string>}'
+INTERPRETATION_SCHEMA = "pablo-code-review/interpretation/v2"
 COMMENTS_SCHEMA = "pablo-code-review/comments/v1"
 COMMENT_KINDS = ("inline", "review", "issue")
-LINE_TOLERANCE = 3
+EXCERPT_LIMIT = 120
 UNGROUPED = {"GAP", "FYI"}
 UNDEMOTED = {"QUESTION", "GAP", "FYI"}
 DIFF_HEADER = re.compile(r'diff --git "?a/(?P<old>.+?)"? (?P<newquote>"?)b/(?P<new>.+?)(?P=newquote)?')
@@ -179,6 +181,7 @@ class Item:
     members: tuple[Record, ...]
     demoted_from: str | None
     merge_reason: str | None
+    raised_from: str | None = None
 
 
 def display(where: Location) -> str:
@@ -194,14 +197,26 @@ def lead_of(members: tuple[Record, ...]) -> Record:
     return min(members, key=lambda record: (Severity[record.severity].rank, SOURCE_RANK[record.source]))
 
 
+def converged(members: tuple[Record, ...]) -> tuple[str, str | None]:
+    """The severity of an item and the severity it rose from: it climbs one tier per distinct agent beyond the first, from the
+    lead's severity, capped at BLOCK; only the severities of the scale count, so a question, a gap or a note never lifts it."""
+    lead = lead_of(members).severity
+    if lead not in SCALE:
+        return lead, None
+    agents = {record.source for record in members if record.severity in SCALE}
+    climbed = SCALE[max(0, SCALE.index(lead) - (len(agents) - 1))]
+    return climbed, None if climbed == lead else lead
+
+
 def make_item(members: list[Record], reason: str | None) -> Item:
     """One item from records given in report position order."""
     ordered_members = tuple(sorted(members, key=lambda record: SOURCE_RANK[record.source]))
     lead = lead_of(ordered_members)
     where = sorted({loc for record in ordered_members for loc in record.locations}, key=lambda loc: (loc.path, loc.start or 0, loc.end or 0))
+    severity, raised_from = converged(ordered_members)
     return Item(
         "",
-        lead.severity,
+        severity,
         lead.title,
         display(lead.locations[0]) if lead.locations else NO_LOCATION,
         tuple(where),
@@ -209,6 +224,7 @@ def make_item(members: list[Record], reason: str | None) -> Item:
         ordered_members,
         lead.demoted_from,
         reason,
+        raised_from,
     )
 
 
@@ -334,11 +350,10 @@ def number(items: tuple[Item, ...]) -> tuple[Item, ...]:
 def verdict(items: tuple[Item, ...], agents: dict[str, dict[str, object]] | None = None) -> tuple[str, dict[str, int]]:
     """The report verdict and the item count of every severity; FYI never moves the verdict.
 
-    A report that closed with NEEDS CLARIFICATION or UNSOUND gates the merge the way a HIGH item does:
-    the change carries a risk the review could not settle, or a test suite the review does not trust, so
-    it is published as NEEDS WORK, never PASS."""
+    A BLOCK item is BLOCK. A HIGH item, or an agent whose own verdict is NEEDS WORK or BLOCK, is NEEDS WORK: an agent
+    verdict never lifts the result above NEEDS WORK. Anything else is PASS."""
     counts = {severity.name: sum(1 for item in items if item.severity == severity.name) for severity in Severity}
-    gated = bool(agents) and any(one.get("verdict") in ("NEEDS CLARIFICATION", "UNSOUND") for one in agents.values())
+    gated = bool(agents) and any(one.get("verdict") in ("NEEDS WORK", "BLOCK") for one in agents.values())
     if counts["BLOCK"]:
         return "BLOCK", counts
     return ("NEEDS WORK" if counts["HIGH"] or gated else "PASS"), counts
@@ -360,11 +375,19 @@ def nodes(files: tuple[DiffFile, ...], items: tuple[Item, ...]) -> list[dict[str
 def template(items: tuple[Item, ...], node_list: list[dict[str, object]], prior: list[dict[str, str]]) -> dict[str, object]:
     """The interpretation the model fills in: every key present, every value empty."""
     return {
-        "schema": "pablo-code-review/interpretation/v1",
+        "schema": INTERPRETATION_SCHEMA,
         "objectives": [],
         "mermaid": {"nodes": {node["node"]: "" for node in node_list}, "edges": []},
         "items": {
-            item.id: {"explanation": "", "example": None, "fix": None, "draft": None, "existing_comment": None}
+            item.id: {
+                "explanation": "",
+                "example": None,
+                "fix": None,
+                "draft": None,
+                "existing_comment": None,
+                "no_match_reason": None,
+                "candidates": [],
+            }
             for item in items
             if item.severity != "FYI"
         },
@@ -496,23 +519,67 @@ def comment_docs(inline: list[dict], reviews: list[dict], issues: list[dict], st
     return sorted(docs, key=lambda doc: (COMMENT_KINDS.index(doc["kind"]), doc["id"]))
 
 
-def near(comment: dict, where: dict) -> bool:
-    """Whether the inline comment sits on the location's path, within the tolerance of its lines; a whole file takes all."""
-    if comment["path"] != where["path"]:
+def related_path(cited: str, other: str) -> bool:
+    """Whether two paths name the same file or kin: the same extension and one stem ends with the other at a word boundary."""
+    left, right = PurePosixPath(cited), PurePosixPath(other)
+    if left.suffix.lower() != right.suffix.lower():
         return False
-    if where["start"] is None:
-        return True
-    lines = (comment["line"], comment["original_line"])
-    return any(line is not None and where["start"] - LINE_TOLERANCE <= line <= where["end"] + LINE_TOLERANCE for line in lines)
+    short, long = sorted((left.stem, right.stem), key=len)
+    if not short or not long.lower().endswith(short.lower()):
+        return False
+    cut = len(long) - len(short)
+    return cut == 0 or long[cut - 1] in "_-." or long[cut].isupper()
 
 
 def candidates(comments: list[dict], items: list[dict]) -> dict[str, list[int]]:
-    """Per item other than FYI, the ids of the inline comments near one of its locations."""
-    inline = [comment for comment in comments if comment["kind"] == "inline"]
+    """Per item other than FYI, the ids of the comments that may already say it: inline ones on its path or a related path, and every review and issue comment."""
     return {
-        item["id"]: sorted(c["id"] for c in inline if any(near(c, where) for where in item["locations"]))
+        item["id"]: sorted(
+            c["id"]
+            for c in comments
+            if c["kind"] != "inline" or any(related_path(c["path"], where["path"]) for where in item["locations"])
+        )
         for item in items
         if item["severity"] != "FYI"
+    }
+
+
+def candidate_ids(comments_doc: dict, item_id: str) -> list[int]:
+    """The candidate comment ids of one item; none unless the comments were checked."""
+    if comments_doc["status"] != "checked":
+        return []
+    return comments_doc.get("candidates", {}).get(item_id, [])
+
+
+def excerpt(body: str) -> str:
+    """The body on one line, cut to the excerpt limit."""
+    line = " ".join(body.split())
+    return line if len(line) <= EXCERPT_LIMIT else line[: EXCERPT_LIMIT - 3] + "..."
+
+
+def candidate_entries(comments_doc: dict, item_id: str) -> list[dict]:
+    """What the model needs to compare one item with its candidate comments, by ascending id."""
+    by_id = {c["id"]: c for c in comments_doc["comments"]}
+    return [
+        {
+            "id": comment["id"],
+            "author": comment["author"],
+            "path": comment["path"],
+            "line": comment["line"] if comment["line"] is not None else comment["original_line"],
+            "excerpt": excerpt(comment["body"]),
+        }
+        for comment in (by_id[found] for found in sorted(candidate_ids(comments_doc, item_id)))
+    ]
+
+
+def with_candidates(template_doc: dict, comments_doc: dict) -> dict:
+    """The template with each item's candidates set from the comments; nothing else changes."""
+    return {
+        **template_doc,
+        "items": {
+            name: {**entry, "candidates": candidate_ids(comments_doc, name)}
+            for name, entry in template_doc["items"].items()
+        },
     }
 
 

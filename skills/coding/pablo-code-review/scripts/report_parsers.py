@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -23,34 +24,34 @@ NO_SUITE = "(no integration suite)"
 OTHER_PATHS = "(other changed paths)"
 NO_FILE = "(no file)"
 NO_LOCATION = "—"
-NO_DIFF = "No diff to review."
 NO_DEFECTS = "No confirmed defects."
-FINDINGS_HEADING = "### Findings (most severe first)"
+NO_CHANGES = "No changes to review."
+NO_QUESTIONS = "- (none)"
+GATING = "[GATING]"
+SCALE = ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")
+VERDICTS = ("PASS", "NEEDS WORK", "BLOCK")
+FINDINGS_HEADING = "### Findings"
+QUESTIONS_HEADING = "### Open Questions"
+VERDICT_HEADING = "### Verdict"
 COVERAGE_HEADING = "### Integration Coverage"
-QUESTIONS_HEADING = "### Open Questions / Doubts"
-LABELS = ("Failure scenario", "Premises", "Lens", "Prescription")
+QA_LABELS = ("Failure scenario", "Evidence", "Lens", "Fix")
 LENSES = ("logic", "data", "business-rule", "regression", "concurrency", "oracle", "degradation", "security")
 BLOCKING = ("BLOCK", "HIGH")
 
+DIFF = re.compile(r"diff: (handed-in|derived): .+")
+FINDING = re.compile(rf"(?P<number>[1-9]\d*)\. \[(?P<severity>{'|'.join(SCALE)})\] (?P<where>{PATH}(?::{LINES})?): (?P<summary>\S.*)")
+QUESTION = re.compile(rf"- (?P<gating>{re.escape(GATING)} )?(?P<where>{PATH}(?::{LINES})?|{re.escape(NO_FILE)}) - (?P<text>\S.*)")
+VERDICT = re.compile(rf"{VERDICT_HEADING}: (?P<verdict>{'|'.join(VERDICTS)})")
 QA_TITLE = re.compile(r"## Code QA: .+")
-QA_DIFF = re.compile(r"diff: (handed-in|derived): .+")
-QA_FINDING = re.compile(rf"(?P<number>[1-9]\d*)\. \[(?P<severity>BLOCK|HIGH|MEDIUM|LOW)\] (?P<where>{LOC}): (?P<title>\S.*)")
-QA_LABEL = re.compile(r"\s+(?P<label>Failure scenario|Premises|Lens|Prescription):(?: (?P<text>.*))?")
-QA_PRESCRIPTION = re.compile(r"(API change|deterministic check|regression test|none) - .*")
+QA_FIX = re.compile(r"(API change|deterministic check|regression test|none) - .*")
 QA_DIFF_UNAVAILABLE = re.compile(r"DIFF_UNAVAILABLE: \S.*")
 QA_COVERAGE = re.compile(
     rf"- (?P<where>{PATH}:{LINE_SPECS}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
     r"(?P<status>COVERED|PARTIAL|NOT COVERED) \((?P<detail>.+)\)[.,;:!?]*"
 )
-QA_QUESTION = re.compile(rf"- (?P<where>{LOC}|{re.escape(NO_FILE)}) - (?P<text>\S.*)")
-QA_VERDICT = re.compile(r"### Verdict: (?P<verdict>PASS|BLOCK|NEEDS CLARIFICATION)")
 
 CR_TITLE = re.compile(r"## Review: .+")
-CR_DATA = re.compile(r"Data: \S.*")
-CR_FINDINGS_HEADING = "### Findings"
 CR_COVERAGE_HEADING = "### Coverage"
-CR_HEADER_ROW = "| ID | Tier | Tag | Section | Location | Rule | Summary |"
-CR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){7}")
 CR_COVERAGE_ROW = "| Check | State |"
 CR_FILE_ROW = "| File | State |"
 CR_DELIMITER_2 = re.compile(r"\|(\s*:?-{3,}:?\s*\|){2}")
@@ -58,17 +59,10 @@ CR_REPO_CHECK = "repo check"
 CR_FILE_STATES = ("run", "run (Red Flags and G2 only)")
 CR_DIFF_HANDED = re.compile(r"diff: handed-in: \S.*")
 CR_DIFF_DERIVED = re.compile(r"diff: derived: unstaged \+ staged \+ untracked \+ \S+\.\.\.HEAD \(base resolved: \S+\)")
-CR_BLOCK = re.compile(r"#### (?P<id>F[1-9]\d*) — (?P<tier>Blocker|Major|Minor|Nit|Question|FYI) — (?P<section>.+)")
-CR_BULLET = re.compile(r"- (?P<label>Rule|Evidence|Trigger|Impact|Fix|Gate):(?: (?P<text>.*))?")
-CR_VERDICT = re.compile(
-    r"### Verdict: (?P<verdict>READY|NEEDS WORK) "
-    r"\((?P<blockers>\d+) blockers, (?P<major>\d+) major, (?P<minor>\d+) minor, (?P<nits>\d+) nits, (?P<questions>\d+) questions\)"
-)
+CR_LABELS = ("Section", "Tag", "Rule", "Evidence", "Trigger", "Impact", "Fix", "Gate")
+CR_NIT_LABELS = ("Section", "Rule", "Evidence")
+CR_SHORT_FIX = ("MEDIUM", "LOW")
 TR_TITLE = re.compile(r"## Tests Review: .+")
-TR_DIFF = (
-    re.compile(r"diff: handed-in: \S.*"),
-    re.compile(r"diff: derived: unstaged \+ staged \+ untracked \+ \S+\.\.\.HEAD \(base resolved: \S+\)"),
-)
 TR_SUITE = re.compile(
     r"suite: (?:run: (?P<command>.+) \(exit (?P<exit>-?\d+), (?P<duration>.+)\)"
     r"|not run: (?P<reason>\S.*)"
@@ -76,34 +70,25 @@ TR_SUITE = re.compile(
 )
 TR_RED = re.compile(r"red: [1-9]\d* tests? failing; (?:attributed: \S.*|unattributed: no stale reference found)")
 TR_TESTS_HEADING = "### Tests"
-TR_FINDINGS_HEADING = "### Findings (most severe first)"
 TR_GAPS_HEADING = "### Gaps"
 TR_TESTS_HEADER = "| # | Test | Mutation | Assertion | Verdict |"
 NO_TESTS_IN_DIFF = "No tests in the diff."
 TR_NO_GAPS = "- (no gaps)"
-NO_TESTS = "No tests to review."
 TR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){5}")
 TR_ROW = re.compile(rf"(?P<where>{LOC}) (?P<name>\S.*)")
 TR_TESTS_VERDICTS = ("MUTABLE", "STERILE", "SKIPPED")
-TR_FINDING = re.compile(rf"(?P<number>[1-9]\d*)\. \[(?P<severity>BLOCK|HIGH|MEDIUM|LOW)\] (?P<where>{LOC}): (?P<title>\S.*)")
-TR_LABELS = ("Evidence", "Mutation", "Remedy")
-TR_LABEL = re.compile(r"\s+(?P<label>Evidence|Mutation|Remedy):(?: (?P<text>.*))?")
+TR_LABELS = ("Evidence", "Mutation", "Fix")
 TR_MUTATION_LOCATION = re.compile(rf"{LOC}: ")
 TR_GAP = re.compile(rf"- \[(?P<severity>HIGH|MEDIUM)\] (?P<where>{LOC}): (?P<text>\S.* \((?:branch|boundary)\))")
-TR_VERDICT = re.compile(r"### Verdict: (?P<verdict>SOUND|UNSOUND)")
-NO_FINDINGS = "No findings."
-NO_CHANGES = "No changes to review."
-BULLETS = ("Rule", "Evidence", "Trigger", "Impact", "Fix", "Gate")
-BLOCK_TIERS = ("Blocker", "Major", "Minor", "Question")
 TAGS = ("YAGNI", "KISS", "DRY", "SOLID", "FP", "Data", "Boundaries")
 SECTIONS = (
     "Red Flags", "Design & Functionality", "Data Shape", "Complexity", "Boundaries", "Scope Discipline", "Abstractions",
     "Config vs Code", "Immutability & FP", "Error Handling & Resources", "Structural Code Smells",
     "Comments & Documentation", "Consistency", "Naming clarity",
 )
-# The tiers no gate can produce outside these sections: a Blocker exists only in Red Flags, and a merge never
-# lowers a cluster to Nit, so a Nit outside the four Nit sections has no origin.
-BLOCKER_SECTIONS = ("Red Flags",)
+# The severities no gate can produce outside these sections: a BLOCK exists only in Red Flags, and a merge never
+# lowers a cluster to NIT, so a NIT outside the four NIT sections has no origin.
+BLOCK_SECTIONS = ("Red Flags",)
 NIT_SECTIONS = ("Scope Discipline", "Comments & Documentation", "Consistency", "Naming clarity")
 # The tags a section may carry: its own default plus the items that override it inline.
 SECTION_TAGS = {
@@ -122,8 +107,6 @@ SECTION_TAGS = {
     "Consistency": (),
     "Naming clarity": (),
 }
-TIER_SEVERITY = {"Blocker": "BLOCK", "Major": "HIGH", "Minor": "LOW", "Nit": "NIT", "Question": "QUESTION", "FYI": "FYI"}
-COUNTED_TIERS = {"blockers": "Blocker", "major": "Major", "minor": "Minor", "nits": "Nit", "questions": "Question"}
 
 
 class ReportError(Exception):
@@ -165,21 +148,25 @@ class Problems:
 
 
 class Severity(Enum):
-    """The report severities, most severe first, with the policy each one carries."""
+    """The report severities, most severe first, with the policy each one carries: `draft_required` for the three that always
+    carry a draft comment, `draft_allowed` for every severity that admits one, FYI alone refusing it."""
 
-    BLOCK = (0, "B", True, 0, True)
-    HIGH = (1, "H", True, 0, True)
-    MEDIUM = (2, "M", True, 1, True)
-    LOW = (3, "L", True, 1, False)
-    NIT = (4, "N", True, 1, False)
-    GAP = (5, "G", True, 1, False)
-    QUESTION = (6, "Q", True, 1, False)
-    FYI = (7, "F", False, 1, False)
+    BLOCK = (0, "B", True, True, 0, True)
+    HIGH = (1, "H", True, True, 0, True)
+    MEDIUM = (2, "M", True, True, 1, True)
+    LOW = (3, "L", False, True, 1, False)
+    NIT = (4, "N", False, True, 1, False)
+    GAP = (5, "G", False, True, 1, False)
+    QUESTION = (6, "Q", False, True, 1, False)
+    FYI = (7, "F", False, False, 1, False)
 
-    def __init__(self, rank: int, letter: str, draft_required: bool, hedges_allowed: int, example_required: bool) -> None:
+    def __init__(
+        self, rank: int, letter: str, draft_required: bool, draft_allowed: bool, hedges_allowed: int, example_required: bool
+    ) -> None:
         self.rank = rank
         self.letter = letter
         self.draft_required = draft_required
+        self.draft_allowed = draft_allowed
         self.hedges_allowed = hedges_allowed
         self.example_required = example_required
 
@@ -289,110 +276,13 @@ def split_sections(lines: list[Line]) -> tuple[list[Line], list[tuple[Line, list
 
 
 def expect_heading(sections: list[tuple[Line, list[Line]]], index: int, heading: str, last: int) -> tuple[Line, list[Line]]:
-    if index >= len(sections) or not (sections[index][0][1] == heading or sections[index][0][1].startswith(f"{heading}:")):
+    if index >= len(sections) or not (sections[index][0][1] == heading or (heading == VERDICT_HEADING and sections[index][0][1].startswith(f"{heading}:"))):
         raise ReportError(sections[index][0][0] if index < len(sections) else last, f"expected the heading `{heading}`")
     return sections[index]
 
 
 def record(source: str, key: str, ref: str, agent_severity: str, severity: Severity, title: str, where: tuple[Location, ...], fields: tuple[tuple[str, str], ...] = ()) -> Record:
     return Record(key, source, ref, agent_severity, severity.name, title, where, fields, None)
-
-
-def finished_finding(header: Line, found: re.Match[str], fields: list[list]) -> Record:
-    seen = {label for label, _, _ in fields}
-    required = [label for label in LABELS if label != "Prescription" or found["severity"] in BLOCKING]
-    missing = [label for label in required if label not in seen]
-    if missing:
-        raise ReportError(header[0], f"finding {found['number']} lacks {', '.join(missing)}")
-    for label, text, number in fields:
-        check_text(number, label, text)
-    return record(
-        "code-qa",
-        f"qa.F{found['number']}",
-        f"#{found['number']}",
-        found["severity"],
-        Severity[found["severity"]],
-        found["title"],
-        locations_of(header[0], found["where"]),
-        tuple((label, text) for label, text, _ in fields),
-    )
-
-
-def check_text(number: int, label: str, text: str) -> None:
-    if not text:
-        raise ReportError(number, f"the label {label} has no text")
-    if label == "Lens":
-        chosen = [token.strip() for token in re.split(r"[/,]", text) if token.strip()]
-        if not chosen or any(token not in LENSES for token in chosen):
-            raise ReportError(number, f"Lens is one of {', '.join(LENSES)}, or several of them joined by / or ,")
-    if label == "Prescription" and not QA_PRESCRIPTION.fullmatch(text):
-        raise ReportError(number, "Prescription is `API change|deterministic check|regression test|none - <remedy>`")
-
-
-def add_label(number: int, labelled: re.Match[str], fields: list[list]) -> None:
-    label, text = labelled["label"], labelled["text"] or ""
-    if fields and LABELS.index(label) <= LABELS.index(fields[-1][0]):
-        raise ReportError(number, f"the labels come once each, in the order {', '.join(LABELS)}")
-    fields.append([label, text, number])
-
-
-def numbered_findings(body: list[Line], problems: Problems) -> list[Record]:
-    findings: list[Record] = []
-    header: Line | None = None
-    found: re.Match[str] | None = None
-    fields: list[list] = []
-    broken = False
-    expected = 0
-    last_rank: int | None = None
-
-    def close() -> None:
-        nonlocal header, found, fields, broken
-        if header and found and not broken:
-            try:
-                findings.append(finished_finding(header, found, fields))
-            except ReportError as error:
-                problems.add_error(error)
-        header, found, fields, broken = None, None, [], False
-
-    for number, line in body:
-        opened = QA_FINDING.fullmatch(line)
-        if opened:
-            close()
-            expected += 1
-            if int(opened["number"]) != expected:
-                problems.add(number, f"findings are numbered 1..n, this one should be {expected}")
-                broken = True
-            if last_rank is not None and Severity[opened["severity"]].rank < last_rank:
-                problems.add(number, "findings run from the most severe to the least")
-                broken = True
-            last_rank = Severity[opened["severity"]].rank
-            header, found, fields = (number, line), opened, []
-            continue
-        if not line.startswith((" ", "\t")):
-            problems.add(number, "a finding header is `N. [BLOCK|HIGH|MEDIUM|LOW] path:lines: defect`, on one line")
-            close()
-            broken = True
-            continue
-        if broken:
-            continue
-        labelled = QA_LABEL.fullmatch(line)
-        if labelled:
-            if header is None:
-                problems.add(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
-                broken = True
-                continue
-            try:
-                add_label(number, labelled, fields)
-            except ReportError as error:
-                problems.add_error(error)
-                broken = True
-        elif fields and header is not None:
-            fields[-1][1] = (fields[-1][1] + " " + line.strip()).strip()
-        else:
-            problems.add(number, "an indented line must follow a Failure scenario, Premises, Lens or Prescription label (a finding header is one line)")
-            broken = True
-    close()
-    return findings
 
 
 def coverage_records(body: list[Line], problems: Problems) -> list[Record]:
@@ -419,27 +309,6 @@ def coverage_records(body: list[Line], problems: Problems) -> list[Record]:
     return records
 
 
-def question_records(heading: Line, body: list[Line], problems: Problems) -> list[Record]:
-    if not body:
-        problems.add(heading[0], "Open Questions holds `- (none)` or one line per question")
-        return []
-    if [line for _, line in body] == ["- (none)"]:
-        return []
-    records: list[Record] = []
-    for index, (number, line) in enumerate(body, start=1):
-        found = QA_QUESTION.fullmatch(line)
-        if not found:
-            problems.add(number, f"an open question is `- <path:lines|{NO_FILE}> - <question and lookup>`, or `- (none)` alone")
-            continue
-        try:
-            locations = locations_of(number, found["where"])
-        except ReportError as error:
-            problems.add_error(error)
-            continue
-        records.append(record("code-qa", f"qa.Q{index}", f"open question {index}", "QUESTION", Severity.QUESTION, found["text"], locations))
-    return records
-
-
 def heading_or_none(sections: list[tuple[Line, list[Line]]], index: int, heading: str, last: int, problems: Problems) -> tuple[Line, list[Line]] | None:
     """The heading and body at that index, or the violation recorded and None."""
     try:
@@ -449,79 +318,297 @@ def heading_or_none(sections: list[tuple[Line, list[Line]]], index: int, heading
         return None
 
 
-def parse_code_qa(text: str) -> Parsed:
-    """Parse one code-qa report, collecting every violation of the pass before raising."""
+@dataclass(frozen=True)
+class Finding:
+    """One numbered finding as written: its header and its labels with their text and line."""
+
+    number: int
+    line: int
+    severity: str
+    where: str
+    summary: str
+    fields: tuple[tuple[str, str, int], ...]
+
+
+@dataclass(frozen=True)
+class Own:
+    """What a lane adds between Findings and Open Questions: its records, its coverage lines, and whether an entry is HIGH."""
+
+    records: tuple[Record, ...]
+    coverage: tuple[Coverage, ...]
+    high: bool
+
+
+@dataclass(frozen=True)
+class Lane:
+    """The lane-specific part of the shared report: its title, labels, required labels, checks, own sections and readers."""
+
+    agent: str
+    prefix: str
+    title: re.Pattern[str]
+    labels: tuple[str, ...]
+    required: Callable[[str], tuple[str, ...]]
+    check_findings: Callable[[list[Finding], Problems], None]
+    sections: tuple[str, ...]
+    read_own: Callable[[list[tuple[Line, list[Line]]], Problems], Own]
+    read_header: Callable[[list[Line], Problems], None]
+
+
+def expected_verdict(severities: Iterable[str], own_high: bool, gating: bool) -> str:
+    """BLOCK with a BLOCK finding; else NEEDS WORK with a HIGH finding, a HIGH lane entry or a [GATING] question; else PASS."""
+    found = set(severities)
+    if "BLOCK" in found:
+        return "BLOCK"
+    return "NEEDS WORK" if "HIGH" in found or own_high or gating else "PASS"
+
+
+def read_findings(body: list[Line], lane: Lane, problems: Problems) -> list[Finding]:
+    """The numbered findings of a Findings body; a finding that breaks a rule is recorded and left out."""
+    labelled = re.compile(rf"\s+(?P<label>{'|'.join(re.escape(label) for label in lane.labels)}):(?: (?P<text>.*))?")
+    after_label = f"an indented line must follow one of the labels {', '.join(lane.labels)} (a finding header is one line)"
+    findings: list[Finding] = []
+    header: Line | None = None
+    found: re.Match[str] | None = None
+    fields: list[list] = []
+    broken = False
+    expected = 0
+    last_rank: int | None = None
+
+    def close() -> None:
+        nonlocal header, found, fields, broken
+        if header and found and not broken:
+            try:
+                findings.append(finished(header, found, fields))
+            except ReportError as error:
+                problems.add_error(error)
+        header, found, fields, broken = None, None, [], False
+
+    def finished(opened: Line, match: re.Match[str], labels: list[list]) -> Finding:
+        seen = {label for label, _, _ in labels}
+        missing = [label for label in lane.required(match["severity"]) if label not in seen]
+        if missing:
+            raise ReportError(opened[0], f"finding {match['number']} lacks {', '.join(missing)}")
+        for label, text, number in labels:
+            if not text:
+                raise ReportError(number, f"the label {label} has no text")
+        return Finding(
+            int(match["number"]), opened[0], match["severity"], match["where"], match["summary"],
+            tuple((label, text, number) for label, text, number in labels),
+        )
+
+    for number, line in body:
+        opened = FINDING.fullmatch(line)
+        if opened:
+            close()
+            expected += 1
+            if int(opened["number"]) != expected:
+                problems.add(number, f"findings are numbered 1..n, this one should be {expected}")
+                broken = True
+            rank = SCALE.index(opened["severity"])
+            if last_rank is not None and rank < last_rank:
+                problems.add(number, "findings run from the most severe to the least")
+                broken = True
+            last_rank = rank
+            header, found, fields = (number, line), opened, []
+            continue
+        if not line.startswith((" ", "\t")):
+            problems.add(number, f"a finding header is `N. [{'|'.join(SCALE)}] <location>: <summary>`, on one line")
+            close()
+            broken = True
+            continue
+        if broken:
+            continue
+        label = labelled.fullmatch(line)
+        if label:
+            if header is None:
+                problems.add(number, after_label)
+                broken = True
+            elif fields and lane.labels.index(label["label"]) <= lane.labels.index(fields[-1][0]):
+                problems.add(number, f"the labels come once each, in the order {', '.join(lane.labels)}")
+                broken = True
+            else:
+                fields.append([label["label"], label["text"] or "", number])
+        elif fields and header is not None:
+            fields[-1][1] = (fields[-1][1] + " " + line.strip()).strip()
+        else:
+            problems.add(number, after_label)
+            broken = True
+    close()
+    return findings
+
+
+def read_questions(heading: Line, body: list[Line], lane: Lane, problems: Problems) -> tuple[list[Record], bool]:
+    """The Open Questions records and whether one of them is [GATING]."""
+    if not body:
+        problems.add(heading[0], f"Open Questions holds `{NO_QUESTIONS}` or one line per question")
+        return [], False
+    if [line for _, line in body] == [NO_QUESTIONS]:
+        return [], False
+    records: list[Record] = []
+    gating = False
+    for index, (number, line) in enumerate(body, start=1):
+        found = QUESTION.fullmatch(line)
+        if not found:
+            problems.add(number, f"an open question is `- [GATING] <location|{NO_FILE}> - <question, impact first> - <lookup>` ([GATING] is optional), or `{NO_QUESTIONS}` alone")
+            continue
+        try:
+            locations = locations_of(number, found["where"])
+        except ReportError as error:
+            problems.add_error(error)
+            continue
+        gating = gating or bool(found["gating"])
+        fields = (("Gating", "yes"),) if found["gating"] else ()
+        records.append(Record(f"{lane.prefix}.Q{index}", lane.agent, f"Q{index}", "QUESTION", "QUESTION", found["text"], locations, fields, None))
+    return records, gating
+
+
+def read_notes(body: list[Line], lane: Lane, problems: Problems) -> tuple[list[Record], str | None]:
+    """The `- <note>` lines under the verdict, a continuation indented by two spaces joining its note."""
+    notes: list[str] = []
+    for number, line in body:
+        if line.startswith("- "):
+            notes.append(line[2:].strip())
+        elif line.startswith("  ") and notes:
+            notes[-1] = f"{notes[-1]} {line.strip()}"
+        else:
+            problems.add(number, "a note under the verdict is `- <text>`")
+    records = [
+        Record(f"{lane.prefix}.N{index}", lane.agent, f"N{index}", "NOTE", "FYI", text, (), (), None)
+        for index, text in enumerate(notes, start=1)
+    ]
+    return records, "\n".join(notes) or None
+
+
+def finding_record(lane: Lane, finding: Finding) -> Record:
+    return Record(
+        f"{lane.prefix}.F{finding.number}", lane.agent, f"F{finding.number}", finding.severity, finding.severity, finding.summary,
+        locations_of(finding.line, finding.where), tuple((label, text) for label, text, _ in finding.fields), None,
+    )
+
+
+def declined_reply(lines: list[Line], agent: str) -> Parsed | None:
+    """The Parsed of a reply that is exactly one declining line, or None."""
+    if len(lines) != 1:
+        return None
+    line = lines[0][1]
+    if line == NO_CHANGES:
+        return Parsed(agent, "no_changes", None, None, NO_CHANGES, ())
+    if QA_DIFF_UNAVAILABLE.fullmatch(line):
+        return Parsed(agent, "diff_unavailable", None, None, line, ())
+    return None
+
+
+def parse_shared(text: str, lane: Lane) -> Parsed:
+    """Parse one report of the shared contract, collecting every violation of the pass before raising."""
     problems = Problems()
-    parsed = _parse_code_qa(text, problems)
+    parsed = _parse_shared(text, lane, problems)
     problems.raise_if_any()
     assert parsed is not None
     return parsed
 
 
-def _parse_code_qa(text: str, problems: Problems) -> Parsed | None:
+def _parse_shared(text: str, lane: Lane, problems: Problems) -> Parsed | None:
     lines = numbered_lines(text)
+    declined = declined_reply(lines, lane.agent)
+    if declined:
+        return declined
+    title = f"the first line is `{lane.title.pattern.removesuffix('.+')}<context>`"
     if not lines:
-        problems.add(1, "the first line is `## Code QA: <context>`")
+        problems.add(1, title)
         return None
-    if not QA_TITLE.fullmatch(lines[0][1]):
-        problems.add(lines[0][0], "the first line is `## Code QA: <context>`")
+    if not lane.title.fullmatch(lines[0][1]):
+        problems.add(lines[0][0], title)
     last = lines[-1][0]
     header, sections = split_sections(lines[1:])
-    sources = [(number, line[len("diff: "):]) for number, line in header if QA_DIFF.fullmatch(line)]
+    sources = [(number, line[len("diff: "):]) for number, line in header if DIFF.fullmatch(line)]
     if len(sources) != 1:
         problems.add(sources[1][0] if len(sources) > 1 else lines[0][0],
                      "the header holds one `diff: handed-in: <source>` or `diff: derived: <source>` line")
-    findings = heading_or_none(sections, 0, FINDINGS_HEADING, last, problems)
-    if findings is None:
+    lane.read_header(header, problems)
+    findings_section = heading_or_none(sections, 0, FINDINGS_HEADING, last, problems)
+    if findings_section is None:
         return None
-    findings_heading, body = findings
+    findings_heading, body = findings_section
     if not body:
-        problems.add(findings_heading[0], "Findings holds numbered findings or a single declared line")
+        problems.add(findings_heading[0], f"Findings holds numbered findings or `{NO_DEFECTS}`")
         return None
-    opening = body[0][1]
-    declined = NO_DIFF if opening == NO_DIFF else opening if QA_DIFF_UNAVAILABLE.fullmatch(opening) else None
-    if (declined or opening == NO_DEFECTS) and len(body) != 1:
-        problems.add(body[1][0], f"`{opening}` stands alone under Findings")
+    if body[0][1] == NO_DEFECTS:
+        if len(body) != 1:
+            problems.add(body[1][0], f"`{NO_DEFECTS}` stands alone under Findings")
+            return None
+        findings: list[Finding] = []
+    else:
+        findings = read_findings(body, lane, problems)
+        lane.check_findings(findings, problems)
+    lane_sections = []
+    for index, heading in enumerate(lane.sections, start=1):
+        found = heading_or_none(sections, index, heading, last, problems)
+        if found is None:
+            return None
+        lane_sections.append(found)
+    own = lane.read_own(lane_sections, problems)
+    next_index = 1 + len(lane.sections)
+    questions_section = heading_or_none(sections, next_index, QUESTIONS_HEADING, last, problems)
+    if questions_section is None:
         return None
-    records = [] if declined or opening == NO_DEFECTS else numbered_findings(body, problems)
-    coverage_entries: tuple[Coverage, ...] = ()
-    if not declined:
-        coverage = heading_or_none(sections, 1, COVERAGE_HEADING, last, problems)
-        if coverage is None:
-            return None
-        coverage_heading, coverage_body = coverage
-        if not coverage_body:
-            problems.add(coverage_heading[0], "Integration Coverage holds at least one line")
-            return None
-        records += coverage_records(coverage_body, problems)
-        found_coverage = []
-        for number, line in coverage_body:
-            one = QA_COVERAGE.fullmatch(line)
-            if one:
-                found_coverage.append(Coverage(number, one["where"], one["status"], one["detail"]))
-        coverage_entries = tuple(found_coverage)
-        questions = heading_or_none(sections, 2, QUESTIONS_HEADING, last, problems)
-        if questions is None:
-            return None
-        questions_heading, questions_body = questions
-        records += question_records(questions_heading, questions_body, problems)
-    verdict_section = heading_or_none(sections, 1 if declined else 3, "### Verdict", last, problems)
+    questions, gating = read_questions(questions_section[0], questions_section[1], lane, problems)
+    verdict_section = heading_or_none(sections, next_index + 1, VERDICT_HEADING, last, problems)
     if verdict_section is None:
         return None
     (verdict_number, verdict_line), verdict_body = verdict_section
-    verdict = QA_VERDICT.fullmatch(verdict_line)
+    verdict = VERDICT.fullmatch(verdict_line)
     if not verdict:
-        problems.add(verdict_number, "the verdict line is `### Verdict: PASS`, `### Verdict: BLOCK` or `### Verdict: NEEDS CLARIFICATION`")
+        problems.add(verdict_number, "the verdict line is `### Verdict: PASS`, `### Verdict: NEEDS WORK` or `### Verdict: BLOCK`")
         return None
-    if declined and verdict["verdict"] != "NEEDS CLARIFICATION":
-        problems.add(verdict_number, "a review that did not run closes with `### Verdict: NEEDS CLARIFICATION`")
-        return None
-    if not declined and (verdict["verdict"] == "BLOCK") != any(r.severity in BLOCKING for r in records if r.key.startswith("qa.F")):
-        problems.add(verdict_number, "the verdict is BLOCK exactly when a BLOCK or HIGH finding exists")
-    status = "reviewed" if not declined else "no_changes" if declined == NO_DIFF else "diff_unavailable"
-    source = sources[0][1] if len(sources) == 1 else None
-    residual = "\n".join(text for _, text in verdict_body).strip() or None
-    return Parsed("code-qa", status, verdict["verdict"], source, declined, tuple(records), coverage_entries, residual)
+    if len(sections) > next_index + 2:
+        problems.add(sections[next_index + 2][0][0], "nothing follows the verdict but its notes")
+    notes, residual = read_notes(verdict_body, lane, problems)
+    if not problems.items and verdict["verdict"] != expected_verdict((one.severity for one in findings), own.high, gating):
+        problems.add(verdict_number, "the verdict is BLOCK with a BLOCK finding, NEEDS WORK with a HIGH finding, a HIGH entry or a [GATING] question, PASS otherwise")
+    records = [finding_record(lane, one) for one in findings] + list(own.records) + questions + notes
+    return Parsed(lane.agent, "reviewed", verdict["verdict"], sources[0][1] if len(sources) == 1 else None, None, tuple(records), own.coverage, residual)
+
+
+def check_qa_findings(findings: list[Finding], problems: Problems) -> None:
+    for finding in findings:
+        for label, text, number in finding.fields:
+            if label == "Lens":
+                chosen = [token.strip() for token in re.split(r"[/,]", text) if token.strip()]
+                if not chosen or any(token not in LENSES for token in chosen):
+                    problems.add(number, f"Lens is one of {', '.join(LENSES)}, or several of them joined by / or ,")
+            if label == "Fix" and not QA_FIX.fullmatch(text):
+                problems.add(number, "Fix is `API change|deterministic check|regression test|none - <remedy>`")
+
+
+def read_qa_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
+    """The Integration Coverage section: one GAP or FYI record per line that is not COVERED, and every line as written."""
+    heading, body = sections[0]
+    if not body:
+        problems.add(heading[0], "Integration Coverage holds at least one line")
+        return Own((), (), False)
+    entries = []
+    for number, line in body:
+        one = QA_COVERAGE.fullmatch(line)
+        if one:
+            entries.append(Coverage(number, one["where"], one["status"], one["detail"]))
+    return Own(tuple(coverage_records(body, problems)), tuple(entries), False)
+
+
+QA_LANE = Lane(
+    agent="code-qa",
+    prefix="qa",
+    title=QA_TITLE,
+    labels=QA_LABELS,
+    required=lambda severity: QA_LABELS if severity in BLOCKING else QA_LABELS[:3],
+    check_findings=check_qa_findings,
+    sections=(COVERAGE_HEADING,),
+    read_own=read_qa_own,
+    read_header=lambda header, problems: None,
+)
+
+
+def parse_code_qa(text: str) -> Parsed:
+    return parse_shared(text, QA_LANE)
 
 
 def table_cells(line: str) -> list[str]:
@@ -529,26 +616,14 @@ def table_cells(line: str) -> list[str]:
     return [cell.replace("\\|", "|").strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
 
 
-@dataclass(frozen=True)
-class Row:
-    number: int
-    id: str
-    tier: str
-    tag: str
-    section: str
-    where: str
-    rule: str
-    summary: str
-
-
 SKIPPED = re.compile(r"skipped \(\S.*\)")
 
 
-def tier_allowed(section: str, tier: str) -> bool:
-    """The tiers a section can carry: a Blocker only in Red Flags, a Nit only where one is born."""
-    if tier == "Blocker":
-        return section in BLOCKER_SECTIONS
-    if tier == "Nit":
+def severity_allowed(section: str, severity: str) -> bool:
+    """The severities a section can carry: a BLOCK only in Red Flags, a NIT only where one is born."""
+    if severity == "BLOCK":
+        return section in BLOCK_SECTIONS
+    if severity == "NIT":
         return section in NIT_SECTIONS
     return True
 
@@ -556,66 +631,6 @@ def tier_allowed(section: str, tier: str) -> bool:
 def tag_allowed(section: str, tag: str) -> bool:
     """The tags a section can carry: empty, or one of its default and item tags."""
     return not tag or tag in SECTION_TAGS.get(section, ())
-
-
-def index_rows(body: list[Line], problems: Problems) -> tuple[list[Row], list[Line]]:
-    """The index table at the top of the Findings body, and the lines after it.
-
-    A row that breaks a rule is recorded and skipped, so one pass names every broken row."""
-    if not body or body[0][1] != CR_HEADER_ROW:
-        problems.add(body[0][0] if body else 1, f"the index starts with the row `{CR_HEADER_ROW}`, or the single line `{NO_FINDINGS}`")
-        return [], []
-    if len(body) < 2 or not CR_DELIMITER.fullmatch(body[1][1]):
-        problems.add(body[1][0] if len(body) > 1 else body[0][0], "the index header is followed by its delimiter row")
-        return [], []
-    rows: list[Row] = []
-    seen = 0
-    rest = body[2:]
-    while rest and rest[0][1].startswith("|"):
-        (number, line), rest = rest[0], rest[1:]
-        seen += 1
-        cells = table_cells(line)
-        if len(cells) != 7:
-            problems.add(number, f"an index row has 7 cells, this one has {len(cells)} (a literal pipe is written `\\|`)")
-            continue
-        row = Row(number, *cells)
-        broken = False
-        if row.id != f"F{seen}":
-            problems.add(number, f"findings are numbered F1..Fn in row order, this one should be F{seen}")
-            broken = True
-        if row.tier not in TIER_SEVERITY:
-            problems.add(number, f"the tier is one of {', '.join(TIER_SEVERITY)}")
-            broken = True
-        elif row.section in SECTIONS and not tier_allowed(row.section, row.tier):
-            problems.add(number, f"the tier {row.tier} does not print under {row.section}")
-            broken = True
-        if row.tag and row.tag not in TAGS:
-            problems.add(number, f"the tag is empty or one of {', '.join(TAGS)}")
-            broken = True
-        elif row.section in SECTIONS and not tag_allowed(row.section, row.tag):
-            problems.add(number, f"the tag {row.tag} does not belong to {row.section}")
-            broken = True
-        if row.section not in SECTIONS:
-            problems.add(number, "the section is one of the 14 checklist sections")
-            broken = True
-        elif rows and rows[-1].section in SECTIONS:
-            if row.tier in TIER_SEVERITY and rows[-1].tier in TIER_SEVERITY:
-                if list(TIER_SEVERITY).index(row.tier) < list(TIER_SEVERITY).index(rows[-1].tier):
-                    problems.add(number, f"rows run in tier order: {', '.join(TIER_SEVERITY)}")
-                    broken = True
-                elif row.tier == rows[-1].tier and SECTIONS.index(row.section) < SECTIONS.index(rows[-1].section):
-                    problems.add(number, f"rows of one tier run in checklist order: {row.section} comes before {rows[-1].section}")
-                    broken = True
-        if not (row.where == NO_LOCATION or LOCATION.fullmatch(row.where)):
-            problems.add(number, f"the location is `path:line`, `path:start-end`, `path` or `{NO_LOCATION}`")
-            broken = True
-        if not row.rule or not row.summary:
-            problems.add(number, "the Rule and Summary cells are not empty")
-            broken = True
-        rows.append(row)
-    if not rows and not problems.items:
-        problems.add(rest[0][0] if rest else body[-1][0], "the index holds at least one row")
-    return rows, rest
 
 
 def coverage_tables(body: list[Line], problems: Problems, heading_line: int) -> None:
@@ -667,125 +682,62 @@ def coverage_tables(body: list[Line], problems: Problems, heading_line: int) -> 
         problems.add(heading_line, "the File table holds one row per file of the diff")
 
 
-def finding_blocks(rows: list[Row], body: list[Line], end: int) -> dict[str, list[tuple[str, str]]]:
-    """One block per Blocker, Major, Minor and Question row, in index order; each holds six bullets."""
-    expected = [row for row in rows if row.tier in BLOCK_TIERS]
-    blocks: dict[str, list[list[str]]] = {}
-
-    def check(number: int) -> None:
-        if blocks and [label for label, _ in list(blocks.values())[-1]] != list(BULLETS):
-            raise ReportError(number, f"block {list(blocks)[-1]} holds the bullets {', '.join(BULLETS)}, in that order")
-        if blocks:
-            empty = [label for label, text in list(blocks.values())[-1] if not text]
-            if empty:
-                raise ReportError(number, f"block {list(blocks)[-1]}: the label {empty[0]} has no text")
-            row = expected[len(blocks) - 1]
-            fix = dict((label, text) for label, text in list(blocks.values())[-1]).get("Fix", "")
-            if row.tier == "Minor" and len(fix.split()) < 3:
-                raise ReportError(number, f"a Minor's Fix names the replacement in at least three words, not `{fix}`")
-
-    for number, line in body:
-        opened = CR_BLOCK.fullmatch(line)
-        if opened:
-            check(number)
-            if len(blocks) == len(expected):
-                raise ReportError(number, f"{opened['id']} has a block but its row is a Nit or an FYI, or does not exist")
-            row = expected[len(blocks)]
-            if (opened["id"], opened["tier"], opened["section"]) != (row.id, row.tier, row.section):
-                raise ReportError(number, f"{row.id} has no block here: the next block is `#### {row.id} — {row.tier} — {row.section}`")
-            blocks[row.id] = []
+def check_cr_findings(findings: list[Finding], problems: Problems) -> None:
+    """Section, Tag and Fix against the checklist, and the checklist order within one severity."""
+    previous: dict[str, str] = {}
+    for finding in findings:
+        fields = {label: (text, number) for label, text, number in finding.fields}
+        section, section_line = fields["Section"]
+        if section not in SECTIONS:
+            problems.add(section_line, "the section is one of the 14 checklist sections")
             continue
-        if not blocks:
-            raise ReportError(number, "a block opens with `#### F<n> — <Tier> — <Section>`")
-        bullet = CR_BULLET.fullmatch(line)
-        if bullet:
-            list(blocks.values())[-1].append([bullet["label"], bullet["text"] or ""])
-        elif line.startswith(("  ", "\t")) and list(blocks.values())[-1]:
-            list(blocks.values())[-1][-1][1] = (list(blocks.values())[-1][-1][1] + " " + line.strip()).strip()
-        else:
-            raise ReportError(number, f"a block holds only the bullets {', '.join(BULLETS)}")
-    check(end)
-    if len(blocks) < len(expected):
-        raise ReportError(end, f"{expected[len(blocks)].id} has no block")
-    return {key: [(label, text) for label, text in bullets] for key, bullets in blocks.items()}
+        if not severity_allowed(section, finding.severity):
+            problems.add(finding.line, f"the severity {finding.severity} does not print under {section}")
+        if "Tag" in fields:
+            tag, tag_line = fields["Tag"]
+            if tag not in TAGS:
+                problems.add(tag_line, f"the tag is one of {', '.join(TAGS)}")
+            elif not tag_allowed(section, tag):
+                problems.add(tag_line, f"the tag {tag} does not belong to {section}")
+        if finding.severity in CR_SHORT_FIX and "Fix" in fields:
+            fix, fix_line = fields["Fix"]
+            if len(fix.split()) < 3:
+                problems.add(fix_line, f"the Fix of a MEDIUM or LOW finding names the replacement in at least three words, not `{fix}`")
+        before = previous.get(finding.severity)
+        if before is not None and SECTIONS.index(section) < SECTIONS.index(before):
+            problems.add(finding.line, f"findings of one severity run in checklist order: {section} comes before {before}")
+        previous[finding.severity] = section
 
 
-def reviewer_record(row: Row, block: list[tuple[str, str]] | None) -> Record:
-    fields = [("Section", row.section)] + ([("Tag", row.tag)] if row.tag else []) + (block or [("Rule", row.rule)])
-    return Record(
-        f"cr.{row.id}", "code-reviewer", row.id, row.tier, TIER_SEVERITY[row.tier], row.summary,
-        locations_of(row.number, row.where), tuple(fields), None,
-    )
+def read_cr_header(header: list[Line], problems: Problems) -> None:
+    """The diff line is `diff: handed-in: <source>` or the derived form with the base it resolved."""
+    for number, line in header:
+        if DIFF.fullmatch(line) and not (CR_DIFF_HANDED.fullmatch(line) or CR_DIFF_DERIVED.fullmatch(line)):
+            problems.add(number, "the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line")
+
+
+def read_cr_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
+    """The Coverage section: its two tables are checked and add no record."""
+    heading, body = sections[0]
+    coverage_tables(body, problems, heading[0])
+    return Own((), (), False)
+
+
+CR_LANE = Lane(
+    agent="code-reviewer",
+    prefix="cr",
+    title=CR_TITLE,
+    labels=CR_LABELS,
+    required=lambda severity: CR_NIT_LABELS if severity == "NIT" else tuple(label for label in CR_LABELS if label != "Tag"),
+    check_findings=check_cr_findings,
+    sections=(CR_COVERAGE_HEADING,),
+    read_own=read_cr_own,
+    read_header=read_cr_header,
+)
 
 
 def parse_code_reviewer(text: str) -> Parsed:
-    """Parse one code-reviewer report, collecting every violation of the pass before raising."""
-    problems = Problems()
-    parsed = _parse_code_reviewer(text, problems)
-    problems.raise_if_any()
-    return parsed
-
-
-def _parse_code_reviewer(text: str, problems: Problems) -> Parsed:
-    lines = numbered_lines(text)
-    if len(lines) == 1 and lines[0][1] == NO_CHANGES:
-        return Parsed("code-reviewer", "no_changes", None, None, NO_CHANGES, ())
-    if len(lines) == 1 and QA_DIFF_UNAVAILABLE.fullmatch(lines[0][1]):
-        return Parsed("code-reviewer", "diff_unavailable", None, None, lines[0][1], ())
-    empty = Parsed("code-reviewer", "reviewed", None, None, None, ())
-    if not lines or not CR_TITLE.fullmatch(lines[0][1]):
-        problems.add(lines[0][0] if lines else 1, "the first line is `## Review: <context>`")
-        return empty
-    last = lines[-1][0]
-    header, sections = split_sections(lines[1:])
-    sources = [line[len("diff: "):] for _, line in header if CR_DIFF_HANDED.fullmatch(line) or CR_DIFF_DERIVED.fullmatch(line)]
-    if len(sources) != 1:
-        problems.add(lines[0][0], "the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line")
-        return empty
-    if len(sections) != 3:
-        problems.add(sections[3][0][0] if len(sections) > 3 else last, "a report holds `### Findings`, `### Coverage` and `### Verdict:`, in that order and nothing else")
-        return empty
-    findings_heading, body = sections[0]
-    if findings_heading[1] != CR_FINDINGS_HEADING:
-        problems.add(findings_heading[0], f"expected the heading `{CR_FINDINGS_HEADING}`")
-        return empty
-    rows: list[Row] = []
-    blocks: dict[str, list[tuple[str, str]]] = {}
-    if [line for _, line in body] == [NO_FINDINGS]:
-        rows, blocks = [], {}
-    else:
-        rows, rest = index_rows(body, problems)
-        if rows:
-            try:
-                blocks = finding_blocks(rows, rest, sections[1][0][0])
-            except ReportError as error:
-                problems.add_error(error)
-    coverage_heading, coverage_body = sections[1]
-    if coverage_heading[1] != CR_COVERAGE_HEADING:
-        problems.add(coverage_heading[0], f"expected the heading `{CR_COVERAGE_HEADING}`")
-    else:
-        coverage_tables(coverage_body, problems, coverage_heading[0])
-    (number, line), _ = sections[2]
-    verdict = CR_VERDICT.fullmatch(line)
-    if not verdict:
-        problems.add(number, "the verdict line is `### Verdict: READY|NEEDS WORK (<n> blockers, <n> major, <n> minor, <n> nits, <n> questions)`")
-    else:
-        tiers = [row.tier for row in rows]
-        if any(int(verdict[word]) != tiers.count(tier) for word, tier in COUNTED_TIERS.items()):
-            problems.add(number, "the verdict counts differ from the index rows (FYI is not counted)")
-        if (verdict["verdict"] == "NEEDS WORK") != bool(tiers.count("Blocker") + tiers.count("Major")):
-            problems.add(number, "the verdict is NEEDS WORK exactly when a Blocker or a Major exists")
-    trailer = [(n, text) for n, text in lines if n > number and text]
-    for n, text in trailer:
-        if not CR_DATA.fullmatch(text):
-            problems.add(n, "only one `Data: <text>` line may follow the verdict")
-    if len(trailer) > 1:
-        problems.add(trailer[1][0], "only one `Data: <text>` line may follow the verdict")
-    if problems.items:
-        return empty
-    records = [reviewer_record(row, blocks.get(row.id)) for row in rows]
-    records += [Record("cr.D1", "code-reviewer", "Data", "FYI", "FYI", text, (), (), None) for _, text in trailer]
-    return Parsed("code-reviewer", "reviewed", verdict["verdict"], sources[0], None, tuple(records))
+    return parse_shared(text, CR_LANE)
 
 
 def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
@@ -835,87 +787,6 @@ def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
     return records
 
 
-def tests_finding_record(header: Line, found: re.Match[str], fields: list[list]) -> Record:
-    """One finding: its tier, the defect after the location, and the three labels in order."""
-    if [label for label, _, _ in fields] != list(TR_LABELS):
-        raise ReportError(header[0], f"finding {found['number']} holds the labels {', '.join(TR_LABELS)}, once each in that order")
-    for label, text, number in fields:
-        if not text:
-            raise ReportError(number, f"the label {label} has no text")
-    _, mutation, mutation_number = next(one for one in fields if one[0] == "Mutation")
-    if not mutation.startswith("none exists: ") and not TR_MUTATION_LOCATION.match(mutation):
-        raise ReportError(mutation_number, "a Mutation value is `none exists: <why every candidate fails>`, or starts with the `path:lines: ` it edits")
-    return record(
-        "tests-reviewer", f"tr.F{found['number']}", f"#{found['number']}", found["severity"], Severity[found["severity"]],
-        found["title"], locations_of(header[0], found["where"]), tuple((label, text) for label, text, _ in fields),
-    )
-
-
-def tests_finding_records(body: list[Line], problems: Problems) -> list[Record]:
-    """One record per numbered finding block, most severe first; a broken block is recorded and skipped."""
-    if body and body[0][1] == NO_DEFECTS:
-        if len(body) > 1:
-            problems.add(body[1][0], f"`{NO_DEFECTS}` stands alone under `{TR_FINDINGS_HEADING}`")
-        return []
-    records: list[Record] = []
-    header: Line | None = None
-    found: re.Match[str] | None = None
-    fields: list[list] = []
-    broken = False
-    expected = 0
-    last_rank: int | None = None
-
-    def close() -> None:
-        nonlocal header, found, fields, broken
-        if header and found and not broken:
-            try:
-                records.append(tests_finding_record(header, found, fields))
-            except ReportError as error:
-                problems.add_error(error)
-        header, found, fields, broken = None, None, [], False
-
-    for number, line in body:
-        opened = TR_FINDING.fullmatch(line)
-        if opened:
-            close()
-            expected += 1
-            if int(opened["number"]) != expected:
-                problems.add(number, f"findings are numbered 1..n, this one should be {expected}")
-                broken = True
-            if last_rank is not None and Severity[opened["severity"]].rank < last_rank:
-                problems.add(number, "findings run from the most severe to the least")
-                broken = True
-            last_rank = Severity[opened["severity"]].rank
-            header, found, fields = (number, line), opened, []
-            continue
-        if not line.startswith((" ", "\t")):
-            problems.add(number, "a finding header is `N. [BLOCK|HIGH|MEDIUM|LOW] path:lines: defect`, on one line")
-            close()
-            broken = True
-            continue
-        if broken:
-            continue
-        labelled = TR_LABEL.fullmatch(line)
-        if labelled:
-            if header is None:
-                problems.add(number, "an indented line must follow an Evidence, Mutation or Remedy label")
-                broken = True
-                continue
-            label, text = labelled["label"], labelled["text"] or ""
-            if fields and TR_LABELS.index(label) <= TR_LABELS.index(fields[-1][0]):
-                problems.add(number, f"the labels come once each, in the order {', '.join(TR_LABELS)}")
-                broken = True
-                continue
-            fields.append([label, text, number])
-        elif fields and header is not None:
-            fields[-1][1] = (fields[-1][1] + " " + line.strip()).strip()
-        else:
-            problems.add(number, "an indented line must follow an Evidence, Mutation or Remedy label")
-            broken = True
-    close()
-    return records
-
-
 def tests_gap_records(body: list[Line], problems: Problems) -> list[Record]:
     """One GAP record per missing scenario of changed behavior."""
     if body and body[0][1] == TR_NO_GAPS:
@@ -938,79 +809,54 @@ def tests_gap_records(body: list[Line], problems: Problems) -> list[Record]:
     return records
 
 
-def parse_tests_reviewer(text: str) -> Parsed:
-    """Parse one tests-reviewer report, collecting every violation of the pass before raising."""
-    problems = Problems()
-    parsed = _parse_tests_reviewer(text, problems)
-    problems.raise_if_any()
-    return parsed
+def check_tests_findings(findings: list[Finding], problems: Problems) -> None:
+    for finding in findings:
+        for label, text, number in finding.fields:
+            if label == "Mutation" and not text.startswith("none exists: ") and not TR_MUTATION_LOCATION.match(text):
+                problems.add(number, "a Mutation value is `none exists: <why every candidate fails>`, or starts with the `path:lines: ` it edits")
 
 
-def _parse_tests_reviewer(text: str, problems: Problems) -> Parsed:
-    lines = numbered_lines(text)
-    empty = Parsed("tests-reviewer", "reviewed", None, None, None, ())
-    if len(lines) == 1 and lines[0][1] == NO_TESTS:
-        return Parsed("tests-reviewer", "no_changes", None, None, NO_TESTS, ())
-    if len(lines) == 1 and QA_DIFF_UNAVAILABLE.fullmatch(lines[0][1]):
-        return Parsed("tests-reviewer", "diff_unavailable", None, None, lines[0][1], ())
-    if not lines or not TR_TITLE.fullmatch(lines[0][1]):
-        problems.add(lines[0][0] if lines else 1, "the first line is `## Tests Review: <context>`")
-        return empty
-    last = lines[-1][0]
-    header, sections = split_sections(lines[1:])
-    if len(sections) != 4:
-        problems.add(sections[4][0][0] if len(sections) > 4 else last,
-                     "a report holds `### Tests`, `### Findings (most severe first)`, `### Gaps` and `### Verdict:`, in that order and nothing else")
-        return empty
-    sources: list[Line] = []
-    suites: list[re.Match[str]] = []
-    suite_lines: list[Line] = []
-    reds: list[Line] = []
-    for number, line in header:
-        if any(pattern.fullmatch(line) for pattern in TR_DIFF):
-            sources.append((number, line[len("diff: "):]))
-        elif line.startswith("suite:"):
-            suite_lines.append((number, line))
-            if (suite := TR_SUITE.fullmatch(line)) is not None:
-                suites.append(suite)
-        elif line.startswith("red:"):
-            reds.append((number, line))
-    if len(sources) != 1:
-        problems.add(sources[1][0] if len(sources) > 1 else lines[0][0], "the header holds one `diff: handed-in: <source>` line, or one `diff: derived: unstaged + staged + untracked + <base>...HEAD (base resolved: <ref>)` line")
-        return empty
-    if len(suites) != 1:
-        problems.add(suite_lines[1][0] if len(suite_lines) > 1 else suite_lines[0][0] if suite_lines else lines[0][0],
+def read_tests_header(header: list[Line], problems: Problems) -> None:
+    """The suite and red lines of the header: exactly one suite line, at most one red line, a red only after a failed run."""
+    suite_lines = [(number, line) for number, line in header if line.startswith("suite:")]
+    suites = [(number, TR_SUITE.fullmatch(line)) for number, line in suite_lines]
+    reds = [(number, line) for number, line in header if line.startswith("red:")]
+    valid = [found for _, found in suites if found is not None]
+    if len(suite_lines) != 1 or len(valid) != 1:
+        problems.add(suite_lines[1][0] if len(suite_lines) > 1 else suite_lines[0][0] if suite_lines else 1,
                      "the header holds one `suite:` line: `run: <command> (exit <code>, <duration>)`, `not run: <reason>`, or `none found (searched: <manifests and patterns>)`")
-        return empty
     if len(reds) > 1:
         problems.add(reds[1][0], "the header holds at most one `red:` line")
-        return empty
-    if reds:
+    elif reds:
         if not TR_RED.fullmatch(reds[0][1]):
             problems.add(reds[0][0], "a red line is `red: <n> test(s) failing; attributed: <path:line list>` or `red: <n> tests failing; unattributed: no stale reference found`")
-            return empty
-        if suites[0]["exit"] is None or int(suites[0]["exit"]) == 0:
+        elif len(valid) == 1 and (valid[0]["exit"] is None or int(valid[0]["exit"]) == 0):
             problems.add(reds[0][0], "a `red:` line prints only after a suite run whose exit code is not 0")
-            return empty
-    (tests_heading, tests_body), (findings_heading, findings_body), (gaps_heading, gaps_body), (verdict_heading, verdict_body) = sections
-    for heading, expected_heading in ((tests_heading, TR_TESTS_HEADING), (findings_heading, TR_FINDINGS_HEADING), (gaps_heading, TR_GAPS_HEADING)):
-        if heading[1] != expected_heading:
-            problems.add(heading[0], f"expected the heading `{expected_heading}`")
-            return empty
-    verdict = TR_VERDICT.fullmatch(verdict_heading[1])
-    if not verdict:
-        problems.add(verdict_heading[0], "the verdict line is `### Verdict: SOUND` or `### Verdict: UNSOUND`; `NEEDS CLARIFICATION` is the token of the declined reply, never of a report that reviewed")
-        return empty
-    findings = tests_finding_records(findings_body, problems)
+
+
+def read_tests_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
+    """The Tests and Gaps sections: one GAP record per gap, then one FYI record per test row; a HIGH gap is a HIGH entry."""
+    (_, tests_body), (_, gaps_body) = sections
     gaps = tests_gap_records(gaps_body, problems)
     rows = tests_row_records(tests_body, problems)
-    blocking = [one for one in findings if one.severity in BLOCKING] + [one for one in gaps if one.agent_severity == "HIGH"]
-    if not problems.items and (verdict["verdict"] == "UNSOUND") != bool(blocking):
-        problems.add(verdict_heading[0], "UNSOUND exactly when the report holds a BLOCK or HIGH finding, or a HIGH gap")
-    if problems.items:
-        return empty
-    residual = "\n".join(text for _, text in verdict_body).strip() or None
-    return Parsed("tests-reviewer", "reviewed", verdict["verdict"], sources[0][1], None, tuple(findings + gaps + rows), (), residual)
+    return Own(tuple(gaps + rows), (), any(one.agent_severity == "HIGH" for one in gaps))
+
+
+TR_LANE = Lane(
+    agent="tests-reviewer",
+    prefix="tr",
+    title=TR_TITLE,
+    labels=TR_LABELS,
+    required=lambda severity: TR_LABELS,
+    check_findings=check_tests_findings,
+    sections=(TR_TESTS_HEADING, TR_GAPS_HEADING),
+    read_own=read_tests_own,
+    read_header=read_tests_header,
+)
+
+
+def parse_tests_reviewer(text: str) -> Parsed:
+    return parse_shared(text, TR_LANE)
 
 
 PARSERS = {"code-qa": parse_code_qa, "code-reviewer": parse_code_reviewer, "tests-reviewer": parse_tests_reviewer}

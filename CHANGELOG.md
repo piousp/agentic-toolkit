@@ -4,14 +4,55 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-16
 
+### Added
+
+- `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: a pi extension that registers a local and a remote System One decision server as classifier models.
+- `scripts/check_report_contract.py`, `tests/fixtures/report-contract/`: a check that the report contract block of code-reviewer, code-qa and tests-reviewer is byte for byte identical.
+- `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: the label policy of the decision model rating, with its change and block floors, the tie rule and the abstention of a failed call.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: a `severity` subcommand that writes the request a decision model rates, one question per finding with a state built under a byte budget.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/`: finalize reads `severity.json`, applies the severities the decision model decided before the merge and the convergence, records them as `ratings` in `items.json` and prints a one-line summary on stderr.
+- `skills/coding/pablo-code-review/scripts/calibrate_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/calibration/`: a `sheet` command that samples findings of past rounds into a Markdown sheet to label without the agents' severities and writes the request a decision model rates, in the scale order and reversed.
+- `skills/coding/pablo-code-review/scripts/calibrate_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/calibration/`: a `report` command that reads the labeled sheet and the model's answers and prints the agreement with the labels, the change and block floor sweeps, the suggested floors and the order sensitivity; `sheet` writes its rows ordered by question id so the order does not reveal the agents' severities.
+- `skills/coding/pablo-code-review/references/severity.md`: how the coordinator rates severities with a classifier through one codemode script, the label rule, the failure modes and the calibration procedure.
+
 ### Changed
 
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/severity.md`, `tests/run_tests.sh`: the rating by a decision model runs only when the user asks for it.
+- `harness/README.md`: points to `pi-mini-extensions/`, whose extensions are copied into the agent's extensions directory by hand.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/planner/AGENT.md`: a longer `timeoutMs` for the agents that ran out of time on long reviews.
+- `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/findings-examples.md`, `agents/coding/tests-reviewer/references/mutations.md`, `agents/coding/tests-reviewer/references/doctrine.md`, `tests/run_tests.sh`: the severity rubric keeps only a broken suite at BLOCK, rates a vacuous test HIGH and the test form findings LOW, and the references follow.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the gate line says a Naming clarity LOW carries the full label set of a non-NIT finding, and only the Consistency and Comments NITs carry just Section, Rule and Evidence.
+- `agents/coding/code-reviewer/AGENT.md`: the report follows the shared contract with BLOCK to NIT, Open Questions, notes and a PASS, NEEDS WORK or BLOCK verdict.
+- `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md`, `agents/coding/code-qa/references/prescriptions-examples.md`: the report follows the shared contract with the Evidence and Fix labels.
+- `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/findings-examples.md`, `agents/coding/tests-reviewer/references/doctrine.md`: the report follows the shared contract and cost-and-style findings are NIT.
+- `skills/coding/pablo-code-review/scripts/report_parsers.py`: one shared reader parses the three reports and checks the verdict rule.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: an item marked by two agents rises one tier and by three agents two tiers, capped at BLOCK, and the report names the severity it rose from.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/merge.md`: the docs describe convergence, the verdict rule, notes as FYI items and the single declined line.
+- `AGENTS.md`, `scripts/pre_push.sh`, `.github/workflows/ci.yml`, `docs/conventions.md`, `docs/installation.md`: the report contract check joins the checks, the hook and CI, and the docs count seven offline checks.
+- `agents/coding/README.md`: a MEDIUM, LOW or NIT finding never opens a fix dispatch.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/`, `tests/fixtures/pablo-code-review/pipeline/`: the tests and fixtures cover the shared contract, convergence and the verdict rule.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `tests/run_tests.sh`: the report and the findings file name the members a decision model moved under their item and add a Severity line with the counts of a rated round.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/merge.md`: the docs wire the optional severity rating into step 4 and describe the rated severity, the third judgment file and the calibration.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/tests-reviewer/AGENT.md`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: the severity Scale defines each level by the wrong result and the paths real use takes, not by the merge or by intent, and the decision model's instruction text follows it; the definitions are validated by structure, not by agreement data.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: a naming finding is LOW, so the NIT bullet, the gate line, the Naming clarity row and its heading follow the Scale.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md`, `agents/coding/code-qa/references/prescriptions-examples.md`, `tests/run_tests.sh`: a HIGH needs every input on a path real use takes, and the code-qa examples whose trigger is a particular value, state or timing are MEDIUM.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the Red Flags races and hidden shared state are rated by the Scale, and the row allows BLOCK, HIGH and MEDIUM.
 - `docs/atelier-handoff.md`: a handoff records the atelier's state after the pr-body and review-contract work, the decisions and plans it left, and the defects and steps still open.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/tests-reviewer/AGENT.md`: the Documentation-only caps fold into the unified Scale, whose NIT already rates a wrong document below every behavior finding.
+
+### Fixed
+
+- `tests/run_tests.sh`: the case T58 no longer asserts that the dated block describing pablo-atelier is the newest of the changelog, an order `check_changelog.py` already owns, so a block dated after it stops turning the case red.
 
 ## 2026-12-15
 
 ### Added
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`: a rendered diagram opens full screen in a zoom dialog with the wheel, drag, `+`, `-`, `reset`, keys, `Esc`, backdrop and `Close`, and returns focus to the `Zoom` button.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: `comments` writes the candidate comments of each item into `interpretation.template.json`, and every item with candidates must carry `existing_comment` or `no_match_reason`.
+- `skills/coding/pablo-code-review/scripts/review_server.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `serve` command opens the page of a pull request round on a detached loopback server that posts through `gh` what the user confirms, once, and writes `posted-<n>.json`.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the finding dialog holds an `Include suggestion` checkbox, unchecked by default, that appends the item's fix as a GitHub suggestion block to the draft of an item with a fix and an inline line, and refuses a suggestion block in a general comment or in the review body.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`: the `Review...` button opens a confirm dialog that lists every comment with its body and offers Comment, Approve and Request changes with an optional review body, and `Post review: <action>` posts one atomic review through `gh api ... pulls/<n>/reviews`.
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`: a pure module projects a verified run's ledger into the body of its pull request behind a white list, with per-section byte budgets, explicit elision and sanitization before any cut.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`: the `pr-body` subcommand validates the document and the artifacts it links, refuses a stale or incomplete ledger, and writes the projected body inside the run directory without adding a receipt.
 - `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`: the runbook and the guide document the `pr-body` command, its sections, its budgets and the code of each refusal.
@@ -20,10 +61,27 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `tests/run_tests.sh`: every checkbox of the page is drawn by the sheet (1.6rem, thick border, drawn tick, focus ring, legible dashed disabled state), the finding dialog trades its post box for an `Add to review` or `Remove from review` button that toggles the post state and closes the dialog, and ticking `Include suggestion` marks the item for posting.
+- `skills/coding/pablo-code-review/scripts/review_render.py`: the page uses 18px type with a `.85rem` floor, AA contrast in both themes and a fluid layout up to `90rem` that falls to one column under `40rem`.
+- `skills/coding/pablo-code-review/scripts/review_model.py`, `skills/coding/pablo-code-review/scripts/review_render.py`: the interpretation schema is `pablo-code-review/interpretation/v2`, and a candidate is any inline comment on the item's path or a related path at any line plus every review and issue comment.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/interpretation.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe the page zoom, type and layout, the candidates, the per-item decision, schema v2 and that no match means no `+1`.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/comments.json`, `tests/fixtures/pablo-code-review/pipeline/acme-widget-pr12-r1.work/interpretation.json`, `tests/fixtures/pablo-code-review/rounds/acme-widget-pr12-r2.work/interpretation.json`: the checks and fixtures cover the candidates, schema v2, the type scale, the layout, the zoom and the doc contract.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`: render, page and postit make every item of a pull request target other than FYI postable with an empty field when it has no draft, tag rows already raised and replace the Copy button with `Post checked`.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/references/interpretation.md`: the docs name `serve`, the confirm click as the only authorization and `postit` as a dry run.
+- `skills/coding/pablo-code-review/scripts/review_server.py`: the session records the posting as soon as `submit` answers 200, before it writes the reply, so a client that resets the connection cannot keep the session open.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: the detached server writes its own pid first and a crash ends `posted-<n>.json` as `failed` with an `error` text and a nonzero exit instead of leaving it at `serving`.
+- `skills/coding/pablo-code-review/scripts/code_review.py`: `comment_request` builds the body with `update` instead of the `|=` operator, which Python 3.8 lacks.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the posted/v1 file has no interim pid 0 and carries `error` only on a crashed session.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/serve-client.py`: the serve, post and page checks cover a reset client, a crashed server, the pid while serving, the body limits, the odd gh answers and the page guards.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_server.py`: the selection is `pablo-code-review/postit/v3` with `event` and `body`, `posted-<n>.json` is `pablo-code-review/posted/v2` with `review` and `attempts`, and a review GitHub refuses (HTTP 502) leaves the session open with the attempt recorded.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the docs describe `Include suggestion`, `Review...`, the action choice, the review body, the zero-comment rules, the GitHub limits and `Post review: <action>` as the only authorization.
+- `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/gh/bin/gh`: the checks and the gh stub cover the suggestion, the review dialog, the one-call review, schema v3 and v2 and the doc contract.
 - `README.md`, `AGENTS.md`, `skills/README.md`: the generated tables list `decision-delegate` and count it in its category.
 
 ### Fixed
 
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: `serve` and `postit` refuse an inline comment whose lines are not inside one hunk of its file in the diff of the round, naming its id, before any `gh` call, and the page disables the box of such an item as `Post it <id> (not on a changed line)`, because GitHub refuses the whole review for one such comment.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`: a suggestion fence is recognised whatever its case, with a trailing carriage return or an info string after `suggestion`, so a general comment or a review body cannot carry one.
 - `scripts/check_overlap.py`, `scripts/audit_findings.py`, `tests/run_tests.sh`, `tests/fixtures/overlap/low.json`, `docs/conventions.md`: a verdict whose maximum probability falls below 0.5 reads as the conservative label, `high` for the overlap check and `uncertain` for the findings audit, and an exact tie keeps reading the same way, with a case pinning the floor on the overlap check and the audit case over a maximum of 0.3.
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `tests/run_tests.sh`: the credential and residue patterns anchor to a token boundary with a secret-shaped body and the residue list derives from the credential shapes, so an ordinary word stays whole and the key, password and email forms are still refused, with the cases T77 and T80 to T85 pinning the boundary, the non-bytes body, the exact 48 KiB limit, the elision literals, the redaction of the three shapes, the rejected receipt after the advancing one and the inline Markdown escapes.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/run_tests.sh`: the open-pr body path resolves absolute the way `pr-body` reports it, the open-pr guard verifies the body bytes against the projection and fails the body check with `WORKSPACE_MISMATCH`, `effect_open_pr` publishes the bytes the guard verified instead of re-reading the path, and a sealed open-pr without a `bodyFile` is refused with `TICKET_INVALID`, with the cases T78, T79 and T86.
@@ -77,6 +135,26 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `harness/PROMPT.md`, `harness/PROMPT.es.md`: an approved plan authorizes the edits its steps make inside the recorded `allowedPaths`, and leaves the irreversible operations to the run's decision seat under its guards, with global package uninstallation kept for explicit human authorization.
+
+## 2026-12-12
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/scripts/code_review.py`, `tests/run_tests.sh`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/draft-comments.md`: the explanation of a finding opens in a modal dialog whose draft is editable, and the selection declares `edited` for every comment on the schema `pablo-code-review/postit/v2`.
+
+## 2026-12-11
+
+### Added
+
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the `postit` command holds a `--selection` file to the round, the head and the target, prints the posting plan and posts nothing.
+
+### Changed
+
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/pipeline/expected-report.md`, `tests/fixtures/pablo-code-review/pipeline/expected-report-all.md`: the published report lists its items in the Convergent, Code-review, Code-QA and Test-review sections while the mechanical report keeps its single table.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the html loads normalize.css, typebase.css and purecss@3.1.0/build/pure-min.css from jsdelivr under a style layer of its own, gives every row of the findings tables its `Post it` box, disabled when the item is not postable, and adds a floating `Copy checked comments` button that copies the ticked items to the clipboard and shows the same JSON in a read-only field when the copy fails.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/README.md`: the html paints the severity as a chip in its own color, gives each group of findings its count beside the heading, wraps each explanation in a block whose left border carries the color of its severity, colors the diff fragment by its marker, shows the verdict and its counts as chips, and adds print styles that drop the bar and keep a finding whole.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `skills/coding/pablo-code-review/references/draft-comments.md`: `render` counts the widened hedge vocabulary the reference lists, `could`, `would` and `should` stay out of it, and a repeated opening is a defect of the draft.
+- `skills/coding/pablo-code-review/references/draft-comments.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: `LOW`, `NIT`, `GAP` and `QUESTION` admit a draft, and every finding with a draft and no comment already raised is postable, on its first location or as a general comment on the pull request.
 
 ## 2026-12-08
 

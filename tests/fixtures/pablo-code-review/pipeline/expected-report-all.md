@@ -7,13 +7,13 @@ verdict: "BLOCK"
 prior: []
 ---
 
-# Verdict: BLOCK (1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+# Verdict: BLOCK (1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 4)
 
 ## [Open the interactive version (HTML)](./acme-widget-pr12-r1.html)
 
 - Round: r1 (head 0123456)
 - PR review: https://git.example.test/acme/widget/pull/12
-- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer UNSOUND
+- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer BLOCK
 - Objectives:
   1. Clamp discounts so an order total never goes below zero.
   2. Retry failed payments without charging the card twice.
@@ -29,30 +29,45 @@ flowchart TD
 ```
 
 ## Findings
+### Convergent
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+
+### Code-review
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
+| N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
+| Q2 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
+
+### Code-QA
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
 | B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
-| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
-| L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
 | L2 | LOW | [pay.ts:31-33](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L31-L33) | code-qa | the retry count is read from a mutable module variable |
-| N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
 | G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
 | Q1 | QUESTION | [new-util.ts:5](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L5) | code-qa | Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding |
-| Q2 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
-| Q3 | QUESTION | [checkout.spec.ts:14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/tests/checkout.spec.ts#L14) | tests-reviewer | the assertion still reads the currency the diff dropped from the signature |
 | Q4 | QUESTION | — | code-qa | Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner |
+
+### Test-review
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
+| Q3 | QUESTION | [checkout.spec.ts:14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/tests/checkout.spec.ts#L14) | tests-reviewer | the assertion still reads the currency the diff dropped from the signature |
 
 ### FYI (not counted)
 | ID | Location | Sources | Title |
 |---|---|---|---|
-| F1 | — | code-reviewer | A dependency version moved in the lockfile |
-| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
+| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |
+| F2 | — | code-reviewer | A dependency version moved in the lockfile |
+| F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
+| F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |
 
 ## Explanation
 ### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice
-Sources: code-qa #1 (BLOCK)
+Sources: code-qa F1 (BLOCK)
 
 ```ts
 +    if (receipt.ok) return receipt;
@@ -78,7 +93,7 @@ for (let attempt = 0; attempt < retries; attempt++) {
 ---
 
 ### H1 HIGH new-util.ts:2: the rounding boundary has no test and the scale is hard-coded
-Sources: tests-reviewer #2 (HIGH)
+Sources: tests-reviewer F2 (HIGH)
 
 ```ts
 +  return Math.round(value * 100) / 100;
@@ -100,8 +115,9 @@ test("roundCents rounds a half cent up", () => {
 ---
 
 ### H2 HIGH order.ts:12: The catch block returns an empty total
-Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)
+Sources: code-qa F2 (LOW); code-reviewer F2 (MEDIUM)
 Locations: [order.ts:10-14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10-L14), [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12)
+Converged: raised from MEDIUM
 
 ```ts
 +    return 0;
@@ -127,7 +143,7 @@ Already raised by jdoe (https://git.example.test/acme/widget/pull/12#discussion_
 ---
 
 ### L1 LOW order.ts:15: Branch a | b can be one lookup
-Sources: code-reviewer F3 (Minor)
+Sources: code-reviewer F3 (LOW)
 
 Two branches pick a value that one table lookup would give.
 
@@ -141,7 +157,7 @@ const rate = rates[kind] ?? 0;
 ---
 
 ### L2 LOW pay.ts:31-33: the retry count is read from a mutable module variable
-Sources: code-qa #3 (LOW)
+Sources: code-qa F3 (LOW)
 
 ```ts
 +  }
@@ -161,7 +177,7 @@ The retry count is a mutable module variable, so two callers can change each oth
 ---
 
 ### N1 NIT new-util.ts:3: Rename tmp to roundedCents
-Sources: code-reviewer F4 (Nit)
+Sources: code-reviewer F4 (NIT)
 
 ```ts
 +}
@@ -210,7 +226,7 @@ test("roundCents keeps two decimals", () => {
 ---
 
 ### Q1 QUESTION new-util.ts:5: Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding
-Sources: code-qa open question 1 (QUESTION)
+Sources: code-qa Q1 (QUESTION)
 
 ```ts
 +export function readItems(cart: Cart): Item[] {
@@ -223,7 +239,7 @@ Floating point rounding can differ by one cent from the ticket's rule.
 ---
 
 ### Q2 QUESTION other.ts:7: The exported signature drops a parameter its caller still passes
-Sources: code-reviewer F1 (Major)
+Sources: code-reviewer F1 (HIGH)
 Outside the diff: reported as HIGH
 
 The file is outside the diff, so the finding is reported as a question.
@@ -233,7 +249,7 @@ The file is outside the diff, so the finding is reported as a question.
 ---
 
 ### Q3 QUESTION checkout.spec.ts:14: the assertion still reads the currency the diff dropped from the signature
-Sources: tests-reviewer #1 (BLOCK)
+Sources: tests-reviewer F1 (BLOCK)
 Outside the diff: reported as BLOCK
 
 The expected literal is the total of a one-currency cart, so the assertion holds whatever total returns.
@@ -243,7 +259,7 @@ The expected literal is the total of a one-currency cart, so the assertion holds
 ---
 
 ### Q4 QUESTION —: Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner
-Sources: code-qa open question 2 (QUESTION)
+Sources: code-qa Q2 (QUESTION)
 
 The answer decides whether the empty-total finding changes tier.
 

@@ -5,6 +5,9 @@ Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
+  code_review.py severity <work> [--change-floor P] [--block-floor P] [--state-bytes N]
+  code_review.py postit <work> --selection FILE
+  code_review.py serve <work> [--timeout SECONDS]
 
 Exit codes: 0 ok, 1 contract violated, 2 invocation or environment, 3 nothing to
 review, 4 an agent did not review.
@@ -15,9 +18,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,6 +34,8 @@ import report_parsers
 import repo_cache
 import review_model
 import review_render
+import review_server
+import review_severity
 
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
@@ -50,6 +58,7 @@ THREADS_QUERY = (
     "reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved isOutdated "
     "comments(first:100){nodes{databaseId}}}}}}}"
 )
+SELECTION_LABEL = "selection"
 DEFAULT_OUT_DIR = ".code-review"
 EPHEMERAL_ROOT = Path("/tmp/pi/session")
 SCRIPT = Path(__file__).resolve()
@@ -75,10 +84,10 @@ def run_git(args: list[str], cwd: Path) -> str:
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
-def run_gh(args: list[str]) -> str:
-    """Return the stdout of one gh command; a failure is exit 2 with the first line gh wrote to stderr."""
+def run_gh(args: list[str], stdin: bytes | None = None) -> str:
+    """Return the stdout of one gh command, `stdin` fed to it as bytes; a failure is exit 2 with the first line gh wrote to stderr."""
     try:
-        done = subprocess.run(["gh", *args], capture_output=True)
+        done = subprocess.run(["gh", *args], input=stdin, capture_output=True)
     except OSError as error:
         raise Guard(f"gh {args[0]} failed: {error}", 2) from error
     if done.returncode != 0:
@@ -232,6 +241,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name in ("collect", "finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
+    rating = commands.add_parser("severity", help="write the request the decision model rates")
+    rating.add_argument("work")
+    rating.add_argument("--change-floor")
+    rating.add_argument("--block-floor")
+    rating.add_argument("--state-bytes")
     publish = commands.add_parser("render", help="write the published report")
     publish.add_argument("work")
     publish.add_argument(
@@ -240,6 +254,12 @@ def build_parser() -> argparse.ArgumentParser:
     publish.add_argument(
         "--add", help="comma-separated severities to add to the report already delivered; writes the added part apart"
     )
+    post = commands.add_parser("postit", help="print the comment plan a selection file asks for")
+    post.add_argument("work")
+    post.add_argument("--selection", required=True)
+    host = commands.add_parser("serve", help="serve the page of a pull request round and post the selection it sends")
+    host.add_argument("work")
+    host.add_argument("--timeout", default="3600")
     return parser
 
 
@@ -638,6 +658,34 @@ def changed_lines(patch: str) -> dict[str, list[tuple[int, int]]]:
     return ranges
 
 
+def on_changed_lines(ranges: dict[str, list[tuple[int, int]]], path: str, start: int, end: int | None) -> bool:
+    """True when start..end (end defaults to start) sits entirely inside one right-side range of the file."""
+    last = start if end is None else end
+    return any(first <= start and last <= final for first, final in ranges.get(path, []))
+
+
+def off_diff_ids(payload: dict, patch: str) -> list[str]:
+    """The ids of the inline comments of a payload whose lines are not on a changed line of the diff, in payload order."""
+    ranges = changed_lines(patch)
+    return [
+        comment["id"]
+        for comment in payload["comments"]
+        if comment["start"] is not None
+        and not on_changed_lines(ranges, comment["path"], comment["start"], comment["end"])
+    ]
+
+
+def off_diff_problems(label: str, doc: dict, patch: str) -> list[str]:
+    """One line per inline comment of a valid selection that GitHub would refuse the whole review for."""
+    ranges = changed_lines(patch)
+    return [
+        f"{label}: comments[{index}].start: {comment['id']} is not on a changed line of {comment['path']}"
+        for index, comment in enumerate(doc["comments"])
+        if comment["start"] is not None
+        and not on_changed_lines(ranges, comment["path"], comment["start"], comment["end"])
+    ]
+
+
 def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> list[str]:
     """One warning per code-reviewer finding whose cited line sits outside every hunk of its file."""
     ranges = changed_lines(patch)
@@ -716,6 +764,49 @@ def collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def floor_of(text: str | None, default: float) -> float:
+    """A floor given on the command line; text that is no number reads as NaN, which the floors check refuses."""
+    if text is None:
+        return default
+    try:
+        return float(text)
+    except ValueError:
+        return math.nan
+
+
+def state_bytes_of(text: str | None) -> int:
+    if text is None:
+        return review_severity.STATE_BYTES
+    if not text.isascii() or not text.isdigit() or int(text) < 1:
+        raise Guard("--state-bytes needs a positive integer", 2)
+    return int(text)
+
+
+def severity(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    floors = review_severity.Floors(
+        floor_of(args.change_floor, review_severity.CHANGE_FLOOR), floor_of(args.block_floor, review_severity.BLOCK_FLOOR)
+    )
+    problems = review_severity.floors_problems(floors)
+    if problems:
+        raise Guard(problems[0], 2)
+    state_bytes = state_bytes_of(args.state_bytes)
+    records_doc = read_object(work / "records.json", ("records",))
+    manifest = read_manifest(work)
+    patch = read_patch(manifest_diff(work, manifest))
+    records = tuple(review_model.record_of(doc) for doc in records_doc["records"])
+    request = review_severity.build_request(
+        [(records, patch)], floors, digest(read_text(work / "records.json")), state_bytes
+    )
+    path = work / "severity.request.json"
+    write_atomic(path, review_severity.request_text(request))
+    print(
+        f"{PREFIX}severity request {path}; answers {work / 'severity.json'}; "
+        f"findings: {len(request['findings'])}; requests: {len(request['requests'])}"
+    )
+    return 0
+
+
 def read_merge(work: Path, groups: tuple[review_model.Group, ...]) -> dict:
     path = work / "merge.json"
     if not path.exists() and not groups:
@@ -725,34 +816,85 @@ def read_merge(work: Path, groups: tuple[review_model.Group, ...]) -> dict:
     return review_model.parse_merge(read_text(path))
 
 
+def read_request(path: Path) -> dict:
+    """The request severity wrote; a file that is no request is unreadable input, not a violation."""
+    request = read_object(path, ("id", "source", "floors", "findings", "requests"))
+    floors = request["floors"]
+    if not isinstance(floors, dict) or set(floors) != {"change", "block"} or review_severity.floors_problems(
+        review_severity.Floors(floors["change"], floors["block"])
+    ):
+        raise Guard(f"cannot read {path}: floors are not a valid change and block pair", 2)
+    return request
+
+
+def read_ratings(
+    work: Path, records_text: str, records: tuple[report_parsers.Record, ...]
+) -> tuple[tuple[report_parsers.Record, ...], dict | None, str | None]:
+    """The records finalize merges, the `ratings` block for items.json and the stderr line, from the severity files of the work dir.
+
+    No request, or a request with no finding, changes nothing. A severity.json that breaks its contract raises ContractError."""
+    path = work / "severity.request.json"
+    if not path.exists():
+        return records, None, None
+    request = read_request(path)
+    if not request["findings"]:
+        return records, None, None
+    if request["source"] != digest(records_text):
+        raise Guard("severity.request.json: built from another records.json; rerun severity and the codemode script", 1)
+    answers_path = work / "severity.json"
+    if not answers_path.exists():
+        return records, None, f"{PREFIX}severity kept as the agents proposed: no severity.json"
+    answers, problems = review_severity.parse_answers(read_text(answers_path), "severity.json")
+    if answers is not None:
+        problems = review_severity.answers_problems(answers, request, "severity.json")
+    if problems:
+        raise review_model.ContractError(sorted(problems))
+    if answers["status"] == "no_classifier":
+        return records, None, f"{PREFIX}severity kept as the agents proposed: no classifier"
+    agents = {record.key: record.severity for record in records if review_severity.rated(record)}
+    decided = review_severity.decisions(request, answers, agents)
+    ratings = review_severity.ratings_doc(answers, request, decided)
+    return review_severity.apply(records, decided), ratings, PREFIX + review_severity.summary(decided, answers["model"])
+
+
 def finalize(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     records_doc = read_object(work / "records.json", ("agents", "records"))
     records = tuple(review_model.record_of(doc) for doc in records_doc["records"])
     groups = tuple(review_model.group_of(doc) for doc in read_object(work / "groups.json", ("groups",))["groups"])
+    problems: list[str] = []
+    ratings, notice = None, None
+    try:
+        merged, ratings, notice = read_ratings(work, read_text(work / "records.json"), records)
+    except review_model.ContractError as error:
+        merged, problems = records, error.problems
     try:
         merge = read_merge(work, groups)
-        items = review_model.number(review_model.apply_merge(records, groups, merge))
+        items = review_model.number(review_model.apply_merge(merged, groups, merge))
     except review_model.ContractError as error:
-        raise refuse(error.problems, 1) from error
+        problems += error.problems
+    if problems:
+        raise refuse(problems, 1)
     outcome, counts = review_model.verdict(items, records_doc["agents"])
     rows = confirmations(work)
     manifest = read_manifest(work)
     files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
     node_list = review_model.nodes(files, items)
-    write_json(
-        work / "items.json",
-        {
-            "schema": "pablo-code-review/items/v1",
-            "agents": records_doc["agents"],
-            "verdict": outcome,
-            "counts": counts,
-            "nodes": node_list,
-            "items": [asdict(item) for item in items],
-            "confirmations": rows,
-        },
-    )
+    doc = {
+        "schema": "pablo-code-review/items/v1",
+        "agents": records_doc["agents"],
+        "verdict": outcome,
+        "counts": counts,
+        "nodes": node_list,
+        "items": [asdict(item) for item in items],
+        "confirmations": rows,
+    }
+    if ratings is not None:
+        doc["ratings"] = ratings
+    write_json(work / "items.json", doc)
     write_json(work / "interpretation.template.json", review_model.template(items, node_list, manifest["prior"]))
+    if notice is not None:
+        print(notice, file=sys.stderr)
     print(f"{PREFIX}finalize ok; items: {len(items)}; verdict: {outcome}")
     return 0
 
@@ -788,6 +930,12 @@ def fetch_comments(target: dict, items: list[dict]) -> dict:
     return review_model.comments_doc(inline, reviews, issues, fetch_thread_states(target), items)
 
 
+def refresh_template(work: Path, comments_doc: dict) -> None:
+    """Rewrite interpretation.template.json with the candidates of the comments just written."""
+    path = work / "interpretation.template.json"
+    write_json(path, review_model.with_candidates(json.loads(read_text(path)), comments_doc))
+
+
 def comments(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     target = read_manifest(work)["target"]
@@ -798,17 +946,19 @@ def comments(args: argparse.Namespace) -> int:
     try:
         doc = fetch_comments(target, items)
     except Guard as failure:
-        write_json(work / "comments.json", review_model.unchecked_comments_doc(str(failure)))
+        unchecked = review_model.unchecked_comments_doc(str(failure))
+        write_json(work / "comments.json", unchecked)
+        refresh_template(work, unchecked)
         print(f"{PREFIX}comments not checked: {failure}")
         return 0
     write_json(work / "comments.json", doc)
+    refresh_template(work, doc)
     print(f"{PREFIX}comments ok; comments: {len(doc['comments'])}")
     return 0
 
 
-def render(args: argparse.Namespace) -> int:
-    work = Path(os.path.abspath(args.work))
-    manifest = read_manifest(work)
+def read_judged_round(work: Path, manifest: dict) -> tuple[dict, dict, dict | None]:
+    """The items, the validated interpretation and the comments of a round; a broken interpretation is exit 1."""
     items_doc = read_object(work / "items.json", ITEMS_KEYS)
     interpretation, problems = review_render.parse_interpretation(read_text(work / "interpretation.json"))
     if problems:
@@ -819,12 +969,24 @@ def render(args: argparse.Namespace) -> int:
     )
     if problems:
         raise refuse(problems, 1)
+    return items_doc, interpretation, comments
+
+
+def render(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    items_doc, interpretation, comments = read_judged_round(work, manifest)
     asked = wanted_tiers(args.show)
     added = wanted_tiers(args.add)
     if asked is not None and added is not None:
         raise Guard("--show and --add are one call each: --show rewrites the report, --add brings a tier into it", 2)
     shown = added if added is not None else asked
     diff = read_patch(manifest_diff(work, manifest))
+    everyone = review_render.postit_payload(manifest, items_doc, interpretation)
+    offdiff = off_diff_ids(everyone, diff)
+    postit = {**everyone, "comments": [comment for comment in everyone["comments"] if comment["id"] not in offdiff]}
+    raised = review_render.raised_by(manifest, items_doc, interpretation, comments)
+    suggestions = review_render.postit_suggestions(manifest, items_doc, interpretation)
     try:
         report = review_render.render_report(manifest, items_doc, interpretation, comments, diff, shown)
         everything = review_render.render_report(
@@ -841,7 +1003,7 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(path, report)
     write_json(round_path(path), review_render.round_document(manifest, items_doc, interpretation))
     page = path.with_suffix(".html")
-    write_atomic(page, review_render.render_html(everything))
+    write_atomic(page, review_render.render_html(everything, postit, raised, suggestions, offdiff))
     if part is None:
         print(f"{PREFIX}report {path}; verdict: {items_doc['verdict']}")
         print(f"{PREFIX}html {page}")
@@ -850,6 +1012,226 @@ def render(args: argparse.Namespace) -> int:
     write_atomic(added_path, part)
     print(f"{PREFIX}report {path}; added {added_path}; verdict: {items_doc['verdict']}")
     print(f"{PREFIX}html {page}")
+    return 0
+
+
+def postit(args: argparse.Namespace) -> int:
+    """Print the plan a validated selection file asks for; nothing is written and no subprocess runs."""
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    if manifest["target"]["kind"] != "pr":
+        raise Guard("postit requires a pull request target", 2)
+    items_doc, interpretation, comments = read_judged_round(work, manifest)
+    selection = Path(args.selection)
+    doc, problems = review_render.parse_selection(read_text(selection), args.selection)
+    if not problems:
+        problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=args.selection)
+    if not problems:
+        problems = sorted(off_diff_problems(args.selection, doc, read_patch(manifest_diff(work, manifest))))
+    if problems:
+        raise refuse(problems, 1)
+    print(
+        f"{PREFIX}postit plan; target: {doc['target']}; round: {doc['round']}; "
+        f"head_sha: {doc['head_sha']}; event: {doc['event']}; comments: {len(doc['comments'])}"
+    )
+    for comment in doc["comments"]:
+        body = json.dumps(comment["draft"], ensure_ascii=False)
+        edited = "true" if comment["edited"] else "false"
+        print(
+            f"{PREFIX}postit {comment['id']}; severity: {comment['severity']}; location: {postit_location(comment)}; "
+            f"edited: {edited}; body: {body}"
+        )
+    general = [comment for comment in doc["comments"] if comment["start"] is None]
+    review = json.dumps(review_body(doc["body"], general), ensure_ascii=False)
+    print(
+        f"{PREFIX}postit review; event: {doc['event']}; inline: {len(doc['comments']) - len(general)}; "
+        f"general: {len(general)}; body: {review}"
+    )
+    return 0
+
+
+def postit_location(comment: dict) -> str:
+    """The location of one comment in the plan: `<path>:<start>[-<end>]`, or `general` for the comment of an item that cites
+    no line, which goes out on the pull request itself."""
+    if comment["start"] is None:
+        return "general"
+    if comment["end"] is None:
+        return f"{comment['path']}:{comment['start']}"
+    return f"{comment['path']}:{comment['start']}-{comment['end']}"
+
+
+def review_comment(comment: dict) -> dict:
+    """One inline comment of the review: its path and lines on the right side of the diff, and its body."""
+    entry: dict = {"path": comment["path"], "side": "RIGHT", "body": comment["draft"]}
+    if comment["end"] is None:
+        entry["line"] = comment["start"]
+    else:
+        entry.update({"start_line": comment["start"], "start_side": "RIGHT", "line": comment["end"]})
+    return entry
+
+
+def review_body(body: str, general: list[dict]) -> str:
+    """The body of the review: the text of the user when it is not blank, then each comment with no line under its heading."""
+    parts = [body] if body.strip() else []
+    parts.extend(f"**{comment['id']} \u00b7 {comment['severity']}**\n{comment['draft']}" for comment in general)
+    return "\n\n".join(parts)
+
+
+def placements(comments: list[dict]) -> list[dict]:
+    """The id and the location of each comment, in order."""
+    return [{"id": comment["id"], "location": postit_location(comment)} for comment in comments]
+
+
+def review_request(target: dict, head_sha: str, doc: dict) -> tuple[list[str], dict]:
+    """The gh arguments and the JSON body that post one review: the inline comments in `comments`, the others in the body."""
+    endpoint = f"repos/{target['org']}/{target['repo']}/pulls/{target['number']}/reviews"
+    args = ["api", "--hostname", target["host"], "--method", "POST", endpoint, "--input", "-"]
+    inline = [comment for comment in doc["comments"] if comment["start"] is not None]
+    general = [comment for comment in doc["comments"] if comment["start"] is None]
+    body = {
+        "commit_id": head_sha,
+        "event": doc["event"],
+        "body": review_body(doc["body"], general),
+        "comments": [review_comment(comment) for comment in inline],
+    }
+    return args, body
+
+
+def post_review(target: dict, head_sha: str, doc: dict) -> dict:
+    """Post the review in one gh call. An exit 0 is posted and never retried, whatever gh printed; a Guard is a failed attempt."""
+    args, request = review_request(target, head_sha, doc)
+    placed = placements(doc["comments"])
+    try:
+        printed = run_gh(args, json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    except Guard as error:
+        lines = str(error).splitlines()
+        return {"status": "failed", "attempt": {"event": doc["event"], "comments": placed, "error": lines[0] if lines else "gh failed"}}
+    try:
+        answer = json.loads(printed)
+    except ValueError:
+        answer = None
+    found = answer if isinstance(answer, dict) else {}
+    review_id, url = found.get("id"), found.get("html_url")
+    review = {
+        "event": doc["event"],
+        "id": review_id if isinstance(review_id, int) and not isinstance(review_id, bool) else None,
+        "url": url if isinstance(url, str) else None,
+        "comments": placed,
+    }
+    return {"status": "posted", "review": review}
+
+
+def submit_selection(work: Path, body_bytes: bytes) -> tuple[int, dict]:
+    """Validate a selection sent as bytes and post it as one review: 200 posted, 422 with nothing posted, 502 when gh refuses."""
+    label = SELECTION_LABEL
+    try:
+        manifest = read_manifest(work)
+        items_doc, interpretation, _ = read_judged_round(work, manifest)
+        doc, problems = review_render.parse_selection(body_bytes.decode("utf-8"), label)
+        if not problems:
+            problems = review_render.validate_selection(doc, manifest, items_doc, interpretation, label=label)
+        if not problems:
+            problems = sorted(off_diff_problems(label, doc, read_patch(manifest_diff(work, manifest))))
+    except UnicodeDecodeError as error:
+        problems = [f"{label}: $: not UTF-8: {error}"]
+    except Guard as error:
+        problems = str(error).split(f"\n{PREFIX}")
+    if problems:
+        return 422, {"status": "rejected", "problems": sorted(problems)}
+    outcome = post_review(manifest["target"], manifest["head_sha"], doc)
+    return (200 if outcome["status"] == "posted" else 502), outcome
+
+
+POSTED_SCHEMA = "pablo-code-review/posted/v2"
+
+
+def reserve_result(work: Path, doc: dict) -> Path:
+    """Create the next posted-<n>.json, never touching an existing one."""
+    named = (re.fullmatch(r"posted-([0-9]+)\.json", path.name) for path in work.glob("posted-*.json"))
+    number = max((int(found[1]) for found in named if found), default=0) + 1
+    while True:
+        path = work / f"posted-{number}.json"
+        try:
+            with open(path, "x", encoding="utf-8") as stream:
+                json.dump(doc, stream, indent=2, sort_keys=True)
+                stream.write("\n")
+            return path
+        except FileExistsError:
+            number += 1
+
+
+def run_session(server, session, work: Path, result: Path, held: dict, seconds: float) -> int:
+    """The life of a detached server: the result carries its pid while it serves and each failed attempt as it happens, then
+    the review that was posted, the timeout or a crash. Returns the exit status of the process."""
+    started = {**held, "pid": os.getpid()}
+    attempts: list[dict] = []
+
+    def submit(body: bytes) -> tuple[int, dict]:
+        status, answer = submit_selection(work, body)
+        if status == 502:
+            attempts.append(answer["attempt"])
+            write_json(result, {**started, "attempts": list(attempts)})
+        return status, answer
+
+    try:
+        write_json(result, started)
+        answer = review_server.run(server, session, submit, seconds)
+        write_json(result, {**started, "attempts": attempts, **(answer or {"status": "expired", "review": None})})
+        return 0
+    except Exception as error:
+        detail = " ".join(f"{type(error).__name__}: {error}".split())
+        write_json(result, {**started, "attempts": attempts, "status": "failed", "review": None, "error": detail})
+        return 1
+
+
+def serve(args: argparse.Namespace) -> int:
+    """Open the page of a pull request round on a loopback server that outlives this call and posts what the page confirms."""
+    try:
+        seconds = float(args.timeout)
+    except ValueError:
+        seconds = math.nan
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise Guard("--timeout must be a positive number of seconds", 2)
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    if manifest["target"]["kind"] != "pr":
+        raise Guard("serve requires a pull request target", 2)
+    read_judged_round(work, manifest)
+    page = work.parent / f"{manifest['slug']}-r{manifest['round']}.html"
+    if not page.is_file():
+        raise Guard(f"no page for this round: run render first ({page})", 2)
+    try:
+        server = review_server.bind()
+    except OSError as error:
+        raise Guard(f"could not listen on the loopback interface: {error}", 2) from error
+    session = review_server.Session(secrets.token_urlsafe(32), server.server_address[1], page)
+    held = {
+        "schema": POSTED_SCHEMA,
+        "target": manifest["target"]["text"],
+        "round": manifest["round"],
+        "head_sha": manifest["head_sha"],
+        "status": "serving",
+        "review": None,
+        "attempts": [],
+    }
+    result = reserve_result(work, held)
+    pid = review_server.detach()
+    if pid == 0:
+        code = 1
+        try:
+            code = run_session(server, session, work, result, held, seconds)
+        finally:
+            os._exit(code)
+    server.server_close()
+    try:
+        review_server.open_page(f"http://{review_server.LOOPBACK}:{session.port}/?token={session.token}")
+    except (OSError, subprocess.CalledProcessError) as error:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        result.unlink()
+        reason = f"open exited with status {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
+        raise Guard(f"could not open the page: {reason}", 2) from None
+    print(f"{PREFIX}serving r{manifest['round']}; pid {pid}; result {result}; timeout {args.timeout}s")
     return 0
 
 
@@ -867,9 +1249,12 @@ COMMANDS = {
     "prepare": prepare,
     "parse": parse,
     "collect": collect,
+    "severity": severity,
     "finalize": finalize,
     "comments": comments,
     "render": render,
+    "postit": postit,
+    "serve": serve,
     "findings": findings,
 }
 

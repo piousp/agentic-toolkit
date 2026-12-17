@@ -6,11 +6,11 @@
     },
     "code-reviewer": {
       "status": "reviewed",
-      "verdict": "READY"
+      "verdict": "PASS"
     },
     "tests-reviewer": {
       "status": "reviewed",
-      "verdict": "SOUND"
+      "verdict": "NEEDS WORK"
     }
   },
   "records": [
@@ -23,7 +23,7 @@
           "an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order."
         ],
         [
-          "Premises",
+          "Evidence",
           "src/order.ts:10-14 (diff)"
         ],
         [
@@ -57,7 +57,7 @@
           "src/order.ts:12: `total -= discount` \u2192 `total -= 0` \u2192 no assertion of the suite fails"
         ],
         [
-          "Remedy",
+          "Fix",
           "assert that a discount larger than the subtotal leaves the total at zero."
         ]
       ],
@@ -87,7 +87,7 @@
           "src/order.ts:13: `Math.max` \u2192 `Math.min` \u2192 no assertion of the suite fails"
         ],
         [
-          "Remedy",
+          "Fix",
           "assert the total of a cart whose discount exceeds its subtotal."
         ]
       ],

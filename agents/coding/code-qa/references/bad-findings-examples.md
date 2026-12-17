@@ -8,7 +8,7 @@ the report, then close them. The point is discipline, not a bug catalog to patte
 
 **Bad:**
 ```
-1. [HIGH] services/pricing/Calculator.kt:40: unusual quantities produce wrong totals
+1. [MEDIUM] services/pricing/Calculator.kt:40: unusual quantities produce wrong totals
 ```
 
 **Why it fails:** breaks the agent's rule that every finding needs a
@@ -18,14 +18,14 @@ wrong output. No one can verify it and no one can fix from it.
 **Reported properly:** promote it with named inputs, or downgrade to a doubt if the scenario
 cannot be built:
 ```
-1. [HIGH] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a free line
+1. [MEDIUM] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a free line
    Failure scenario: quantity = 0, unitPrice = 10; the removed `quantity < 1` check no
    longer fires, line 40 computes 0 * 10 = 0 and InvoiceBuilder bills a 0.00 line → a
    zero-quantity line reaches the invoice instead of being rejected.
-   Premises: Calculator.kt:38-40 (diff, check removed); InvoiceBuilder.kt:57 adds every
+   Evidence: Calculator.kt:38-40 (diff, check removed); InvoiceBuilder.kt:57 adds every
    line total as-is (1 hop, read)
    Lens: data
-   Prescription: API change - quantity becomes a type that rejects zero at construction, so a
+   Fix: API change - quantity becomes a type that rejects zero at construction, so a
      zero-quantity line cannot reach the invoice builder.
 ```
 (see findings-examples.md #3 for the shape)
@@ -47,7 +47,7 @@ path concrete with premises in the diff:
    Failure scenario: the upstream is down for 30 s; with maxAttempts = 10 and a fixed
    200 ms delay each message exhausts its attempts after 2 s and is dead-lettered, where
    the removed 1-2-4-8-16 s backoff outlasted the outage.
-   Premises: Handler.kt:61 (diff, fixed delay); Handler.kt:58 maxAttempts = 10 (1 hop,
+   Evidence: Handler.kt:61 (diff, fixed delay); Handler.kt:58 maxAttempts = 10 (1 hop,
    read); Handler.kt:70 dead-letters after the last attempt (1 hop, read)
    Lens: degradation
 ```
@@ -83,7 +83,7 @@ agent forbids style comments: "If you catch yourself writing a style comment, de
    Failure scenario: an admin order from an external IP takes the early return at line 88,
    after ship() at line 85 and before the audit write at line 120 → the order ships with no
    audit record.
-   Premises: ShipmentService.kt:85-88 (diff, early return added); ShipmentService.kt:120
+   Evidence: ShipmentService.kt:85-88 (diff, early return added); ShipmentService.kt:120
    writes the audit record (1 hop, read)
    Lens: logic
 ```
@@ -102,12 +102,13 @@ agent forbids style comments: "If you catch yourself writing a style comment, de
 "quoted from the ticket or task description (section) or wiki (page:line)" before a rule violation rates
 HIGH; this has neither.
 
-**Reported properly:** file it under Open Questions with the missing piece named, and mark the
-verdict NEEDS CLARIFICATION:
+**Reported properly:** file it under Open Questions with the missing piece named, marked
+`[GATING]` because the answer decides the merge, and close with the verdict NEEDS WORK (a
+`[GATING]` question and no HIGH finding):
 ```
-### Open Questions / Doubts
-- services/checkout/GeoGate.kt:112 - sanctioned customers can still buy if "sanctioned customer" means the billing country; the gate keys on the ship country and the ticket does not say which - ask the ticket owner which country defines a sanctioned customer
-### Verdict: NEEDS CLARIFICATION
+### Open Questions
+- [GATING] services/checkout/GeoGate.kt:112 - sanctioned customers can still buy if "sanctioned customer" means the billing country; the gate keys on the ship country and the ticket does not say which - ask the ticket owner which country defines a sanctioned customer
+### Verdict: NEEDS WORK
 ```
 
 ### 6. Severity inflation
@@ -118,7 +119,7 @@ verdict NEEDS CLARIFICATION:
 ```
 
 **Why it fails:** no consumer of the backoff value was traced, so the blast radius is unknown.
-HIGH requires "wrong output for a traced consumer"; without one the severity is not justified.
+HIGH requires "every input on a path real use takes, default or not, now gets wrong output for a traced consumer"; without one the severity is not justified.
 
 **Reported properly:** trace the caller first; with no traced consumer it is not HIGH. When
 the ticket asks for the new multiplier and the diff removes no assertion, it is not a
@@ -133,7 +134,7 @@ deliberate behavior change: a MEDIUM finding written as "before → after: inten
 
 **Bad:**
 ```
-7. [HIGH] services/pricing/DealPicker.kt:28: input order changes the decision
+7. [MEDIUM] services/pricing/DealPicker.kt:28: input order changes the decision
    Failure scenario: the caller reorders deals before calling bestDeal
    Lens: oracle
 ```
@@ -160,13 +161,13 @@ line, the author cannot find the defect and the reviewer cannot verify it.
 
 **Reported properly:**
 ```
-8. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
+8. [MEDIUM] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes → final balance 150 instead of 200.
-   Premises: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()
+   Evidence: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()
    on the multi-threaded request pool (1 hop, read)
    Lens: concurrency
-   Prescription: API change - route the credit through repository.credit(acct, amount), which
+   Fix: API change - route the credit through repository.credit(acct, amount), which
      issues the atomic increment, so a read-modify-write has no expression in the domain API.
 ```
 (see findings-examples.md #9 for the shape)
@@ -178,8 +179,9 @@ line, the author cannot find the defect and the reviewer cannot verify it.
 ### Verdict: PASS
 ```
 
-**Why it fails:** the output template requires PASS to "state residual risk and any NOT COVERED
-paths explicitly". A bare PASS certifies without evidence and reads like a rubber stamp.
+**Why it fails:** the output format requires the notes under the verdict to state the residual
+risk and every NOT COVERED path. A bare PASS certifies without evidence and reads like a rubber
+stamp.
 
 **Reported properly:**
 ```

@@ -8,7 +8,7 @@ description: >
   Accepts an optional external lens. Never implements or changes state.
 summary: "Plans non-code work: tasks, projects, research, documents, writing."
 tools: read, grep, find, ls, bash, subagent
-timeoutMs: 1800000
+timeoutMs: 5400000
 systemPromptMode: replace
 thinking: high
 inheritProjectContext: false

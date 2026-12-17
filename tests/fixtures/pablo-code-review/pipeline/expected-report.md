@@ -7,13 +7,13 @@ verdict: "BLOCK"
 prior: []
 ---
 
-# Verdict: BLOCK (1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 2)
+# Verdict: BLOCK (1 block, 2 high, 0 medium, 2 low, 1 nit, 2 gap, 4 question; FYI not counted: 4)
 
 ## [Open the interactive version (HTML)](./acme-widget-pr12-r1.html)
 
 - Round: r1 (head 0123456)
 - PR review: https://git.example.test/acme/widget/pull/12
-- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer UNSOUND
+- Agents: code-reviewer NEEDS WORK, code-qa BLOCK, tests-reviewer BLOCK
 - Objectives:
   1. Clamp discounts so an order total never goes below zero.
   2. Retry failed payments without charging the card twice.
@@ -29,23 +29,34 @@ flowchart TD
 ```
 
 ## Findings
+### Convergent
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
+
+### Code-QA
 | ID | Severity | Location | Sources | Title |
 |---|---|---|---|---|
 | B1 | BLOCK | [pay.ts:30-32](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L30-L32) | code-qa | a retry after a gateway timeout charges the card twice |
-| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
-| H2 | HIGH | [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |
 | G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
+
+### Test-review
+| ID | Severity | Location | Sources | Title |
+|---|---|---|---|---|
+| H1 | HIGH | [new-util.ts:2](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L2) | tests-reviewer | the rounding boundary has no test and the scale is hard-coded |
 
 ### FYI (not counted)
 | ID | Location | Sources | Title |
 |---|---|---|---|
-| F1 | — | code-reviewer | A dependency version moved in the lockfile |
-| F2 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
+| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |
+| F2 | — | code-reviewer | A dependency version moved in the lockfile |
+| F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
+| F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |
 
 ## Explanation
 ### B1 BLOCK pay.ts:30-32: a retry after a gateway timeout charges the card twice
-Sources: code-qa #1 (BLOCK)
+Sources: code-qa F1 (BLOCK)
 
 ```ts
 +    if (receipt.ok) return receipt;
@@ -71,7 +82,7 @@ for (let attempt = 0; attempt < retries; attempt++) {
 ---
 
 ### H1 HIGH new-util.ts:2: the rounding boundary has no test and the scale is hard-coded
-Sources: tests-reviewer #2 (HIGH)
+Sources: tests-reviewer F2 (HIGH)
 
 ```ts
 +  return Math.round(value * 100) / 100;
@@ -93,8 +104,9 @@ test("roundCents rounds a half cent up", () => {
 ---
 
 ### H2 HIGH order.ts:12: The catch block returns an empty total
-Sources: code-qa #2 (MEDIUM); code-reviewer F2 (Major)
+Sources: code-qa F2 (LOW); code-reviewer F2 (MEDIUM)
 Locations: [order.ts:10-14](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10-L14), [order.ts:12](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L12)
+Converged: raised from MEDIUM
 
 ```ts
 +    return 0;

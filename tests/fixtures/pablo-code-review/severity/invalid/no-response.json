@@ -1,0 +1,10 @@
+{
+  "schema": "pablo-code-review/severity/v1",
+  "request": "@REQUEST@",
+  "status": "rated",
+  "model": {
+    "provider": "example",
+    "id": "classifier-a"
+  },
+  "responses": []
+}

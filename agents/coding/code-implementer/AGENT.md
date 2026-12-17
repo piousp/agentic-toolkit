@@ -18,7 +18,7 @@ disallowedTools: subagent
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: true
-timeoutMs: 1800000
+timeoutMs: 3600000
 thinking: medium
 skills: pablo-coding-style
 ---
