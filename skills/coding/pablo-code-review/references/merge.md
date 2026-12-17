@@ -8,7 +8,7 @@ Read at step 5, when `groups.json` lists at least one group. The coordinator wri
 
 - A group links records of different agents on the same file whose lines intersect. GAP and FYI records never appear in one.
 - A group can chain: two records of one agent may sit in a group because a third record of another agent overlaps both.
-- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion.
+- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion and before any rating.
 
 ## Shape
 
@@ -30,7 +30,7 @@ One decision per group. `items` partitions the group's keys into subsets; each s
 
 ## What the scripts decide
 
-- The item severity follows convergence. It starts at the highest severity among the members, `NIT` included,
+- The item severity follows convergence. It starts at the highest severity among the members, each counted at its rated severity when [severity.md](severity.md) rated it and at the agent's otherwise, `NIT` included,
   and climbs one tier per distinct agent beyond the first: two agents raise it one tier, three raise it two,
   capped at `BLOCK`. Only members whose severity is `BLOCK`, `HIGH`, `MEDIUM`, `LOW` or `NIT` count: a question,
   a gap or a note never converges, and never lifts an item. An item that rose reports

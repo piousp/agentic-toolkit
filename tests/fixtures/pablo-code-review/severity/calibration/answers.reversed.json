@@ -1,0 +1,99 @@
+{
+  "schema": "pablo-code-review/severity/v1",
+  "request": "@REQUEST@",
+  "status": "rated",
+  "model": {
+    "provider": "example",
+    "id": "classifier-a"
+  },
+  "responses": [
+    {
+      "request": 1,
+      "stopReason": "stop",
+      "errorMessage": null,
+      "answers": {
+        "f1": {
+          "type": "choice",
+          "choice": "BLOCK",
+          "probabilities": {
+            "BLOCK": 0.72,
+            "HIGH": 0.2,
+            "MEDIUM": 0.05,
+            "LOW": 0.02,
+            "NIT": 0.01
+          },
+          "confidence": 0.72
+        },
+        "f2": {
+          "type": "choice",
+          "choice": "LOW",
+          "probabilities": {
+            "BLOCK": 0.03,
+            "HIGH": 0.08,
+            "MEDIUM": 0.25,
+            "LOW": 0.6,
+            "NIT": 0.04
+          },
+          "confidence": 0.6
+        },
+        "f3": {
+          "type": "choice",
+          "choice": "MEDIUM",
+          "probabilities": {
+            "BLOCK": 0.05,
+            "HIGH": 0.12,
+            "MEDIUM": 0.55,
+            "LOW": 0.25,
+            "NIT": 0.03
+          },
+          "confidence": 0.55
+        },
+        "f4": {
+          "type": "choice",
+          "choice": "NIT",
+          "probabilities": {
+            "BLOCK": 0.03,
+            "HIGH": 0.05,
+            "MEDIUM": 0.12,
+            "LOW": 0.25,
+            "NIT": 0.55
+          },
+          "confidence": 0.55
+        }
+      },
+      "usage": null
+    },
+    {
+      "request": 2,
+      "stopReason": "stop",
+      "errorMessage": null,
+      "answers": {
+        "f5": {
+          "type": "choice",
+          "choice": "BLOCK",
+          "probabilities": {
+            "BLOCK": 0.85,
+            "HIGH": 0.08,
+            "MEDIUM": 0.04,
+            "LOW": 0.02,
+            "NIT": 0.01
+          },
+          "confidence": 0.85
+        },
+        "f6": {
+          "type": "choice",
+          "choice": "HIGH",
+          "probabilities": {
+            "BLOCK": 0.08,
+            "HIGH": 0.55,
+            "MEDIUM": 0.3,
+            "LOW": 0.04,
+            "NIT": 0.03
+          },
+          "confidence": 0.55
+        }
+      },
+      "usage": null
+    }
+  ]
+}

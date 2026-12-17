@@ -6,10 +6,11 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from report_parsers import NO_LOCATION, Location, Severity, parse_location
+from report_parsers import NO_LOCATION, SCALE, Location, Severity, parse_location
 from review_model import DIFF_HEADER, INTERPRETATION_SCHEMA, candidate_ids, unquoted
 
 FILE = "interpretation.json"
@@ -936,7 +937,29 @@ def summary_lines(manifest: dict, items_doc: dict, title: str) -> list[str]:
     ]
     if manifest["worktree_head"] is not None and manifest["worktree_head"] != head:
         lines.append(f"- Working tree: {manifest['worktree_head'][:7]}, not the reviewed head {head[:7]}")
+    if "ratings" in items_doc:
+        lines.append(severity_line(items_doc["ratings"]["decisions"]))
     return lines
+
+
+def severity_line(decisions: list[dict]) -> str:
+    """The line of a rated round: how many findings the model rated and how each decision ended."""
+    count = Counter(decision["outcome"] for decision in decisions)
+    abstained = count["tie"] + count["below_floor"]
+    return (
+        f"- Severity: rated by a decision model; {len(decisions)} findings: "
+        f"{count['changed']} changed, {count['confirmed']} confirmed, {abstained} abstained, {count['failed']} failed"
+    )
+
+
+def rated_line(members: list[dict]) -> str | None:
+    """The members the decision model moved to another level of the scale, or None when it moved none."""
+    moved = [
+        f"{member['source']} {member['ref']} {member['agent_severity']} -> {member['severity']}"
+        for member in members
+        if member["severity"] in SCALE and member["severity"] != member["agent_severity"]
+    ]
+    return "Rated by the decision model: " + "; ".join(moved) if moved else None
 
 
 def header_block(manifest: dict, items_doc: dict, interpretation: dict, comments: dict | None) -> str:
@@ -1060,6 +1083,9 @@ def item_head(item: dict, places: Places) -> list[str]:
         lines.append("Locations: " + ", ".join(places.link(Location(**location)) for location in item["locations"]))
     if item["demoted_from"]:
         lines.append(f"Outside the diff: reported as {item['demoted_from']}")
+    rated = rated_line(item["members"])
+    if rated:
+        lines.append(rated)
     if item.get("raised_from"):
         lines.append(f"Converged: raised from {item['raised_from']}")
     return lines

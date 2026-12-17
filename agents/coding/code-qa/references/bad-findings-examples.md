@@ -8,7 +8,7 @@ the report, then close them. The point is discipline, not a bug catalog to patte
 
 **Bad:**
 ```
-1. [HIGH] services/pricing/Calculator.kt:40: unusual quantities produce wrong totals
+1. [MEDIUM] services/pricing/Calculator.kt:40: unusual quantities produce wrong totals
 ```
 
 **Why it fails:** breaks the agent's rule that every finding needs a
@@ -18,7 +18,7 @@ wrong output. No one can verify it and no one can fix from it.
 **Reported properly:** promote it with named inputs, or downgrade to a doubt if the scenario
 cannot be built:
 ```
-1. [HIGH] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a free line
+1. [MEDIUM] services/pricing/Calculator.kt:40: quantity 0 is no longer rejected and becomes a free line
    Failure scenario: quantity = 0, unitPrice = 10; the removed `quantity < 1` check no
    longer fires, line 40 computes 0 * 10 = 0 and InvoiceBuilder bills a 0.00 line → a
    zero-quantity line reaches the invoice instead of being rejected.
@@ -119,7 +119,7 @@ HIGH; this has neither.
 ```
 
 **Why it fails:** no consumer of the backoff value was traced, so the blast radius is unknown.
-HIGH requires "wrong output for a traced consumer"; without one the severity is not justified.
+HIGH requires "every input on a path real use takes, default or not, now gets wrong output for a traced consumer"; without one the severity is not justified.
 
 **Reported properly:** trace the caller first; with no traced consumer it is not HIGH. When
 the ticket asks for the new multiplier and the diff removes no assertion, it is not a
@@ -134,7 +134,7 @@ deliberate behavior change: a MEDIUM finding written as "before → after: inten
 
 **Bad:**
 ```
-7. [HIGH] services/pricing/DealPicker.kt:28: input order changes the decision
+7. [MEDIUM] services/pricing/DealPicker.kt:28: input order changes the decision
    Failure scenario: the caller reorders deals before calling bestDeal
    Lens: oracle
 ```
@@ -161,7 +161,7 @@ line, the author cannot find the defect and the reviewer cannot verify it.
 
 **Reported properly:**
 ```
-8. [HIGH] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
+8. [MEDIUM] services/ledger/Account.kt:19: non-atomic read-modify-write replaces the atomic update
    Failure scenario: two POST /accounts/77/credit requests of 50 arrive together; both read
    100 before either writes → final balance 150 instead of 200.
    Evidence: Account.kt:19-21 (diff); AccountController.kt:52 maps POST /credit to credit()

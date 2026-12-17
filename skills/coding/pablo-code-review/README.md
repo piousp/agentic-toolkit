@@ -218,6 +218,8 @@ flowchart TD
     collect -->|"report malformed: dispatch that agent again"| dispatch
     collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
     collect --> finalize
+    collect -.->|"on request: findings to rate"| severity["severity<br/>codemode and a classifier"]
+    severity -.-> finalize
     merge --> finalize["finalize<br/>ids, severities, order"]
     finalize --> mode{"mode"}
     mode -->|"code-review"| findings["findings"]
@@ -251,6 +253,7 @@ prints a plan and writes nothing.
   `agents/coding/` in this repository. Without one of them the round stops at exit
   4, after `collect`.
 - `python3`, for the script that runs every step.
+- On request only, for `severity`: the `codemode` tool and a classifier registered in pi, a local one included. Without either, the agents' severities stand. See [Severity by a decision model](#severity-by-a-decision-model).
 - `gh`, authenticated, when the target is a PR URL, and nothing else: the diff, the PR text, the
   existing comments and the temporary clone all come through it. No local clone is needed, because
   `prepare` clones the repository at the PR head by itself. Posting is the one moment a command
@@ -273,7 +276,7 @@ prints a plan and writes nothing.
 - One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
   file beside each when that round was read in `code-review` too.
 - The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the three
-  saved reports, the manifest, the parsed records, the groups, the items and, for `pr-review`,
+  saved reports, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
   the existing comments and the interpretation template, which `comments` fills with the candidate comments of each item. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
 - Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
@@ -306,6 +309,8 @@ invented id, and every rule they can measure; passing them says the file is well
 reasoning is right. No script reads the diff to see whether two records share a cause, or whether a
 draft comment matches the comment already on the line.
 
+The severity a decision model rates is no file you write, and it is checked for shape only: `finalize` rejects a `severity.json` that breaks its contract and cannot tell whether the model's answer is right. The floors are policy, and they are yours to set from your own labels.
+
 Matching the comments already on the pull request is part of the second one. `comments` writes each
 item's candidates into `interpretation.template.json` as `candidates`: the inline comments on the
 item's file or on a related file (the same extension, one name ending with the other at a word
@@ -322,6 +327,24 @@ confirm dialog is what authorizes it, with the action you chose, and the page an
 out. `postit <work> --selection FILE` is the dry run of the same rules: it prints one line per
 comment with its id, its severity, its location, `edited: true` or `edited: false` and its body, and
 `location: general` for a comment with no line to land on, then a last line with the action, the inline and general counts and the review body it would send, and it posts nothing.
+
+## Severity by a decision model
+
+Opt-in: it runs only when you ask for it. The agents each propose a severity; a decision model can rate the same findings again, and `finalize` applies its answer where it is clear and keeps the agent's severity where it is not. The step writes `severity.request.json` (script-written), `severity.json` (the classifier's answers, written by the coordinator through `codemode`) and, in a rated round, a `ratings` block in `items.json` with one decision per finding. The rules, the script and the failure modes are in [references/severity.md](references/severity.md).
+
+Precondition: a classifier registered in pi, a local one included, and the `codemode` tool. As an example of how one is registered, see [the pi mini extensions](../../../harness/pi-mini-extensions/README.md). The skill holds no provider, model id or credential: the script takes the first classifier the session offers and records it in `severity.json`.
+
+When a rating was asked for and no classifier answers, `finalize` prints one line on stderr, `code-review: severity kept as the agents proposed: no classifier` (or `...: no severity.json` when the script did not run), the report is the one an unrated round writes, and nothing else changes. A round nobody asked to rate writes no request, and `finalize` prints nothing about severity.
+
+A severity changes only when the model's top probability reaches 0.5, and a raise to BLOCK needs 0.7. A tie, a probability under its floor or a failed call keeps the agent's severity. Those two floors are initial. To measure them on rounds already reviewed:
+
+1. `calibrate_severity.py sheet --out DIR <work>...` writes a sheet of findings to label and the requests to rate, the second with the options in reverse order.
+2. The coordinator runs the codemode script of references/severity.md once for `DIR/request.json` and once for `DIR/request.reversed.json`, which write `DIR/answers.json` and `DIR/answers.reversed.json`.
+3. You write the severity you judge right after each `Label:` line of `DIR/sheet.md`; an empty label skips the row.
+4. `calibrate_severity.py report DIR` prints how often the agents and the model agree with your labels, a sweep of each floor, the order sensitivity and the floors it suggests.
+5. You choose the floors. `CHANGE_FLOOR` and `BLOCK_FLOOR` in `scripts/review_severity.py` are the only place accepted floors are frozen.
+
+The sheet holds reviewed code, so it stays outside any repository: `sheet` refuses an `--out` inside the one that holds the skill.
 
 ## Two things that will cost you
 

@@ -6,10 +6,22 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: a pi extension that registers a local and a remote System One decision server as classifier models.
 - `scripts/check_report_contract.py`, `tests/fixtures/report-contract/`: a check that the report contract block of code-reviewer, code-qa and tests-reviewer is byte for byte identical.
+- `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: the label policy of the decision model rating, with its change and block floors, the tie rule and the abstention of a failed call.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: a `severity` subcommand that writes the request a decision model rates, one question per finding with a state built under a byte budget.
+- `skills/coding/pablo-code-review/scripts/code_review.py`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/`: finalize reads `severity.json`, applies the severities the decision model decided before the merge and the convergence, records them as `ratings` in `items.json` and prints a one-line summary on stderr.
+- `skills/coding/pablo-code-review/scripts/calibrate_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/calibration/`: a `sheet` command that samples findings of past rounds into a Markdown sheet to label without the agents' severities and writes the request a decision model rates, in the scale order and reversed.
+- `skills/coding/pablo-code-review/scripts/calibrate_severity.py`, `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/severity/calibration/`: a `report` command that reads the labeled sheet and the model's answers and prints the agreement with the labels, the change and block floor sweeps, the suggested floors and the order sensitivity; `sheet` writes its rows ordered by question id so the order does not reveal the agents' severities.
+- `skills/coding/pablo-code-review/references/severity.md`: how the coordinator rates severities with a classifier through one codemode script, the label rule, the failure modes and the calibration procedure.
 
 ### Changed
 
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/severity.md`, `tests/run_tests.sh`: the rating by a decision model runs only when the user asks for it.
+- `harness/README.md`: points to `pi-mini-extensions/`, whose extensions are copied into the agent's extensions directory by hand.
+- `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/planner/AGENT.md`: a longer `timeoutMs` for the agents that ran out of time on long reviews.
+- `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/findings-examples.md`, `agents/coding/tests-reviewer/references/mutations.md`, `agents/coding/tests-reviewer/references/doctrine.md`, `tests/run_tests.sh`: the severity rubric keeps only a broken suite at BLOCK, rates a vacuous test HIGH and the test form findings LOW, and the references follow.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the gate line says a Naming clarity LOW carries the full label set of a non-NIT finding, and only the Consistency and Comments NITs carry just Section, Rule and Evidence.
 - `agents/coding/code-reviewer/AGENT.md`: the report follows the shared contract with BLOCK to NIT, Open Questions, notes and a PASS, NEEDS WORK or BLOCK verdict.
 - `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md`, `agents/coding/code-qa/references/prescriptions-examples.md`: the report follows the shared contract with the Evidence and Fix labels.
 - `agents/coding/tests-reviewer/AGENT.md`, `agents/coding/tests-reviewer/references/findings-examples.md`, `agents/coding/tests-reviewer/references/doctrine.md`: the report follows the shared contract and cost-and-style findings are NIT.
@@ -19,6 +31,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `AGENTS.md`, `scripts/pre_push.sh`, `.github/workflows/ci.yml`, `docs/conventions.md`, `docs/installation.md`: the report contract check joins the checks, the hook and CI, and the docs count seven offline checks.
 - `agents/coding/README.md`: a MEDIUM, LOW or NIT finding never opens a fix dispatch.
 - `tests/run_tests.sh`, `tests/fixtures/pablo-code-review/reports/`, `tests/fixtures/pablo-code-review/pipeline/`: the tests and fixtures cover the shared contract, convergence and the verdict rule.
+- `skills/coding/pablo-code-review/scripts/review_render.py`, `tests/run_tests.sh`: the report and the findings file name the members a decision model moved under their item and add a Severity line with the counts of a rated round.
+- `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`, `skills/coding/pablo-code-review/references/merge.md`: the docs wire the optional severity rating into step 4 and describe the rated severity, the third judgment file and the calibration.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/tests-reviewer/AGENT.md`, `skills/coding/pablo-code-review/scripts/review_severity.py`, `tests/run_tests.sh`: the severity Scale defines each level by the wrong result and the paths real use takes, not by the merge or by intent, and the decision model's instruction text follows it; the definitions are validated by structure, not by agreement data.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: a naming finding is LOW, so the NIT bullet, the gate line, the Naming clarity row and its heading follow the Scale.
+- `agents/coding/code-reviewer/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/findings-examples.md`, `agents/coding/code-qa/references/bad-findings-examples.md`, `agents/coding/code-qa/references/prescriptions-examples.md`, `tests/run_tests.sh`: a HIGH needs every input on a path real use takes, and the code-qa examples whose trigger is a particular value, state or timing are MEDIUM.
+- `agents/coding/code-reviewer/AGENT.md`, `tests/run_tests.sh`: the Red Flags races and hidden shared state are rated by the Scale, and the row allows BLOCK, HIGH and MEDIUM.
 
 ## 2026-12-15
 

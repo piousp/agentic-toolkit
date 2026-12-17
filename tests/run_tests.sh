@@ -145,6 +145,110 @@ tmp="$(mktemp -d)"
 expect "check_report_contract: a root that is not a directory is an environment error" 2 python3 scripts/check_report_contract.py --root "$tmp/none"
 rm -rf "$tmp"
 
+# agents scale.
+# The three reviewer agents rate by one Scale: each lane rubric names what reaches each severity.
+# as_py <label> <python>: runs the snippet after the helpers below; an assertion that fails is the failure.
+AS_PRE='
+import re, sys
+def read(p):
+    return open(p, encoding="utf-8").read()
+def para(text, start):
+    i = text.index(start)
+    j = text.find("\n\n", i)
+    return text[i:j if j >= 0 else len(text)]
+def bullet(text, start):
+    i = text.index(start)
+    m = re.search(r"\n\s*- |\n\n", text[i + 1:])
+    return " ".join(text[i:i + 1 + m.start() if m else len(text)].split())
+def section(text, heading):
+    i = text.index("\n" + heading + "\n")
+    m = re.search(r"\n## ", text[i + 1:])
+    return text[i:i + 1 + m.start()] if m else text[i:]
+CR = read("agents/coding/code-reviewer/AGENT.md")
+QA = read("agents/coding/code-qa/AGENT.md")
+QA_REFS = [read("agents/coding/code-qa/references/" + n) for n in ("findings-examples.md", "bad-findings-examples.md", "prescriptions-examples.md")]
+'
+as_py() {
+  expect "$1" 0 python3 -c "$AS_PRE
+$2"
+}
+as_py "agents scale: code-reviewer names the Naming clarity table row rates LOW" '
+row = [l for l in CR.splitlines() if l.startswith("| Naming clarity |")]
+assert len(row) == 1, row
+cells = [c.strip() for c in row[0].strip().strip("|").split("|")]
+assert cells[1:3] == ["LOW", "LOW"], cells'
+as_py "agents scale: code-reviewer names the Naming clarity heading reads LOW" '
+assert "\n### Naming clarity (LOW)\n" in CR'
+as_py "agents scale: code-reviewer names the NIT bullet of Severity lacks naming" '
+nit = para(section(CR, "## Severity"), "- **NIT**")
+assert "naming" not in nit.lower(), nit'
+as_py "agents scale: code-reviewer names the gate line keeps a Naming clarity LOW" '
+gate = para(CR, "NITs (").replace("\n", " ")
+assert "Naming," not in gate, gate
+assert "Naming clarity LOW" in gate, gate'
+as_py "agents scale: code-reviewer names the gate line says a LOW carries the full label set" '
+gate = para(CR, "survive the gate").replace("\n", " ")
+assert "full label set" in gate, gate
+nits, low = gate.split(";", 1)
+assert "Naming clarity LOW" in low, gate
+assert "Section, Rule and Evidence" in nits, gate
+assert "Section, Rule and Evidence" not in low, gate'
+
+as_py "agents scale: code-reviewer high needs every input on a real path" '
+high = bullet(section(CR, "## Severity"), "- **HIGH**")
+assert "every input on a path real use takes" in high, high'
+as_py "agents scale: code-qa high needs every input on the path" '
+rubric = bullet(QA, "  - **HIGH**:")
+assert "every input" in rubric, rubric
+assert "non-default path now produces" not in rubric, rubric
+quoting = [l for r in QA_REFS for l in r.splitlines() if "wrong output for a traced consumer" in l and "HIGH requires" in l]
+assert quoting, "no references line quotes the HIGH clause"
+assert all("every input" in l for l in quoting), quoting'
+as_py "agents scale: code-reviewer red flags rate a race by the Scale" '
+row = [l for l in CR.splitlines() if l.startswith("| Red Flags |") and l.count("|") >= 6]
+assert len(row) == 1, row
+cells = [c.strip() for c in row[0].strip().strip("|").split("|")]
+assert cells[2] == "BLOCK, HIGH, MEDIUM", cells
+flags = section(CR, "## Checklist")
+for start in ("- Non-deterministic code", "- Hidden mutable shared state"):
+    item = bullet(flags, start)
+    assert "rated by the Scale" in item, item'
+as_py "agents scale: tests-reviewer block is only a broken suite" '
+TR = read("agents/coding/tests-reviewer/AGENT.md")
+block = bullet(section(TR, "## Findings discipline"), "  - **BLOCK**:")
+assert "stale reference" in block, block
+assert "passes regardless of any mutation" not in block, block'
+as_py "agents scale: tests-reviewer test form findings are LOW" '
+TR = read("agents/coding/tests-reviewer/AGENT.md")
+rubric = section(TR, "## Findings discipline")
+low = bullet(rubric, "  - **LOW**:")
+nit = bullet(rubric, "  - **NIT**:")
+for word in ("implementation-coupled", "named for HOW", "failure message"):
+    assert word in low, low
+assert "failure message" not in nit, nit'
+as_py "agents scale: tests-reviewer references rate a vacuous test HIGH and a vague failure message LOW" '
+refs = "agents/coding/tests-reviewer/references/"
+muts = [l for l in read(refs + "mutations.md").splitlines() if "claims to cover" in l or "false claim of coverage" in l]
+assert muts, "no mutations.md line states the vacuous test claim"
+assert all("BLOCK" not in l for l in muts), muts
+msg = [l for l in read(refs + "doctrine.md").splitlines() if "does not localize the defect" in l]
+assert msg, "no doctrine.md line names the failure message"
+assert all("LOW" in l and "NIT" not in l for l in msg), msg
+suite = [l for l in read(refs + "suite.md").splitlines() if "that reference resolves at" in l]
+assert suite, "no suite.md line states the broken suite finding"
+assert all("BLOCK" in l for l in suite), suite'
+as_py "agents scale: tests-reviewer references agree with the rubric" '
+import re
+refs = "agents/coding/tests-reviewer/references/"
+ex = " ".join(read(refs + "findings-examples.md").split())
+assert not re.search(r"BLOCK[^.]*claims to cover", ex), "findings-examples.md rates the vacuous test BLOCK"
+dup = [l for l in read(refs + "findings-examples.md").splitlines() if "the setup repeats" in l]
+assert dup, "no findings-examples.md line holds the rejected duplication example"
+assert all("[MEDIUM]" not in l for l in dup), dup
+mut = " ".join(read(refs + "mutations.md").split())
+skipped = mut[mut.index("**Skipped**"):mut.index("Two near misses")]
+assert "path real use takes" in skipped, skipped'
+
 expect "check_overlap reports a high overlap" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/high.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap accepts distinct artifacts" 0 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/none.json" skills/demo/demo-a/SKILL.md
 
@@ -1603,7 +1707,7 @@ severities = lambda cell: tuple(word.strip() for word in cell.split(","))
 blocks = tuple(row[0] for row in rows if "BLOCK" in severities(row[2]))
 nits = tuple(row[0] for row in rows if "NIT" in severities(row[2]))
 same = (tags == report_parsers.TAGS and ordered == report_parsers.CR_LABELS and blocks == report_parsers.BLOCK_SECTIONS
-        and nits == report_parsers.NIT_SECTIONS and tuple(row[0] for row in rows) == report_parsers.SECTIONS)
+        and nits == tuple(name for name in report_parsers.NIT_SECTIONS if name != "Naming clarity") and tuple(row[0] for row in rows) == report_parsers.SECTIONS)
 print("same" if same else f"differ tags {tags} labels {ordered} blocks {blocks} nits {nits} against {report_parsers.TAGS} {report_parsers.CR_LABELS} {report_parsers.BLOCK_SECTIONS} {report_parsers.NIT_SECTIONS}")
 PY
 )"
@@ -2703,6 +2807,565 @@ status2=$?
 pr_report "pablo-code-review finalize: a tests-reviewer BLOCK round with no BLOCK or HIGH item is NEEDS WORK" \
   "$([ "$status" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate.out")" = 'code-review: finalize ok; items: 2; verdict: NEEDS WORK' ] && [ "$counts" = 'BLOCK=0,HIGH=0,MEDIUM=1,LOW=1,NIT=0,GAP=0,QUESTION=0,FYI=0' ] && [ "$status2" -eq 0 ] && [ "$(cat "$pr_c_root/fin-gate-notests.out")" = 'code-review: finalize ok; items: 2; verdict: PASS' ] && echo 1 || echo 0)" \
   "exit $status/$status2, counts '$counts', outputs $(cat "$pr_c_root/fin-gate.out") / $(cat "$pr_c_root/fin-gate-notests.out")"
+
+# pablo-code-review severity.
+sv_scripts="$ROOT/skills/coding/pablo-code-review/scripts"
+# sv_py <python statements>: runs them with review_severity importable, the floors F = 0.5/0.7 and `show(decision)` defined.
+sv_py() {
+  python3 - "$sv_scripts" "$1" <<'PY' 2>&1 || echo 0
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from review_severity import *
+F = Floors(0.5, 0.7)
+def d(agent, probabilities, floors=F):
+    return decide("cr.F1", "f1", agent, probabilities, floors)
+def show(x):
+    return "|".join(str(v) for v in (x.outcome.value, x.label, x.floor, x.decided))
+exec(sys.argv[2])
+PY
+}
+
+got="$(sv_py 'print(show(d("HIGH", {"MEDIUM": 0.78, "HIGH": 0.12, "LOW": 0.05, "BLOCK": 0.03, "NIT": 0.02})))')"
+pr_report "pablo-code-review severity: decide: the top label above the change floor replaces the agent's severity" \
+  "$([ "$got" = 'changed|MEDIUM|0.5|MEDIUM' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("MEDIUM", {"MEDIUM": 0.8, "HIGH": 0.1, "LOW": 0.05, "BLOCK": 0.03, "NIT": 0.02})))')"
+pr_report "pablo-code-review severity: decide: the top label equal to the agent's severity is confirmed" \
+  "$([ "$got" = 'confirmed|MEDIUM|0.5|MEDIUM' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'x = d("LOW", {"HIGH": 0.4, "MEDIUM": 0.4, "LOW": 0.1, "BLOCK": 0.05, "NIT": 0.05}); print(show(x), x.error)')"
+pr_report "pablo-code-review severity: decide: labels sharing the top probability are a tie and the agent's severity stands" \
+  "$([ "$got" = 'tie|None|None|LOW None' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("LOW", {"MEDIUM": 0.45, "LOW": 0.35, "HIGH": 0.1, "BLOCK": 0.05, "NIT": 0.05})))')"
+pr_report "pablo-code-review severity: decide: a top label below the change floor keeps the agent's severity" \
+  "$([ "$got" = 'below_floor|None|0.5|LOW' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("HIGH", {"MEDIUM": 0.5, "HIGH": 0.3, "LOW": 0.2})))')"
+pr_report "pablo-code-review severity: decide: a top label exactly at the change floor counts" \
+  "$([ "$got" = 'changed|MEDIUM|0.5|MEDIUM' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("HIGH", {"BLOCK": 0.69, "HIGH": 0.2, "MEDIUM": 0.11})), show(d("HIGH", {"BLOCK": 0.7, "HIGH": 0.2, "MEDIUM": 0.1})))')"
+pr_report "pablo-code-review severity: decide: raising to BLOCK needs the block floor, reached exactly at 0.7" \
+  "$([ "$got" = 'below_floor|None|0.7|HIGH changed|BLOCK|0.7|BLOCK' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("BLOCK", {"HIGH": 0.55, "BLOCK": 0.3, "MEDIUM": 0.1, "LOW": 0.03, "NIT": 0.02})), show(d("BLOCK", {"BLOCK": 0.55, "HIGH": 0.3, "MEDIUM": 0.15})))')"
+pr_report "pablo-code-review severity: decide: lowering from BLOCK and confirming BLOCK use the change floor" \
+  "$([ "$got" = 'changed|HIGH|0.5|HIGH confirmed|BLOCK|0.5|BLOCK' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(show(d("HIGH", {"MEDIUM": 0.9})), show(d("MEDIUM", {"MEDIUM": 0.9})))')"
+pr_report "pablo-code-review severity: decide: a label missing from the probabilities reads zero" \
+  "$([ "$got" = 'changed|MEDIUM|0.5|MEDIUM confirmed|MEDIUM|0.5|MEDIUM' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py '
+bad = [{"CRITICAL": 0.9}, {"HIGH": "0.9"}, {"HIGH": True}, {"HIGH": 1.2}, {"HIGH": -0.1}, None]
+rows = [d("HIGH", b) for b in bad] + [failed("cr.F1", "f1", "HIGH", "no answer for f1")]
+print(";".join("|".join(str(v) for v in (x.outcome.value, x.decided, x.label, x.floor, x.probabilities, x.error)) for x in rows))')"
+pr_report "pablo-code-review severity: decide: unreadable probabilities fail the finding, name the problem and keep the agent's severity" \
+  "$([ "$got" = 'failed|HIGH|None|None|None|unknown label CRITICAL;failed|HIGH|None|None|None|HIGH is not a number;failed|HIGH|None|None|None|HIGH is not a number;failed|HIGH|None|None|None|HIGH is outside 0 to 1;failed|HIGH|None|None|None|HIGH is outside 0 to 1;failed|HIGH|None|None|None|probabilities is not an object;failed|HIGH|None|None|None|no answer for f1' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_py 'print(CHANGE_FLOOR, BLOCK_FLOOR, STATE_BYTES, FIELD_BYTES, DIFF_BYTES, CONTEXT_LINES, floors_problems(Floors(CHANGE_FLOOR, BLOCK_FLOOR)), floors_problems(Floors(0.7, 0.5)), floors_problems(Floors(0, 0.5)), floors_problems(Floors(0.5, 1.2)), floors_problems(Floors(0.5, 0.5)), INSTRUCTIONS.count("finding {id}"), INSTRUCTIONS.count("{id}"))')"
+pr_report "pablo-code-review severity: decide: the shipped floors are 0.5 and 0.7, the budgets are fixed and floors outside 0 < change <= block <= 1 are a problem" \
+  "$([ "$got" = "0.5 0.7 16384 1500 2000 3 [] ['--change-floor and --block-floor need 0 < change <= block <= 1'] ['--change-floor and --block-floor need 0 < change <= block <= 1'] ['--change-floor and --block-floor need 0 < change <= block <= 1'] [] 3 4" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$sv_scripts" "$ROOT/agents/coding/code-reviewer/AGENT.md" <<'PY' 2>&1 || echo 0
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from review_severity import CRITERIA
+text = open(sys.argv[2], encoding="utf-8").read()
+block = text.split("<!-- REPORT-CONTRACT:BEGIN -->")[1].split("<!-- REPORT-CONTRACT:END -->")[0]
+scale = block.split("### Scale")[1].split("\n### ")[0].split("\n\n")
+bullets = [p for p in scale if p.startswith("- ")][0].split("\n- ")
+found = {}
+for bullet in bullets:
+    name, definition = bullet.removeprefix("- ").split(": ", 1)
+    found[name] = " ".join(line.strip() for line in definition.splitlines())
+print(1 if list(found) == ["BLOCK", "HIGH", "MEDIUM", "LOW", "NIT"] and found == CRITERIA and list(CRITERIA) == list(found) else 0)
+PY
+)"
+pr_report "pablo-code-review severity: decide: the criteria are the Scale of the report contract word for word, in scale order" \
+  "$([ "$got" = 1 ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$sv_scripts" <<'PY' 2>&1 || echo 0
+import sys
+sys.path.insert(0, sys.argv[1])
+from review_severity import CRITERIA
+print(1 if not any("merg" in text or "intent" in text for text in CRITERIA.values()) else 0)
+PY
+)"
+pr_report "pablo-code-review severity: decide: no criterion defines a severity by the merge or by intent" \
+  "$([ "$got" = 1 ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$ROOT/agents/coding/code-reviewer/AGENT.md" <<'PY' 2>&1 || echo 0
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+block = text.split("<!-- REPORT-CONTRACT:BEGIN -->")[1].split("<!-- REPORT-CONTRACT:END -->")[0]
+scale = " ".join(line.strip() for line in ("### Scale" + block.split("### Scale")[1].split("\n### ")[0]).splitlines() if line.strip())
+needles = ("A BLOCK stops the merge until fixed or refuted with evidence; a HIGH is fixed before merge.", "at most HIGH")
+print(1 if all(needle in scale for needle in needles) else 0)
+PY
+)"
+pr_report "pablo-code-review severity: decide: the contract Scale says what a BLOCK and a HIGH require and caps a test finding at HIGH" \
+  "$([ "$got" = 1 ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$sv_scripts" <<'PY' 2>&1 || echo 0
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from review_severity import INSTRUCTIONS
+needles = ("it is never BLOCK", "A finding about a name is LOW", "when two fit, choose the lower", "does not count")
+print(1 if all(needle in INSTRUCTIONS for needle in needles) and not re.search(r"\bf\d+\b", INSTRUCTIONS) else 0)
+PY
+)"
+pr_report "pablo-code-review severity: decide: the instructions cap a test finding, rate a name LOW, pick the lower of two and name no finding id" \
+  "$([ "$got" = 1 ] && echo 1 || echo 0)" "got '$got'"
+
+# pablo-code-review severity: request. The collected pipeline fixture holds 17 records; seven carry a severity from BLOCK to NIT.
+# sv_run <name> [severity options...]: a collected work dir with `severity` run on it; sets $sv_work, $sv_status and $sv_out.
+sv_run() {
+  local name="$1"
+  shift
+  sv_work="$(pr_collected "sv-$name")"
+  sv_out="$(python3 "$code_review" severity "$sv_work" "$@" 2>&1)"
+  sv_status=$?
+}
+# sv_req <work> <python statements over text, doc and state(key)>: runs them on the request file of the work dir.
+sv_req() {
+  python3 - "$1/severity.request.json" "$2" <<'PY' 2>&1 || echo 0
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+doc = json.loads(text)
+def state(key):
+    question = [f["question"] for f in doc["findings"] if f["key"] == key][0]
+    return doc["requests"][0]["context"]["state"]["findings"][question]
+exec(sys.argv[2])
+PY
+}
+
+sv_run asked
+got="$(sv_req "$sv_work" 'print(",".join("=".join([f["question"], f["key"]]) for f in doc["findings"]), len(doc["requests"]))')"
+pr_report "pablo-code-review severity: request: only findings from BLOCK to NIT are asked, in records order, in one request" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = 'f1=tr.F2,f2=cr.F4,f3=qa.F2,f4=cr.F2,f5=cr.F3,f6=qa.F1,f7=qa.F3 1' ] && [ "$sv_out" = "code-review: severity request $sv_work/severity.request.json; answers $sv_work/severity.json; findings: 7; requests: 1" ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', output $sv_out"
+
+got="$(sv_py '
+from report_parsers import Location, Record
+def make(source, severity, fields=(("Evidence", "e"),)):
+    return Record("x.F1", source, "F1", severity, severity, "t", (Location("a.ts", 1, 1),), fields, None)
+print([rated(make("code-qa", s)) for s in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "QUESTION", "GAP", "FYI")], rated(make("code-reviewer", "LOW")), rated(make("tests-reviewer", "LOW")), rated(make("refactor-planner", "LOW")))')"
+pr_report "pablo-code-review severity: request: rated reads the severity and the source of a record" \
+  "$([ "$got" = '[True, True, True, True, True, False, False, False] True True False' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_req "$sv_work" '
+allowed = {"location", "summary", "evidence", "trigger", "impact", "failure_scenario", "mutation", "fix", "diff"}
+states = doc["requests"][0]["context"]["state"]["findings"].values()
+print(all(set(one) <= allowed for one in states), "agent_severity" in text, any("Section" in one or "Rule" in one or "Gate" in one or "Lens" in one for one in states))')"
+pr_report "pablo-code-review severity: request: the state holds only the allowlisted keys and never a severity" \
+  "$([ "$got" = 'True False False' ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_req "$sv_work" '
+for key in ("cr.F2", "qa.F1", "tr.F2", "cr.F4"):
+    print(key, ",".join(state(key)))
+print(state("cr.F2")["location"], state("qa.F1")["location"], state("cr.F2")["summary"])
+print(state("cr.F2")["evidence"], "|", state("cr.F2")["fix"])')"
+want='cr.F2 location,summary,evidence,trigger,impact,fix,diff
+qa.F1 location,summary,evidence,failure_scenario,fix,diff
+tr.F2 location,summary,evidence,mutation,fix,diff
+cr.F4 location,summary,evidence,diff
+src/order.ts:12 src/pay.ts:30-32 The catch block returns an empty total
+`catch (e) { return 0; }` at src/order.ts:12, read in this run | rethrow the error or return a failed result the caller checks'
+gotp="$(sv_py '
+from report_parsers import Location, Record
+fields = (("Premises", "p"), ("Prescription", "r"), ("Evidence", "e"), ("Fix", "f"))
+one = Record("x.F1", "code-qa", "F1", "LOW", "LOW", "t", (Location("a.ts", 1, 1),), fields, None)
+plain, cut = projection(one, "")
+aliased, _ = projection(one, "", {**STATE_LABELS, "Premises": "evidence", "Prescription": "fix"})
+print(list(plain), plain["evidence"], plain["fix"], cut, list(aliased), repr(aliased["evidence"]), repr(aliased["fix"]))')"
+pr_report "pablo-code-review severity: request: each lane's labels map to state keys and a label outside the map adds none" \
+  "$([ "$got" = "$want" ] && [ "$gotp" = "['location', 'summary', 'evidence', 'fix'] e f () ['location', 'summary', 'evidence', 'fix'] 'e\\np' 'f\\nr'" ] && echo 1 || echo 0)" \
+  "got '$got' / '$gotp'"
+
+got="$(sv_req "$sv_work" '
+first = doc["requests"][0]["context"]["questions"]["f1"]
+at = [text.index("\"" + name + "\": \"") for name in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")]
+print(list(doc), list(first), list(first["criteria"]), at == sorted(at), first["type"])')"
+pr_report "pablo-code-review severity: request: the file keeps its keys unsorted and the criteria in scale order" \
+  "$([ "$got" = "['schema', 'id', 'source', 'floors', 'budget', 'order', 'findings', 'requests'] ['type', 'instructions', 'criteria'] ['BLOCK', 'HIGH', 'MEDIUM', 'LOW', 'NIT'] True choice" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_req "$sv_work" '
+import re
+asked = doc["requests"][0]["context"]["questions"]["f3"]["instructions"]
+print(asked.count("finding f3"), sorted(set(re.findall(r"\bf\d+\b", asked))), len(re.findall(r"\bf\d+\b", asked)), list(doc["requests"][0]["context"]["questions"]))')"
+pr_report "pablo-code-review severity: request: each question names its own finding" \
+  "$([ "$got" = "3 ['f3'] 4 ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(sv_req "$sv_work" 'print(repr(state("cr.F2")["diff"]))')"
+want="'-  return subtotal;\n+  try {\n+    return subtotal - discountFor(code);\n+  } catch (e) {\n+    return 0;\n+  }\n }'"
+dir="$(pr_work sv-latin1)"
+python3 - "$dir/diff.patch" <<'PY'
+import sys
+path = sys.argv[1]
+data = open(path, "rb").read()
+added = b"+  return order.id;"
+open(path, "wb").write(data.replace(added, added + b" // caf\xe9", 1))
+PY
+python3 "$code_review" collect "$dir" > /dev/null 2>&1
+python3 "$code_review" severity "$dir" > /dev/null 2>&1
+gotl="$(sv_req "$dir" 'print("caf\ufffd" in state("cr.F3")["diff"], "\udce9" in text, "\\udce9" in text)')"
+pr_report "pablo-code-review severity: request: the diff holds the cited lines widened by three and a byte outside UTF-8 becomes U+FFFD" \
+  "$([ "$got" = "$want" ] && [ "$gotl" = 'True False False' ] && echo 1 || echo 0)" "got '$got' / '$gotl'"
+
+sv_run oversize
+python3 - "$sv_work/records.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+for record in doc["records"]:
+    if record["key"] == "tr.F2":
+        record["fields"][0][1] = "\u00e9" * 2500
+json.dump(doc, open(sys.argv[1], "w"), indent=2, ensure_ascii=False)
+PY
+python3 "$code_review" severity "$sv_work" > /dev/null 2>&1
+got="$(sv_req "$sv_work" '
+value = state("tr.F2")["evidence"]
+cut = [f["cut"] for f in doc["findings"] if f["key"] == "tr.F2"][0]
+others = [f["cut"] for f in doc["findings"] if f["key"] != "tr.F2"]
+print(len(value.encode("utf-8")), value[-1], value[:-1] == "\u00e9" * 748, cut, others)')"
+gotd="$(sv_py '
+from report_parsers import Location, Record
+one = Record("x.F1", "code-qa", "F1", "LOW", "LOW", "t", (Location("a.ts", 1, 1),), (), None)
+state, cut = projection(one, "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n+" + "a" * 3000)
+print(len(state["diff"].encode("utf-8")), state["diff"][-1], cut)')"
+pr_report "pablo-code-review severity: request: an oversize field is cut at 1500 bytes and a diff at 2000 on a character boundary ending with an ellipsis" \
+  "$([ "$got" = "1499 … True ['evidence'] [[], [], [], [], [], []]" ] && [ "$gotd" = "2000 … ('diff',)" ] && echo 1 || echo 0)" "got '$got' / '$gotd'"
+
+sv_run split --state-bytes 2000
+got="$(sv_req "$sv_work" '
+sizes = [len(json.dumps(r["context"]["state"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")) for r in doc["requests"]]
+members = [[f["question"] for f in doc["findings"] if f["request"] == r["request"]] for r in doc["requests"]]
+inside = [sorted(r["context"]["state"]["findings"]) for r in doc["requests"]]
+flat = [q for one in members for q in one]
+print(len(doc["requests"]) >= 2, all(size <= 2000 or len(one) == 1 for size, one in zip(sizes, members)), members == inside, flat == ["f1", "f2", "f3", "f4", "f5", "f6", "f7"], doc["budget"]["state_bytes"])')"
+sv_run alone --state-bytes 1
+gota="$(sv_req "$sv_work" 'print(len(doc["requests"]), [f["request"] for f in doc["findings"]], [r["request"] for r in doc["requests"]], [len(r["context"]["state"]["findings"]) for r in doc["requests"]])')"
+pr_report "pablo-code-review severity: request: the state budget splits the findings greedily and a finding over it alone gets its own request" \
+  "$([ "$got" = 'True True True True 2000' ] && [ "$gota" = '7 [1, 2, 3, 4, 5, 6, 7] [1, 2, 3, 4, 5, 6, 7] [1, 1, 1, 1, 1, 1, 1]' ] && echo 1 || echo 0)" "got '$got' / '$gota'"
+
+sv_run bound
+got="$(python3 - "$sv_work" <<'PY'
+import hashlib, json, sys
+work = sys.argv[1]
+text = open(work + "/severity.request.json", encoding="utf-8").read()
+doc = json.loads(text)
+records = open(work + "/records.json", "rb").read()
+rest = {key: value for key, value in doc.items() if key != "id"}
+canonical = json.dumps(rest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+print(doc["source"] == hashlib.sha256(records).hexdigest(), doc["id"] == hashlib.sha256(canonical).hexdigest(), len(doc["id"]))
+PY
+)"
+env PYTHONHASHSEED=1 python3 "$code_review" severity "$sv_work" > /dev/null 2>&1
+cp "$sv_work/severity.request.json" "$sv_work/one.json"
+env PYTHONHASHSEED=2 python3 "$code_review" severity "$sv_work" > /dev/null 2>&1
+cmp -s "$sv_work/one.json" "$sv_work/severity.request.json"
+same=$?
+pr_report "pablo-code-review severity: request: the request is bound to records.json by its source and its id, and stable under hash seeds" \
+  "$([ "$got" = 'True True 64' ] && [ "$same" -eq 0 ] && echo 1 || echo 0)" "got '$got', cmp $same"
+
+sv_run nothing
+python3 - "$sv_work/records.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["records"] = [record for record in doc["records"] if record["severity"] not in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")]
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PY
+sv_out="$(python3 "$code_review" severity "$sv_work" 2>&1)"
+sv_status=$?
+got="$(sv_req "$sv_work" 'print(doc["findings"], doc["requests"])')"
+pr_report "pablo-code-review severity: request: nothing to rate writes an empty request" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = '[] []' ] && [ "$sv_out" = "code-review: severity request $sv_work/severity.request.json; answers $sv_work/severity.json; findings: 0; requests: 0" ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', output $sv_out"
+
+sv_bad="$(pr_collected sv-bad)"
+sv_floors='code-review: --change-floor and --block-floor need 0 < change <= block <= 1'
+got=""
+for args in "--change-floor 0" "--block-floor 0.4" "--change-floor 1.2" "--change-floor abc" "--state-bytes 0" "--state-bytes many"; do
+  out="$(python3 "$code_review" severity "$sv_bad" $args 2>&1)"
+  got="$got$? $out;"
+  [ ! -e "$sv_bad/severity.request.json" ] || got="${got}written;"
+done
+sv_none="$(pr_work sv-norecords)"
+out="$(python3 "$code_review" severity "$sv_none" 2>&1)"
+got="$got$? $out"
+want="2 $sv_floors;2 $sv_floors;2 $sv_floors;2 $sv_floors;2 code-review: --state-bytes needs a positive integer;2 code-review: --state-bytes needs a positive integer;2 code-review: cannot read $sv_none/records.json: [Errno 2] No such file or directory: '$sv_none/records.json'"
+pr_report "pablo-code-review severity: request: bad floors, a bad state budget or an unreadable file exit 2 and write nothing" \
+  "$([ "$got" = "$want" ] && [ ! -e "$sv_none/severity.request.json" ] && echo 1 || echo 0)" "got '$got'"
+
+sv_run floors --change-floor 0.6 --block-floor 0.8 --state-bytes 5000
+got="$(sv_req "$sv_work" 'print(doc["floors"], doc["budget"])')"
+sv_run defaults
+gotd="$(sv_req "$sv_work" 'print(doc["floors"], doc["budget"])')"
+pr_report "pablo-code-review severity: request: the floors and the budgets of the run are recorded in the request" \
+  "$([ "$got" = "{'change': 0.6, 'block': 0.8} {'state_bytes': 5000, 'field_bytes': 1500, 'diff_bytes': 2000, 'context_lines': 3}" ] && [ "$gotd" = "{'change': 0.5, 'block': 0.7} {'state_bytes': 16384, 'field_bytes': 1500, 'diff_bytes': 2000, 'context_lines': 3}" ] && echo 1 || echo 0)" \
+  "got '$got' / '$gotd'"
+
+got="$(sv_py '
+import json
+from report_parsers import SCALE
+reverse = tuple(reversed(SCALE))
+normal = question("f2")
+back = question("f2", reverse)
+print(list(normal["criteria"]), list(back["criteria"]), normal["instructions"] == back["instructions"], normal["type"] == back["type"], normal["criteria"] == dict(back["criteria"]))')"
+pr_report "pablo-code-review severity: request: question takes the order of the options and keeps the wording" \
+  "$([ "$got" = "['BLOCK', 'HIGH', 'MEDIUM', 'LOW', 'NIT'] ['NIT', 'LOW', 'MEDIUM', 'HIGH', 'BLOCK'] True True True" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$sv_work" "$sv_scripts" <<'PY' 2>&1 || echo 0
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import review_model
+from report_parsers import SCALE
+from review_severity import Floors, build_request, request_text
+work = sys.argv[1]
+records = tuple(review_model.record_of(doc) for doc in json.load(open(work + "/records.json"))["records"])
+diff = open(work + "/diff.patch", "rb").read().decode("utf-8", "surrogateescape")
+floors = Floors(0.5, 0.7)
+normal = build_request([(records, diff)], floors, "s")
+default = build_request([(records, diff)], floors, "s", order=SCALE)
+back = build_request([(records, diff)], floors, "s", order=tuple(reversed(SCALE)))
+states = lambda request: [one["context"]["state"] for one in request["requests"]]
+questions = lambda request: [list(one["context"]["questions"]) for one in request["requests"]]
+criteria = lambda request: [list(q["criteria"]) for one in request["requests"] for q in one["context"]["questions"].values()]
+print(normal == default, request_text(normal) == request_text(default), states(normal) == states(back), questions(normal) == questions(back), normal["findings"] == back["findings"], set(map(tuple, criteria(normal))), set(map(tuple, criteria(back))))
+PY
+)"
+pr_report "pablo-code-review severity: request: build_request takes the order of the options and changes nothing else" \
+  "$([ "$got" = "True True True True True {('BLOCK', 'HIGH', 'MEDIUM', 'LOW', 'NIT')} {('NIT', 'LOW', 'MEDIUM', 'HIGH', 'BLOCK')}" ] && echo 1 || echo 0)" "got '$got'"
+
+got="$(python3 - "$sv_work" "$sv_scripts" <<'PY' 2>&1 || echo 0
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import review_model
+from report_parsers import SCALE
+from review_severity import Floors, build_request
+work = sys.argv[1]
+records = tuple(review_model.record_of(doc) for doc in json.load(open(work + "/records.json"))["records"])
+diff = open(work + "/diff.patch", "rb").read().decode("utf-8", "surrogateescape")
+floors = Floors(0.5, 0.7)
+normal = build_request([(records, diff)], floors, "s")
+again = build_request([(records, diff)], floors, "s")
+back = build_request([(records, diff)], floors, "s", order=tuple(reversed(SCALE)))
+print(normal["order"] == list(SCALE), back["order"] == list(reversed(SCALE)), list(normal)[:6], normal["id"] == again["id"], normal["id"] != back["id"])
+PY
+)"
+pr_report "pablo-code-review severity: request: the order of the options is recorded after the budget and moves the id" \
+  "$([ "$got" = "True True ['schema', 'id', 'source', 'floors', 'budget', 'order'] True True" ] && echo 1 || echo 0)" "got '$got'"
+
+# pablo-code-review severity: finalize. Answers fixtures carry @REQUEST@, filled with the id of the request generated for the work dir.
+sv_fix="$FIX/pablo-code-review/severity"
+# sv_fin <name> <answers fixture, or empty for none>: a collected work dir with merge.json, its request, the answers and finalize run;
+# sets $sv_work, $sv_status, $sv_stdout and $sv_stderr.
+sv_fin() {
+  sv_work="$(pr_collected "svf-$1" "$pr_merge")"
+  python3 "$code_review" severity "$sv_work" > /dev/null 2>&1
+  if [ -n "$2" ]; then
+    sed "s#@REQUEST@#$(pr_json "$sv_work/severity.request.json" 'doc["id"]')#g" "$sv_fix/$2" > "$sv_work/severity.json"
+  fi
+  python3 "$code_review" finalize "$sv_work" > "$sv_work/stdout.txt" 2> "$sv_work/stderr.txt"
+  sv_status=$?
+  sv_stdout="$(cat "$sv_work/stdout.txt")"
+  sv_stderr="$(cat "$sv_work/stderr.txt")"
+}
+# sv_items <python statements over doc, the items.json of $sv_work>
+sv_items() {
+  python3 - "$sv_work/items.json" "$1" <<'PY' 2>&1 || echo 0
+import json, sys
+doc = json.load(open(sys.argv[1]))
+exec(sys.argv[2])
+PY
+}
+sv_ids='print(",".join(item["id"] for item in doc["items"]))'
+sv_today='B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2,F3,F4'
+sv_ok="code-review: finalize ok; items: 16; verdict: BLOCK"
+sv_pick='
+by = {d["key"]: d for d in doc["ratings"]["decisions"]}
+def show(key):
+    d = by[key]
+    return "|".join(str(d[name]) for name in ("outcome", "label", "floor", "decided"))'
+
+sv_fin decisive answers/decisive.json
+got="$(sv_items '
+heads = {item["id"]: "+".join(sorted(m["key"] for m in item["members"])) for item in doc["items"][:6]}
+print(",".join(item["id"] for item in doc["items"]))
+print(";".join(f"{k}={v}" for k, v in heads.items()))
+print(doc["items"][1]["raised_from"], doc["verdict"])
+tr = [m for item in doc["items"] for m in item["members"] if m["key"] == "tr.F2"][0]
+print(tr["severity"], tr["agent_severity"])')"
+want='B1,H1,M1,M2,L1,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2,F3,F4
+B1=qa.F1;H1=cr.F2+qa.F2;M1=tr.F2;M2=cr.F3;L1=qa.F3;N1=cr.F4
+MEDIUM BLOCK
+MEDIUM HIGH'
+pr_report "pablo-code-review severity: finalize: decided severities replace the agents' before the merge and the convergence" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = "$want" ] && echo 1 || echo 0)" "exit $sv_status, got '$got', stderr $sv_stderr"
+
+got="$(sv_items "$sv_pick"'
+print(json.dumps(by["tr.F2"], sort_keys=True))
+print(len(doc["ratings"]["decisions"]), [d["question"] for d in doc["ratings"]["decisions"]], all(len(d) == 9 for d in doc["ratings"]["decisions"]))
+print(json.dumps(doc["ratings"]["model"], sort_keys=True), json.dumps(doc["ratings"]["floors"], sort_keys=True), doc["schema"], sorted(doc["ratings"]))')"
+want='{"agent": "HIGH", "decided": "MEDIUM", "error": null, "floor": 0.5, "key": "tr.F2", "label": "MEDIUM", "outcome": "changed", "probabilities": {"BLOCK": 0.03, "HIGH": 0.12, "LOW": 0.05, "MEDIUM": 0.78, "NIT": 0.02}, "question": "f1"}
+7 ['"'"'f1'"'"', '"'"'f2'"'"', '"'"'f3'"'"', '"'"'f4'"'"', '"'"'f5'"'"', '"'"'f6'"'"', '"'"'f7'"'"'] True
+{"id": "classifier-a", "provider": "example"} {"block": 0.7, "change": 0.5} pablo-code-review/items/v1 ['"'"'decisions'"'"', '"'"'floors'"'"', '"'"'model'"'"']'
+pr_report "pablo-code-review severity: finalize: items.json records one decision per finding with the model, the floors and the stderr summary, and stdout is unchanged" \
+  "$([ "$got" = "$want" ] && [ "$sv_stdout" = "$sv_ok" ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 2, confirmed 5, abstained 0, failed 0' ] && echo 1 || echo 0)" \
+  "got '$got', stdout '$sv_stdout', stderr '$sv_stderr'"
+
+sv_fin tie answers/tie.json
+got="$(sv_items "$sv_pick"'
+print(show("tr.F2"), show("cr.F3"))')"
+ids="$(sv_items "$sv_ids")"
+pr_report "pablo-code-review severity: finalize: a tie is an abstention and the agent's severity stands" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = 'tie|None|None|HIGH confirmed|LOW|0.5|LOW' ] && [ "$ids" = "$sv_today" ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 0, confirmed 6, abstained 1, failed 0' ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', ids '$ids', stderr '$sv_stderr'"
+
+sv_fin below answers/below-floor.json
+got="$(sv_items "$sv_pick"'
+print(show("tr.F2"), show("cr.F3"))')"
+ids="$(sv_items "$sv_ids")"
+pr_report "pablo-code-review severity: finalize: a top label below the change floor keeps the agent's severity" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = 'below_floor|None|0.5|HIGH below_floor|None|0.5|LOW' ] && [ "$ids" = "$sv_today" ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 0, confirmed 5, abstained 2, failed 0' ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', ids '$ids', stderr '$sv_stderr'"
+
+sv_fin block answers/block-floor.json
+got="$(sv_items "$sv_pick"'
+print(show("tr.F2"), show("cr.F3"))')"
+ids="$(sv_items "$sv_ids")"
+lead="$(sv_items 'print(doc["items"][0]["members"][0]["key"], doc["items"][1]["members"][0]["key"])')"
+pr_report "pablo-code-review severity: finalize: raising to BLOCK needs the block floor from the request" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = 'below_floor|None|0.7|HIGH changed|BLOCK|0.7|BLOCK' ] && [ "$ids" = 'B1,B2,H1,H2,L1,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2,F3,F4' ] && [ "$lead" = 'cr.F3 qa.F1' ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 1, confirmed 5, abstained 1, failed 0' ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', ids '$ids', lead '$lead', stderr '$sv_stderr'"
+
+sv_fin failed answers/failed.json
+got="$(sv_items 'print(sorted({d["outcome"] for d in doc["ratings"]["decisions"]}), sorted({str(d["probabilities"]) for d in doc["ratings"]["decisions"]}), sorted({d["error"] for d in doc["ratings"]["decisions"]}), all(d["decided"] == d["agent"] and d["floor"] is None and d["label"] is None for d in doc["ratings"]["decisions"]))')"
+ids="$(sv_items "$sv_ids")"
+pr_report "pablo-code-review severity: finalize: a failed call keeps every severity and records its error" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = "['failed'] ['None'] ['stopReason error: provider unavailable'] True" ] && [ "$ids" = "$sv_today" ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 0, confirmed 0, abstained 0, failed 7' ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', ids '$ids', stderr '$sv_stderr'"
+
+sv_fin missing answers/missing-answer.json
+got="$(sv_items "$sv_pick"'
+print(show("qa.F2"), by["qa.F2"]["error"], sorted(d["key"] for d in doc["ratings"]["decisions"] if d["outcome"] == "failed"))')"
+pr_report "pablo-code-review severity: finalize: a missing answer fails only its finding" \
+  "$([ "$sv_status" -eq 0 ] && [ "$got" = "failed|None|None|LOW no answer for f3 ['qa.F2']" ] && [ "$sv_stderr" = 'code-review: severity rated 7 findings with example/classifier-a; changed 2, confirmed 4, abstained 0, failed 1' ] && echo 1 || echo 0)" \
+  "exit $sv_status, got '$got', stderr '$sv_stderr'"
+
+# The unrated baseline: no severity file of any kind.
+sv_fin plain ""
+rm -f "$sv_work/severity.request.json"
+python3 "$code_review" finalize "$sv_work" > "$sv_work/stdout.txt" 2> "$sv_work/stderr.txt"
+sv_status=$?
+cp "$sv_work/items.json" "$pr_c_root/svf-plain-items.json"
+cp "$sv_work/interpretation.template.json" "$pr_c_root/svf-plain-template.json"
+pr_report "pablo-code-review severity: finalize: no request keeps today's behavior byte for byte" \
+  "$([ "$sv_status" -eq 0 ] && [ "$(cat "$sv_work/stdout.txt")" = "$sv_ok" ] && [ ! -s "$sv_work/stderr.txt" ] && [ "$(sv_items 'print("ratings" in doc)')" = 'False' ] && echo 1 || echo 0)" \
+  "exit $sv_status, stdout '$(cat "$sv_work/stdout.txt")', stderr '$(cat "$sv_work/stderr.txt")'"
+
+sv_fin noclassifier answers/no-classifier.json
+cmp -s "$sv_work/items.json" "$pr_c_root/svf-plain-items.json"
+same=$?
+cmp -s "$sv_work/interpretation.template.json" "$pr_c_root/svf-plain-template.json"
+same2=$?
+pr_report "pablo-code-review severity: finalize: no classifier prints one notice and leaves the round unrated" \
+  "$([ "$sv_status" -eq 0 ] && [ "$sv_stdout" = "$sv_ok" ] && [ "$sv_stderr" = 'code-review: severity kept as the agents proposed: no classifier' ] && [ "$same" -eq 0 ] && [ "$same2" -eq 0 ] && echo 1 || echo 0)" \
+  "exit $sv_status, stdout '$sv_stdout', stderr '$sv_stderr', cmp $same/$same2"
+
+sv_fin nofile ""
+cmp -s "$sv_work/items.json" "$pr_c_root/svf-plain-items.json"
+same=$?
+pr_report "pablo-code-review severity: finalize: a request without severity.json prints one notice and leaves the round unrated" \
+  "$([ "$sv_status" -eq 0 ] && [ "$sv_stdout" = "$sv_ok" ] && [ "$sv_stderr" = 'code-review: severity kept as the agents proposed: no severity.json' ] && [ "$same" -eq 0 ] && echo 1 || echo 0)" \
+  "exit $sv_status, stdout '$sv_stdout', stderr '$sv_stderr', cmp $same"
+
+# sv_trim <work>: drops the records from BLOCK to NIT from records.json and the groups from groups.json.
+sv_trim() {
+  python3 - "$1/records.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["records"] = [record for record in doc["records"] if record["severity"] not in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")]
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+open(sys.argv[1].replace("records.json", "groups.json"), "w").write('{"schema": "pablo-code-review/groups/v1", "groups": []}')
+PY
+}
+sv_empty="$(pr_collected svf-empty)"
+sv_trim "$sv_empty"
+python3 "$code_review" severity "$sv_empty" > /dev/null 2>&1
+echo '{"schema": "pablo-code-review/severity/v1"}' > "$sv_empty/severity.json"
+python3 "$code_review" finalize "$sv_empty" > "$sv_empty/stdout.txt" 2> "$sv_empty/stderr.txt"
+sv_status=$?
+sv_empty2="$(pr_collected svf-empty2)"
+sv_trim "$sv_empty2"
+python3 "$code_review" finalize "$sv_empty2" > /dev/null 2>&1
+cmp -s "$sv_empty/items.json" "$sv_empty2/items.json"
+same=$?
+pr_report "pablo-code-review severity: finalize: a request with no finding is ignored, whatever severity.json holds" \
+  "$([ "$sv_status" -eq 0 ] && [ ! -s "$sv_empty/stderr.txt" ] && [ "$same" -eq 0 ] && [ -s "$sv_empty/items.json" ] && [ "$(pr_json "$sv_empty/items.json" '"ratings" in doc')" = 'False' ] && echo 1 || echo 0)" \
+  "exit $sv_status, stdout '$(cat "$sv_empty/stdout.txt")', stderr '$(cat "$sv_empty/stderr.txt")', cmp $same"
+
+sv_fin other answers/decisive.json
+sed 's#"request": "[0-9a-f]*"#"request": "0000"#' "$sv_work/severity.json" > "$sv_work/other.json"
+mv "$sv_work/other.json" "$sv_work/severity.json"
+rm -f "$sv_work/items.json"
+python3 "$code_review" finalize "$sv_work" > "$sv_work/stdout.txt" 2> "$sv_work/stderr.txt"
+sv_status=$?
+pr_report "pablo-code-review severity: finalize: answers to another request exit 1 and write nothing" \
+  "$([ "$sv_status" -eq 1 ] && [ "$(cat "$sv_work/stderr.txt")" = 'code-review: severity.json: answers another request; rerun the codemode script' ] && [ ! -s "$sv_work/stdout.txt" ] && [ ! -e "$sv_work/items.json" ] && echo 1 || echo 0)" \
+  "exit $sv_status, stderr '$(cat "$sv_work/stderr.txt")'"
+
+sv_fin stale answers/decisive.json
+echo >> "$sv_work/records.json"
+rm -f "$sv_work/items.json"
+python3 "$code_review" finalize "$sv_work" > "$sv_work/stdout.txt" 2> "$sv_work/stderr.txt"
+sv_status=$?
+pr_report "pablo-code-review severity: finalize: a request built from another records.json exits 1" \
+  "$([ "$sv_status" -eq 1 ] && [ "$(cat "$sv_work/stderr.txt")" = 'code-review: severity.request.json: built from another records.json; rerun severity and the codemode script' ] && [ ! -e "$sv_work/items.json" ] && echo 1 || echo 0)" \
+  "exit $sv_status, stderr '$(cat "$sv_work/stderr.txt")'"
+
+sv_want="$pr_c_root/sv-invalid.want"
+cat > "$sv_want" <<'WANT'
+not-json|severity.json: not valid JSON at line 2 column 3
+duplicate-key|severity.json: duplicate key "status"
+not-object|severity.json: must be a JSON object
+unknown-key|severity.json: unknown key extra
+missing-key|severity.json: missing key responses
+wrong-schema|severity.json: schema must be "pablo-code-review/severity/v1"
+other-request|severity.json: answers another request; rerun the codemode script
+bad-status|severity.json: status must be "rated" or "no_classifier"
+bad-model|severity.json: model must be {"provider": <string>, "id": <string>} when status is rated
+classifier-model|severity.json: model must be null and responses empty when status is no_classifier
+responses-not-list|severity.json: responses must be a list
+bad-response|severity.json: responses[2]: must be {"request": <number>, "stopReason": <string>, "errorMessage": <string or null>, "answers": <object>, "usage": <object or null>}
+no-response|severity.json: request 1 has no response
+answered-twice|severity.json: request 1 answered twice
+unknown-request|severity.json: request 2 is not in severity.request.json
+WANT
+bad=""
+while IFS='|' read -r name line; do
+  sv_fin "bad-$name" "invalid/$name.json"
+  [ "$sv_status" -eq 1 ] && [ "$sv_stderr" = "code-review: $line" ] && [ ! -e "$sv_work/items.json" ] || bad="$bad [$name: exit $sv_status, stderr '$sv_stderr']"
+done < "$sv_want"
+sv_fin both invalid/other-request.json
+cp "$FIX/pablo-code-review/pipeline/invalid/merge-not-json.json" "$sv_work/merge.json"
+python3 "$code_review" finalize "$sv_work" > /dev/null 2> "$sv_work/stderr.txt"
+sv_status=$?
+got="$(cat "$sv_work/stderr.txt")"
+want="code-review: severity.json: answers another request; rerun the codemode script
+code-review: merge.json: not valid JSON at line 3 column 1"
+pr_report "pablo-code-review severity: finalize: every severity.json violation is one exact line and one pass lists severity.json before merge.json" \
+  "$([ -z "$bad" ] && [ "$sv_status" -eq 1 ] && [ "$got" = "$want" ] && echo 1 || echo 0)" "bad:$bad; both: exit $sv_status '$got'"
+
+sv_fin seed1 answers/decisive.json
+env PYTHONHASHSEED=1 python3 "$code_review" finalize "$sv_work" > /dev/null 2>&1
+cp "$sv_work/items.json" "$sv_work/one.json"
+env PYTHONHASHSEED=2 python3 "$code_review" finalize "$sv_work" > /dev/null 2>&1
+cmp -s "$sv_work/one.json" "$sv_work/items.json"
+same=$?
+pr_report "pablo-code-review severity: finalize: items.json is stable under hash seeds" \
+  "$([ "$same" -eq 0 ] && [ -s "$sv_work/one.json" ] && echo 1 || echo 0)" "cmp $same"
 
 # pablo-code-review render: the validation of interpretation.json.
 pr_r_base="$(pr_collected render-base "$pr_merge")"
@@ -4179,6 +4842,82 @@ pr_report "pablo-code-review findings: the mechanical report keeps one single ta
 pr_report "pablo-code-review render: the html keeps the Findings heading and gives each group its own collapsible block" \
   "$(grep -q 'if (title === "Findings") return grouped(heading, nodes);' "$pr_html" && grep -q 'if (group) parts.push(details(group, body, true));' "$pr_html" && [ "$(grep -c 'createElement("details")' "$pr_html")" = 1 ] && echo 1 || echo 0)" "grouping missing from the page script"
 
+# pablo-code-review severity: report. The decisive round is rendered with every tier, and its findings file and page come from the same items.json.
+# Its interpretation is the pipeline one with each entry moved to the id that carries the same finding: H1 holds the old H2, M1 and M2 the old H1 (a MEDIUM needs an example), L1 the old L2.
+sv_fin report answers/decisive.json
+sv_rdir="$pr_c_root/svr"
+mkdir -p "$sv_rdir"
+cp -R "$sv_work" "$sv_rdir/w"
+python3 - "$sv_rdir/w" "$pr_pipe/interpretation.json" <<'PY'
+import json, sys
+work, source = sys.argv[1:]
+doc = json.load(open(source))
+old = doc["items"]
+moved = {"B1": "B1", "H1": "H2", "M1": "H1", "M2": "H1", "L1": "L2", "N1": "N1"}
+ids = [item["id"] for item in json.load(open(work + "/items.json"))["items"]]
+doc["items"] = {new: old[was] for new, was in moved.items()}
+doc["items"].update({id: old[id] for id in ids if id in old and id not in moved})
+json.dump(doc, open(work + "/interpretation.json", "w"), indent=2)
+PY
+cp "$pr_pipe"/comments.json "$sv_rdir/w"/
+python3 "$code_review" render "$sv_rdir/w" --show "$pr_show_all" > "$sv_rdir/render.out" 2>&1
+sv_render_status=$?
+python3 "$code_review" findings "$sv_rdir/w" > "$sv_rdir/findings.out" 2>&1
+sv_rrep="$sv_rdir/acme-widget-pr12-r1.md"
+sv_rfind="$sv_rdir/acme-widget-pr12-r1-findings.md"
+sv_rhtml="$sv_rdir/acme-widget-pr12-r1.html"
+sv_m1_line='Rated by the decision model: tests-reviewer F2 HIGH -> MEDIUM'
+sv_m2_line='Rated by the decision model: code-reviewer F3 LOW -> MEDIUM'
+
+got="$(for file in "$sv_rrep" "$sv_rfind"; do
+  pr_detail_of M1 "$file" | sed -n 2,3p
+  pr_detail_of M2 "$file" | sed -n 2,3p
+  echo "rated lines: $(grep -c '^Rated by the decision model: ' "$file")"
+done)"
+want="Sources: tests-reviewer F2 (HIGH)
+$sv_m1_line
+Sources: code-reviewer F3 (LOW)
+$sv_m2_line
+rated lines: 2
+Sources: tests-reviewer F2 (HIGH)
+$sv_m1_line
+Sources: code-reviewer F3 (LOW)
+$sv_m2_line
+rated lines: 2"
+pr_report "pablo-code-review severity: report: a member the model changed is named under its item right after Sources, and no other item carries the line" \
+  "$([ "$sv_render_status" -eq 0 ] && [ "$got" = "$want" ] && echo 1 || echo 0)" "exit $sv_render_status, output $(cat "$sv_rdir/render.out"), got '$got'"
+
+got="$(pr_py 'sys.path.insert(0, sys.argv[2]); import review_render
+from review_render import Places
+item = {"id": "H1", "severity": "HIGH", "location": "src/a.ts:1", "title": "t", "locations": [{"path": "src/a.ts", "start": 1, "end": 1}], "demoted_from": "BLOCK", "raised_from": "MEDIUM", "members": [
+    {"source": "code-qa", "ref": "F1", "agent_severity": "LOW", "severity": "MEDIUM"},
+    {"source": "code-reviewer", "ref": "F2", "agent_severity": "HIGH", "severity": "HIGH"},
+    {"source": "tests-reviewer", "ref": "F3", "agent_severity": "NIT", "severity": "GAP"},
+    {"source": "tests-reviewer", "ref": "F4", "agent_severity": "HIGH", "severity": "LOW"}]}
+class Plain:
+    def plain(self, text): return text
+    def link(self, location): return "x"
+print("\n".join(review_render.item_head(item, Plain())[2:]))' "$ROOT/skills/coding/pablo-code-review/scripts")"
+pr_report "pablo-code-review severity: report: the Rated line joins the changed members in order, skips a member that is unchanged or outside the scale, and sits between Outside the diff and Converged" \
+  "$([ "$got" = "Outside the diff: reported as BLOCK
+Rated by the decision model: code-qa F1 LOW -> MEDIUM; tests-reviewer F4 HIGH -> LOW
+Converged: raised from MEDIUM" ] && echo 1 || echo 0)" "got '$got'"
+
+sv_sev_line='- Severity: rated by a decision model; 7 findings: 2 changed, 5 confirmed, 0 abstained, 0 failed'
+pr_report "pablo-code-review severity: report: the Severity line counts the decisions of the round, right after Agents, in the report and in the findings file" \
+  "$([ "$(grep -cxF -- "$sv_sev_line" "$sv_rrep")" = 1 ] && [ "$(grep -cxF -- "$sv_sev_line" "$sv_rfind")" = 1 ] && [ "$(grep -A1 '^- Agents' "$sv_rrep" | tail -n 1)" = "$sv_sev_line" ] && [ "$(grep -A1 '^- Agents' "$sv_rfind" | tail -n 1)" = "$sv_sev_line" ] && echo 1 || echo 0)" \
+  "report: $(grep -n '^- ' "$sv_rrep" | head -6); findings: $(grep -n '^- ' "$sv_rfind" | head -6)"
+
+pr_report "pablo-code-review severity: report: no probability reaches the report, the findings file or the page" \
+  "$(grep -qiE 'probab|0\.78|0\.12' "$sv_rrep" "$sv_rfind" "$sv_rhtml"; [ $? -eq 1 ] && [ -s "$sv_rrep" ] && echo 1 || echo 0)" "a probability is printed"
+
+pr_report "pablo-code-review severity: report: an unrated round keeps the report and the findings file byte for byte and names neither line" \
+  "$(cmp -s "$pr_rep" "$pr_golden" && cmp -s "$pr_mech_report" "$FIX/pablo-code-review/pipeline/expected-findings.md" && ! grep -q 'Rated by the decision model\|^- Severity:' "$pr_rep" "$pr_rep_all" "$pr_mech_report" "$pr_html" && echo 1 || echo 0)" \
+  "report: $(diff "$pr_golden" "$pr_rep" 2>&1 | head -5); findings: $(diff "$FIX/pablo-code-review/pipeline/expected-findings.md" "$pr_mech_report" 2>&1 | head -5)"
+
+pr_report "pablo-code-review severity: report: the html payload carries the Severity line and the Rated line of M1 and M2 once each" \
+  "$(pr_py "exec(sys.argv[2]); a = payload(sys.argv[3]); print(1 if a is not None and a.count(sys.argv[4]) == 1 and a.count(sys.argv[5]) == 1 and a.count(sys.argv[6]) == 1 and a.count('Rated by the decision model') == 2 else 0)" "$pr_html_payload" "$sv_rhtml" "$sv_sev_line" "$sv_m1_line" "$sv_m2_line")" "payload lost a line"
+
 # pr_variant <name> <python statements over doc, items_doc, manifest, comments, work>: renders a copy of the base work dir after the statements rewrite its files (comments = None removes comments.json); sets $status, $pr_render_out and $pr_vrep, the report path.
 pr_variant() {
   local dir="$pr_c_root/render-$1/work"
@@ -4967,6 +5706,451 @@ status=$?
 pr_report "pablo-code-review render: rendering the same round again overwrites the report" \
   "$([ "$status" -eq 0 ] && cmp -s "$pr_rep" "$pr_golden" && [ "$(ls "$pr_g" | grep -c '\.md$')" = 1 ] && echo 1 || echo 0)" \
   "exit $status"
+
+# pablo-code-review severity: docs. The rating step lives in references/severity.md and the skill documents wire it; the doc-contract tests read the text.
+# sd_problems <check>: one line per way the severity documents break that check, nothing when they hold it.
+sd_problems() {
+  python3 - "$1" "$ROOT" <<'PY'
+import pathlib, re, sys
+
+check, root = sys.argv[1], pathlib.Path(sys.argv[2])
+skill_dir = root / "skills" / "coding" / "pablo-code-review"
+sys.path.insert(0, str(skill_dir / "scripts"))
+FENCE = "\x60" * 3
+
+
+def text(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        print(f"{path.relative_to(root)}: missing")
+        return None
+
+
+if check == "script":
+    body = text(skill_dir / "references" / "severity.md")
+    if body is None:
+        sys.exit()
+    blocks = re.findall(rf"^{FENCE}js\n(.*?)^{FENCE}$", body, re.S | re.M)
+    if len(blocks) != 1:
+        print(f"severity.md: holds {len(blocks)} js blocks, expected 1")
+        sys.exit()
+    script = blocks[0]
+    for needle in ('getAvailableOfType("classifier")', "models.classify", "stopReason", "errorMessage", "<request path>", "<answers path>"):
+        if needle not in script:
+            print(f"severity.md: the js block does not name {needle}")
+    if "getModelOfType(" in script:
+        print("severity.md: the js block names getModelOfType(")
+    import review_severity
+    found = re.search(r'schema: "([^"]*)"', script)
+    if found is None or found.group(1) != review_severity.ANSWERS_SCHEMA:
+        print(f"severity.md: the js block schema is {found.group(1) if found else None}, expected {review_severity.ANSWERS_SCHEMA}")
+elif check == "skill":
+    body = text(skill_dir / "SKILL.md")
+    if body is None:
+        sys.exit()
+    step = re.search(r"^4\. .*?(?=^5\. )", body, re.S | re.M)
+    if step is None:
+        print("SKILL.md: no step 4")
+    else:
+        for needle in ("code_review.py severity <work>", "references/severity.md", "findings: 0", "codemode", "Only when the user asks for severity by a decision model"):
+            if needle not in step.group(0):
+                print(f"SKILL.md: step 4 does not name {needle}")
+    if not re.search(r"^\| \x60severity.json\x60", body, re.M):
+        print("SKILL.md: the Judgment files table has no severity.json row")
+    forbidden = re.search(r"^- \[NEVER\] edit a script-written file:.*$", body, re.M)
+    if forbidden is None or "severity.request.json" not in forbidden.group(0):
+        print("SKILL.md: the edit-forbidden list does not hold severity.request.json")
+    if "[NEVER] name a provider or a model in the codemode script, nor run it through a subagent." not in body:
+        print("SKILL.md: no Never line on naming a provider or a model in the codemode script")
+elif check == "optin":
+    skill = text(skill_dir / "SKILL.md")
+    sev = text(skill_dir / "references" / "severity.md")
+    readme = text(skill_dir / "README.md")
+    if skill is None or sev is None or readme is None:
+        sys.exit()
+    step = re.search(r"^4\. .*?(?=^5\. )", skill, re.S | re.M)
+    step_text = step.group(0) if step else ""
+    for needle in ("Otherwise skip both bullets", "without a notice"):
+        if needle not in step_text:
+            print(f"SKILL.md: step 4 does not hold {needle!r}")
+    if "No reference is read before this step." in skill:
+        print("SKILL.md: still holds 'No reference is read before this step.'")
+    if "opt-in" not in sev:
+        print("severity.md: does not hold 'opt-in'")
+    for needle in ("Opt-in: it runs only when you ask for it.", "writes no request"):
+        if needle not in readme:
+            print(f"README.md: does not hold {needle!r}")
+elif check == "merge":
+    body = text(skill_dir / "references" / "merge.md")
+    if body is not None and "rated severity" not in body:
+        print("merge.md: does not hold 'rated severity'")
+elif check == "ids":
+    allowed = "harness/pi-mini-extensions/"
+    for path in (skill_dir / "SKILL.md", skill_dir / "README.md", skill_dir / "references" / "severity.md"):
+        body = text(path)
+        if body is None:
+            continue
+        for number, line in enumerate(body.splitlines(), start=1):
+            if "getModelOfType(" in line:
+                print(f"{path.name}:{number}: getModelOfType(")
+            if allowed in line:
+                continue
+            for token in ("elephant", "jev", "typesafe", "systemone"):
+                if token in line.lower():
+                    print(f"{path.name}:{number}: {token}")
+PY
+}
+
+got="$(sd_problems script)"
+pr_report "pablo-code-review severity: docs: the codemode script sits once in references/severity.md with the classifier call and the answers schema" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(sd_problems skill)"
+pr_report "pablo-code-review severity: docs: SKILL.md wires step 4, the severity.json row and the edit-forbidden list" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(sd_problems optin)"
+pr_report "pablo-code-review severity: docs: the model step is opt-in" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(sd_problems ids)"
+sd_portable=0
+if want "pablo-code-review severity: docs: no id, provider or account path"; then
+  (cd "$ROOT" && scripts/check_portability.sh skills/coding/pablo-code-review/SKILL.md skills/coding/pablo-code-review/README.md \
+    skills/coding/pablo-code-review/references/severity.md skills/coding/pablo-code-review/references/merge.md) > /dev/null 2>&1 && sd_portable=1
+fi
+pr_report "pablo-code-review severity: docs: no id, provider or account path" \
+  "$([ -z "$got" ] && [ "$sd_portable" -eq 1 ] && echo 1 || echo 0)" \
+  "portable=$sd_portable; $(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+got="$(sd_problems merge)"
+pr_report "pablo-code-review severity: docs: merge.md names the rated severity" \
+  "$([ -z "$got" ] && echo 1 || echo 0)" \
+  "$(printf '%s\n' "$got" | paste -sd ' | ' -)"
+
+# pablo-code-review calibrate. The sheet of past rounds the user labels by hand: sheet.md without the agents' severities, the sample, the request a decision model rates and the same request in the reverse order.
+cal_script="$ROOT/skills/coding/pablo-code-review/scripts/calibrate_severity.py"
+cal_fix="$ROOT/tests/fixtures/pablo-code-review/severity/calibration"
+cal_root="$(cd "$(mktemp -d)" && pwd -P)"
+# cal_sheet <name> [sheet options...]: the sheet of a.work and b.work in $cal_root/<name>; sets $cal_out, $cal_status and $cal_stdout.
+cal_sheet() {
+  cal_out="$cal_root/$1"
+  shift
+  cal_stdout="$(python3 "$cal_script" sheet --out "$cal_out" "$@" "$cal_fix/a.work" "$cal_fix/b.work" 2>&1)"
+  cal_status=$?
+}
+# cal_doc <file> <python expression over doc>: the value of the expression on the JSON file, printed.
+cal_doc() {
+  python3 -c 'import json, sys
+doc = json.load(open(sys.argv[1]))
+print(eval(sys.argv[2]))' "$@" 2>&1
+}
+
+cal_sheet all --size 6 --seed 1
+cal_want="calibrate: sheet $cal_out/sheet.md; rows: 6 of 6; rounds: 2; request $cal_out/request.json; answers $cal_out/answers.json; requests: 2
+calibrate: reversed request $cal_out/request.reversed.json; answers $cal_out/answers.reversed.json"
+cal_rows="$(sed -n '/^## s1$/,$p' "$cal_out/sheet.md" 2>/dev/null | grep -v '^Label:')"
+cal_tokens="$(printf '%s\n' "$cal_rows" | grep -Ec '\b(BLOCK|HIGH|MEDIUM|LOW|NIT|Minor)\b')"
+cal_agents="$(cal_doc "$cal_out/sheet.json" '",".join(sorted((row["agent"] for row in doc["rows"]), key=["BLOCK", "HIGH", "MEDIUM", "LOW", "NIT"].index))')"
+pr_report "pablo-code-review calibrate: sheet: every eligible finding is a row with an empty Label and no severity" \
+  "$([ "$cal_status" -eq 0 ] && [ "$cal_stdout" = "$cal_want" ] \
+     && [ "$(grep -c '^## s[0-9]*$' "$cal_out/sheet.md")" = 6 ] && [ "$(grep -c '^Label:$' "$cal_out/sheet.md")" = 6 ] \
+     && [ "$(grep -c '^## s[1-6]$' "$cal_out/sheet.md")" = 6 ] && [ "$cal_tokens" = 0 ] \
+     && [ "$cal_agents" = 'BLOCK,HIGH,MEDIUM,MEDIUM,LOW,NIT' ] && echo 1 || echo 0)" \
+  "exit $cal_status, tokens $cal_tokens, agents '$cal_agents', output $cal_stdout"
+
+cal_sheet pick1 --size 3 --seed 1
+cal_sheet pick1b --size 3 --seed 1
+cal_p1="$cal_root/pick1"
+cal_sheet pick0 --size 3 --seed 0
+cal_pick="$(cal_doc "$cal_root/pick1/sheet.json" '",".join(row["agent"] + ":" + row["key"] for row in doc["rows"])')"
+cal_pick0="$(cal_doc "$cal_root/pick0/sheet.json" '",".join(row["agent"] + ":" + row["key"] for row in doc["rows"])')"
+pr_report "pablo-code-review calibrate: sheet: the sample takes one row per severity in scale order, shuffled by the seed" \
+  "$([ "$cal_status" -eq 0 ] && [ "$cal_pick" = 'HIGH:cr.F1,MEDIUM:tr.F1,BLOCK:cr.F1' ] && [ "$cal_pick0" = 'HIGH:cr.F1,MEDIUM:qa.F1,BLOCK:cr.F1' ] && echo 1 || echo 0)" \
+  "seed 1 '$cal_pick', seed 0 '$cal_pick0'"
+cal_written="$(cal_doc "$cal_root/all/sheet.json" '",".join(row["row"] + "=" + row["question"] + ":" + row["agent"] for row in doc["rows"])')"
+cal_heads="$(grep '^## s' "$cal_root/all/sheet.md" | tr -d '\n')"
+pr_report "pablo-code-review calibrate: sheet: rows are written by question id, so the order does not leak the agents' severities" \
+  "$([ "$cal_written" = 's1=f1:HIGH,s2=f2:MEDIUM,s3=f3:MEDIUM,s4=f4:LOW,s5=f5:BLOCK,s6=f6:NIT' ] && [ "$cal_heads" = '## s1## s2## s3## s4## s5## s6' ] && echo 1 || echo 0)" \
+  "written '$cal_written', headings '$cal_heads'"
+pr_report "pablo-code-review calibrate: sheet: the same seed gives the same sample" \
+  "$(sed "s#pick1b#pick1#g" "$cal_root/pick1b/sheet.json" | cmp -s - "$cal_root/pick1/sheet.json" && grep -q '"rows"' "$cal_root/pick1/sheet.json" && echo 1 || echo 0)" \
+  "sheet.json differs between two runs with seed 1"
+
+cal_req="$cal_root/all/request.json"
+cal_keys="$(cal_doc "$cal_req" '",".join(item["question"] + "=" + item["key"] for item in doc["findings"])')"
+cal_state="$(cal_doc "$cal_req" '"|".join([
+  doc["requests"][0]["context"]["state"]["findings"]["f2"]["evidence"],
+  doc["requests"][0]["context"]["state"]["findings"]["f2"]["fix"],
+  doc["requests"][0]["context"]["state"]["findings"]["f2"]["failure_scenario"],
+  doc["requests"][0]["context"]["state"]["findings"]["f3"]["fix"],
+  str("remedy" in doc["requests"][0]["context"]["state"]["findings"]["f3"]),
+  str("premises" in doc["requests"][0]["context"]["state"]["findings"]["f2"]),
+  str(list(doc["requests"][0]["context"]["state"]["findings"]["f4"])),
+])')"
+cal_old="$(cat "$cal_root/all/sheet.json" "$cal_req" "$cal_root/all/sheet.md" | grep -c 'Minor')"
+cal_row4="$(cal_doc "$cal_root/all/sheet.json" '[row["agent"] for row in doc["rows"] if row["key"] == "cr.F2"][0]')"
+pr_report "pablo-code-review calibrate: sheet: old labels feed the same state keys and the severity is the normalized one" \
+  "$([ "$cal_keys" = 'f1=cr.F1,f2=qa.F1,f3=tr.F1,f4=cr.F2,f5=cr.F1,f6=tr.F1' ] \
+     && [ "$cal_state" = "the loop at src/cart.ts:3-5 runs zero times|return zero before the loop when the list is empty|a cart with no items reaches discount(0) and the total is read as a number below zero|assert the total of a cart with a discount|False|False|['location', 'summary', 'evidence', 'fix', 'diff']" ] \
+     && [ "$cal_row4" = LOW ] && [ "$cal_old" = 0 ] && echo 1 || echo 0)" \
+  "keys '$cal_keys', state '$cal_state', agent of cr.F2 '$cal_row4', old tokens $cal_old"
+
+cal_shape="$(cal_doc "$cal_req" '"|".join([
+  doc["schema"], str(len(doc["id"])), ",".join(doc["floors"]), ",".join(doc["order"]),
+  str(len(doc["requests"])),
+  ",".join(doc["requests"][0]["context"]["state"]["findings"]), ",".join(doc["requests"][1]["context"]["state"]["findings"]),
+  ",".join(doc["requests"][0]["context"]["questions"]["f1"]["criteria"]),
+  doc["requests"][1]["context"]["questions"]["f5"]["instructions"].count("finding f5").__str__(),
+  ",".join(str(item["request"]) for item in doc["findings"]),
+])')"
+pr_report "pablo-code-review calibrate: sheet: one request per round in the live schema, question ids running across the rounds" \
+  "$([ "$cal_shape" = 'pablo-code-review/severity-request/v1|64|change,block|BLOCK,HIGH,MEDIUM,LOW,NIT|2|f1,f2,f3,f4|f5,f6|BLOCK,HIGH,MEDIUM,LOW,NIT|3|1,1,1,1,2,2' ] && echo 1 || echo 0)" \
+  "got '$cal_shape'"
+
+cal_rev="$cal_root/all/request.reversed.json"
+cal_same="$(python3 - "$cal_req" "$cal_rev" <<'PY' 2>&1
+import json, sys
+a, b = (json.load(open(path)) for path in sys.argv[1:])
+states = [r["context"]["state"] for r in a["requests"]] == [r["context"]["state"] for r in b["requests"]]
+ids = [list(r["context"]["questions"]) for r in a["requests"]] == [list(r["context"]["questions"]) for r in b["requests"]]
+crit = all(list(rb["context"]["questions"][q]["criteria"]) == ["NIT", "LOW", "MEDIUM", "HIGH", "BLOCK"] for rb in b["requests"] for q in rb["context"]["questions"])
+same_text = all(a["requests"][i]["context"]["questions"][q]["criteria"] == b["requests"][i]["context"]["questions"][q]["criteria"] for i in range(2) for q in a["requests"][i]["context"]["questions"])
+print(states, ids, crit, same_text, a["id"] != b["id"], b["order"], a["source"] == b["source"], a["findings"] == b["findings"])
+PY
+)"
+pr_report "pablo-code-review calibrate: sheet: the reversed request keeps the states and questions and reverses the criteria" \
+  "$([ "$cal_same" = "True True True True True ['NIT', 'LOW', 'MEDIUM', 'HIGH', 'BLOCK'] True True" ] && echo 1 || echo 0)" \
+  "got '$cal_same'"
+
+cal_refused="$ROOT/tests/calibrate-out-refused"
+cal_stdout="$(python3 "$cal_script" sheet --out "$cal_refused" "$cal_fix/a.work" 2>&1)"
+cal_status=$?
+pr_report "pablo-code-review calibrate: sheet: an --out inside the repository exits 2 and writes nothing" \
+  "$([ "$cal_status" -eq 2 ] && [ "$cal_stdout" = "calibrate: --out is inside the repository that holds this skill: $(cd "$ROOT" && pwd -P)/tests/calibrate-out-refused" ] && [ ! -e "$cal_refused" ] && echo 1 || echo 0)" \
+  "exit $cal_status, output $cal_stdout"
+
+cp "$cal_root/all/sheet.md" "$cal_root/sheet.before"
+sed -i.bak 's/^Label:$/Label: LOW/' "$cal_root/all/sheet.md" && rm "$cal_root/all/sheet.md.bak"
+cp "$cal_root/all/sheet.md" "$cal_root/sheet.labeled"
+cal_sheet all --size 6 --seed 1
+pr_report "pablo-code-review calibrate: sheet: a sheet already there is never overwritten" \
+  "$([ "$cal_status" -eq 2 ] && [ "$cal_stdout" = "calibrate: $cal_out/sheet.md exists; choose another --out" ] && cmp -s "$cal_root/all/sheet.md" "$cal_root/sheet.labeled" && echo 1 || echo 0)" \
+  "exit $cal_status, output $cal_stdout"
+
+mkdir -p "$cal_root/bad/no-diff" "$cal_root/bad/none"
+cp "$cal_fix/a.work/records.json" "$cal_root/bad/no-diff/"
+python3 - "$cal_fix/a.work/records.json" "$cal_root/bad/none/records.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["records"] = [r for r in doc["records"] if r["source"] == "refactor-planner" or r["severity"] in ("GAP", "QUESTION")]
+json.dump(doc, open(sys.argv[2], "w"))
+PY
+cp "$cal_fix/a.work/diff.patch" "$cal_root/bad/none/"
+cal_bad="$(
+  for args in "--size 0 $cal_fix/a.work" "--size x $cal_fix/a.work" "$cal_root/bad/missing" "$cal_root/bad/no-diff" "$cal_root/bad/none"; do
+    python3 "$cal_script" sheet --out "$cal_root/bad/out" $args 2>&1
+    echo "exit $?"
+  done
+)"
+cal_bad_want="calibrate: --size must be a positive integer
+exit 2
+calibrate: --size must be a positive integer
+exit 2
+calibrate: $cal_root/bad/missing: no records.json
+exit 2
+calibrate: $cal_root/bad/no-diff: no diff.patch
+exit 2
+calibrate: no finding of BLOCK to NIT in the rounds given
+exit 2"
+pr_report "pablo-code-review calibrate: sheet: bad input exits 2 with one line and writes nothing" \
+  "$([ "$cal_bad" = "$cal_bad_want" ] && [ ! -e "$cal_root/bad/out" ] && echo 1 || echo 0)" \
+  "got $cal_bad"
+
+# pablo-code-review calibrate: report. The labeled sheet read back against the answers a decision model gave: agreement, the two floor sweeps, the suggested floors and the order sensitivity.
+# cal_prepare <name> <labels>: the sheet of a.work and b.work in $cal_root/<name> with the labels written by question id ("f1=BLOCK,f2=MEDIUM"), and the answers fixtures bound to its requests; sets $cal_dir.
+cal_prepare() {
+  cal_dir="$cal_root/$1"
+  python3 "$cal_script" sheet --out "$cal_dir" --size 6 --seed 1 "$cal_fix/a.work" "$cal_fix/b.work" > /dev/null 2>&1 || return 1
+  python3 - "$cal_dir" "$2" "$cal_fix" <<'PY'
+import json, re, sys
+directory, labels, fixture = sys.argv[1:4]
+row_of = {row["question"]: row["row"] for row in json.load(open(directory + "/sheet.json"))["rows"]}
+text = open(directory + "/sheet.md").read()
+for item in filter(None, labels.split(",")):
+    question, label = item.split("=")
+    text = re.sub(r"^(## %s\nLabel:)" % row_of[question], lambda found: found.group(1) + " " + label, text, flags=re.M)
+open(directory + "/sheet.md", "w").write(text)
+for name, request in (("answers.json", "request.json"), ("answers.reversed.json", "request.reversed.json")):
+    answers = open(fixture + "/" + name).read().replace("@REQUEST@", json.load(open(directory + "/" + request))["id"])
+    open(directory + "/" + name, "w").write(answers)
+PY
+}
+# cal_report <dir> [options...]: runs the report; stdout in $cal_dir/stdout.txt and $cal_stdout, stderr in $cal_stderr, the exit code in $cal_status.
+cal_report() {
+  cal_dir="$1"
+  shift
+  python3 "$cal_script" report "$cal_dir" "$@" > "$cal_dir/stdout.txt" 2> "$cal_dir/stderr.txt"
+  cal_status=$?
+  cal_stdout="$(cat "$cal_dir/stdout.txt")"
+  cal_stderr="$(cat "$cal_dir/stderr.txt")"
+}
+cal_agents_labels="f1=HIGH,f2=MEDIUM,f3=MEDIUM,f4=LOW,f5=BLOCK,f6=NIT"
+cal_labels="f1=BLOCK,f2=MEDIUM,f3=LOW,f4=LOW,f5=BLOCK"
+
+cal_prepare rep "$cal_labels"
+rm "$cal_dir/answers.reversed.json"
+sed -i.bak -e 's/^Label: BLOCK$/Label: block/' -e 's/^Label: LOW$/LABEL: low/' "$cal_dir/sheet.md" && rm "$cal_dir/sheet.md.bak"
+cal_report "$cal_dir"
+cal_orders="$(grep -ci 'order sensitivity' "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: agreement against the labels, unlabeled rows left out, labels read in any case" \
+  "$([ "$cal_status" -eq 0 ] && [ -z "$cal_stderr" ] && cmp -s "$cal_dir/stdout.txt" "$cal_fix/expected-report.md" && [ "$cal_orders" = 0 ] && echo 1 || echo 0)" \
+  "exit $cal_status, order lines $cal_orders, stderr '$cal_stderr', diff $(diff "$cal_dir/stdout.txt" "$cal_fix/expected-report.md" | head -20)"
+
+cal_sweep="$(grep -E '^\| 0\.(40|50|55|75|80) \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| -?[0-9]+ \|$' "$cal_dir/stdout.txt" | tr '\n' ' ')"
+cal_last="$(tail -n 1 "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: the floor sweeps peak where the net does and the last line names the suggested floors" \
+  "$([ "$cal_sweep" = '| 0.40 | 3 | 3 | 1 | 1 | 0 | | 0.50 | 3 | 3 | 1 | 1 | 0 | | 0.55 | 4 | 2 | 1 | 0 | 1 | | 0.75 | 4 | 1 | 1 | 0 | 1 | | 0.80 | 3 | 0 | 0 | 0 | 0 | ' ] \
+     && [ "$cal_last" = 'calibrate: suggested floors: change 0.75, block 0.75; net 1 against the agents on 5 labels' ] && echo 1 || echo 0)" \
+  "sweep '$cal_sweep', last '$cal_last'"
+
+cal_report "$cal_dir" --change-floor 0.6 --block-floor 0.8
+cal_head="$(sed -n '2,3p' "$cal_dir/stdout.txt" | tr '\n' '|')"
+cal_all="$(grep '^| All |' "$cal_dir/stdout.txt")"
+cal_sweeps="$(grep '^## .*sweep' "$cal_dir/stdout.txt" | tr '\n' '|')"
+cal_last="$(tail -n 1 "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: floors given on the command line replace the recorded ones and no net above zero suggests none" \
+  "$([ "$cal_status" -eq 0 ] && [ "$cal_head" = '- Labeled: 5 of 6 rows (unlabeled: 1)|- Floors: change 0.60, block 0.80|' ] && [ "$cal_all" = '| All | 5 | 3 | 3 | 3 | 4 | 0 |' ] \
+     && [ "$cal_sweeps" = '## Change floor sweep (block floor 0.80, or the change floor when higher)|## Block floor sweep (change floor 0.60)|' ] \
+     && [ "$cal_last" = 'calibrate: suggested floors: none; the model does not beat the agents on 5 labels' ] && echo 1 || echo 0)" \
+  "exit $cal_status, head '$cal_head', all '$cal_all', sweeps '$cal_sweeps', last '$cal_last'"
+
+cal_report "$cal_dir" --change-floor 0.9 --block-floor 0.5
+cal_bad_floors="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+pr_report "pablo-code-review calibrate: report: floors that break 0 < change <= block <= 1 exit 2" \
+  "$([ "$cal_bad_floors" = "exit 2, stdout '', stderr 'calibrate: --change-floor and --block-floor need 0 < change <= block <= 1'" ] && echo 1 || echo 0)" \
+  "$cal_bad_floors"
+
+cal_prepare high "$cal_labels"
+python3 - "$cal_dir/answers.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+answers = {name: one for response in doc["responses"] for name, one in response["answers"].items()}
+answers["f1"]["probabilities"] = {"BLOCK": 0.95, "HIGH": 0.02, "MEDIUM": 0.01, "LOW": 0.01, "NIT": 0.01}
+answers["f3"]["probabilities"] = {"BLOCK": 0.05, "HIGH": 0.08, "MEDIUM": 0.25, "LOW": 0.60, "NIT": 0.02}
+json.dump(doc, open(sys.argv[1], "w"))
+PY
+cal_report "$cal_dir" --block-floor 0.9
+cal_last="$(grep '^calibrate: suggested' "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: the block floor is never lowered from the data" \
+  "$([ "$cal_status" -eq 0 ] && [ "$cal_last" = 'calibrate: suggested floors: change 0.60, block 0.90; net 2 against the agents on 5 labels' ] && echo 1 || echo 0)" \
+  "exit $cal_status, last '$cal_last'"
+
+cal_prepare same "$cal_agents_labels"
+cal_report "$cal_dir"
+cal_last="$(grep '^calibrate: suggested' "$cal_dir/stdout.txt")"
+cal_head="$(sed -n '2p' "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: labels equal to the agents' severities leave no gain and suggest none" \
+  "$([ "$cal_status" -eq 0 ] && [ "$cal_head" = '- Labeled: 6 of 6 rows (unlabeled: 0)' ] \
+     && [ "$cal_last" = 'calibrate: suggested floors: none; the model does not beat the agents on 6 labels' ] && echo 1 || echo 0)" \
+  "exit $cal_status, head '$cal_head', last '$cal_last'"
+
+cal_prepare huge "$cal_labels,f6=NIT"
+sed -i.bak 's/^Label: NIT$/Label: HUGE/' "$cal_dir/sheet.md" && rm "$cal_dir/sheet.md.bak"
+cal_line="$(grep -n '^Label: HUGE$' "$cal_dir/sheet.md" | cut -d: -f1)"
+cal_report "$cal_dir"
+pr_report "pablo-code-review calibrate: report: a label that is not a severity exits 1 with its line" \
+  "$([ "$cal_status" -eq 1 ] && [ -z "$cal_stdout" ] && [ -n "$cal_line" ] \
+     && [ "$cal_stderr" = "calibrate: sheet.md:$cal_line: Label is one of BLOCK, HIGH, MEDIUM, LOW, NIT, or empty" ] && echo 1 || echo 0)" \
+  "exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr', line '$cal_line'"
+
+cal_prepare none "$cal_labels"
+python3 - "$cal_dir" <<'PY'
+import json, sys
+directory = sys.argv[1]
+request = json.load(open(directory + "/request.json"))
+answers = json.load(open(directory + "/answers.json"))
+answers["status"], answers["model"], answers["responses"] = "no_classifier", None, []
+json.dump(answers, open(directory + "/answers.json", "w"))
+PY
+cal_report "$cal_dir"
+cal_none="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+rm "$cal_dir/answers.json"
+cal_report "$cal_dir"
+cal_gone="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+pr_report "pablo-code-review calibrate: report: answers without a classifier, or no answers file, exit 2" \
+  "$([ "$cal_none" = "exit 2, stdout '', stderr 'calibrate: answers.json holds no ratings (no classifier)'" ] \
+     && [ "$cal_gone" = "exit 2, stdout '', stderr 'calibrate: answers.json is missing'" ] && echo 1 || echo 0)" \
+  "no classifier: $cal_none; missing: $cal_gone"
+
+# cal_rows_case <name> <python statements over text>: the rep sheet with its text changed, reported; sets $cal_status, $cal_stdout and $cal_stderr.
+cal_rows_case() {
+  cal_prepare "$1" "$cal_labels"
+  python3 - "$cal_dir/sheet.md" "$2" <<'PY'
+import re, sys
+path, change = sys.argv[1:3]
+text = open(path).read()
+scope = {"text": text, "re": re}
+exec(change, scope)
+open(path, "w").write(scope["text"])
+PY
+  cal_report "$cal_dir"
+}
+cal_rows_case missing 'text = re.sub(r"## s2\n.*?(?=## s3)", "", text, flags=re.S)'
+cal_miss="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+cal_rows_case twice 'text += "\n## s1\nLabel: LOW\n"'
+cal_twice="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+cal_rows_case unknown 'text += "\n## s9\nLabel:\n"'
+cal_unknown="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+pr_report "pablo-code-review calibrate: report: a row missing, twice or not in sheet.json exits 1 with the row named" \
+  "$([ "$cal_miss" = "exit 1, stdout '', stderr 'calibrate: sheet.md: row s2 is missing'" ] \
+     && [ "$cal_twice" = "exit 1, stdout '', stderr 'calibrate: sheet.md: row s1 appears twice'" ] \
+     && [ "$cal_unknown" = "exit 1, stdout '', stderr 'calibrate: sheet.md: row s9 is not in sheet.json'" ] && echo 1 || echo 0)" \
+  "missing: $cal_miss; twice: $cal_twice; unknown: $cal_unknown"
+
+cal_prepare rev "$cal_labels"
+cal_report "$cal_dir"
+cal_rev_ok="$([ "$cal_status" -eq 0 ] && cmp -s "$cal_dir/stdout.txt" "$cal_fix/expected-report-reversed.md" && echo 1 || echo 0)"
+cal_rev_diff="$(diff "$cal_dir/stdout.txt" "$cal_fix/expected-report-reversed.md" | head -20)"
+python3 - "$cal_dir/answers.reversed.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+del doc["responses"][1]["answers"]["f6"]
+json.dump(doc, open(sys.argv[1], "w"))
+PY
+cal_report "$cal_dir"
+cal_five="$(tail -n 1 "$cal_dir/stdout.txt")"
+pr_report "pablo-code-review calibrate: report: reversed answers add the order sensitivity section and its line over the rows answered in both" \
+  "$([ "$cal_rev_ok" = 1 ] && [ "$cal_five" = 'calibrate: order sensitivity: 2 of 5 rows change severity when the options are reversed' ] && echo 1 || echo 0)" \
+  "diff $cal_rev_diff; five-row line '$cal_five'"
+
+cal_prepare other "$cal_labels"
+python3 - "$cal_dir/answers.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["request"] = "0" * 64
+json.dump(doc, open(sys.argv[1], "w"))
+PY
+cal_report "$cal_dir"
+cal_other="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+cal_prepare otherrev "$cal_labels"
+python3 - "$cal_dir" <<'PY'
+import json, sys
+directory = sys.argv[1]
+doc = json.load(open(directory + "/answers.reversed.json"))
+doc["request"] = json.load(open(directory + "/request.json"))["id"]
+json.dump(doc, open(directory + "/answers.reversed.json", "w"))
+PY
+cal_report "$cal_dir"
+cal_otherrev="exit $cal_status, stdout '$cal_stdout', stderr '$cal_stderr'"
+pr_report "pablo-code-review calibrate: report: answers of another request are refused, the reversed ones against the reversed request" \
+  "$([ "$cal_other" = "exit 1, stdout '', stderr 'calibrate: answers.json: answers another request; rerun the codemode script'" ] \
+     && [ "$cal_otherrev" = "exit 1, stdout '', stderr 'calibrate: answers.reversed.json: answers another request; rerun the codemode script'" ] && echo 1 || echo 0)" \
+  "normal: $cal_other; reversed: $cal_otherrev"
 
 # pablo-code-review render: wrongly shaped interpretation.json values are violations, never a traceback.
 T='code-review: interpretation.json: '
@@ -10002,7 +11186,7 @@ pr_docs_root="$(cd "$(mktemp -d)" && pwd -P)"
 {
   printf '## Tests Review: example\ndiff: handed-in: example.patch\nsuite: not run: no manifest declares a suite\n\n'
   awk '$0 == "### Findings" { on = 1 } on && /^```/ { exit } on' "$pr_tr_refs/findings-examples.md"
-  printf '\n### Tests\nNo tests in the diff.\n\n### Gaps\n- (no gaps)\n\n### Open Questions\n- (none)\n\n### Verdict: BLOCK\n'
+  printf '\n### Tests\nNo tests in the diff.\n\n### Gaps\n- (no gaps)\n\n### Open Questions\n- (none)\n\n### Verdict: NEEDS WORK\n'
 } > "$pr_docs_root/report.md"
 out="$(python3 "$code_review" parse --agent tests-reviewer "$pr_docs_root/report.md" 2>&1)"
 status=$?
@@ -10593,7 +11777,7 @@ for agent in ("code-reviewer", "code-qa", "tests-reviewer"):
     files.append(base / "AGENT.md")
     files.extend(sorted(path for path in (base / "references").rglob("*") if path.is_file()))
 skill = root / "skills" / "coding" / "pablo-code-review"
-files.extend([skill / "SKILL.md", skill / "README.md", skill / "references" / "merge.md"])
+files.extend([skill / "SKILL.md", skill / "README.md", skill / "references" / "merge.md", skill / "references" / "severity.md"])
 for path in files:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         for token in retired:

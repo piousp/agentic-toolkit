@@ -1,0 +1,7 @@
+{
+  "schema": "pablo-code-review/severity/v1",
+  "request": "@REQUEST@",
+  "status": "no_classifier",
+  "model": null,
+  "responses": []
+}

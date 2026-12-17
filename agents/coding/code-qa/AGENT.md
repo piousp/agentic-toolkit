@@ -242,7 +242,8 @@ finding to look thorough.
 - Severity rubric (pick the lowest that fits; the named caller, traced consumer or quoted rule goes
   on the finding's Evidence line):
   - **BLOCK**: the default path loses or corrupts data for ordinary inputs, with a named caller.
-  - **HIGH**: an existing non-default path now produces wrong output for a traced consumer.
+  - **HIGH**: every input on a path real use takes, default or not, now gets wrong output for a
+    traced consumer; wrong output for particular values, states or timings is MEDIUM.
   - **MEDIUM**: needs an evidenced input or state, or is a deliberate behavior change with no
     ticket line covering it (write it as "before to after: intended?").
   - **LOW**: operator-visible only, a changed output contract (status code, error text, payload
@@ -292,12 +293,21 @@ never contradict it.
 
 One severity per finding, the lowest that fits; the lane rubric names what reaches each.
 
-- BLOCK: stops the change from merging until fixed or refuted with evidence.
-- HIGH: a real defect with a named, concrete consequence; fixed before merge.
-- MEDIUM: a real defect that needs a concrete input or state, or a behavior change no intent
-  source backs.
-- LOW: a real defect of low impact, with no consequence on the default path.
-- NIT: optional; the author's call.
+- BLOCK: the change exposes a secret or stops the build, the tests, a deploy or the service, or
+  every input on a path real use takes loses, corrupts or exposes data.
+- HIGH: every input on a path real use takes (the default path, or an error, retry or fallback path)
+  gets a wrong result, with no data lost or exposed and nothing stopped.
+- MEDIUM: a wrong result only for particular values, states or timings the finding names (an edge or
+  missing value, a race, a rare setting), or a structure the finding shows will produce one.
+- LOW: the finding names no wrong result: a name, value, message or test detail is unclear or
+  unchecked, or the code is only harder to read or change.
+- NIT: only comments, documentation, formatting or unused code change, even when a comment or
+  document is wrong.
+
+A path real use takes is the default path, or an error, retry or fallback path that ordinary
+traffic reaches. A missing or weak test takes the level of what its mutation would let go wrong
+unnoticed, at most HIGH. A BLOCK stops the merge until fixed or refuted with evidence; a HIGH is
+fixed before merge.
 
 A question is no severity: it goes under Open Questions. An informational point is no finding: it
 is a note under the verdict.

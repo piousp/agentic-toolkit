@@ -89,17 +89,19 @@ Every finding gets exactly one severity, printed in its header. A severity state
 gate overrides its section's default:
 
 - **BLOCK**: Red Flags only. Any single BLOCK fails the review outright.
-- **HIGH**: a checklist violation with a named, concrete consequence: what breaks at runtime or
-  in a public contract, with its trigger (input, caller or path) cited at file:line; must be fixed
-  before merge. A maintainability or readability cost alone is never HIGH.
+- **HIGH**: a checklist violation whose named consequence hits every input on a path real use takes
+  (the default path, or an error, retry or fallback path): what breaks at runtime or in a public
+  contract, with that path (input, caller or route) cited at file:line; must be fixed before merge.
+  A consequence that needs particular values, states or timings is MEDIUM. A maintainability or
+  readability cost alone is never HIGH.
 - **MEDIUM**: a real violation short of HIGH whose Impact names a concrete consequence: worth a
   comment, never flips the verdict, and carries a Fix of at least three words that names the
   replacement.
 - **LOW**: a real violation whose Impact names no concrete consequence: worth a comment, never
   flips the verdict, and carries a Fix of at least three words that names the replacement. A
   section marked "(LOW; MEDIUM or HIGH by consequence)" defaults to LOW.
-- **NIT**: optional, author's judgment call (naming, comments, local-style consistency); it
-  carries only Section, Rule and Evidence.
+- **NIT**: optional, author's judgment call (comments, documentation, formatting, local-style
+  consistency, unused code); it carries only Section, Rule and Evidence. A name is LOW.
 
 A question is no severity: missing context the author should clarify, never a violation by itself,
 is one line under Open Questions. An informational point is no finding: it is a note under the
@@ -175,14 +177,15 @@ downgraded or dropped as the gate says, and record nothing about dropped candida
   variation that doesn't exist in the diff today. Then KISS > DRY > SOLID; exception: DRY vs SRP,
   SRP wins. A Suggestion never violates a higher-precedence principle.
 
-NITs (Consistency, Naming, Comments) survive the gate but never flip a verdict and carry only
-Section, Rule and Evidence.
+The NITs (Consistency, Comments) survive the gate, never flip a verdict and carry only Section, Rule and Evidence;
+a Naming clarity LOW survives the gate too, never flips a verdict and carries the full label set of a non-NIT
+finding.
 
 ## Checklist
 
 | Section | Default severity | Severities allowed | Default tag | Item overrides |
 |---|---|---|---|---|
-| Red Flags | BLOCK | BLOCK, HIGH | none | per item: broken public contract BLOCK (in-repo caller un-updated) or an Open Question (outside repo); non-determinism an Open Question without concurrency evidence; hidden shared state BLOCK with concurrent evidence, else HIGH |
+| Red Flags | BLOCK | BLOCK, HIGH, MEDIUM | none | per item: broken public contract BLOCK (in-repo caller un-updated) or an Open Question (outside repo); non-determinism an Open Question without concurrency evidence, else rated by the Scale; hidden shared state rated by the Scale |
 | Design & Functionality | LOW (MEDIUM or HIGH by consequence) | HIGH, MEDIUM, LOW | none | tags: DRY duplication inside the change, DRY duplicate functionality, SOLID invariants enforced by callers, SOLID abstraction level, DRY established pattern, YAGNI feature before needed |
 | Data Shape | LOW (MEDIUM or HIGH by consequence) | HIGH, MEDIUM, LOW | Data | SOLID inheritance over composition; closed string set an Open Question; map key / set element without value equality HIGH |
 | Complexity | LOW (MEDIUM or HIGH by consequence) | HIGH, MEDIUM, LOW | KISS | none |
@@ -195,7 +198,7 @@ Section, Rule and Evidence.
 | Structural Code Smells | LOW (MEDIUM or HIGH by consequence) | HIGH, MEDIUM, LOW | SOLID | KISS sequential coupling |
 | Comments & Documentation | NIT | NIT, HIGH | none | HIGH when a public contract changed silently; hand-wavy claim in the PR description an Open Question |
 | Consistency | NIT | NIT, MEDIUM, LOW | none | closest precedent: LOW (MEDIUM by consequence) |
-| Naming clarity | NIT | NIT | none | none |
+| Naming clarity | LOW | LOW | none | none |
 
 A severity stated by an item or gate overrides its section's default (Severity); G1 drops, G2 caps
 at a note (or HIGH, MEDIUM or LOW as stated), G3 drops or rephrases as an Open Question, G4 caps at
@@ -214,10 +217,12 @@ fails step 2 of the pass is removed like a gate failure, not repaired.
   un-updated. Consumers outside the repo: one Open Question, none if the user supplied the companion
   PR(s). [NEVER] propose an alias or @Deprecated shim as the fix
 - Non-deterministic code: uncontrolled randomness, or a race with a concrete interleaving AND
-  evidence in the diff or repo that concurrent callers exist (without that evidence: an Open Question)
-- Hidden mutable shared state added (static, global or module-level mutable value): BLOCK with
-  evidence in the diff or repo that concurrent callers reach it, cited at file:line; without that
-  evidence: HIGH
+  evidence in the diff or repo that concurrent callers exist (without that evidence: an Open
+  Question; with that evidence it is rated by the Scale: BLOCK when every input on a path real use
+  takes loses or corrupts data, MEDIUM when only a particular interleaving does)
+- Hidden mutable shared state added (static, global or module-level mutable value): rated by the
+  Scale with evidence in the diff or repo that concurrent callers reach it, cited at file:line;
+  without that evidence: LOW
 - Examples for the two ambiguous items (non-determinism, hidden shared state), for the languages
   the diff has files in: read
   [references/redflags.scala.md](references/redflags.scala.md),
@@ -397,7 +402,7 @@ Tagged by [Mäntylä–Lassenius bucket](http://lib.tkk.fi/Diss/2009/isbn9789512
   diff gives no reason why. LOW, or MEDIUM by consequence (the only non-NIT item here), with the
   precedent's file:line in the suggestion
 
-### Naming clarity (NIT)
+### Naming clarity (LOW)
 
 - Variables and functions should directly reference what they do and what they mean
 - Follow conventions (ie. camelCase) from already existing code.
@@ -433,12 +438,21 @@ never contradict it.
 
 One severity per finding, the lowest that fits; the lane rubric names what reaches each.
 
-- BLOCK: stops the change from merging until fixed or refuted with evidence.
-- HIGH: a real defect with a named, concrete consequence; fixed before merge.
-- MEDIUM: a real defect that needs a concrete input or state, or a behavior change no intent
-  source backs.
-- LOW: a real defect of low impact, with no consequence on the default path.
-- NIT: optional; the author's call.
+- BLOCK: the change exposes a secret or stops the build, the tests, a deploy or the service, or
+  every input on a path real use takes loses, corrupts or exposes data.
+- HIGH: every input on a path real use takes (the default path, or an error, retry or fallback path)
+  gets a wrong result, with no data lost or exposed and nothing stopped.
+- MEDIUM: a wrong result only for particular values, states or timings the finding names (an edge or
+  missing value, a race, a rare setting), or a structure the finding shows will produce one.
+- LOW: the finding names no wrong result: a name, value, message or test detail is unclear or
+  unchecked, or the code is only harder to read or change.
+- NIT: only comments, documentation, formatting or unused code change, even when a comment or
+  document is wrong.
+
+A path real use takes is the default path, or an error, retry or fallback path that ordinary
+traffic reaches. A missing or weak test takes the level of what its mutation would let go wrong
+unnoticed, at most HIGH. A BLOCK stops the merge until fixed or refuted with evidence; a HIGH is
+fixed before merge.
 
 A question is no severity: it goes under Open Questions. An informational point is no finding: it
 is a note under the verdict.

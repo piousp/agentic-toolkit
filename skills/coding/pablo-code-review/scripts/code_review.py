@@ -5,6 +5,7 @@ Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect|finalize|comments|render|findings <work>
+  code_review.py severity <work> [--change-floor P] [--block-floor P] [--state-bytes N]
   code_review.py postit <work> --selection FILE
   code_review.py serve <work> [--timeout SECONDS]
 
@@ -34,6 +35,7 @@ import repo_cache
 import review_model
 import review_render
 import review_server
+import review_severity
 
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
@@ -230,6 +232,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name in ("collect", "finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
+    rating = commands.add_parser("severity", help="write the request the decision model rates")
+    rating.add_argument("work")
+    rating.add_argument("--change-floor")
+    rating.add_argument("--block-floor")
+    rating.add_argument("--state-bytes")
     publish = commands.add_parser("render", help="write the published report")
     publish.add_argument("work")
     publish.add_argument(
@@ -615,6 +622,49 @@ def collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def floor_of(text: str | None, default: float) -> float:
+    """A floor given on the command line; text that is no number reads as NaN, which the floors check refuses."""
+    if text is None:
+        return default
+    try:
+        return float(text)
+    except ValueError:
+        return math.nan
+
+
+def state_bytes_of(text: str | None) -> int:
+    if text is None:
+        return review_severity.STATE_BYTES
+    if not text.isascii() or not text.isdigit() or int(text) < 1:
+        raise Guard("--state-bytes needs a positive integer", 2)
+    return int(text)
+
+
+def severity(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    floors = review_severity.Floors(
+        floor_of(args.change_floor, review_severity.CHANGE_FLOOR), floor_of(args.block_floor, review_severity.BLOCK_FLOOR)
+    )
+    problems = review_severity.floors_problems(floors)
+    if problems:
+        raise Guard(problems[0], 2)
+    state_bytes = state_bytes_of(args.state_bytes)
+    records_doc = read_object(work / "records.json", ("records",))
+    manifest = read_manifest(work)
+    patch = read_patch(manifest_diff(work, manifest))
+    records = tuple(review_model.record_of(doc) for doc in records_doc["records"])
+    request = review_severity.build_request(
+        [(records, patch)], floors, digest(read_text(work / "records.json")), state_bytes
+    )
+    path = work / "severity.request.json"
+    write_atomic(path, review_severity.request_text(request))
+    print(
+        f"{PREFIX}severity request {path}; answers {work / 'severity.json'}; "
+        f"findings: {len(request['findings'])}; requests: {len(request['requests'])}"
+    )
+    return 0
+
+
 def read_merge(work: Path, groups: tuple[review_model.Group, ...]) -> dict:
     path = work / "merge.json"
     if not path.exists() and not groups:
@@ -624,32 +674,83 @@ def read_merge(work: Path, groups: tuple[review_model.Group, ...]) -> dict:
     return review_model.parse_merge(read_text(path))
 
 
+def read_request(path: Path) -> dict:
+    """The request severity wrote; a file that is no request is unreadable input, not a violation."""
+    request = read_object(path, ("id", "source", "floors", "findings", "requests"))
+    floors = request["floors"]
+    if not isinstance(floors, dict) or set(floors) != {"change", "block"} or review_severity.floors_problems(
+        review_severity.Floors(floors["change"], floors["block"])
+    ):
+        raise Guard(f"cannot read {path}: floors are not a valid change and block pair", 2)
+    return request
+
+
+def read_ratings(
+    work: Path, records_text: str, records: tuple[report_parsers.Record, ...]
+) -> tuple[tuple[report_parsers.Record, ...], dict | None, str | None]:
+    """The records finalize merges, the `ratings` block for items.json and the stderr line, from the severity files of the work dir.
+
+    No request, or a request with no finding, changes nothing. A severity.json that breaks its contract raises ContractError."""
+    path = work / "severity.request.json"
+    if not path.exists():
+        return records, None, None
+    request = read_request(path)
+    if not request["findings"]:
+        return records, None, None
+    if request["source"] != digest(records_text):
+        raise Guard("severity.request.json: built from another records.json; rerun severity and the codemode script", 1)
+    answers_path = work / "severity.json"
+    if not answers_path.exists():
+        return records, None, f"{PREFIX}severity kept as the agents proposed: no severity.json"
+    answers, problems = review_severity.parse_answers(read_text(answers_path), "severity.json")
+    if answers is not None:
+        problems = review_severity.answers_problems(answers, request, "severity.json")
+    if problems:
+        raise review_model.ContractError(sorted(problems))
+    if answers["status"] == "no_classifier":
+        return records, None, f"{PREFIX}severity kept as the agents proposed: no classifier"
+    agents = {record.key: record.severity for record in records if review_severity.rated(record)}
+    decided = review_severity.decisions(request, answers, agents)
+    ratings = review_severity.ratings_doc(answers, request, decided)
+    return review_severity.apply(records, decided), ratings, PREFIX + review_severity.summary(decided, answers["model"])
+
+
 def finalize(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     records_doc = read_object(work / "records.json", ("agents", "records"))
     records = tuple(review_model.record_of(doc) for doc in records_doc["records"])
     groups = tuple(review_model.group_of(doc) for doc in read_object(work / "groups.json", ("groups",))["groups"])
+    problems: list[str] = []
+    ratings, notice = None, None
+    try:
+        merged, ratings, notice = read_ratings(work, read_text(work / "records.json"), records)
+    except review_model.ContractError as error:
+        merged, problems = records, error.problems
     try:
         merge = read_merge(work, groups)
-        items = review_model.number(review_model.apply_merge(records, groups, merge))
+        items = review_model.number(review_model.apply_merge(merged, groups, merge))
     except review_model.ContractError as error:
-        raise refuse(error.problems, 1) from error
+        problems += error.problems
+    if problems:
+        raise refuse(problems, 1)
     outcome, counts = review_model.verdict(items, records_doc["agents"])
     manifest = read_manifest(work)
     files = tuple(review_model.DiffFile(**changed) for changed in manifest["files"])
     node_list = review_model.nodes(files, items)
-    write_json(
-        work / "items.json",
-        {
-            "schema": "pablo-code-review/items/v1",
-            "agents": records_doc["agents"],
-            "verdict": outcome,
-            "counts": counts,
-            "nodes": node_list,
-            "items": [asdict(item) for item in items],
-        },
-    )
+    doc = {
+        "schema": "pablo-code-review/items/v1",
+        "agents": records_doc["agents"],
+        "verdict": outcome,
+        "counts": counts,
+        "nodes": node_list,
+        "items": [asdict(item) for item in items],
+    }
+    if ratings is not None:
+        doc["ratings"] = ratings
+    write_json(work / "items.json", doc)
     write_json(work / "interpretation.template.json", review_model.template(items, node_list, manifest["prior"]))
+    if notice is not None:
+        print(notice, file=sys.stderr)
     print(f"{PREFIX}finalize ok; items: {len(items)}; verdict: {outcome}")
     return 0
 
@@ -1004,6 +1105,7 @@ COMMANDS = {
     "prepare": prepare,
     "parse": parse,
     "collect": collect,
+    "severity": severity,
     "finalize": finalize,
     "comments": comments,
     "render": render,

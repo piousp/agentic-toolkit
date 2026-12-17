@@ -11,6 +11,9 @@ a project.
 | `settings.example.json` | `<agent-dir>/settings.json` | copy and edit by hand |
 | `mcp.example.json` | `<agent-dir>/mcp.json` | copy and edit by hand |
 
+`pi-mini-extensions/` holds small single-file pi extensions, copied into
+`<agent-dir>/extensions/` by hand; see [its README](pi-mini-extensions/README.md).
+
 The agent directory is `~/.pi/agent` by default and moves with
 `PI_CODING_AGENT_DIR`.
 

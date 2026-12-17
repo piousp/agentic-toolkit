@@ -1,0 +1,80 @@
+{
+  "agents": {},
+  "coverage": {},
+  "records": [
+    {
+      "agent_severity": "BLOCK",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Section",
+          "Red Flags"
+        ],
+        [
+          "Rule",
+          "no-unbacked-change"
+        ],
+        [
+          "Evidence",
+          "src/tax.ts:2 raises the rate from 0.1 to 0.2 and no intent source states it"
+        ],
+        [
+          "Trigger",
+          "every priced order"
+        ],
+        [
+          "Impact",
+          "every customer pays double the tax"
+        ],
+        [
+          "Fix",
+          "restore 0.1 or cite the source of the new rate"
+        ]
+      ],
+      "key": "cr.F1",
+      "locations": [
+        {
+          "end": 2,
+          "path": "src/tax.ts",
+          "start": 2
+        }
+      ],
+      "ref": "#1",
+      "severity": "BLOCK",
+      "source": "code-reviewer",
+      "title": "the tax rate changed with no source"
+    },
+    {
+      "agent_severity": "NIT",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Evidence",
+          "src/tax.ts:3 multiplies by a local rate"
+        ],
+        [
+          "Mutation",
+          "src/tax.ts:3: `amount * rate` becomes `amount * 0` and one test fails"
+        ],
+        [
+          "Fix",
+          "name the rate in the test"
+        ]
+      ],
+      "key": "tr.F1",
+      "locations": [
+        {
+          "end": 3,
+          "path": "src/tax.ts",
+          "start": 3
+        }
+      ],
+      "ref": "#1",
+      "severity": "NIT",
+      "source": "tests-reviewer",
+      "title": "the rate has no named constant test"
+    }
+  ],
+  "residual_risk": {},
+  "schema": "pablo-code-review/records/v1"
+}
