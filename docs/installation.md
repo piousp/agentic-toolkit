@@ -240,8 +240,8 @@ CI remains the authority: the hook checks the tree as it is, not the index, and
 a push can skip it with `--no-verify`.
 
 The overlap check needs a decision model, so it runs in CI only. To run it by
-hand, set `TOOLKIT_JUDGE_BASE_URL`, `TOOLKIT_JUDGE_MODEL` and
-`TOOLKIT_JUDGE_API_KEY` first:
+hand, set `SYSTEMONE_BASE_URL`, `SYSTEMONE_MODEL` and
+`SYSTEMONE_API_KEY` first:
 
 ```sh
 scripts/check_overlap.py skills/<category>/<name>/SKILL.md

@@ -342,9 +342,9 @@ The decision seat is configured by environment, and the whole configuration is d
 run needs no other document:
 
 ```text
-ATELIER_DECISION_BASE_URL           the endpoint base the request posts to
-ATELIER_DECISION_API_KEY            the bearer token of that endpoint
-ATELIER_DECISION_MODEL              the classifier the operator mapped for this seat
+SYSTEMONE_BASE_URL                   the endpoint base the request posts to
+SYSTEMONE_API_KEY                    the bearer token of that endpoint
+SYSTEMONE_MODEL                      the classifier the operator mapped for this seat
 ATELIER_DECISION_THRESHOLD          a number between 0 and 1; 0.70 when it is absent
 ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass; 65536 when it is absent
 ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger; 131072 when it is absent

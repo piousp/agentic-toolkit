@@ -42,9 +42,9 @@ to the three options of the overlap check, and the third prints under its
 prefix.
 
 Configuration, read only when no response file is given:
-  TOOLKIT_JUDGE_BASE_URL    base URL of the judge endpoint
-  TOOLKIT_JUDGE_MODEL       model id the endpoint expects
-  TOOLKIT_JUDGE_API_KEY     bearer token for the endpoint
+  SYSTEMONE_BASE_URL    base URL of the judge endpoint
+  SYSTEMONE_MODEL       model id the endpoint expects
+  SYSTEMONE_API_KEY     bearer token for the endpoint
 
 Exit codes:
   0  every finding was judged and none is invalid or uncertain
@@ -69,7 +69,7 @@ from check_overlap import (  # noqa: E402
 )
 
 CHOICES = ("valid", "invalid", "uncertain")
-ENV_VARS = ("TOOLKIT_JUDGE_BASE_URL", "TOOLKIT_JUDGE_MODEL", "TOOLKIT_JUDGE_API_KEY")
+ENV_VARS = ("SYSTEMONE_BASE_URL", "SYSTEMONE_MODEL", "SYSTEMONE_API_KEY")
 STATE_FIELDS = ("artifact", "kind", "audited_with", "verdict")
 FINDING_FIELDS = ("title", "severity", "criterion", "location", "evidence", "proposed_fix")
 INSTRUCTIONS = (
@@ -232,9 +232,9 @@ def judged(report, findings, args):
         if missing:
             raise EvaluationError(f"missing environment variable(s): {', '.join(missing)}")
         payload_text = judge(
-            request_body(os.environ["TOOLKIT_JUDGE_MODEL"], report, findings, ids),
-            os.environ["TOOLKIT_JUDGE_BASE_URL"],
-            os.environ["TOOLKIT_JUDGE_API_KEY"],
+            request_body(os.environ["SYSTEMONE_MODEL"], report, findings, ids),
+            os.environ["SYSTEMONE_BASE_URL"],
+            os.environ["SYSTEMONE_API_KEY"],
             args.timeout,
         )
     answers, data = read_answers(payload_text, ids)

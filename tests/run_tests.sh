@@ -678,7 +678,7 @@ expect "check_overlap reads an exact tie as high" 1 python3 scripts/check_overla
 expect "check_overlap reads a maximum below the floor as high" 1 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/low.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects an incomplete response" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/missing-answer.json" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects non-numeric probabilities" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/bad-probability.json" skills/demo/demo-a/SKILL.md
-expect "check_overlap names missing configuration" 2 env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/check_overlap.py --root "$FIX/overlap/tree" skills/demo/demo-a/SKILL.md
+expect "check_overlap names missing configuration" 2 env -u SYSTEMONE_BASE_URL -u SYSTEMONE_MODEL -u SYSTEMONE_API_KEY python3 scripts/check_overlap.py --root "$FIX/overlap/tree" skills/demo/demo-a/SKILL.md
 expect "check_overlap rejects a path that is not an artifact" 2 python3 scripts/check_overlap.py --root "$FIX/overlap/tree" --response-file "$FIX/overlap/high.json" README.md
 
 expect "check_overlap rejects an unresolvable base" 2 python3 scripts/check_overlap.py --added-since nosuchref
@@ -762,7 +762,7 @@ else
   fail "audit_findings rejects a probability that is not a number" "exit $status, output: $(printf '%s' "$out" | paste -sd '|' -)"
 fi
 
-out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py "$af/report-empty.json" 2>&1)"
+out="$(env -u SYSTEMONE_BASE_URL -u SYSTEMONE_MODEL -u SYSTEMONE_API_KEY python3 scripts/audit_findings.py "$af/report-empty.json" 2>&1)"
 status=$?
 ok=1
 [ "$status" -eq 0 ] || ok=0
@@ -818,7 +818,7 @@ fi
 
 # A report whose artifact is not under --root stops the check as a usage error,
 # before any configuration is read.
-out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-nosuch-artifact.json" 2>&1)"
+out="$(env -u SYSTEMONE_BASE_URL -u SYSTEMONE_MODEL -u SYSTEMONE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-nosuch-artifact.json" 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^audit_findings: cannot read the artifact agents/demo/nosuch/AGENT.md: '; then
   pass "audit_findings rejects a report whose artifact is not there"
@@ -828,7 +828,7 @@ fi
 
 # An artifact that is there but cannot be read as text stops the check the same
 # way.
-out="$(env -u TOOLKIT_JUDGE_BASE_URL -u TOOLKIT_JUDGE_MODEL -u TOOLKIT_JUDGE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-directory-artifact.json" 2>&1)"
+out="$(env -u SYSTEMONE_BASE_URL -u SYSTEMONE_MODEL -u SYSTEMONE_API_KEY python3 scripts/audit_findings.py --root "$af/tree" "$af/report-directory-artifact.json" 2>&1)"
 status=$?
 if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q '^audit_findings: cannot read the artifact agents/demo/demo: '; then
   pass "audit_findings rejects an artifact it cannot read"
@@ -13995,7 +13995,7 @@ finally:
 # saved-answer boundary and the label code derives from the probabilities. No case
 # reaches the network: a saved response file is the whole boundary.
 expect "atelier decision T15: the request uses the choice contract and the response file touches no environment" 0 \
-  env -u ATELIER_DECISION_BASE_URL -u ATELIER_DECISION_API_KEY -u ATELIER_DECISION_MODEL \
+  env -u SYSTEMONE_BASE_URL -u SYSTEMONE_API_KEY -u SYSTEMONE_MODEL \
   PYTHONPATH="$atelier_scripts" python3 -c '
 import hashlib
 import sys
@@ -14025,9 +14025,9 @@ class RecordedEnvironment(dict):
 
 
 endpoint_names = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
 )
 
 environment = RecordedEnvironment({"ATELIER_DECISION_THRESHOLD": "0.80"})
@@ -14049,9 +14049,9 @@ check(
     decision.DEFAULT_THRESHOLD == 0.70,
     "T15: the default threshold is " + repr(decision.DEFAULT_THRESHOLD),
 )
-bare = RecordedEnvironment({"ATELIER_DECISION_BASE_URL": "https://example.test",
-                            "ATELIER_DECISION_API_KEY": "synthetic",
-                            "ATELIER_DECISION_MODEL": "synthetic-model"})
+bare = RecordedEnvironment({"SYSTEMONE_BASE_URL": "https://example.test",
+                            "SYSTEMONE_API_KEY": "synthetic",
+                            "SYSTEMONE_MODEL": "synthetic-model"})
 defaulted = decision.config_from_environment(bare, use_response_file=False)
 check(isinstance(defaulted, decision.Pass), "T15: the defaulted config was refused: " + repr(defaulted))
 check(defaulted.value.threshold == decision.DEFAULT_THRESHOLD,
@@ -14470,7 +14470,7 @@ print("the label follows the probabilities and the confidence, joint, usage, cos
 # each pass declares for itself. No case reaches the network: a saved response is
 # the whole boundary.
 expect "atelier projection T21: the projection is canonical and carries no credential" 0 \
-  env ATELIER_DECISION_API_KEY=fixture-decision-key-not-a-real-credential \
+  env SYSTEMONE_API_KEY=fixture-decision-key-not-a-real-credential \
   ATELIER_DECISION_THRESHOLD=0.80 \
   ATELIER_DECISION_STATE_BYTES=65536 \
   ATELIER_DECISION_STATE_BYTES_SECOND=131072 \
@@ -14611,7 +14611,7 @@ check(
 
 # The key sits in the environment of this very process: nothing of it may reach
 # what travels or what is kept.
-api_key = os.environ["ATELIER_DECISION_API_KEY"]
+api_key = os.environ["SYSTEMONE_API_KEY"]
 check(api_key != "", "T21: the environment carries no api key to keep out")
 config = decision.config_from_environment(os.environ, use_response_file=True)
 check(isinstance(config, decision.Pass), "T21: the config was refused: " + repr(config))
@@ -18475,7 +18475,7 @@ machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "at
 os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
 os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
 os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
-for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
     os.environ.pop(name, None)
 
 
@@ -19623,7 +19623,7 @@ machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "at
 
 os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
 os.environ["ATELIER_DECISION_TIMEOUT_SECONDS"] = "30"
-for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
     os.environ.pop(name, None)
 
 
@@ -20664,7 +20664,7 @@ machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "at
 os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
 os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
 os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
-for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
     os.environ.pop(name, None)
 
 
@@ -21433,9 +21433,9 @@ required = (
     "operation-execute",
     "decision-analyst",
     "decision-human",
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -21880,9 +21880,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 ACCOUNT = (
-    ("ATELIER_DECISION_BASE_URL", "https://example.test/v1/systemone"),
-    ("ATELIER_DECISION_API_KEY", "fixture-account-key-not-a-real-credential"),
-    ("ATELIER_DECISION_MODEL", "fixture-account-model"),
+    ("SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("SYSTEMONE_MODEL", "fixture-account-model"),
 )
 NUMBERS = (
     "ATELIER_DECISION_THRESHOLD",
@@ -22009,7 +22009,7 @@ finally:
 
 # The model alone makes the environment configure the decision seat, and the four
 # values it freezes are still the defaults: only the account names are set.
-expect "atelier state T107: init freezes defaults when only ATELIER_DECISION_MODEL is set" 0 \
+expect "atelier state T107: init freezes defaults when only SYSTEMONE_MODEL is set" 0 \
   env PYTHONPATH="$atelier_scripts" python3 -c '
 import hashlib
 import json
@@ -22023,9 +22023,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -22060,7 +22060,7 @@ def machine_run(run_dir, *args):
 
 for name in CLEARED:
     os.environ.pop(name, None)
-os.environ["ATELIER_DECISION_MODEL"] = "fixture-account-model"
+os.environ["SYSTEMONE_MODEL"] = "fixture-account-model"
 
 base = tempfile.mkdtemp(prefix="atelier-state-t107-")
 try:
@@ -22164,9 +22164,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -22305,17 +22305,17 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
 )
 ACCOUNT = (
-    ("base-url", "ATELIER_DECISION_BASE_URL", "https://example.test/v1/systemone"),
-    ("api-key", "ATELIER_DECISION_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("base-url", "SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("api-key", "SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
 )
 DEFAULTS = {
     "stateBytes": 65536,
@@ -22461,9 +22461,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 ACCOUNT = (
-    ("ATELIER_DECISION_BASE_URL", "https://example.test/v1/systemone"),
-    ("ATELIER_DECISION_API_KEY", "fixture-account-key-not-a-real-credential"),
-    ("ATELIER_DECISION_MODEL", "fixture-account-model"),
+    ("SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("SYSTEMONE_MODEL", "fixture-account-model"),
 )
 NUMBERS = (
     "ATELIER_DECISION_THRESHOLD",
@@ -22598,9 +22598,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -22831,9 +22831,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -22984,9 +22984,9 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 CLEARED = (
-    "ATELIER_DECISION_BASE_URL",
-    "ATELIER_DECISION_API_KEY",
-    "ATELIER_DECISION_MODEL",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
     "ATELIER_DECISION_THRESHOLD",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -24111,7 +24111,7 @@ def section_of(text, title):
 
 def call(run, *args, environ=None):
     env = dict(os.environ)
-    for name in ("ATELIER_DECISION_BASE_URL", "ATELIER_DECISION_API_KEY", "ATELIER_DECISION_MODEL"):
+    for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
         env.pop(name, None)
     env.update(environ or {})
     done = subprocess.run(
@@ -24315,7 +24315,7 @@ os.remove(os.path.join(run, "pr-body.md"))
 poisoned = call(
     run,
     "pr-body",
-    environ={"ATELIER_DECISION_THRESHOLD": "not-a-number", "ATELIER_DECISION_MODEL": "atelier-synthetic-poison"},
+    environ={"ATELIER_DECISION_THRESHOLD": "not-a-number", "SYSTEMONE_MODEL": "atelier-synthetic-poison"},
 )
 check(poisoned[0] == 0, "T62: the poisoned environment exited " + str(poisoned[0]) + ": " + repr(poisoned[1]))
 check(

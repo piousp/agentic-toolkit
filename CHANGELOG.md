@@ -2,6 +2,14 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-17
+
+### Changed
+
+- `.github/workflows/ci.yml`, `AGENTS.md`, `docs/conventions.md`, `docs/installation.md`, `scripts/check_overlap.py`, `scripts/audit_findings.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/run_tests.sh`: one environment set names the decision seat everywhere, `SYSTEMONE_BASE_URL`, `SYSTEMONE_MODEL` and `SYSTEMONE_API_KEY`, replacing `TOOLKIT_JUDGE_*` and `ATELIER_DECISION_` for the endpoint, key and model, and the CI variables and secret take the same names.
+- `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: the extension registers one `systemone` provider from `SYSTEMONE_BASE_URL`, `SYSTEMONE_API_KEY`, `SYSTEMONE_MODEL` and the optional `SYSTEMONE_CONTEXT_WINDOW`, drops the `elephant-local` provider and its `ELEPHANT_BASE_URL`, and publishes `decisionSeat: true` on its model entry so a script finds the seat without reading the environment.
+- `skills/coding/pablo-code-review/references/severity.md`: the codemode script takes the classifier whose catalog entry carries `decisionSeat: true` instead of the first entry of the list, so a round rated by a decision model asks the declared seat.
+
 ## 2026-12-16
 
 ### Added

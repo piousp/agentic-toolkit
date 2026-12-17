@@ -29,9 +29,9 @@ as it is, at the cost of one request per artifact. One saved response covers
 one candidate, so a test with several candidates passes a single path instead.
 
 Configuration, read only when no response file is given:
-  TOOLKIT_JUDGE_BASE_URL    base URL of the judge endpoint
-  TOOLKIT_JUDGE_MODEL       model id the endpoint expects
-  TOOLKIT_JUDGE_API_KEY     bearer token for the endpoint
+  SYSTEMONE_BASE_URL    base URL of the judge endpoint
+  SYSTEMONE_MODEL       model id the endpoint expects
+  SYSTEMONE_API_KEY     bearer token for the endpoint
 
 Exit codes:
   0  every artifact was compared and none overlapped highly
@@ -54,7 +54,7 @@ from check_repo import parse_frontmatter, split_list  # noqa: E402
 
 CHOICES = ("none", "partial", "high")
 MIN_PROBABILITY = 0.5
-ENV_VARS = ("TOOLKIT_JUDGE_BASE_URL", "TOOLKIT_JUDGE_MODEL", "TOOLKIT_JUDGE_API_KEY")
+ENV_VARS = ("SYSTEMONE_BASE_URL", "SYSTEMONE_MODEL", "SYSTEMONE_API_KEY")
 ACCEPTED_FORMS = (
     "skills/<category>/<name>/SKILL.md",
     "agents/<category>/<name>/AGENT.md",
@@ -445,10 +445,10 @@ def evaluate(root, candidate_path, args):
         try:
             payload_text = judge(
                 request_body(
-                    os.environ["TOOLKIT_JUDGE_MODEL"], candidate, existing, ids
+                    os.environ["SYSTEMONE_MODEL"], candidate, existing, ids
                 ),
-                os.environ["TOOLKIT_JUDGE_BASE_URL"],
-                os.environ["TOOLKIT_JUDGE_API_KEY"],
+                os.environ["SYSTEMONE_BASE_URL"],
+                os.environ["SYSTEMONE_API_KEY"],
                 args.timeout,
             )
         except EvaluationError as error:

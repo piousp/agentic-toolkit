@@ -130,8 +130,8 @@ everrides them.
 | `ATELIER_DECISION_STATE_BYTES_SECOND` | `131072` | the evidence the second pass may carry, always larger |
 | `ATELIER_DECISION_TIMEOUT_SECONDS` | `120` | how long a call may take |
 
-Three more belong to an account and keep no default: `ATELIER_DECISION_BASE_URL`,
-`ATELIER_DECISION_API_KEY` and `ATELIER_DECISION_MODEL`. A run that needs an endpoint and does not
+Three more belong to an account and keep no default: `SYSTEMONE_BASE_URL`,
+`SYSTEMONE_API_KEY` and `SYSTEMONE_MODEL`. A run that needs an endpoint and does not
 find them stops with `TOOL_ENV_MISSING` before writing anything. A saved response file needs none of
 the three, and then the file is the whole boundary.
 
