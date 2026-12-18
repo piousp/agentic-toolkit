@@ -11,21 +11,26 @@ Rules:
     a dash, a backticked path, a colon and the description.
   - After the first date block, every non-empty line is a heading, a section
     heading or an entry.
+  - With `--base REF`, every path the range `REF...HEAD` changes is named by an
+    entry the same range adds to the changelog; the changelog itself is the
+    record, so it is not a path it has to record.
 
 Prose before the first date block is not validated, and the `# Changelog`
 title is optional, so a file may open with a line of introduction. The date
 is not compared with today: the clock of a CI runner is not a rule.
 
 Usage:
-  scripts/check_changelog.py [--root PATH]
+  scripts/check_changelog.py [--root PATH] [--base REF]
 """
 
 import argparse
 import re
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
+CHANGELOG_NAME = "CHANGELOG.md"
 DATE_HEADING = "## "
 SECTION_HEADING = "### "
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -117,9 +122,44 @@ def validate(text):
     return problems
 
 
+def git_lines(root, arguments):
+    """Return the lines git prints for one read, or None when the command fails."""
+    completed = subprocess.run(
+        ["git", "-C", str(root)] + arguments, capture_output=True, text=True
+    )
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.splitlines()
+
+
+def range_problems(root, base):
+    """Return one problem per path the range base...HEAD changes and no added entry names."""
+    changed = git_lines(root, ["diff", "--name-only", base + "...HEAD"])
+    added = git_lines(root, ["diff", "-U0", base + "...HEAD", "--", CHANGELOG_NAME])
+    if changed is None or added is None:
+        return None
+    recorded = set()
+    for line in added:
+        if not line.startswith("+"):
+            continue
+        entry = ENTRY_RE.match(line[1:])
+        if entry:
+            recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", entry.group(1)))
+    return [
+        "no entry of the range " + base + "...HEAD records the changed path: " + path
+        for path in changed
+        if path != CHANGELOG_NAME
+        and not any(
+            path == token or (token.endswith("/") and path.startswith(token))
+            for token in recorded
+        )
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=None, help="repository root (default: parent of this script)")
+    parser.add_argument("--base", default=None, help="git ref the range base...HEAD is read from")
     args = parser.parse_args()
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
@@ -137,8 +177,14 @@ def main():
     problems = validate(text)
     for number, message in problems:
         print(f"check_changelog: CHANGELOG.md:{number}: {message}")
-    if problems:
-        print(f"check_changelog: {len(problems)} problem(s)")
+    ranged = [] if args.base is None else range_problems(root, args.base)
+    if ranged is None:
+        print(f"check_changelog: cannot read the range {args.base}...HEAD", file=sys.stderr)
+        return 2
+    for message in ranged:
+        print(f"check_changelog: {message}")
+    if problems or ranged:
+        print(f"check_changelog: {len(problems) + len(ranged)} problem(s)")
         return 1
 
     # Count only what the check reads: date blocks and their entries.

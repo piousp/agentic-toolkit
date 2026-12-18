@@ -1,0 +1,1156 @@
+{
+  "schemaVersion": 1,
+  "runId": "PR-1",
+  "repo": {
+    "name": "agentic-toolkit",
+    "dir": "/run/atelier/PR-1/repo",
+    "branch": "atelier/workflow",
+    "head": "3333333333333333333333333333333333333333"
+  },
+  "request": {
+    "schemaVersion": 1,
+    "runId": "PR-1",
+    "approvedPlan": {
+      "sha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+      "approval": "approved",
+      "approvedAt": "2026-01-01T00:00:00Z",
+      "areaScope": [
+        "skills/coding/pablo-atelier",
+        "tests/fixtures/pablo-atelier/pr-body"
+      ],
+      "check": {
+        "argv": [
+          "tests/run_tests.sh"
+        ],
+        "cwd": ".",
+        "timeoutMs": 420000
+      }
+    },
+    "step": {
+      "number": 2,
+      "ticket": {
+        "id": "PR-1",
+        "title": "the verified ledger becomes a bounded body",
+        "objective": "project a verified ledger into the pull request body behind a white list",
+        "testIntent": "seven cases pin the projection, its cuts and its refusals",
+        "allowedPaths": [
+          "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+          "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+        ],
+        "contextPaths": [
+          "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+        ],
+        "check": {
+          "argv": [
+            "tests/run_tests.sh"
+          ],
+          "cwd": ".",
+          "timeoutMs": 420000
+        }
+      },
+      "dispatch": "mode: tdd\n\nproject the verified ledger into a bounded body",
+      "seam": "S12 pr-body-contract"
+    },
+    "workspace": {
+      "repo": "agentic-toolkit",
+      "branch": "atelier/workflow",
+      "baseCommit": "1111111111111111111111111111111111111111"
+    },
+    "planQuestions": [],
+    "operations": [
+      {
+        "kind": "push",
+        "operationId": "P-1",
+        "remote": "origin"
+      },
+      {
+        "kind": "open-pr",
+        "operationId": "O-1",
+        "title": "the bounded pull request body",
+        "bodyFile": "pr-body.md"
+      }
+    ]
+  },
+  "requestSha256": "e774de1f0e80e8a134fda7a9d437fcd6455b4a5876f9aaf26066cd79571f345a",
+  "approvedPlanText": "the approved plan of the pr body\n",
+  "approvedPlanSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+  "approval": {
+    "approval": "approved",
+    "approvedAt": "2026-01-01T00:00:00Z"
+  },
+  "workspace": {
+    "repo": "agentic-toolkit",
+    "branch": "atelier/workflow",
+    "baseCommit": "1111111111111111111111111111111111111111"
+  },
+  "state": "verified",
+  "revision": 25,
+  "receipts": [
+    {
+      "requestId": "R-1",
+      "payloadSha256": "8b3f2855ddfedee692dc69e1097938e1486fe78b51ec5fb838f7f161115ef64e",
+      "revision": 1,
+      "from": null,
+      "requested": "init",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the run document was created from the approved plan and the run request",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "c4793fb94443793eb32e1128b2d4d2cb4c20bed467a6929ec09f78cb87af21a1",
+      "createdAt": "2026-01-01T00:00:01Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-2",
+      "payloadSha256": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+      "revision": 2,
+      "from": "verified",
+      "requested": "baseline",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "baseline",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "baseline",
+            "status": "passed",
+            "detail": "tests/run_tests.sh finished with exit 0"
+          }
+        ]
+      },
+      "reason": "the baseline check passed on the clean base",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "65b52ff3986b5ad33bd0ebdb49a989113e42ea761a96a4558f6644f86c8b582f",
+      "createdAt": "2026-01-01T00:00:02Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-3",
+      "payloadSha256": "c97811e4375fda6eb4b46693d20752e6d584a4ec8a7910a25c52f09988c2d4cb",
+      "revision": 3,
+      "from": "verified",
+      "requested": "implement-start",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the approved step was opened and its dispatch sealed",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+      ],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "bdf22aa21729fcbda0ac8229fd4d505fa2b4a6aca8af1e426f4a3730b0e18a5f",
+      "createdAt": "2026-01-01T00:00:03Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-4",
+      "payloadSha256": "85261d40c625814f4e9eae3aac7948691fbcd76d4e19d85a71e30a665add4d3b",
+      "revision": 4,
+      "from": "verified",
+      "requested": "implement-record",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the implementation report was sealed",
+      "paths": [],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "475f97e65731b7707d9dd8376690219bc698dadc4449604efac24c50d9b0b3f3",
+      "createdAt": "2026-01-01T00:00:04Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-5",
+      "payloadSha256": "ed8a2d8e007008d5582cc9fc8f72c361f32b698dc426c70691072aa18e5be1c8",
+      "revision": 5,
+      "from": "verified",
+      "requested": "guard",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "attempt",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "workspace",
+            "status": "passed",
+            "detail": "branch atelier/workflow at 2222222222222222222222222222222222222222, 1 file(s) against 1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "path-policy",
+            "status": "passed",
+            "detail": "1 file(s) inside the ticket scope"
+          },
+          {
+            "name": "ticket-check",
+            "status": "passed",
+            "detail": "tests/run_tests.sh finished with exit 0"
+          }
+        ]
+      },
+      "reason": "the objective guards of the attempt passed",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+      ],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "36998731436ea986236f68f6d924c70e31d9be9599c77fdb8cfa56ab0cc71995",
+      "createdAt": "2026-01-01T00:00:05Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-6",
+      "payloadSha256": "5a0d213bcb76501fe96df9a0a4e4f37b5c30c2b717c9d2eb30974b70af62f41d",
+      "revision": 6,
+      "from": "verified",
+      "requested": "operation-open",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation and its guard were frozen before any question was asked",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+      ],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "73654e0523a09eb782a048cc15a988bc4b0b4766aaf58c5ab6e1948d261c3606",
+      "createdAt": "2026-01-01T00:00:06Z",
+      "decision": null,
+      "operation": {
+        "operationId": "C-1",
+        "kind": "commit",
+        "status": "open",
+        "requestSha256": "118c1395f742425dcbf832bd2322af3995ef98ab0390bbe1e6c78ab9b3fedbc8",
+        "preStateSha256": "d4800b4989394349d2e9e8608181a04ce586f76a4181501dd3490d9eec84a207",
+        "postStateSha256": "60b2dd88bc5221043babcac8413b0fda331b6f6f408627529145e5dc0d2003db",
+        "detail": "the guards of the operation passed"
+      }
+    },
+    {
+      "requestId": "R-7",
+      "payloadSha256": "a2a9cf6047dc46b2eea1fafb92dbb2c9d94e4c37ad9b1a9ce4a1429670d11e36",
+      "revision": 7,
+      "from": "verified",
+      "requested": "operation-decide",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the seat allowed the operation and its execution intent was recorded",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "b57647e6e01b108f4bd54adfd2a9c1339047d1d4c0c8d812d18088df5eb50498",
+      "createdAt": "2026-01-01T00:00:07Z",
+      "decision": {
+        "source": "response-file",
+        "model": null,
+        "pass": 1,
+        "requestSha256": "b6c623bb33fa00148a5a5b689b2c9e46fa91e0212b2591aec16c23b0e42532aa",
+        "responseSha256": "027800ba078e626b4010f881f577f7d331f4ef7d483a11b6168610517c2303e1",
+        "probabilities": {
+          "C-1": {
+            "allow": 0.9,
+            "deny": 0.05
+          }
+        },
+        "returnedChoices": {
+          "C-1": "allow"
+        },
+        "threshold": 0.7,
+        "labels": {
+          "C-1": "allow"
+        },
+        "confidence": {
+          "C-1": 0.5
+        },
+        "joint": {
+          "C-1": null
+        },
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1
+        },
+        "cost": {
+          "request_cost_usd": 0.0
+        },
+        "energy": {
+          "energy_joules": 0.0
+        },
+        "projection": {
+          "sha256": "5c886e33b3e31ecb099c04c742d73910466c5b400a62e6adf201163239fd9b9e",
+          "truncated": false,
+          "originalDiffBytes": 128,
+          "includedDiffBytes": 128,
+          "includedFiles": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+          ],
+          "omittedFiles": []
+        }
+      },
+      "operation": {
+        "operationId": "C-1",
+        "kind": "commit",
+        "status": "allowed",
+        "requestSha256": "ead90bcb3c1a21bb920ba32a2fe335c24051cd5a146a0e7bfde2fe171386b78e",
+        "preStateSha256": "d4800b4989394349d2e9e8608181a04ce586f76a4181501dd3490d9eec84a207",
+        "postStateSha256": "60b2dd88bc5221043babcac8413b0fda331b6f6f408627529145e5dc0d2003db",
+        "detail": "allowed by pass 1"
+      }
+    },
+    {
+      "requestId": "R-8",
+      "payloadSha256": "b4ab322615d461e96fdb253cd1ed95b32c21a779ac74e2e797790ce69fd7e4fc",
+      "revision": 8,
+      "from": "verified",
+      "requested": "operation-execute",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation ran once and its post-state was recorded",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+      ],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "825ee78b58042a3dfa3c205fc382fde0604485d1cb567a3106f517255c7b8b25",
+      "createdAt": "2026-01-01T00:00:08Z",
+      "decision": null,
+      "operation": {
+        "operationId": "C-1",
+        "kind": "commit",
+        "status": "executed",
+        "requestSha256": "deab0448a67f53022fe3f2393f07ef3ef43ac18c2218be94dab5d17cf02e411d",
+        "preStateSha256": "d4800b4989394349d2e9e8608181a04ce586f76a4181501dd3490d9eec84a207",
+        "postStateSha256": "60b2dd88bc5221043babcac8413b0fda331b6f6f408627529145e5dc0d2003db",
+        "detail": "the operation ran once and its post-state was recorded"
+      }
+    },
+    {
+      "requestId": "R-9",
+      "payloadSha256": "db76722b603030591995ccce894d8d6864492b58130992613bdaecd746389d50",
+      "revision": 9,
+      "from": "verified",
+      "requested": "review-start",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the review of round 1 was sealed at 2222222222222222222222222222222222222222 over 1111111111111111111111111111111111111111..2222222222222222222222222222222222222222",
+      "paths": [],
+      "attemptRef": {
+        "kind": "implementation",
+        "attempt": 1
+      },
+      "artifactSha256": "63e83dfaa4990466384e1810ee617c0245e20abec2e2b498b5580823485d94c0",
+      "createdAt": "2026-01-01T00:00:09Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-10",
+      "payloadSha256": "9f0254a61db34612c2fe052ceb5f1651c2679d3661e555f9a772de77dead38f1",
+      "revision": 10,
+      "from": "verified",
+      "requested": "review-record",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "review-gate",
+        "status": "failed",
+        "checks": [
+          {
+            "name": "block-count",
+            "status": "passed",
+            "detail": "0 BLOCK item(s)"
+          },
+          {
+            "name": "high-count",
+            "status": "failed",
+            "detail": "1 HIGH item(s)"
+          },
+          {
+            "name": "medium-count",
+            "status": "passed",
+            "detail": "0 MEDIUM item(s)"
+          },
+          {
+            "name": "verdict",
+            "status": "failed",
+            "detail": "the review closed NEEDS WORK"
+          },
+          {
+            "name": "agent-verdicts",
+            "status": "passed",
+            "detail": "gating agents: none"
+          }
+        ]
+      },
+      "reason": "the review of round 1 blocks and a repair cycle is required",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "d4be594fef1ef33922949032f3501b2bf9bb9fe63649140dce5baae0d71cec25",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-11",
+      "payloadSha256": "4d996ea2a6508b181c69c6bdd2064c3cea79113c9a116b906a35bbb4057cde8a",
+      "revision": 11,
+      "from": "verified",
+      "requested": "repair-open",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the repair cycle 1 was opened",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "f19fa61b5b298ae0214067628f8365690ebaabd866b4b902b17c5092b00ab0ab",
+      "createdAt": "2026-01-01T00:00:01Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-12",
+      "payloadSha256": "9467e9b86669b9debcae2b9f9cfe12cc4921422b52f137bda8385b1a74d04b2b",
+      "revision": 12,
+      "from": "verified",
+      "requested": "repair-start",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the contained repair plan was sealed before its step is dispatched",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "6febf5bb53803665239591fafeece94a452a2135ca668acf089d0b16c4b59077",
+      "createdAt": "2026-01-01T00:00:02Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-13",
+      "payloadSha256": "fcc2daba2511fc61d557d8de0b9583a4c5ca05cd7edc5cd859b3de9a6f71a596",
+      "revision": 13,
+      "from": "verified",
+      "requested": "repair-record",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "every sealed step of the repair carries one closed S7 report",
+      "paths": [],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "dae76331f13c1244d3fe77eaad15a2df80dc40283cc194fd8d756f7aa7a434ea",
+      "createdAt": "2026-01-01T00:00:03Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-14",
+      "payloadSha256": "a44e72d0fd59f212fe479170c1586c13a88bc53987e124b9b3a106c45dc77070",
+      "revision": 14,
+      "from": "verified",
+      "requested": "guard",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "attempt",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "workspace",
+            "status": "passed",
+            "detail": "branch atelier/workflow at 3333333333333333333333333333333333333333, 2 file(s) against 2222222222222222222222222222222222222222"
+          },
+          {
+            "name": "path-policy",
+            "status": "passed",
+            "detail": "2 file(s) inside the ticket scope"
+          },
+          {
+            "name": "ticket-check",
+            "status": "passed",
+            "detail": "tests/run_tests.sh finished with exit 0\nstdout:\nok   atelier pr body T61: the body enumerates every piece of evidence without omitting a guard\nok   atelier pr body T62: the same ledger produces the same body with no network and no environment\nstderr:\nnone"
+          }
+        ]
+      },
+      "reason": "the objective guards of the attempt passed",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "b3449e4fd109f675eec268d7117456047343e97a5390a6284e8e71f49f90434f",
+      "createdAt": "2026-01-01T00:00:04Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-15",
+      "payloadSha256": "f2365a9b7740148f624a86e5e8b5caafe1fb9735403ae23bfa6b5e450331a3df",
+      "revision": 15,
+      "from": "verified",
+      "requested": "operation-open",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation and its guard were frozen before any question was asked",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "29d562a7618784c3fcde62ddcd453b66021131ea6d908624eb88cf0475028c3e",
+      "createdAt": "2026-01-01T00:00:05Z",
+      "decision": null,
+      "operation": {
+        "operationId": "C-2",
+        "kind": "commit",
+        "status": "open",
+        "requestSha256": "9f71dbb51b7f8d3aea091f2aac0f616e1db044c1a63aa3498d67afd5209d6360",
+        "preStateSha256": "bc489f875d1b7e5d45f8d6c4260560b67591f6564012e5d4f88cb9e73c27fd80",
+        "postStateSha256": "5299ca6e99597243e1973db091adace4b54b5ee58797c6147e31bf2783d701c3",
+        "detail": "the guards of the operation passed"
+      }
+    },
+    {
+      "requestId": "R-16",
+      "payloadSha256": "0d2ae6809446986a2859f230c62b7dff6eaf2bb448d6f701cc9adc4e17778e20",
+      "revision": 16,
+      "from": "verified",
+      "requested": "operation-decide",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the seat allowed the operation and its execution intent was recorded",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "4e19a9aa105ec4fbcee4e30aaf6f02a089892c9f08cbb2889772bd847ac5e061",
+      "createdAt": "2026-01-01T00:00:06Z",
+      "decision": {
+        "source": "response-file",
+        "model": null,
+        "pass": 1,
+        "requestSha256": "94fde1a17d46a7f8f01a8affe9d7259ef82671e378bec61a37e2c062b131c0ab",
+        "responseSha256": "52f3d96a9221bff176bbaa8abcfc6bdf522280f6379ce9b753bdcc32116d9e14",
+        "probabilities": {
+          "C-2": {
+            "allow": 0.85,
+            "deny": 0.1
+          }
+        },
+        "returnedChoices": {
+          "C-2": "allow"
+        },
+        "threshold": 0.7,
+        "labels": {
+          "C-2": "allow"
+        },
+        "confidence": {
+          "C-2": 0.5
+        },
+        "joint": {
+          "C-2": null
+        },
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1
+        },
+        "cost": {
+          "request_cost_usd": 0.0
+        },
+        "energy": {
+          "energy_joules": 0.0
+        },
+        "projection": {
+          "sha256": "83ad8481c903d839d57745b580e91400e075bb27808a8898d4f14aee14c82a94",
+          "truncated": false,
+          "originalDiffBytes": 128,
+          "includedDiffBytes": 128,
+          "includedFiles": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+          ],
+          "omittedFiles": []
+        }
+      },
+      "operation": {
+        "operationId": "C-2",
+        "kind": "commit",
+        "status": "allowed",
+        "requestSha256": "5d2180a32892fa84d47738a648194116e035282521ec21df5b96e4e0d2c68d00",
+        "preStateSha256": "bc489f875d1b7e5d45f8d6c4260560b67591f6564012e5d4f88cb9e73c27fd80",
+        "postStateSha256": "5299ca6e99597243e1973db091adace4b54b5ee58797c6147e31bf2783d701c3",
+        "detail": "allowed by pass 1"
+      }
+    },
+    {
+      "requestId": "R-17",
+      "payloadSha256": "36c791fa3d36bfbdae5d7585a10c0d702d7b1b167a6aa29f19af3ab0c9b129f8",
+      "revision": 17,
+      "from": "verified",
+      "requested": "operation-execute",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation ran once and its post-state was recorded",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "eb8358d8eab94759e399f4f69bb10f7c5256ae16e87762afab8ed0fb4eba3b1a",
+      "createdAt": "2026-01-01T00:00:07Z",
+      "decision": null,
+      "operation": {
+        "operationId": "C-2",
+        "kind": "commit",
+        "status": "executed",
+        "requestSha256": "086a39b412ed18db174d1680d4f98919c1c8232c26d1d7d467ef3c1dd120f638",
+        "preStateSha256": "bc489f875d1b7e5d45f8d6c4260560b67591f6564012e5d4f88cb9e73c27fd80",
+        "postStateSha256": "5299ca6e99597243e1973db091adace4b54b5ee58797c6147e31bf2783d701c3",
+        "detail": "the operation ran once and its post-state was recorded"
+      }
+    },
+    {
+      "requestId": "R-18",
+      "payloadSha256": "4e5556cb9139fff04179128b522bf9b62986b4736d55cc7438ad654ec44309f8",
+      "revision": 18,
+      "from": "verified",
+      "requested": "review-start",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the review of round 2 was sealed at 3333333333333333333333333333333333333333 over 1111111111111111111111111111111111111111..3333333333333333333333333333333333333333",
+      "paths": [],
+      "attemptRef": {
+        "kind": "repair",
+        "attempt": 1
+      },
+      "artifactSha256": "b8b0469c1a0574416915ad22865d39cf2d98a27306d96dc5ebef1d638c49fb68",
+      "createdAt": "2026-01-01T00:00:08Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-19",
+      "payloadSha256": "31758dac91560aa876b47ae7436150075a882b866bcf38766836ac5398219ee3",
+      "revision": 19,
+      "from": "verified",
+      "requested": "review-record",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "review-gate",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "block-count",
+            "status": "passed",
+            "detail": "0 BLOCK item(s)"
+          },
+          {
+            "name": "high-count",
+            "status": "passed",
+            "detail": "0 HIGH item(s)"
+          },
+          {
+            "name": "medium-count",
+            "status": "passed",
+            "detail": "0 MEDIUM item(s)"
+          },
+          {
+            "name": "verdict",
+            "status": "passed",
+            "detail": "the review closed PASS"
+          },
+          {
+            "name": "agent-verdicts",
+            "status": "passed",
+            "detail": "gating agents: none"
+          }
+        ]
+      },
+      "reason": "the fresh review of round 2 at 3333333333333333333333333333333333333333 carries no blocking finding",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "98eb9d066e347769ecf2c0e100c3f94af77f3411426759a2d3842adee186011f",
+      "createdAt": "2026-01-01T00:00:09Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-20",
+      "payloadSha256": "3824f9e20feacfdb487c693815abc11c730fcee5c4c2a7928e50c14e1d06da64",
+      "revision": 20,
+      "from": "verified",
+      "requested": "verify",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "verification",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "path-policy",
+            "status": "passed",
+            "detail": "2 committed file(s) inside the approved paths"
+          },
+          {
+            "name": "ticket-check",
+            "status": "passed",
+            "detail": "tests/run_tests.sh finished with exit 0"
+          }
+        ]
+      },
+      "reason": "the final verification repeated the containment and the approved check from a fresh run",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "768c014fc2c45f626de777c5418070c3f2cda49ac14cf6e16db799b750fd14e3",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "decision": null,
+      "operation": null
+    },
+    {
+      "requestId": "R-21",
+      "payloadSha256": "205e08e2c9d84386f9169dcc261cca453394a877c6f6bfd66dc0a777007627ef",
+      "revision": 21,
+      "from": "verified",
+      "requested": "operation-open",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation and its guard were frozen before any question was asked",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "c2c9e3cf7f1b12e3a3c8bd8e82c3ec0978e48369f97325c33a094ec5ae4747f3",
+      "createdAt": "2026-01-01T00:00:01Z",
+      "decision": null,
+      "operation": {
+        "operationId": "P-1",
+        "kind": "push",
+        "status": "open",
+        "requestSha256": "039a635b958abdf867f0063db9e0b69da091b480411ae625bb67b694105c916c",
+        "preStateSha256": "01e0f15c08579a0c6fe4fd0e93e8636d2141c771e7a63318e10d2b2879a4ffa4",
+        "postStateSha256": "4ebe911dc4e3075a96396ae252fa943f630f7c7d3091548fdd04b5a16938e08e",
+        "detail": "the guards of the operation passed"
+      }
+    },
+    {
+      "requestId": "R-22",
+      "payloadSha256": "72f17cc63475863aa2bd98f7ded8a1af6334948c3766c0885c52879872439461",
+      "revision": 22,
+      "from": "verified",
+      "requested": "operation-decide",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the seat allowed the operation and its execution intent was recorded",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "0c5f58fee78f6e94a68ed83392189f423e74af29c25b02988665c281a570e1e2",
+      "createdAt": "2026-01-01T00:00:02Z",
+      "decision": {
+        "source": "response-file",
+        "model": null,
+        "pass": 1,
+        "requestSha256": "fd328a306bc8bb094170d50ce5a77bed19e4a8ad4a276f7893642c1cd780d0d3",
+        "responseSha256": "75050fcd3f632dbae63af658e324cad40251896bfbd67c0ae034735a7413ddbb",
+        "probabilities": {
+          "P-1": {
+            "allow": 0.95,
+            "deny": 0.03
+          }
+        },
+        "returnedChoices": {
+          "P-1": "allow"
+        },
+        "threshold": 0.7,
+        "labels": {
+          "P-1": "allow"
+        },
+        "confidence": {
+          "P-1": 0.5
+        },
+        "joint": {
+          "P-1": null
+        },
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1
+        },
+        "cost": {
+          "request_cost_usd": 0.0
+        },
+        "energy": {
+          "energy_joules": 0.0
+        },
+        "projection": {
+          "sha256": "685202536affe8e90092b4f7f446a11a3b694d21b63119523f6e3d6d4e052d07",
+          "truncated": false,
+          "originalDiffBytes": 128,
+          "includedDiffBytes": 128,
+          "includedFiles": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+          ],
+          "omittedFiles": []
+        }
+      },
+      "operation": {
+        "operationId": "P-1",
+        "kind": "push",
+        "status": "allowed",
+        "requestSha256": "1990c01108132655061182532ab823c19e1b351db6692f90a415abe10107f538",
+        "preStateSha256": "01e0f15c08579a0c6fe4fd0e93e8636d2141c771e7a63318e10d2b2879a4ffa4",
+        "postStateSha256": "4ebe911dc4e3075a96396ae252fa943f630f7c7d3091548fdd04b5a16938e08e",
+        "detail": "allowed by pass 1"
+      }
+    },
+    {
+      "requestId": "R-23",
+      "payloadSha256": "081d1eeae48d6e419aa726ce65d097f1bef71580876a08c6245e71f624522ae9",
+      "revision": 23,
+      "from": "verified",
+      "requested": "operation-execute",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the operation ran once and its post-state was recorded",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "c72983f17d97b4dd893fbcb54140fee63a3c84b2d0d79cb9867f0449478bb70b",
+      "createdAt": "2026-01-01T00:00:03Z",
+      "decision": null,
+      "operation": {
+        "operationId": "P-1",
+        "kind": "push",
+        "status": "executed",
+        "requestSha256": "e6495237cf006694b2c6c08b6440c50cfada5cb35ea76f4d013c3284a7e18ba3",
+        "preStateSha256": "01e0f15c08579a0c6fe4fd0e93e8636d2141c771e7a63318e10d2b2879a4ffa4",
+        "postStateSha256": "4ebe911dc4e3075a96396ae252fa943f630f7c7d3091548fdd04b5a16938e08e",
+        "detail": "the operation ran once and its post-state was recorded"
+      }
+    },
+    {
+      "requestId": "R-24",
+      "payloadSha256": "3faf7834fc16daafa73265c7a35100c7a549e8dbc97d692c46d59568a128985d",
+      "revision": 24,
+      "from": "verified",
+      "requested": "operation-open",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "operation",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "state",
+            "status": "passed",
+            "detail": "the run is verified"
+          },
+          {
+            "name": "push",
+            "status": "passed",
+            "detail": "the run branch is published at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "identity",
+            "status": "passed",
+            "detail": "atelier/workflow at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "base",
+            "status": "passed",
+            "detail": "the registered base is 1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "clean",
+            "status": "passed",
+            "detail": "the tree is clean"
+          },
+          {
+            "name": "check",
+            "status": "passed",
+            "detail": "the approved check is green"
+          },
+          {
+            "name": "body",
+            "status": "passed",
+            "detail": "the approved body was read"
+          },
+          {
+            "name": "pull-request",
+            "status": "passed",
+            "detail": "the branch carries no pull request"
+          }
+        ]
+      },
+      "reason": "the operation and its guard were frozen before any question was asked",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/run_tests.sh"
+      ],
+      "attemptRef": null,
+      "artifactSha256": "5c80025bcf0d8895b87c1783da3dea6bf205ac9bfe75b01460023cc46d263444",
+      "createdAt": "2026-01-01T00:00:04Z",
+      "decision": null,
+      "operation": {
+        "operationId": "O-1",
+        "kind": "open-pr",
+        "status": "open",
+        "requestSha256": "407099f62a4220ffafc835489abab2bc2a981ef7fb6ad7f9f7018d72a15c09e0",
+        "preStateSha256": "95bc38164a798af32b3f9ece1a31994289922f41e535acac752b7903a962e556",
+        "postStateSha256": "",
+        "detail": "the guards of the operation passed"
+      }
+    },
+    {
+      "requestId": "R-25",
+      "payloadSha256": "2dcfb53c2e65c5f6880fd46ead32dad8a4b1ff94306c2bdfcbd6151fa6e0c371",
+      "revision": 25,
+      "from": "verified",
+      "requested": "operation-decide",
+      "outcome": "advanced",
+      "code": null,
+      "guard": {
+        "name": "operation",
+        "status": "passed",
+        "checks": [
+          {
+            "name": "state",
+            "status": "passed",
+            "detail": "the run is verified"
+          },
+          {
+            "name": "push",
+            "status": "passed",
+            "detail": "the run branch is published at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "identity",
+            "status": "passed",
+            "detail": "atelier/workflow at 3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "base",
+            "status": "passed",
+            "detail": "the registered base is 1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "clean",
+            "status": "passed",
+            "detail": "the tree is clean"
+          },
+          {
+            "name": "check",
+            "status": "passed",
+            "detail": "the approved check is green"
+          },
+          {
+            "name": "body",
+            "status": "passed",
+            "detail": "the approved body was read"
+          },
+          {
+            "name": "pull-request",
+            "status": "passed",
+            "detail": "the branch carries no pull request"
+          }
+        ]
+      },
+      "reason": "the seat allowed the operation and its execution intent was recorded",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "ec703da5f157b6a0cf488e70502c9cf7c872c01c0229e6a25a4e6ba4c7c6a2cc",
+      "createdAt": "2026-01-01T00:00:05Z",
+      "decision": {
+        "source": "response-file",
+        "model": null,
+        "pass": 1,
+        "requestSha256": "6a63a1ef6b458a4698e961ecac427a3370723fadfce203632d9ffabf15a0630e",
+        "responseSha256": "0d354ca61175b10de18b4b4c282bfcd4eb57c03e551ca34bb27a3585da5c647c",
+        "probabilities": {
+          "O-1": {
+            "allow": 0.99,
+            "deny": 0.005
+          }
+        },
+        "returnedChoices": {
+          "O-1": "allow"
+        },
+        "threshold": 0.7,
+        "labels": {
+          "O-1": "allow"
+        },
+        "confidence": {
+          "O-1": 0.5
+        },
+        "joint": {
+          "O-1": null
+        },
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1
+        },
+        "cost": {
+          "request_cost_usd": 0.0
+        },
+        "energy": {
+          "energy_joules": 0.0
+        },
+        "projection": {
+          "sha256": "ff9c81164ca76663882e873b4a8fc6919872c8f14af0622097ba8724025ff7f4",
+          "truncated": false,
+          "originalDiffBytes": 128,
+          "includedDiffBytes": 128,
+          "includedFiles": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+          ],
+          "omittedFiles": []
+        }
+      },
+      "operation": {
+        "operationId": "O-1",
+        "kind": "open-pr",
+        "status": "allowed",
+        "requestSha256": "630773db1c10f0093094fbe261d898f2b429bd119f635a796113ba654de8c925",
+        "preStateSha256": "95bc38164a798af32b3f9ece1a31994289922f41e535acac752b7903a962e556",
+        "postStateSha256": "",
+        "detail": "allowed by pass 1"
+      }
+    }
+  ],
+  "attempts": {
+    "implementation": 1,
+    "repair": 1,
+    "review": 2,
+    "decision": 4
+  },
+  "planDecision": null,
+  "attempt": {
+    "kind": "repair",
+    "number": 1,
+    "baseHead": "2222222222222222222222222222222222222222",
+    "dispatchSha256": "a43e43c07e2d32a7f11da379451bdf6751220c1b71842ce17b9499414ea0de4b",
+    "seam": "S12 pr-body-contract",
+    "reportSha256s": [
+      "68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489"
+    ],
+    "commitReceipt": 17,
+    "diffSha256": "7ea10ca163e619c7118ed03ba6c8f254ddf469174d31d1b2ef62cc67c97981ca",
+    "paths": [
+      "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+      "tests/run_tests.sh"
+    ],
+    "steps": [
+      {
+        "number": 1,
+        "ticket": {
+          "id": "PR-1",
+          "title": "the verified ledger becomes a bounded body",
+          "objective": "project a verified ledger into the pull request body behind a white list",
+          "testIntent": "seven cases pin the projection, its cuts and its refusals",
+          "allowedPaths": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+            "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+          ],
+          "contextPaths": [
+            "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+          ],
+          "check": {
+            "argv": [
+              "tests/run_tests.sh"
+            ],
+            "cwd": ".",
+            "timeoutMs": 420000
+          }
+        }
+      }
+    ],
+    "planSha256": "b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8",
+    "manifestSha256": "8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08",
+    "openedAt": "2026-01-01T00:00:12Z"
+  },
+  "review": {
+    "objective": "2222222222222222222222222222222222222222..3333333333333333333333333333333333333333",
+    "base": "1111111111111111111111111111111111111111",
+    "rangeBase": "2222222222222222222222222222222222222222",
+    "head": "3333333333333333333333333333333333333333",
+    "round": 2,
+    "confirms": [
+      {
+        "round": 1,
+        "id": "H1",
+        "severity": "HIGH",
+        "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
+        "title": "the fixture finding"
+      }
+    ],
+    "findings": [],
+    "outDir": "/run/atelier/PR-1/review",
+    "workDir": "/run/atelier/PR-1/review/round-2",
+    "verdict": "PASS",
+    "counts": {
+      "BLOCK": 0,
+      "HIGH": 0,
+      "MEDIUM": 0,
+      "LOW": 1,
+      "NIT": 2,
+      "GAP": 0,
+      "QUESTION": 1,
+      "FYI": 0
+    },
+    "gate": "clean",
+    "itemsSha256": "f27bd0c9e171bc22f1a136b629fc6b2ecf8288c0a1b47712f2c1e3e1bd825d9b"
+  },
+  "pendingOperation": null,
+  "verdict": "verified"
+}

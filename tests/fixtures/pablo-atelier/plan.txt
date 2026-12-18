@@ -1,0 +1,7 @@
+# Approved plan
+
+One step closes the kernel vocabulary and the shapes the run parses.
+
+## Contratos
+
+The approved plan text is the one the run binds by the sha256 of its bytes.

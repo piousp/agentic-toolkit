@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "tests/fixtures/pablo-atelier/projection-notes.md",
+      "patch": "diff --git a/tests/fixtures/pablo-atelier/projection-notes.md b/tests/fixtures/pablo-atelier/projection-notes.md\n--- a/tests/fixtures/pablo-atelier/projection-notes.md\n+++ b/tests/fixtures/pablo-atelier/projection-notes.md\n@@ -1,2 +1,2 @@\n-el ñandú come\n+el ñandú come y salta\n"
+    },
+    {
+      "path": "skills/coding/pablo-atelier/scripts/atelier_decision.py",
+      "patch": "diff --git a/skills/coding/pablo-atelier/scripts/atelier_decision.py b/skills/coding/pablo-atelier/scripts/atelier_decision.py\n--- a/skills/coding/pablo-atelier/scripts/atelier_decision.py\n+++ b/skills/coding/pablo-atelier/scripts/atelier_decision.py\n@@ -1,2 +1,2 @@\n-label = \"senal\"\n+label = \"señal\"\n"
+    }
+  ]
+}

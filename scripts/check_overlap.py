@@ -14,7 +14,8 @@ The candidate is one of:
 Every other artifact in the repository becomes a question: none, partial, or
 high overlap. The questions travel to a judge model in one request; the verdict
 is the highest probability among the three options, never the choice label the
-model returns.
+model returns. A maximum below the floor, or an exact tie at the top, counts as
+high: a check that cannot read a decisive answer does not pass it.
 
 Each question names the artifact it asks about, and the state repeats that
 name, because a decision model may ignore the question id and answer a generic
@@ -28,9 +29,9 @@ as it is, at the cost of one request per artifact. One saved response covers
 one candidate, so a test with several candidates passes a single path instead.
 
 Configuration, read only when no response file is given:
-  TOOLKIT_JUDGE_BASE_URL    base URL of the judge endpoint
-  TOOLKIT_JUDGE_MODEL       model id the endpoint expects
-  TOOLKIT_JUDGE_API_KEY     bearer token for the endpoint
+  SYSTEMONE_BASE_URL    base URL of the judge endpoint
+  SYSTEMONE_MODEL       model id the endpoint expects
+  SYSTEMONE_API_KEY     bearer token for the endpoint
 
 Exit codes:
   0  every artifact was compared and none overlapped highly
@@ -52,7 +53,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import parse_frontmatter, split_list  # noqa: E402
 
 CHOICES = ("none", "partial", "high")
-ENV_VARS = ("TOOLKIT_JUDGE_BASE_URL", "TOOLKIT_JUDGE_MODEL", "TOOLKIT_JUDGE_API_KEY")
+MIN_PROBABILITY = 0.5
+ENV_VARS = ("SYSTEMONE_BASE_URL", "SYSTEMONE_MODEL", "SYSTEMONE_API_KEY")
 ACCEPTED_FORMS = (
     "skills/<category>/<name>/SKILL.md",
     "agents/<category>/<name>/AGENT.md",
@@ -300,12 +302,29 @@ def probabilities(answer, question_id):
     return values
 
 
-def verdict(values):
-    """The most probable option; an exact tie at the top counts as high."""
-    ranked = sorted(CHOICES, key=lambda choice: values[choice], reverse=True)
-    if values[ranked[0]] == values[ranked[1]]:
-        return "high"
+def most_probable(values, choices, floor, undecided):
+    """Return the most probable option, or the undecided label when it is not decisive.
+
+    A maximum below the floor is not a decision: the model answered, but not
+    clearly enough for the caller to act on it. An exact tie at the top is read
+    the same way. The caller names the label it treats as undecided, so each
+    check maps doubt to its own conservative outcome.
+    """
+    ranked = sorted(choices, key=lambda choice: values[choice], reverse=True)
+    top = values[ranked[0]]
+    if top < floor or top == values[ranked[1]]:
+        return undecided
     return ranked[0]
+
+
+def verdict(values):
+    """The most probable option under the floor; doubt counts as high.
+
+    An exact tie at the top, or a maximum below the floor, counts as high, the
+    conservative option: failing the check is how a doubtful comparison asks
+    for a look instead of passing.
+    """
+    return most_probable(values, CHOICES, MIN_PROBABILITY, "high")
 
 
 def read_answers(payload_text, ids):
@@ -426,10 +445,10 @@ def evaluate(root, candidate_path, args):
         try:
             payload_text = judge(
                 request_body(
-                    os.environ["TOOLKIT_JUDGE_MODEL"], candidate, existing, ids
+                    os.environ["SYSTEMONE_MODEL"], candidate, existing, ids
                 ),
-                os.environ["TOOLKIT_JUDGE_BASE_URL"],
-                os.environ["TOOLKIT_JUDGE_API_KEY"],
+                os.environ["SYSTEMONE_BASE_URL"],
+                os.environ["SYSTEMONE_API_KEY"],
                 args.timeout,
             )
         except EvaluationError as error:

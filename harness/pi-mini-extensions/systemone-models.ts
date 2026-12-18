@@ -2,23 +2,24 @@
 /**
  * System One decision models as pi `classifier` models.
  *
- * Providers (each registers only when its environment is present):
- *   elephant-local  ELEPHANT_BASE_URL (default http://localhost:8000), model elephant-1, no auth
- *   systemone-remote  SYSTEMONE_REMOTE_BASE_URL, SYSTEMONE_REMOTE_API_KEY and
- *                     SYSTEMONE_REMOTE_MODELS, a comma list of id or id:contextWindow
+ * One provider, registered only when its environment is present:
+ *   systemone  SYSTEMONE_BASE_URL, SYSTEMONE_API_KEY and SYSTEMONE_MODEL required;
+ *              SYSTEMONE_CONTEXT_WINDOW optional, 32000 when absent
  *
- * Both speak POST {baseUrl}/v1/systemone. These servers name the yes/no question
- * type "noul" and answer { type: "noul", noul: <P(true)> }; pi's public type is
- * "bool", so classify() translates in both directions.
+ * The server speaks POST {baseUrl}/v1/systemone and names the yes/no question type
+ * "noul", answering { type: "noul", noul: <P(true)> }; pi's public type is "bool",
+ * so classify() translates in both directions.
  *
- * Agents reach the models through the codemode tool:
- *   const m = await models.getModelOfType("classifier", "elephant-local", "elephant-1");
- *   const r = await models.classify(m, { state, questions });
+ * Every model of this provider carries the published field `decisionSeat: true`, which
+ * the catalog keeps, so a script finds the seat without reading the environment:
+ *   const model = (await models.getAvailableOfType("classifier")).find((m) => m.decisionSeat === true);
+ *   const r = await models.classify(model, { state, questions });
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const API = "systemone-http";
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const DEFAULT_CONTEXT_WINDOW = 32000;
 
 function toWire(question) {
 	if (question.type === "bool") {
@@ -76,42 +77,30 @@ async function classify(model, context, options) {
 	return result;
 }
 
-function provider(baseUrl, apiKey, entries) {
-	return {
-		baseUrl,
-		apiKey,
-		models: entries.map(([id, name, contextWindow]) => ({
-			type: "classifier",
-			id,
-			name,
-			api: API,
-			baseUrl,
-			input: ["text"],
-			contextWindow,
-			cost: ZERO_COST,
-		})),
-		classifiers: { [API]: { classify } },
-	};
-}
-
 export default function (pi: ExtensionAPI) {
-	pi.registerProvider(
-		"elephant-local",
-		provider(process.env.ELEPHANT_BASE_URL || "http://localhost:8000", "none", [
-			["elephant-1", "Elephant-1 (local)", 32000],
-		]),
-	);
-
-	const { SYSTEMONE_REMOTE_BASE_URL: url, SYSTEMONE_REMOTE_API_KEY: key, SYSTEMONE_REMOTE_MODELS: list } = process.env;
-	if (url && key && list) {
-		const entries = list
-			.split(",")
-			.map((item) => item.trim())
-			.filter(Boolean)
-			.map((item) => {
-				const [id, window] = item.split(":");
-				return [id, `${id} (remote)`, Number(window) || 32000];
-			});
-		pi.registerProvider("systemone-remote", provider(url, "$SYSTEMONE_REMOTE_API_KEY", entries));
-	}
+	const {
+		SYSTEMONE_BASE_URL: baseUrl,
+		SYSTEMONE_API_KEY: key,
+		SYSTEMONE_MODEL: id,
+		SYSTEMONE_CONTEXT_WINDOW: window,
+	} = process.env;
+	if (!baseUrl || !key || !id) return;
+	pi.registerProvider("systemone", {
+		baseUrl,
+		apiKey: "$SYSTEMONE_API_KEY",
+		models: [
+			{
+				type: "classifier",
+				id,
+				name: `${id} (systemone)`,
+				api: API,
+				baseUrl,
+				input: ["text"],
+				contextWindow: Number(window) || DEFAULT_CONTEXT_WINDOW,
+				cost: ZERO_COST,
+				decisionSeat: true,
+			},
+		],
+		classifiers: { [API]: { classify } },
+	});
 }

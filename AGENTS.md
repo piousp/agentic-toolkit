@@ -61,7 +61,7 @@ python3 scripts/check_report_contract.py
 tests/run_tests.sh
 ```
 
-`scripts/check_overlap.py` is not in that list because it needs a decision model that belongs to an account, configured with `TOOLKIT_JUDGE_BASE_URL`, `TOOLKIT_JUDGE_MODEL` and `TOOLKIT_JUDGE_API_KEY`. Run it on the artifact being added, before it joins the catalog; `--added-since REF` judges the artifacts a commit added, and `--all` audits the whole catalog, every artifact against every other one. CI runs the first form on a push or a pull request and the second on a manual dispatch. Without the three values it exits 2, never 0.
+`scripts/check_overlap.py` is not in that list because it needs a decision model that belongs to an account, configured with `SYSTEMONE_BASE_URL`, `SYSTEMONE_MODEL` and `SYSTEMONE_API_KEY`. Run it on the artifact being added, before it joins the catalog; `--added-since REF` judges the artifacts a commit added, and `--all` audits the whole catalog, every artifact against every other one. CI runs the first form on a push or a pull request and the second on a manual dispatch. Without the three values it exits 2, never 0.
 
 `scripts/pre_push.sh` runs the seven offline checks above in one command and can be installed as the repository's pre-push hook; it leaves the overlap check out, and CI remains the authority.
 
@@ -80,12 +80,14 @@ tests/run_tests.sh
 - `agents/general/worker/AGENT.md`
 - `agents/research/scout/AGENT.md`
 - `agents/research/web-scout/AGENT.md`
+- `skills/coding/pablo-atelier/SKILL.md`
 - `skills/coding/pablo-code-review/SKILL.md`
 - `skills/coding/pablo-coding-style/SKILL.md`
 - `skills/coding/pablo-refactor/SKILL.md`
 - `skills/general/pablo-goal-discovery/SKILL.md`
 - `skills/general/writing-agent-skills/SKILL.md`
 - `skills/general/writing-agents/SKILL.md`
+- `skills/pi-tooling/decision-delegate/SKILL.md`
 - `skills/pi-tooling/find-pi-session/SKILL.md`
 - `skills/writing/pablo-humanize-text/SKILL.md`
 <!-- GENERATED:END -->

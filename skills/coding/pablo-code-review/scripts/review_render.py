@@ -1156,6 +1156,19 @@ def front_matter(rows: list[tuple[str, object]]) -> str:
     return "\n".join(["---"] + [f"{key}: {one_line(value)}" for key, value in rows] + ["---"])
 
 
+def confirmations_block(rows: list[dict]) -> str | None:
+    """The confirmations the round was asked about, or None when it was asked about none."""
+    if not rows:
+        return None
+    lines = ["## Confirmations", "| Finding | Severity | Location | Title | Status |", "|---|---|---|---|---|"]
+    for row in rows:
+        state = row["status"] + (f": {row['reason']}" if row["reason"] else "")
+        lines.append(
+            f"| r{row['round']}:{row['id']} | {row['severity']} | {cell(row['location'])} | {cell(row['title'])} | {cell(state)} |"
+        )
+    return "\n".join(lines)
+
+
 def render_findings(manifest: dict, items_doc: dict) -> str:
     """The mechanical report of one round, from the manifest and the items alone."""
     items = report_order(items_doc)
@@ -1175,6 +1188,9 @@ def render_findings(manifest: dict, items_doc: dict) -> str:
     fyi = fyi_block(items, places)
     if fyi:
         blocks.append(fyi)
+    confirmed = confirmations_block(items_doc["confirmations"])
+    if confirmed:
+        blocks.append(confirmed)
     detail = []
     for item in listed:
         lines = item_head(item, places)

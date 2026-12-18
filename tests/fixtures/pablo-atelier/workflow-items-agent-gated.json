@@ -1,0 +1,31 @@
+{
+  "schema": "pablo-code-review/items/v1",
+  "agents": {
+    "code-qa": {
+      "status": "reviewed",
+      "verdict": "SOUND"
+    },
+    "code-reviewer": {
+      "status": "reviewed",
+      "verdict": "NEEDS CLARIFICATION"
+    },
+    "tests-reviewer": {
+      "status": "reviewed",
+      "verdict": "SOUND"
+    }
+  },
+  "verdict": "PASS",
+  "counts": {
+    "BLOCK": 0,
+    "HIGH": 0,
+    "MEDIUM": 0,
+    "LOW": 0,
+    "NIT": 0,
+    "GAP": 0,
+    "QUESTION": 0,
+    "FYI": 0
+  },
+  "nodes": [],
+  "items": [],
+  "confirmations": []
+}

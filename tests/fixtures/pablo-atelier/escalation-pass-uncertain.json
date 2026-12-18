@@ -1,0 +1,13 @@
+{
+  "answers": {
+    "O-1": {
+      "probabilities": {
+        "allow": 0.3,
+        "deny": 0.1
+      },
+      "choice": "uncertain",
+      "confidence": 0.5,
+      "joint": 0.5
+    }
+  }
+}

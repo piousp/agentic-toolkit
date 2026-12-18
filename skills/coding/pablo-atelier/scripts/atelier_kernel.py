@@ -1,0 +1,1322 @@
+#!/usr/bin/env python3
+"""The closed kernel of the atelier: vocabulary, artifact shapes and parsers.
+
+The kernel logic is pure: no clock, no file system, no network. A caller hands in
+text and reads a closed result: the value it accepted, or one code of the
+vocabulary plus the prose of the defect. Git and the ticket check are boundaries,
+so they arrive as injected runners; only the production runners at the end of
+this module touch a process.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from typing import (
+    Any,
+    Generic,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    TypeVar,
+    Union,
+)
+
+T = TypeVar("T")
+
+DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
+    "ATTEMPT_BUDGET_EXHAUSTED",
+    "ATTEMPT_IN_FLIGHT",
+    "BASELINE_FAILED",
+    "CHECK_DISAGREEMENT",
+    "CHECK_FAILED",
+    "CHECK_TIMEOUT",
+    "CONFIRMATION_DENIED",
+    "DECISION_INVALID",
+    "DECISION_PENDING",
+    "DERIVATION_PENDING",
+    "DIFF_INVALID",
+    "DIFF_OUTSIDE_PATHS",
+    "EMPTY_DIFF",
+    "ESCALATION_EXHAUSTED",
+    "EVIDENCE_TOO_LARGE",
+    "GOAL_INVALID",
+    "HUMAN_APPROVAL_REQUIRED",
+    "INVALID_TRANSITION",
+    "MODEL_OUTPUT_INVALID",
+    "MODEL_UNAVAILABLE",
+    "OBJECTIVE_RECHECK_FAILED",
+    "RESTART_LIMIT_REACHED",
+    "REVIEW_BLOCKED",
+    "RUN_COMPLETED",
+    "SCHEMA_UNSUPPORTED",
+    "TICKET_INVALID",
+    "TICKET_OUTSIDE_GOAL",
+    "TOOL_ENV_MISSING",
+    "TOOL_REFUSED",
+    "WORKSPACE_MISMATCH",
+)
+
+PROTOCOL_ERROR_CODES: Tuple[str, ...] = (
+    "RUN_BUSY",
+    "REQUEST_ID_CONFLICT",
+    "REVISION_CONFLICT",
+    "STORE_INCONSISTENT",
+)
+
+TICKET_MAX_BYTES: int = 64 * 1024
+
+GOAL_MAX_BYTES: int = 128 * 1024
+
+DIFF_MAX_BYTES: int = 256 * 1024
+
+CHECK_STREAM_MAX_BYTES: int = 1024 * 1024
+
+JUDGE_OUTPUT_MAX_BYTES: int = 64 * 1024
+
+CHECK_KEYS: Tuple[str, ...] = ("argv", "cwd", "timeoutMs")
+
+RUN_REQUEST_KEYS: Tuple[str, ...] = (
+    "schemaVersion",
+    "runId",
+    "approvedPlan",
+    "step",
+    "workspace",
+    "planQuestions",
+    "operations",
+    "resolvedFindings",
+)
+RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
+APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "approval", "approvedAt", "areaScope", "check")
+STEP_KEYS: Tuple[str, ...] = ("number", "ticket", "dispatch", "seam")
+TICKET_KEYS: Tuple[str, ...] = (
+    "id",
+    "title",
+    "objective",
+    "testIntent",
+    "allowedPaths",
+    "contextPaths",
+    "check",
+)
+WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
+
+
+def is_safe_repository_path(path: str) -> bool:
+    """Return whether a path stays inside the repository and out of the git internals."""
+    if path == "" or path.startswith("/") or "\\" in path:
+        return False
+    if len(path) > 1 and path[1] == ":":
+        return False
+    segments = path.split("/")
+    return ".." not in segments and ".git" not in segments
+
+
+@dataclass(frozen=True)
+class Pass(Generic[T]):
+    """The value a parser accepted."""
+
+    value: T
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A refused artifact: one code of the vocabulary and the prose of the defect."""
+
+    code: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class TicketCheck:
+    """The check a ticket names: its argv, the repository root it runs from and its limit."""
+
+    argv: Tuple[str, ...]
+    cwd: str
+    timeoutMs: int
+
+
+def _unknown_fields(record: Mapping[str, Any], allowed: Tuple[str, ...]) -> Tuple[str, ...]:
+    """Return the keys of a document the closed schema does not know."""
+    return tuple(key for key in record if key not in allowed)
+
+
+def _is_record(value: Any) -> bool:
+    """Return whether a JSON value is a document."""
+    return isinstance(value, dict)
+
+
+def _text_tuple(value: Any) -> Optional[Tuple[str, ...]]:
+    """Return an array of strings as a tuple, or None when it is not one."""
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+        return None
+    return tuple(value)
+
+
+def _read_check(document: Any, label: str, details: List[str]) -> Optional[TicketCheck]:
+    """Return the check a document declares, recording every defect it found."""
+    if not _is_record(document):
+        details.append(label + " must be a JSON object")
+        return None
+    for key in _unknown_fields(document, CHECK_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    argv = _text_tuple(document.get("argv"))
+    if argv == ():
+        argv = None
+    if argv is None:
+        details.append(label + ".argv must be a non-empty array of strings")
+    if document.get("cwd") != ".":
+        details.append(label + ".cwd must be \".\", got " + repr(document.get("cwd")))
+    timeout = document.get("timeoutMs")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        timeout = None
+        details.append(label + ".timeoutMs must be a positive integer")
+    if argv is None or timeout is None:
+        return None
+    return TicketCheck(argv, ".", timeout)
+
+
+def parse_ticket_check(raw: str) -> Pass[TicketCheck] | Failure:
+    """Return the check a document declares, or the rejection that refuses it."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return Failure("TICKET_INVALID", "the check is not valid JSON")
+    if not _is_record(parsed):
+        return Failure("TICKET_INVALID", "the check is not a JSON object")
+    details: List[str] = []
+    check = _read_check(parsed, "check", details)
+    if check is None or details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return Pass(check)
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """The step ticket: what it may touch and the check that proves it."""
+
+    id: str
+    title: str
+    objective: str
+    testIntent: str
+    allowedPaths: Tuple[str, ...]
+    contextPaths: Tuple[str, ...]
+    check: TicketCheck
+
+
+@dataclass(frozen=True)
+class ApprovedPlan:
+    """The plan a human approved: its hash, its approval and the area it owns."""
+
+    sha256: str
+    approval: str
+    approvedAt: str
+    areaScope: Tuple[str, ...]
+    check: TicketCheck
+
+
+@dataclass(frozen=True)
+class ApprovedStep:
+    """One step of the approved plan, with the dispatch and the seam it was approved with."""
+
+    number: int
+    ticket: Ticket
+    dispatch: str
+    seam: str
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """The repository, branch and commit the run was approved on."""
+
+    repo: str
+    branch: str
+    baseCommit: str
+
+
+@dataclass(frozen=True)
+class RepoIdentity:
+    """The repository and branch the caller measured, against which a request is read."""
+
+    repo: str
+    branch: str
+
+
+@dataclass(frozen=True)
+class FindingIdentity:
+    """The finding one repair resolves: the round that left it and the id it carried there."""
+
+    round: int
+    id: str
+
+
+def finding_identity(round_number: int, identifier: str) -> str:
+    """Return the identity one finding carries across the kernel and the machine: r<round>:<id>."""
+    return "r" + str(round_number) + ":" + identifier
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    """The artifact that opens one run."""
+
+    schemaVersion: int
+    runId: str
+    approvedPlan: ApprovedPlan
+    step: ApprovedStep
+    workspace: Workspace
+    planQuestions: Tuple[str, ...]
+    operations: Tuple[Mapping[str, Any], ...]
+    resolvedFindings: Tuple[FindingIdentity, ...]
+
+
+def _read_non_empty_string(
+    document: Mapping[str, Any], key: str, label: str, details: List[str]
+) -> Optional[str]:
+    """Return the non-empty string a document carries under a key."""
+    value = document.get(key)
+    if not isinstance(value, str) or value == "":
+        details.append(label + "." + key + " must be a non-empty string")
+        return None
+    return value
+
+
+def _read_paths(
+    document: Mapping[str, Any],
+    key: str,
+    label: str,
+    details: List[str],
+    allow_empty: bool,
+) -> Optional[Tuple[str, ...]]:
+    """Return the repository paths a document carries under a key."""
+    paths = _text_tuple(document.get(key))
+    if paths is None:
+        details.append(label + "." + key + " must be an array of strings")
+        return None
+    if paths == () and not allow_empty:
+        details.append(label + "." + key + " must not be empty")
+    if len(set(paths)) != len(paths):
+        details.append(label + "." + key + " must not repeat a path")
+    for path in paths:
+        if not is_safe_repository_path(path):
+            details.append(label + "." + key + " escapes the repository: " + path)
+    return paths
+
+
+def _read_approved_plan(value: Any, approved_plan_bytes: bytes) -> Union[ApprovedPlan, Failure]:
+    """Return the approved plan a request names, bound to the bytes handed over."""
+    if not _is_record(value):
+        return Failure("GOAL_INVALID", "approvedPlan must be a JSON object")
+    details: List[str] = []
+    for key in _unknown_fields(value, APPROVED_PLAN_KEYS):
+        details.append("approvedPlan carries the unknown field: " + key)
+    declared = _read_non_empty_string(value, "sha256", "approvedPlan", details)
+    approval = _read_non_empty_string(value, "approval", "approvedPlan", details)
+    approved_at = _read_non_empty_string(value, "approvedAt", "approvedPlan", details)
+    area_scope = _read_paths(value, "areaScope", "approvedPlan", details, allow_empty=False)
+    check = _read_check(value.get("check"), "approvedPlan.check", details)
+    approved = hashlib.sha256(approved_plan_bytes).hexdigest()
+    if declared is not None and approved != declared:
+        details.append("approvedPlan.sha256 does not match the sha256 of the approved plan")
+    if details:
+        return Failure("GOAL_INVALID", "; ".join(details))
+    return ApprovedPlan(declared, approval, approved_at, area_scope, check)
+
+
+def _read_ticket(value: Any) -> Union[Ticket, Failure]:
+    """Return the step ticket a request carries."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "step.ticket must be a JSON object")
+    details: List[str] = []
+    for key in _unknown_fields(value, TICKET_KEYS):
+        details.append("step.ticket carries the unknown field: " + key)
+    ticket_id = _read_non_empty_string(value, "id", "step.ticket", details)
+    title = _read_non_empty_string(value, "title", "step.ticket", details)
+    objective = _read_non_empty_string(value, "objective", "step.ticket", details)
+    test_intent = _read_non_empty_string(value, "testIntent", "step.ticket", details)
+    allowed = _read_paths(value, "allowedPaths", "step.ticket", details, allow_empty=False)
+    context = _read_paths(value, "contextPaths", "step.ticket", details, allow_empty=True)
+    check = _read_check(value.get("check"), "step.ticket.check", details)
+    if details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return Ticket(ticket_id, title, objective, test_intent, allowed, context, check)
+
+
+def _read_approved_step(value: Any) -> Union[ApprovedStep, Failure]:
+    """Return the step a request names, with the dispatch and seam it was approved with."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "step must be a JSON object")
+    details: List[str] = []
+    for key in _unknown_fields(value, STEP_KEYS):
+        details.append("step carries the unknown field: " + key)
+    number = value.get("number")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        number = None
+        details.append("step.number must be a positive integer")
+    dispatch = _read_non_empty_string(value, "dispatch", "step", details)
+    seam = _read_non_empty_string(value, "seam", "step", details)
+    ticket = _read_ticket(value.get("ticket"))
+    if isinstance(ticket, Failure):
+        details.append(ticket.detail)
+    if details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return ApprovedStep(number, ticket, dispatch, seam)
+
+
+def _read_workspace(value: Any, identity: RepoIdentity) -> Union[Workspace, Failure]:
+    """Return the workspace a request names, matched against the measured identity."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "workspace must be a JSON object")
+    details: List[str] = []
+    for key in _unknown_fields(value, WORKSPACE_KEYS):
+        details.append("workspace carries the unknown field: " + key)
+    repo = _read_non_empty_string(value, "repo", "workspace", details)
+    branch = _read_non_empty_string(value, "branch", "workspace", details)
+    base_commit = _read_non_empty_string(value, "baseCommit", "workspace", details)
+    if repo is not None and branch is not None and (repo, branch) != (identity.repo, identity.branch):
+        details.append(
+            "workspace names "
+            + repo
+            + " on "
+            + branch
+            + ", the measured identity is "
+            + identity.repo
+            + " on "
+            + identity.branch
+        )
+    if details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return Workspace(repo, branch, base_commit)
+
+
+def _read_plan_questions(value: Any) -> Union[Tuple[str, ...], Failure]:
+    """Return the plan questions a request declares, before any implementation runs."""
+    questions = _text_tuple(value)
+    if questions is None or any(question == "" for question in questions):
+        return Failure("TICKET_INVALID", "planQuestions must be an array of question ids")
+    if len(set(questions)) != len(questions):
+        return Failure("TICKET_INVALID", "planQuestions must not repeat an id")
+    return questions
+
+
+def _read_resolved_findings(value: Any) -> Union[Tuple[FindingIdentity, ...], Failure]:
+    """Return the findings a repair resolves, or the rejection that refuses the declaration."""
+    if not isinstance(value, list) or not all(_is_record(row) for row in value):
+        return Failure("TICKET_INVALID", "resolvedFindings must be an array of JSON objects")
+    identities: List[FindingIdentity] = []
+    for row in value:
+        unknown = _unknown_fields(row, RESOLUTION_KEYS)
+        if unknown:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings carries the unknown field: " + unknown[0]
+            )
+        round_number = row.get("round")
+        if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
+            return Failure("TICKET_INVALID", "resolvedFindings.round must be a positive integer")
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or identifier == "":
+            return Failure("TICKET_INVALID", "resolvedFindings.id must be a non-empty string")
+        identity = FindingIdentity(round_number, identifier)
+        if identity in identities:
+            return Failure(
+                "TICKET_INVALID",
+                "resolvedFindings repeats the finding " + finding_identity(round_number, identifier),
+            )
+        identities.append(identity)
+    return tuple(identities)
+
+
+def _read_operations(value: Any) -> Union[Tuple[Mapping[str, Any], ...], Failure]:
+    """Return the approved operations a request carries, as the documents they arrived as."""
+    if not isinstance(value, list) or not all(_is_record(entry) for entry in value):
+        return Failure("TICKET_INVALID", "operations must be an array of JSON objects")
+    return tuple(value)
+
+
+def parse_run_request(
+    raw: str, approved_plan_bytes: bytes, identity: RepoIdentity
+) -> Pass[RunRequest] | Failure:
+    """Return the run request an artifact declares, or the rejection that refuses it."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return Failure("TICKET_INVALID", "the run request is not valid JSON")
+    if not _is_record(parsed):
+        return Failure("TICKET_INVALID", "the run request is not a JSON object")
+    if parsed.get("schemaVersion") != 1:
+        return Failure(
+            "SCHEMA_UNSUPPORTED",
+            "schemaVersion must be exactly 1, got " + repr(parsed.get("schemaVersion")),
+        )
+    details: List[str] = []
+    for key in _unknown_fields(parsed, RUN_REQUEST_KEYS):
+        details.append("the run request carries the unknown field: " + key)
+    run_id = _read_non_empty_string(parsed, "runId", "the run request", details)
+    if run_id is None or details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes)
+    if isinstance(plan, Failure):
+        return plan
+    step = _read_approved_step(parsed.get("step"))
+    if isinstance(step, Failure):
+        return step
+    workspace = _read_workspace(parsed.get("workspace"), identity)
+    if isinstance(workspace, Failure):
+        return workspace
+    questions = _read_plan_questions(parsed.get("planQuestions"))
+    if isinstance(questions, Failure):
+        return questions
+    operations = _read_operations(parsed.get("operations"))
+    if isinstance(operations, Failure):
+        return operations
+    if "resolvedFindings" in parsed:
+        resolved = _read_resolved_findings(parsed.get("resolvedFindings"))
+        if isinstance(resolved, Failure):
+            return resolved
+    else:
+        resolved = ()
+    return Pass(RunRequest(1, run_id, plan, step, workspace, questions, operations, resolved))
+
+
+@dataclass(frozen=True)
+class ContainmentResult:
+    """Whether a step stays inside the approved area, and what left it when it did not."""
+
+    ok: bool
+    code: Optional[str]
+    reason: Optional[str]
+    paths: Tuple[str, ...]
+
+
+def _is_contained(path: str, area_scope: Tuple[str, ...]) -> bool:
+    """Return whether a path is one area itself or sits under it."""
+    return any(path == area or path.startswith(area + "/") for area in area_scope)
+
+
+def _same_check(left: TicketCheck, right: TicketCheck) -> bool:
+    """Return whether two checks run the same command with the same limit."""
+    return left.argv == right.argv and left.timeoutMs == right.timeoutMs
+
+
+def contain_step(
+    area_scope: Tuple[str, ...],
+    step_paths: Tuple[str, ...],
+    step_check: TicketCheck,
+    approved_check: TicketCheck,
+) -> ContainmentResult:
+    """Return whether a step's paths stay in the approved area and its check is the approved one."""
+    outside = tuple(path for path in step_paths if not _is_contained(path, area_scope))
+    if outside:
+        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathOutsideGoal", outside)
+    if not _same_check(step_check, approved_check):
+        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "checkMismatch", ())
+    return ContainmentResult(True, None, None, ())
+
+
+def sha256_hex(text: str) -> str:
+    """Return the sha256 of the UTF-8 bytes of a text, in lowercase hex."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def byte_size(text: str) -> int:
+    """Return the size of a text in bytes, the way the evidence limits count it."""
+    return len(text.encode("utf-8"))
+
+
+def enforce_evidence_ceiling(text: str, limit: int) -> Union[Pass[int], Failure]:
+    """Return the size of a text in bytes, or the rejection when it passes its limit."""
+    size = byte_size(text)
+    if size > limit:
+        return Failure(
+            "EVIDENCE_TOO_LARGE",
+            "the evidence is " + str(size) + " bytes, the limit is " + str(limit),
+        )
+    return Pass(size)
+
+
+@dataclass(frozen=True)
+class Exit:
+    """A command that ran to completion, with the code it exited."""
+
+    code: int
+
+
+@dataclass(frozen=True)
+class Timeout:
+    """A command the runner stopped because it passed its limit."""
+
+
+@dataclass(frozen=True)
+class SpawnError:
+    """A command that never started, and the reason the runner gives."""
+
+    message: str
+
+
+CheckOutcome = Union[Exit, Timeout, SpawnError]
+
+
+@dataclass(frozen=True)
+class GuardError:
+    """A guard rejection: a code of the vocabulary, the prose and the paths it blames."""
+
+    code: str
+    detail: str
+    paths: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class GuardResult(Generic[T]):
+    """What a guard accepted, or the rejections it produced."""
+
+    ok: bool
+    value: Optional[T] = None
+    error: Tuple[GuardError, ...] = ()
+
+
+@dataclass(frozen=True)
+class CheckReceipt:
+    """One ticket check, exactly as it ran."""
+
+    argv: Tuple[str, ...]
+    cwd: str
+    outcome: CheckOutcome
+    stdout: str
+    stderr: str
+
+
+@dataclass(frozen=True)
+class GuardCheckEntry:
+    """One guard that ran, and how it ended."""
+
+    name: str
+    status: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class CheckClassification:
+    """The entry a check leaves in the guard receipt, and the rejection it implies."""
+
+    entry: GuardCheckEntry
+    error: Optional[GuardError]
+
+
+@dataclass(frozen=True)
+class WorkspaceRecord:
+    """The branch and HEAD the workspace was recorded at."""
+
+    branch: str
+    head: str
+
+
+@dataclass(frozen=True)
+class BaselineEvidence:
+    """The baseline check that ran before the work started."""
+
+    argv: Tuple[str, ...]
+    outcome: CheckOutcome
+
+
+@dataclass(frozen=True)
+class WorkspaceInput:
+    """What evaluating the workspace is handed besides the git runner."""
+
+    recorded: WorkspaceRecord
+    baseRef: str
+    baseline: BaselineEvidence
+
+
+CHECK_TAIL_LINES: int = 3
+
+CHECK_TAIL_MAX_CHARS: int = 400
+
+
+def _check_tail(receipt: CheckReceipt) -> str:
+    """Return the labelled tail of each stream a check printed, bounded per stream."""
+    blocks = []
+    for label, text in (("stdout", receipt.stdout), ("stderr", receipt.stderr)):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        content = "\n".join(lines[-CHECK_TAIL_LINES:])[-CHECK_TAIL_MAX_CHARS:]
+        if content != "":
+            blocks.append(label + ":\n" + content)
+    return "\n".join(blocks)
+
+
+def _detail_with_tail(detail: str, tail: str) -> str:
+    """Return a detail followed by the last lines the check printed."""
+    return detail if tail == "" else detail + "\n" + tail
+
+
+def _check_failed(command: str, entry_detail: str, rejection_detail: str, code: str = "CHECK_FAILED") -> CheckClassification:
+    """Return the failed entry of a check and the rejection it implies."""
+    entry = GuardCheckEntry("ticket-check", "failed", command + " " + entry_detail)
+    return CheckClassification(entry, GuardError(code, rejection_detail))
+
+
+def _describe_outcome(outcome: Any) -> str:
+    """Render a check outcome without dropping any of its content."""
+    if isinstance(outcome, Exit):
+        return "exit " + str(outcome.code)
+    if isinstance(outcome, Timeout):
+        return "timeout"
+    if isinstance(outcome, SpawnError):
+        return "spawn error: " + outcome.message
+    return repr(outcome)
+
+
+def classify_check(receipt: CheckReceipt) -> CheckClassification:
+    """Return the guard entry a check leaves, and the rejection it implies.
+
+    A check that did not run to completion never counts as success, and an
+    outcome kind this build cannot classify fails closed instead of passing.
+    """
+    command = " ".join(receipt.argv)
+    outcome = receipt.outcome
+    if isinstance(outcome, Exit):
+        tail = _check_tail(receipt)
+        if outcome.code == 0:
+            return CheckClassification(
+                GuardCheckEntry(
+                    "ticket-check",
+                    "passed",
+                    _detail_with_tail(command + " finished with exit 0", tail),
+                ),
+                None,
+            )
+        return _check_failed(
+            command,
+            _detail_with_tail("exited " + str(outcome.code), tail),
+            "check " + command + " exited " + str(outcome.code),
+        )
+    if isinstance(outcome, Timeout):
+        return _check_failed(
+            command,
+            "timed out",
+            "check " + command + " did not finish before its timeout",
+            "CHECK_TIMEOUT",
+        )
+    if isinstance(outcome, SpawnError):
+        return _check_failed(
+            command,
+            "did not start: " + outcome.message,
+            "check " + command + " did not start: " + outcome.message,
+        )
+    return _check_failed(
+        command,
+        "reported an outcome this build does not recognise: " + repr(outcome),
+        "check " + command + " reported an outcome this build does not recognise: " + repr(outcome),
+    )
+
+
+@dataclass(frozen=True)
+class CommandRequest:
+    """One command a check runner is asked to run."""
+
+    argv: Tuple[str, ...]
+    cwd: str
+    timeoutMs: int
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """One command, as the injected check runner observed it."""
+
+    outcome: CheckOutcome
+    stdout: str
+    stderr: str
+
+
+class CommandRunner(Protocol):
+    """The injected check executor, bound to one repository root."""
+
+    root: str
+
+    def run(self, request: CommandRequest) -> CommandResult:
+        """Run one command from the root and return what it produced."""
+
+
+def run_check(check: TicketCheck, runner: CommandRunner) -> GuardResult[CheckReceipt]:
+    """Return the receipt of one ticket check, or the rejection that refuses it.
+
+    Each stream is measured against its own limit: an oversize stream rejects the
+    check instead of being cut down, because a truncated receipt is not the
+    evidence that ran.
+    """
+    result = runner.run(
+        CommandRequest(argv=check.argv, cwd=runner.root, timeoutMs=check.timeoutMs)
+    )
+    receipt = CheckReceipt(
+        argv=check.argv,
+        cwd=runner.root,
+        outcome=result.outcome,
+        stdout=result.stdout,
+        stderr=result.stderr,
+    )
+    for stream in ("stdout", "stderr"):
+        measured = enforce_evidence_ceiling(getattr(receipt, stream), CHECK_STREAM_MAX_BYTES)
+        if isinstance(measured, Failure):
+            return GuardResult(
+                False, None, (GuardError(measured.code, "check " + stream + ": " + measured.detail),)
+            )
+    return GuardResult(True, receipt)
+
+
+def _baseline_rejection(baseline: BaselineEvidence) -> Optional[GuardError]:
+    """Return the rejection of a baseline that did not pass, or None when it did."""
+    outcome = baseline.outcome
+    if isinstance(outcome, Exit) and outcome.code == 0:
+        return None
+    return GuardError(
+        "BASELINE_FAILED",
+        "baseline check "
+        + " ".join(baseline.argv)
+        + " did not pass: "
+        + _describe_outcome(outcome),
+    )
+
+
+@dataclass(frozen=True)
+class DiffCheckOutcome:
+    """What the whitespace check found over the tracked changes and the new files."""
+
+    exitCode: int
+    output: str
+
+
+@dataclass(frozen=True)
+class WorkspaceEvidence:
+    """What the workspace looks like now, next to the sealed identity."""
+
+    branch: str
+    head: str
+    baseRef: str
+    patch: str
+    changedFiles: Tuple[str, ...]
+    untrackedFiles: Tuple[str, ...]
+    diffCheck: DiffCheckOutcome
+
+
+DEV_NULL = "/dev/null"
+
+GIT_FATAL_STATUS = 128
+
+
+def _git_failure(args: Sequence[str], result: GitResult) -> GuardError:
+    """Return the rejection of a git invocation the workspace cannot be read from."""
+    return GuardError(
+        "WORKSPACE_MISMATCH",
+        "git "
+        + " ".join(args)
+        + " exited "
+        + str(result.status)
+        + ": "
+        + result.stderr.strip(),
+    )
+
+
+def _read_git_raw(
+    git: GitRunner, args: Sequence[str], tolerated: Tuple[int, ...] = (0,)
+) -> GuardResult[str]:
+    """Return the stdout of one git invocation verbatim, or the rejection that stops the read."""
+    result = git.run(args)
+    if result.status in tolerated:
+        return GuardResult(True, result.stdout)
+    return GuardResult(False, None, (_git_failure(args, result),))
+
+
+def _read_git(git: GitRunner, args: Sequence[str]) -> GuardResult[str]:
+    """Return the trimmed stdout of one git invocation, or the rejection that stops the read."""
+    raw = _read_git_raw(git, args)
+    if not raw.ok:
+        return raw
+    return GuardResult(True, raw.value.strip())
+
+
+def _split_lines(text: str) -> Tuple[str, ...]:
+    """Return the non-empty lines of a command output."""
+    return tuple(line for line in text.split("\n") if line != "")
+
+
+def _workspace_mismatches(
+    recorded: WorkspaceRecord, branch: str, head: str
+) -> Tuple[GuardError, ...]:
+    """Return the rejection of every way the workspace left the sealed identity."""
+    mismatches: List[GuardError] = []
+    if branch != recorded.branch:
+        mismatches.append(
+            GuardError(
+                "WORKSPACE_MISMATCH",
+                "branch is " + branch + ", recorded " + recorded.branch,
+            )
+        )
+    if head != recorded.head:
+        mismatches.append(
+            GuardError(
+                "WORKSPACE_MISMATCH",
+                "HEAD is " + head + ", recorded " + recorded.head,
+            )
+        )
+    return tuple(mismatches)
+
+
+def _empty_diff_rejection(
+    changed_files: Tuple[str, ...], untracked_files: Tuple[str, ...], base_ref: str
+) -> Optional[GuardError]:
+    """Return the rejection of an attempt that changed and created nothing."""
+    if changed_files or untracked_files:
+        return None
+    return GuardError(
+        "EMPTY_DIFF",
+        "no changed and no untracked file against base " + base_ref,
+    )
+
+
+def _render_patch(
+    git: GitRunner, untracked_files: Tuple[str, ...], base_ref: str
+) -> GuardResult[str]:
+    """Return the diff against the base, including the new files git does not track."""
+    tracked = _read_git_raw(git, ("diff", "--no-color", "--no-ext-diff", base_ref))
+    if not tracked.ok:
+        return tracked
+    patch = tracked.value
+    for path in untracked_files:
+        added = _read_git_raw(
+            git,
+            ("diff", "--no-color", "--no-ext-diff", "--no-index", "--", DEV_NULL, path),
+            (0, 1),
+        )
+        if not added.ok:
+            return added
+        patch += added.value
+    return GuardResult(True, patch)
+
+
+def _diff_header_path(line: str) -> Optional[str]:
+    """Return the new-side path of a `diff --git` header, or None when it is not one."""
+    if not line.startswith("diff --git "):
+        return None
+    _, _, path = line.partition(" b/")
+    return path or None
+
+
+def _binary_rejection(patch: str) -> Optional[GuardError]:
+    """Return the rejection of a patch git reports as binary, blaming the file."""
+    path: Optional[str] = None
+    for line in patch.split("\n"):
+        header = _diff_header_path(line)
+        if header is not None:
+            path = header
+            continue
+        if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
+            return GuardError(
+                "DIFF_INVALID",
+                "diff carries binary content and cannot be reviewed: " + line,
+                (path,) if path is not None else (),
+            )
+    return None
+
+
+WHITESPACE_REPORT = re.compile(r"^(?P<path>.+?):(?P<line>\d+): ")
+
+
+def _whitespace_rejection(outcome: DiffCheckOutcome) -> Optional[GuardError]:
+    """Return the rejection of a patch with whitespace damage, blaming every file."""
+    if outcome.output.strip() == "":
+        return None
+    blamed: List[str] = []
+    for line in outcome.output.split("\n"):
+        report = WHITESPACE_REPORT.match(line)
+        if report is None:
+            continue
+        path = report.group("path")
+        if path not in blamed:
+            blamed.append(path)
+    return GuardError(
+        "DIFF_INVALID",
+        "diff carries whitespace damage or a conflict marker and cannot be reviewed: "
+        + outcome.output.strip(),
+        tuple(blamed),
+    )
+
+
+def _check_whitespace(
+    git: GitRunner, untracked_files: Tuple[str, ...], base_ref: str
+) -> GuardResult[DiffCheckOutcome]:
+    """Return what `git diff --check` reports over the tracked changes and the new files.
+
+    The new files are checked one at a time, so a file git does not track cannot
+    hide whitespace damage. Every report is kept verbatim; a run that could not
+    start leaves the workspace unknown.
+    """
+    commands: List[Tuple[str, ...]] = [("diff", "--check", base_ref)]
+    for path in untracked_files:
+        commands.append(("diff", "--check", "--no-index", "--", DEV_NULL, path))
+    reports: List[str] = []
+    exit_code = 0
+    for args in commands:
+        result = git.run(args)
+        if result.status >= GIT_FATAL_STATUS:
+            return GuardResult(False, None, (_git_failure(args, result),))
+        report = result.stdout + result.stderr
+        if report.strip() == "":
+            continue
+        reports.append(report)
+        if exit_code == 0:
+            exit_code = result.status
+    return GuardResult(True, DiffCheckOutcome(exit_code, "".join(reports)))
+
+
+def evaluate_workspace(
+    input: WorkspaceInput, git: GitRunner
+) -> GuardResult[WorkspaceEvidence]:
+    """Return the workspace evidence, or the rejections that stop the run.
+
+    The identity the ticket was approved on comes first, then the evidence the
+    diff provides: the patch includes the new files git does not track.
+    """
+    baseline = _baseline_rejection(input.baseline)
+    if baseline is not None:
+        return GuardResult(False, None, (baseline,))
+    branch = _read_git(git, ("rev-parse", "--abbrev-ref", "HEAD"))
+    if not branch.ok:
+        return branch
+    head = _read_git(git, ("rev-parse", "HEAD"))
+    if not head.ok:
+        return head
+    mismatches = _workspace_mismatches(input.recorded, branch.value, head.value)
+    if mismatches:
+        return GuardResult(False, None, mismatches)
+    changed = _read_git(git, ("diff", "--name-only", "--no-color", input.baseRef))
+    if not changed.ok:
+        return changed
+    untracked = _read_git(git, ("ls-files", "--others", "--exclude-standard"))
+    if not untracked.ok:
+        return untracked
+    changed_files = _split_lines(changed.value)
+    untracked_files = _split_lines(untracked.value)
+    empty = _empty_diff_rejection(changed_files, untracked_files, input.baseRef)
+    if empty is not None:
+        return GuardResult(False, None, (empty,))
+    rendered = _render_patch(git, untracked_files, input.baseRef)
+    if not rendered.ok:
+        return rendered
+    ceiling = enforce_evidence_ceiling(rendered.value, DIFF_MAX_BYTES)
+    if isinstance(ceiling, Failure):
+        return GuardResult(False, None, (GuardError(ceiling.code, "diff: " + ceiling.detail),))
+    binary = _binary_rejection(rendered.value)
+    if binary is not None:
+        return GuardResult(False, None, (binary,))
+    diff_check = _check_whitespace(git, untracked_files, input.baseRef)
+    if not diff_check.ok:
+        return diff_check
+    damage = _whitespace_rejection(diff_check.value)
+    if damage is not None:
+        return GuardResult(False, None, (damage,))
+    return GuardResult(
+        True,
+        WorkspaceEvidence(
+            branch=branch.value,
+            head=head.value,
+            baseRef=input.baseRef,
+            patch=rendered.value,
+            changedFiles=changed_files,
+            untrackedFiles=untracked_files,
+            diffCheck=diff_check.value,
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class GitResult:
+    """One git invocation, as the injected runner observed it."""
+
+    status: int
+    stdout: str
+    stderr: str
+
+
+class GitRunner(Protocol):
+    """The injected git executor, bound to one repository root."""
+
+    root: str
+
+    def run(self, args: Sequence[str]) -> GitResult:
+        """Run one git invocation from the root and return what it produced."""
+
+
+def _boundary_environment() -> Mapping[str, str]:
+    """Return the reduced environment a boundary command runs with."""
+    environment = {"LC_ALL": "C", "LANG": "C"}
+    for name in ("PATH", "HOME"):
+        value = os.environ.get(name)
+        if value is not None:
+            environment[name] = value
+    return environment
+
+
+class SubprocessGitRunner:
+    """The production git runner: one argument vector, never through a shell."""
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+
+    def run(self, args: Sequence[str]) -> GitResult:
+        """Run one git invocation from the root and return what it produced."""
+        completed = subprocess.run(
+            ("git",) + tuple(args),
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=_boundary_environment(),
+            check=False,
+        )
+        return GitResult(completed.returncode, completed.stdout, completed.stderr)
+
+
+@dataclass(frozen=True)
+class PathPolicyInput:
+    """What the path policy is handed: the scope, the context and what the attempt touched."""
+
+    allowedPaths: Tuple[str, ...]
+    contextPaths: Tuple[str, ...]
+    changedFiles: Tuple[str, ...]
+
+
+def evaluate_path_policy(input: PathPolicyInput) -> GuardResult[Tuple[str, ...]]:
+    """Return the paths a change touched, or the rejection of every path outside the scope.
+
+    A path is inside a declared path when it is that path or sits under it as a
+    directory: two names that only share a prefix are different paths. A path the
+    ticket names as context is never a path the attempt may change, so context
+    wins over the allowed list.
+    """
+    errors: List[GuardError] = []
+    for path in input.changedFiles:
+        if _is_contained(path, input.contextPaths):
+            errors.append(
+                GuardError(
+                    "DIFF_OUTSIDE_PATHS",
+                    "change touches a contextPaths file: " + path,
+                    (path,),
+                )
+            )
+        elif not _is_contained(path, input.allowedPaths):
+            errors.append(
+                GuardError(
+                    "DIFF_OUTSIDE_PATHS",
+                    "change is outside allowedPaths: " + path,
+                    (path,),
+                )
+            )
+    if errors:
+        return GuardResult(False, None, tuple(errors))
+    return GuardResult(True, ())
+
+
+class SubprocessCommandRunner:
+    """The production check runner: one argument vector, never through a shell.
+
+    A command that passes its limit is killed and reaped, so a caller never reads
+    the evidence of a child that is still running.
+    """
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+
+    def run(self, request: CommandRequest) -> CommandResult:
+        """Run one command from the root and return what it produced."""
+        try:
+            child = subprocess.Popen(
+                tuple(request.argv),
+                cwd=request.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_boundary_environment(),
+            )
+        except OSError as error:
+            return CommandResult(SpawnError(str(error)), "", "")
+        try:
+            stdout, stderr = child.communicate(timeout=request.timeoutMs / 1000.0)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            stdout, stderr = child.communicate()
+            return CommandResult(Timeout(), stdout or "", stderr or "")
+        return CommandResult(Exit(child.returncode), stdout or "", stderr or "")
+
+
+@dataclass(frozen=True)
+class DiffEvidence:
+    """The diff as evidence: the patch, its hash and the files it touches."""
+
+    patch: str
+    sha256: str
+    files: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GuardReceipt:
+    """The objective verdict of the guard set, one entry per guard that ran."""
+
+    status: str
+    checks: Tuple[GuardCheckEntry, ...]
+
+
+@dataclass(frozen=True)
+class ImplementationEvidence:
+    """Everything the guards observed for one implementation attempt."""
+
+    diff: Optional[DiffEvidence]
+    diffCheck: Optional[DiffCheckOutcome]
+    ticketCheck: Optional[CheckReceipt]
+    guard: GuardReceipt
+
+
+@dataclass(frozen=True)
+class ImplementationInput:
+    """The ticket, the two runners and the identity one attempt is measured against."""
+
+    ticket: Ticket
+    git: GitRunner
+    runner: CommandRunner
+    recorded: WorkspaceRecord
+    baseRef: str
+    baseline: BaselineEvidence
+
+
+@dataclass(frozen=True)
+class ImplementationOutcome:
+    """What one attempt left: its evidence, complete or as far as it was gathered."""
+
+    ok: bool
+    evidence: ImplementationEvidence
+    error: Tuple[GuardError, ...] = ()
+
+
+def _failed_guard(name: str, errors: Tuple[GuardError, ...]) -> GuardReceipt:
+    """Return the receipt of a guard set that did not pass, one entry per rejection."""
+    checks = tuple(
+        GuardCheckEntry(name, "failed", error.code + ": " + error.detail) for error in errors
+    )
+    return GuardReceipt("failed", checks)
+
+
+def _unique_sorted(values: Tuple[str, ...]) -> Tuple[str, ...]:
+    """Return the paths of a diff, sorted and without repetitions."""
+    return tuple(sorted(set(values)))
+
+
+def evaluate_implementation(input: ImplementationInput) -> ImplementationOutcome:
+    """Return the evidence of one implementation attempt, or the rejections that stop it.
+
+    The workspace comes first, then the path policy over every touched file, then
+    the ticket check. A rejection keeps the evidence gathered so far, so a caller
+    records what was measured even when the attempt stopped.
+    """
+    workspace = evaluate_workspace(
+        WorkspaceInput(
+            recorded=input.recorded, baseRef=input.baseRef, baseline=input.baseline
+        ),
+        input.git,
+    )
+    if not workspace.ok:
+        return ImplementationOutcome(
+            False,
+            ImplementationEvidence(None, None, None, _failed_guard("workspace", workspace.error)),
+            workspace.error,
+        )
+    files = _unique_sorted(workspace.value.changedFiles + workspace.value.untrackedFiles)
+    diff = DiffEvidence(
+        patch=workspace.value.patch,
+        sha256=sha256_hex(workspace.value.patch),
+        files=files,
+    )
+    policy = evaluate_path_policy(
+        PathPolicyInput(
+            allowedPaths=input.ticket.allowedPaths,
+            contextPaths=input.ticket.contextPaths,
+            changedFiles=files,
+        )
+    )
+    if not policy.ok:
+        return ImplementationOutcome(
+            False,
+            ImplementationEvidence(
+                diff,
+                workspace.value.diffCheck,
+                None,
+                _failed_guard("path-policy", policy.error),
+            ),
+            policy.error,
+        )
+    checked = run_check(input.ticket.check, input.runner)
+    if not checked.ok:
+        return ImplementationOutcome(
+            False,
+            ImplementationEvidence(
+                diff,
+                workspace.value.diffCheck,
+                None,
+                _failed_guard("ticket-check", checked.error),
+            ),
+            checked.error,
+        )
+    receipt = checked.value
+    classified = classify_check(receipt)
+    checks = (
+        GuardCheckEntry(
+            "workspace",
+            "passed",
+            "branch "
+            + workspace.value.branch
+            + " at "
+            + workspace.value.head
+            + ", "
+            + str(len(files))
+            + " file(s) against "
+            + input.baseRef,
+        ),
+        GuardCheckEntry(
+            "path-policy", "passed", str(len(files)) + " file(s) inside the ticket scope"
+        ),
+        classified.entry,
+    )
+    evidence = ImplementationEvidence(
+        diff, workspace.value.diffCheck, receipt, GuardReceipt(classified.entry.status, checks)
+    )
+    if classified.error is not None:
+        return ImplementationOutcome(False, evidence, (classified.error,))
+    return ImplementationOutcome(True, evidence)
+
+
+@dataclass(frozen=True)
+class ObjectiveRecheck:
+    """The closed status of one recheck, next to the receipt that justifies it."""
+
+    status: str
+    check: CheckReceipt
+
+
+def recheck_objective(ticket: Ticket, runner: CommandRunner) -> GuardResult[ObjectiveRecheck]:
+    """Return the status of a fresh run of the ticket check, with its receipt.
+
+    The check runs again over the workspace as it is now: the status a caller
+    would otherwise have to invent comes with the command and the output that
+    produced it, and the previous receipt is never reused.
+    """
+    checked = run_check(ticket.check, runner)
+    if not checked.ok:
+        return GuardResult(False, None, checked.error)
+    classified = classify_check(checked.value)
+    return GuardResult(True, ObjectiveRecheck(classified.entry.status, checked.value))

@@ -12,7 +12,7 @@ The step is opt-in: it runs only when the user asks for it, and a round nobody a
 
 ## Precondition
 
-A decision model: a classifier registered in pi, a local one included. As an example of how one is registered, see the single-file extension under [harness/pi-mini-extensions/](../../../../harness/pi-mini-extensions/README.md). The script takes the first entry of `models.getAvailableOfType("classifier")` and records its provider and id, as runtime values, in `severity.json`.
+A decision model declared to the session: the classifier whose catalog entry carries the published field `decisionSeat: true`, which the single-file extension under [harness/pi-mini-extensions/](../../../../harness/pi-mini-extensions/README.md) sets on the model it registers. The script takes that entry of `models.getAvailableOfType("classifier")`, not the first of the list, and records its provider and id, as runtime values, in `severity.json`. A session where the extension is not registered has no such entry and the round is rated `no_classifier`.
 
 Before the first use in a session, confirm in that session, once, that the tools the script calls have the shape it assumes: the codemode `write` tool takes `path` and `content`, and the `bash` tool takes `command` and returns `output`, `exit_code` and `truncated`. Read them with `describeTool("write")` and `describeTool("bash")`. If a name differs, correct the script's calls to match, and change nothing else.
 
@@ -34,7 +34,7 @@ const quoted = "'" + REQUEST.split("'").join("'\\''") + "'";
 const read = await tools.bash({ command: "cat " + quoted });
 if (read.exit_code !== 0 || read.truncated) return "code-review: severity request unreadable: " + REQUEST;
 const request = JSON.parse(read.output);
-const [model] = await models.getAvailableOfType("classifier");
+const model = (await models.getAvailableOfType("classifier")).find((m) => m.decisionSeat === true);
 const ask = async (one) => {
   try {
     const result = await models.classify(model, one.context);
@@ -55,7 +55,7 @@ await tools.write({ path: ANSWERS, content: JSON.stringify(answers, null, 2) + "
 return "code-review: severity answers " + ANSWERS + "; status: " + answers.status + "; requests: " + answers.responses.length;
 ```
 
-- Run it in this conversation, with the `codemode` tool. [NEVER] run it through a subagent, and [NEVER] name a provider or a model in it: the model is whatever the session offers.
+- Run it in this conversation, with the `codemode` tool. [NEVER] run it through a subagent, and [NEVER] name a provider or a model in it: the seat is the classifier that carries `decisionSeat: true`, so the script selects a published field and never reads the environment.
 - At most four classify calls run at once; the script asks every request of the file in one `Promise.all`, and the request budget (16384 bytes of state per request by default) keeps their number small.
 
 ## The label rule

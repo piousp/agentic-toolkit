@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "runId": "run-fixture",
+  "approvedPlan": {
+    "sha256": "8407c68353ca9a7961866bcfd5aaa6bb97efdc07fe4afc2f5449e2e69979ef0a",
+    "approval": "approved",
+    "approvedAt": "2026-01-01T00:00:00Z",
+    "areaScope": [
+      "skills/coding/pablo-atelier"
+    ],
+    "check": {
+      "argv": [
+        "python3",
+        "-V"
+      ],
+      "cwd": ".",
+      "timeoutMs": 1000
+    }
+  },
+  "step": {
+    "number": 1,
+    "ticket": {
+      "id": "T-1",
+      "title": "kernel",
+      "objective": "close the kernel vocabulary",
+      "testIntent": "a path outside the repository is refused",
+      "allowedPaths": [
+        "skills/coding/pablo-atelier/scripts",
+        "skills/coding/pablo-atelier/scripts"
+      ],
+      "contextPaths": [],
+      "check": {
+        "argv": [
+          "python3",
+          "-V"
+        ],
+        "cwd": ".",
+        "timeoutMs": 1000
+      }
+    },
+    "dispatch": "mode: tdd",
+    "seam": "S1 kernel-contract"
+  },
+  "workspace": {
+    "repo": "agentic-toolkit",
+    "branch": "atelier/workflow",
+    "baseCommit": "b4f1c2a"
+  },
+  "planQuestions": [
+    "PQ-1"
+  ],
+  "operations": []
+}

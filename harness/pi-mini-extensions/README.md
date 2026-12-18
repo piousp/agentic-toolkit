@@ -8,18 +8,19 @@ Registers System One decision models as pi `classifier` models, so agents with t
 
 | Provider | Model ids | Environment |
 |---|---|---|
-| `elephant-local` | `elephant-1` | `ELEPHANT_BASE_URL`, optional, defaults to `http://localhost:8000` |
-| `systemone-remote` | the ids in `SYSTEMONE_REMOTE_MODELS`, as `id` or `id:contextWindow`, comma separated | `SYSTEMONE_REMOTE_BASE_URL`, `SYSTEMONE_REMOTE_API_KEY` and `SYSTEMONE_REMOTE_MODELS`, all required |
+| `systemone` | `SYSTEMONE_MODEL` | `SYSTEMONE_BASE_URL`, `SYSTEMONE_API_KEY` and `SYSTEMONE_MODEL`, all required; `SYSTEMONE_CONTEXT_WINDOW`, optional, 32000 when absent |
 
-The servers name the yes/no question type `noul`; the extension translates it to pi's `bool` in both directions. `state` must be an object.
+The provider registers only when the three required variables are present. Its model carries the published field `decisionSeat: true` and the catalog keeps it, so a script finds the seat without reading the environment:
 
 ```js
-const m = await models.getModelOfType("classifier", "elephant-local", "elephant-1");
-const r = await models.classify(m, {
+const model = (await models.getAvailableOfType("classifier")).find((m) => m.decisionSeat === true);
+const r = await models.classify(model, {
   state: { text: "Checkout fails for every customer." },
   questions: { urgent: { type: "bool", instructions: "Is this urgent?",
     criteria: { true: "urgent", false: "not urgent" } } },
 });
 ```
+
+The servers name the yes/no question type `noul`; the extension translates it to pi's `bool` in both directions. `state` must be an object.
 
 Images are not sent: the models are registered with text input only.

@@ -1,0 +1,5 @@
+{
+  "argv": ["python3", "-V"],
+  "cwd": "src",
+  "timeoutMs": 1000
+}
