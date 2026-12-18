@@ -140,7 +140,8 @@ A confirmation is one question in the `choice` contract of the decision endpoint
 carrying a third label is refused before the call. The label is derived in code from the two returned
 probabilities and the frozen threshold, never from the returned choice or its confidence; an exact
 tie between the two, or a unique maximum below the threshold, is `uncertain`, and a probability under
-any other key is ignored.
+any other key is ignored. An answer that scores neither vote is refused with
+`MODEL_OUTPUT_INVALID`.
 
 The escalation has two rungs and no more:
 

@@ -52,8 +52,6 @@ SEVERITIES: Tuple[str, ...] = (
     "FYI",
 )
 
-LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
-
 MARKDOWN_SPECIALS: Tuple[str, ...] = ("\\", "`", "*", "_", "[", "]", "<", ">")
 
 SECRET_SHAPES: Tuple[Tuple[str, int, int], ...] = (
@@ -573,13 +571,14 @@ def _decision_item(index: int, receipt: Mapping[str, Any]) -> str:
     labels = decision.get("labels") if _is_record(decision.get("labels")) else {}
     for question in sorted(labels):
         values = probabilities.get(question) if _is_record(probabilities.get(question)) else {}
+        rendered = " ".join(name + "=" + inline(values[name]) for name in sorted(values))
         lines.append(
             "  question "
             + inline(question)
             + ": label "
             + inline(labels.get(question))
             + ", probabilities "
-            + " ".join(name + "=" + inline(values.get(name, 0)) for name in LABELS)
+            + (rendered if rendered else "none")
         )
     lines.append("  requestSha256: " + inline(decision.get("requestSha256")))
     lines.append("  responseSha256: " + inline(decision.get("responseSha256")))

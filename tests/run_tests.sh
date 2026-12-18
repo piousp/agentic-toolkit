@@ -14238,9 +14238,9 @@ check(below == "uncertain", "T17: a maximum of .79 under .80 is " + repr(below))
 # An exact tie at the top is the conservative label, whether it sits under the
 # threshold or the threshold would let the alphabetically first label win.
 tied = label_of(fixtures, "decision-response-tie.json", 0.80)
-check(tied == "uncertain", "T17: a .45/.45/.10 tie under .80 is " + repr(tied))
+check(tied == "uncertain", "T17: a .45/.45 tie under .80 is " + repr(tied))
 tied_above = label_of(fixtures, "decision-response-tie.json", 0.40)
-check(tied_above == "uncertain", "T17: a .45/.45/.10 tie over .40 is " + repr(tied_above))
+check(tied_above == "uncertain", "T17: a .45/.45 tie over .40 is " + repr(tied_above))
 print("a maximum under the threshold and an exact tie at the top are both uncertain")
 ' "$atelier_fix"
 
@@ -14504,16 +14504,6 @@ check(
     isinstance(projected, decision.Failure) and projected.code == "DECISION_INVALID",
     "T152: the projection accepted a third criterion: " + repr(projected),
 )
-
-check(
-    tuple(getattr(decision, "VOTE_LABELS", ())) == ("allow", "deny"),
-    "T152: the options the seat is asked to score are "
-    + repr(getattr(decision, "VOTE_LABELS", None)),
-)
-check(
-    decision.LABELS == ("allow", "deny", "uncertain"),
-    "T152: the labels code can return are " + repr(decision.LABELS),
-)
 print("the seat is asked allow and deny, and a third criterion is refused before any request")
 '
 
@@ -14568,6 +14558,24 @@ check(
     decision.label_for(tied, 0.40) == "uncertain",
     "T153: a .45/.45 tie over .40 is " + repr(decision.label_for(tied, 0.40)),
 )
+
+# An answer that scores neither vote is refused, and the refusal names both.
+neither = decision.read_response(
+    json.dumps({"answers": {"q1": {"probabilities": {"uncertain": 0.9}}}}), ("q1",)
+)
+check(
+    isinstance(neither, decision.Failure),
+    "T153: an answer that scores neither vote read " + repr(neither),
+)
+check(
+    neither.code == "MODEL_OUTPUT_INVALID",
+    "T153: an answer that scores neither vote carries " + repr(neither),
+)
+check(
+    neither.detail == "the answer for q1 scores neither allow nor deny",
+    "T153: the refusal of an answer that scores neither vote says " + repr(neither.detail),
+)
+print("an answer that scores neither vote is refused, and the refusal names both votes")
 print("the abstention is the maximum under the threshold, and a third probability never decides")
 '
 
@@ -24715,7 +24723,7 @@ for name, block in blocks:
 check(len(text.encode("utf-8")) <= pr_body.PR_BODY_MAX_BYTES, "T65: the body is " + str(len(text.encode("utf-8"))))
 check("verdict: verified" in text, "T65: the cut lost the verdict")
 huge = ledger()
-huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][21]) for _ in range(120)]
+huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][21]) for _ in range(122)]
 run = open_run(huge)
 try:
     pr_body.SECTION_BUDGETS["verdict"] = 1
@@ -24758,7 +24766,7 @@ check(
     rows[-1] == "decision 43 (operation-decide, revision 22):",
     "T66: the elided list ends with " + repr(rows[-1]),
 )
-marker = "\u2026[11 item(s) elided]\u2026"
+marker = "\u2026[10 item(s) elided]\u2026"
 check(marker in block, "T66: the elision marker is " + repr(marker))
 check(
     block.index(rows[0]) < block.index(marker) < block.index(rows[-1]),
@@ -24975,7 +24983,7 @@ check("decision-human" not in decisions, "T68: a human decision is projected as 
 check("source: human" not in decisions, "T68: a human record reaches the decisions section")
 check(approval not in decisions, "T68: the approval hash reaches the decisions section")
 check(
-    "label allow, probabilities allow=0 deny=0 uncertain=0" not in decisions,
+    "probabilities none" not in decisions,
     "T68: a human label carries fabricated probabilities",
 )
 print("T68: a human record never becomes a decision-seat decision")
@@ -26563,6 +26571,59 @@ try:
 finally:
     shutil.rmtree(base, ignore_errors=True)
 ' "$ROOT" "$atelier_fix"
+
+expect "atelier pr body T154: the decision line names only the labels the receipt carries" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_pr_body_python"'
+def decisions_of(record):
+    document = ledger()
+    document["receipts"][15]["decision"] = record
+    run = open_run(document)
+    status, output, error = call(run, "pr-body")
+    check(status == 0, "T154: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    written = read_bytes(os.path.join(run, "pr-body.md")).decode("utf-8")
+    return section_of(written, "decisions")
+
+
+# The probabilities of one question are the ones the receipt recorded: a two-vote
+# receipt publishes two votes and never a third one code made up.
+record = {
+    "source": "response-file",
+    "model": None,
+    "pass": 1,
+    "threshold": 0.7,
+    "requestSha256": "1" * 64,
+    "responseSha256": "2" * 64,
+    "labels": {"C-1": "uncertain"},
+    "probabilities": {"C-1": {"allow": 0.3, "deny": 0.1}},
+}
+decisions = decisions_of(record)
+check(
+    "  question C-1: label uncertain, probabilities allow=0.3 deny=0.1" in decisions,
+    "T154: a two-vote receipt carries " + repr(decisions),
+)
+check("uncertain=" not in decisions, "T154: the decision line fabricates " + repr(decisions))
+
+# A receipt that also recorded a third probability publishes what it recorded.
+record = dict(
+    record,
+    labels={"C-1": "allow"},
+    probabilities={"C-1": {"allow": 0.9, "deny": 0.05, "uncertain": 0.05}},
+)
+decisions = decisions_of(record)
+check(
+    "  question C-1: label allow, probabilities allow=0.9 deny=0.05 uncertain=0.05" in decisions,
+    "T154: a receipt carrying a third probability renders " + repr(decisions),
+)
+
+# A receipt that recorded no probabilities says none instead of inventing them.
+record = {key: value for key, value in record.items() if key != "probabilities"}
+decisions = decisions_of(record)
+check(
+    "  question C-1: label allow, probabilities none" in decisions,
+    "T154: a receipt without probabilities renders " + repr(decisions),
+)
+print("the decision line names the labels the receipt carries and none when it carries none")
+' "$atelier_fix" "$ROOT"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then

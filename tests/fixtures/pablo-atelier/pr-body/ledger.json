@@ -267,8 +267,7 @@
         "probabilities": {
           "C-1": {
             "allow": 0.9,
-            "deny": 0.05,
-            "uncertain": 0.05
+            "deny": 0.05
           }
         },
         "returnedChoices": {
@@ -571,8 +570,7 @@
         "probabilities": {
           "C-2": {
             "allow": 0.85,
-            "deny": 0.1,
-            "uncertain": 0.05
+            "deny": 0.1
           }
         },
         "returnedChoices": {
@@ -806,8 +804,7 @@
         "probabilities": {
           "P-1": {
             "allow": 0.95,
-            "deny": 0.03,
-            "uncertain": 0.02
+            "deny": 0.03
           }
         },
         "returnedChoices": {
@@ -1023,8 +1020,7 @@
         "probabilities": {
           "O-1": {
             "allow": 0.99,
-            "deny": 0.005,
-            "uncertain": 0.005
+            "deny": 0.005
           }
         },
         "returnedChoices": {

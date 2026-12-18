@@ -313,7 +313,7 @@ of the `open-pr` operation, the objective check with its
 receipt, the sealed review with its
 verdict, its gate, the `items.json` hash and every severity count, the two repair cycles or `none (0)`
 of their advancing receipts, the decision-seat decisions with their source, model, pass,
-probabilities, threshold, computed label
+the probabilities the receipt carries, threshold, computed label
 and the request and response hashes, the final verification and the verdict — and it closes with the
 binding that names `evidenceSha256`, the hash of the complete projection before any cut. The bundle is
 a white list: the approved plan text, the repository directory, the review directories, raw diffs, raw
@@ -375,8 +375,9 @@ never asked of the model. The label of every question is computed by code from t
 never from the `choice`, the `confidence` or the `joint` the seat returns. An exact tie between the two
 votes is `uncertain`, a maximum below the frozen threshold is `uncertain`, and a vote whose probability
 equals the threshold decides. A probability under any other key, `uncertain` included, is ignored and
-the receipt keeps the two votes. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as
-opaque evidence.
+the receipt keeps the two votes. An answer that scores neither vote is refused with
+`MODEL_OUTPUT_INVALID`. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as opaque
+evidence.
 
 ## Escalation
 

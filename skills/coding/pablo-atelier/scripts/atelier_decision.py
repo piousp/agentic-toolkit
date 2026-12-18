@@ -37,8 +37,6 @@ from atelier_kernel import (  # noqa: E402
 
 LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
 
-# The question scores the two votes only: the abstention is computed here, from the
-# two numbers and the frozen threshold, and is never asked of the model.
 VOTE_LABELS: Tuple[str, ...] = ("allow", "deny")
 
 SOURCE_ENDPOINT = "endpoint"
@@ -544,15 +542,14 @@ def _read_probabilities(
     required to sum to one: calibration is not this module's business. A key that
     is not one of the votes is ignored, and a value that is a boolean, a text, an
     infinity or a NaN, or that sits outside [0, 1], is not read as a near enough
-    number.
+    number. An answer that scores neither of the two votes is refused, and the
+    refusal names both.
     """
     if not isinstance(value, Mapping):
         details.append("the answer for " + question_id + " has no probabilities object")
         return None
     if not any(label in value for label in VOTE_LABELS):
-        details.append(
-            "the answer for " + question_id + " has none of " + ", ".join(VOTE_LABELS)
-        )
+        details.append("the answer for " + question_id + " scores neither allow nor deny")
         return None
     resolved: Dict[str, float] = {}
     for label in VOTE_LABELS:

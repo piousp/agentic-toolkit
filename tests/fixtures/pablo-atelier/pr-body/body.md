@@ -96,7 +96,7 @@ decision 1 (operation-decide, revision 7):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question C-1: label allow, probabilities allow=0.9 deny=0.05 uncertain=0.05
+  question C-1: label allow, probabilities allow=0.9 deny=0.05
   requestSha256: b6c623bb33fa00148a5a5b689b2c9e46fa91e0212b2591aec16c23b0e42532aa
   responseSha256: 027800ba078e626b4010f881f577f7d331f4ef7d483a11b6168610517c2303e1
 decision 2 (operation-decide, revision 16):
@@ -104,7 +104,7 @@ decision 2 (operation-decide, revision 16):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question C-2: label allow, probabilities allow=0.85 deny=0.1 uncertain=0.05
+  question C-2: label allow, probabilities allow=0.85 deny=0.1
   requestSha256: 94fde1a17d46a7f8f01a8affe9d7259ef82671e378bec61a37e2c062b131c0ab
   responseSha256: 52f3d96a9221bff176bbaa8abcfc6bdf522280f6379ce9b753bdcc32116d9e14
 decision 3 (operation-decide, revision 22):
@@ -112,7 +112,7 @@ decision 3 (operation-decide, revision 22):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question P-1: label allow, probabilities allow=0.95 deny=0.03 uncertain=0.02
+  question P-1: label allow, probabilities allow=0.95 deny=0.03
   requestSha256: fd328a306bc8bb094170d50ce5a77bed19e4a8ad4a276f7893642c1cd780d0d3
   responseSha256: 75050fcd3f632dbae63af658e324cad40251896bfbd67c0ae034735a7413ddbb
 
@@ -130,4 +130,4 @@ state: verified
 
 ## binding
 
-evidenceSha256: 9e5af77681b09a9a2877e8d972e3c6eb08a5fda1de89e53b2f64ca211bc6e6a3
+evidenceSha256: 67674a76bb3f81406e8882ae0bbaa6133c74eed5c01bd9b3f6fabc65c1d5aae2
