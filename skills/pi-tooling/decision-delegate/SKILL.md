@@ -49,7 +49,7 @@ in `/model`. A session reaches them in two ways: the `codemode` tool
 ```js
 const available = await models.getAvailableOfType("classifier");
 if (available.length === 0) return { error: "no decision model configured" };
-const model = available[0];
+const model = available.find((m) => m.decisionSeat === true) ?? available[0];
 
 const result = await models.classify(model, {
   state: {
@@ -81,6 +81,9 @@ const label = top[1] < 0.5 || top[1] === second[1] ? "undecided" : top[0];
 - [ALWAYS] resolve the model at runtime with `getAvailableOfType("classifier")`.
   Provider and model ids differ per account and per provider; a hardcoded id
   breaks on the next machine.
+- A provider that declares a decision seat marks its model entry with
+  `decisionSeat: true`, which the catalog keeps. Prefer that entry, as above;
+  the first entry of the list is an arbitrary pick once two classifiers exist.
 - [ALWAYS] check `stopReason` and `errorMessage`: `classify()` does not throw on
   a provider error.
 - A script runs at most four `classify()` calls at once; the rest wait, so
@@ -89,9 +92,57 @@ const label = top[1] < 0.5 || top[1] === second[1] ? "undecided" : top[0];
 - pi question types: `choice` (criteria maps each label to what it means),
   `bool` (criteria `true` and `false`), `score` (criteria is an ordered list,
   lowest first; the answer is the expected level index).
+- The answer shape depends on the type. `choice` returns `probabilities` (one
+  per label); `bool` returns a single `probability` for `true` and no
+  `probabilities` map; `score` returns the expected level index. Code that
+  reads `answer.probabilities` breaks on a `bool` question.
 - A client that posts to a System One endpoint itself sends `noul` for a yes/no
   question: the wire protocol names the three types `noul`, `choice` and
   `score` and rejects anything else. pi translates `bool` to `noul`.
+
+### A `bool` question
+
+`criteria` with both `true` and `false` is required: pi rejects the request
+before any call when it is missing.
+
+```js
+const model = (await models.getAvailableOfType("classifier")).find((m) => m.decisionSeat === true);
+if (!model) return { label: "unavailable", error: "no decision seat" };
+
+const result = await models.classify(model, {
+  state: { finding: { claim: "The loop skips the last item.", code: "for (i = 0; i < n - 1; i++)" } },
+  questions: {
+    holds: {
+      type: "bool",
+      instructions: "Does the claim about the loop in the finding hold for the code shown?",
+      criteria: { true: "The code shows the claimed behavior.", false: "The code does not show it." },
+    },
+  },
+});
+if (result.stopReason !== "stop") return { label: "unavailable", error: result.errorMessage };
+
+const p = result.answers.holds.probability;            // P(true)
+const label = p >= threshold ? "true" : 1 - p >= threshold ? "false" : "abstain";
+```
+
+With two options the floor is read on both sides: `true` needs `p` at or above
+the threshold, `false` needs `1 - p` at or above it, and anything between is an
+abstention. A threshold of 0.5 or lower makes both sides pass at once, so keep
+it above 0.5.
+
+## Availability and latency
+
+- A decision model exists in a session only when its provider registered. The
+  System One extension (`harness/pi-mini-extensions/systemone-models.ts`)
+  registers its provider only when `SYSTEMONE_BASE_URL`, `SYSTEMONE_API_KEY` and
+  `SYSTEMONE_MODEL` are all set; `SYSTEMONE_CONTEXT_WINDOW` is optional. If one
+  is missing, `getAvailableOfType("classifier")` returns an empty list.
+- The environment is read when pi starts: after changing it, restart pi.
+- A decision model does not appear in `/model` or in `pi --list-models`, which
+  list chat models only. Check it with `getAvailableOfType("classifier")`.
+- Budget seconds, not milliseconds: a single-question call measured about 15
+  seconds. A gate that waits on several calls needs a timeout of its own, and a
+  timeout is `unavailable`, never a label.
 
 ## The state
 
