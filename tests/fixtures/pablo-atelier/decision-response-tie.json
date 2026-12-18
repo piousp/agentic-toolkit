@@ -4,8 +4,7 @@
       "choice": "allow",
       "probabilities": {
         "allow": 0.45,
-        "deny": 0.45,
-        "uncertain": 0.1
+        "deny": 0.45
       }
     }
   }

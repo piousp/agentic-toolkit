@@ -37,6 +37,10 @@ from atelier_kernel import (  # noqa: E402
 
 LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
 
+# The question scores the two votes only: the abstention is computed here, from the
+# two numbers and the frozen threshold, and is never asked of the model.
+VOTE_LABELS: Tuple[str, ...] = ("allow", "deny")
+
 SOURCE_ENDPOINT = "endpoint"
 SOURCE_RESPONSE_FILE = "response-file"
 
@@ -136,7 +140,7 @@ def config_from_environment(
 
 @dataclass(frozen=True)
 class DecisionQuestion:
-    """One question the seat answers: the instructions and the three criteria."""
+    """One question the seat answers: the instructions and the criterion of each vote."""
 
     instructions: str
     criteria: Mapping[str, str]
@@ -154,15 +158,15 @@ def _read_question(
         return None
     criteria: Dict[str, str] = {}
     for key in question.criteria:
-        if key not in LABELS:
+        if key not in VOTE_LABELS:
             details.append(label + ".criteria carries an unknown label: " + str(key))
-    for key in LABELS:
+    for key in VOTE_LABELS:
         text = question.criteria.get(key)
         if not isinstance(text, str) or text == "":
             details.append(label + ".criteria." + key + " must be a non-empty string")
             continue
         criteria[key] = text
-    if len(criteria) != len(LABELS):
+    if len(criteria) != len(VOTE_LABELS):
         return None
     return DecisionQuestion(question.instructions, criteria)
 
@@ -534,23 +538,24 @@ class EndpointTransport:
 def _read_probabilities(
     value: Any, question_id: str, details: List[str]
 ) -> Optional[Mapping[str, float]]:
-    """Return the three probabilities of one answer, or None when they are not readable.
+    """Return the two votes of one answer, or None when they are not readable.
 
-    A label the response leaves out reads as zero, and the three labels are not
-    required to sum to one: calibration is not this module's business. A value
-    that is a boolean, a text, an infinity or a NaN, or that sits outside
-    [0, 1], is not read as a near enough number.
+    A vote the response leaves out reads as zero, and the two votes are not
+    required to sum to one: calibration is not this module's business. A key that
+    is not one of the votes is ignored, and a value that is a boolean, a text, an
+    infinity or a NaN, or that sits outside [0, 1], is not read as a near enough
+    number.
     """
     if not isinstance(value, Mapping):
         details.append("the answer for " + question_id + " has no probabilities object")
         return None
-    if not any(label in value for label in LABELS):
+    if not any(label in value for label in VOTE_LABELS):
         details.append(
-            "the answer for " + question_id + " has none of " + ", ".join(LABELS)
+            "the answer for " + question_id + " has none of " + ", ".join(VOTE_LABELS)
         )
         return None
     resolved: Dict[str, float] = {}
-    for label in LABELS:
+    for label in VOTE_LABELS:
         raw = value.get(label, 0)
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
             details.append(
@@ -577,7 +582,7 @@ def _read_probabilities(
             )
             continue
         resolved[label] = probability
-    if len(resolved) != len(LABELS):
+    if len(resolved) != len(VOTE_LABELS):
         return None
     return resolved
 
@@ -650,15 +655,15 @@ def read_response(
 
 
 def label_for(probabilities: Mapping[str, float], threshold: float) -> str:
-    """Return the label the frozen threshold decides from the probabilities alone.
+    """Return the label the frozen threshold decides from the votes alone.
 
-    An exact tie at the top is `uncertain`, and so is a maximum below the
-    threshold: the conservative label is the one that asks again. A label whose
-    probability equals the threshold decides, and the order the seat returns
-    its probabilities in, and the choice it returns next to them, decide
-    nothing.
+    The seat is asked to score allow and deny and nothing else: an exact tie at
+    the top of those two is `uncertain`, and so is a maximum below the threshold:
+    the conservative label is the one that asks again. A vote whose probability
+    equals the threshold decides, and the order the seat returns its votes in, and
+    the choice it returns next to them, decide nothing.
     """
-    ranked = sorted(LABELS, key=lambda label: probabilities[label], reverse=True)
+    ranked = sorted(VOTE_LABELS, key=lambda label: probabilities[label], reverse=True)
     top = probabilities[ranked[0]]
     if top == probabilities[ranked[1]]:
         return "uncertain"

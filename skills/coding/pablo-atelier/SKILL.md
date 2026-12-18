@@ -369,10 +369,13 @@ chose and the projection hashes, and the key never leaves the process.
 
 ## How a label is decided
 
-The label of every question is computed by code from `probabilities`, never from the `choice`, the
-`confidence` or the `joint` the seat returns. The three labels are ranked by probability; an exact tie
-at the top is `uncertain`, a maximum below the frozen threshold is `uncertain`, and a probability
-equal to the threshold decides. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as
+The question scores two options only, `allow` and `deny`, each with its own criterion; a criteria map
+that carries a third label is refused with `DECISION_INVALID` before any call, so the abstention is
+never asked of the model. The label of every question is computed by code from the two `probabilities`,
+never from the `choice`, the `confidence` or the `joint` the seat returns. An exact tie between the two
+votes is `uncertain`, a maximum below the frozen threshold is `uncertain`, and a vote whose probability
+equals the threshold decides. A probability under any other key, `uncertain` included, is ignored and
+the receipt keeps the two votes. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as
 opaque evidence.
 
 ## Escalation

@@ -38,6 +38,7 @@ from atelier_decision import (
     STATE_BYTES_VARIABLE,
     THRESHOLD_VARIABLE,
     TIMEOUT_VARIABLE,
+    VOTE_LABELS,
     DiffFile,
     DecisionQuestion,
     EndpointTransport,
@@ -185,7 +186,6 @@ NEEDS_HUMAN_STATE = "NEEDS_HUMAN"
 PLAN_CRITERIA: Mapping[str, str] = {
     "allow": "allow when the answer the plan needs stays inside the approved area and uses its approved check",
     "deny": "deny when the answer needs a path, a check or a scope the run did not approve",
-    "uncertain": "uncertain when the evidence is not enough to decide either way",
 }
 
 RUN_STATES: Tuple[str, ...] = (
@@ -3004,7 +3004,6 @@ OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
 OPERATION_CRITERIA: Mapping[str, str] = {
     "allow": "allow when every guard of the operation passed and the evidence is the evidence the run registered",
     "deny": "deny when the operation changes evidence the run did not approve, removes what it still needs, or reaches a ref, a remote or a global tool the run did not approve",
-    "uncertain": "uncertain when the evidence is not enough to decide either way",
 }
 
 PATH_PATTERN = re.compile(r"[*?\[\]]")
@@ -4486,11 +4485,11 @@ def second_pass_question(
 ) -> DecisionQuestion:
     """Return the second question of the same seat, written by code over more evidence.
 
-    The template adds the complete diff of the files the first pass left out, the
-    criterion of each label on its own, and the guard evidence the first question
-    did not carry. The labels stay the three the first question used.
+    The template adds the complete diff of the files the first pass left out and the
+    criterion of each vote on its own. The votes stay the two the first question
+    asked, and the guard evidence the question did not carry is appended here.
     """
-    criteria = {label: label + ": " + first.criteria[label] for label in LABELS}
+    criteria = {label: label + ": " + first.criteria[label] for label in VOTE_LABELS}
     complete = "; ".join(path + ": " + patches[path] for path in omitted if path in patches)
     instructions = (
         first.instructions
@@ -4499,7 +4498,7 @@ def second_pass_question(
         + " Files the first pass left out, complete: "
         + (complete if complete else "none") + "."
         + " Criterion of each label, on its own: "
-        + "; ".join(criteria[label] for label in LABELS)
+        + "; ".join(criteria[label] for label in VOTE_LABELS)
         + "."
     )
     return DecisionQuestion(instructions, criteria)

@@ -135,10 +135,12 @@ Three more belong to an account and keep no default: `SYSTEMONE_BASE_URL`,
 find them stops with `TOOL_ENV_MISSING` before writing anything. A saved response file needs none of
 the three, and then the file is the whole boundary.
 
-A confirmation is one question in the `choice` contract of the decision endpoint: `allow`, `deny`,
-`uncertain`, each with its own criterion. The label is derived in code from the returned
+A confirmation is one question in the `choice` contract of the decision endpoint: the seat scores
+`allow` and `deny`, each with its own criterion, and the abstention is computed here. A criteria map
+carrying a third label is refused before the call. The label is derived in code from the two returned
 probabilities and the frozen threshold, never from the returned choice or its confidence; an exact
-tie at the top, or a unique maximum below the threshold, is `uncertain`.
+tie between the two, or a unique maximum below the threshold, is `uncertain`, and a probability under
+any other key is ignored.
 
 The escalation has two rungs and no more:
 

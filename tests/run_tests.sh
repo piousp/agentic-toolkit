@@ -14078,7 +14078,6 @@ questions = {
         criteria={
             "allow": "The step stays inside the approved paths.",
             "deny": "The step leaves the approved paths.",
-            "uncertain": "The evidence does not settle either label.",
         },
     )
 }
@@ -14089,8 +14088,7 @@ request = built.value
 expected = (
     "{\"model\":null,\"questions\":{\"q1\":{\"criteria\":"
     "{\"allow\":\"The step stays inside the approved paths.\","
-    "\"deny\":\"The step leaves the approved paths.\","
-    "\"uncertain\":\"The evidence does not settle either label.\"},"
+    "\"deny\":\"The step leaves the approved paths.\"},"
     "\"instructions\":\"Decide whether the step may sign its evidence.\","
     "\"type\":\"choice\"}},"
     "\"state\":{\"files\":[\"a.py\",\"b.py\"],\"step\":3}}"
@@ -14120,7 +14118,6 @@ check(
     == {
         "allow": "The step stays inside the approved paths.",
         "deny": "The step leaves the approved paths.",
-        "uncertain": "The evidence does not settle either label.",
     },
     "T15: the criteria are " + repr(question["criteria"]),
 )
@@ -14175,7 +14172,6 @@ questions = {
         criteria={
             "allow": "The step stays inside the approved paths.",
             "deny": "The step leaves the approved paths.",
-            "uncertain": "The evidence does not settle either label.",
         },
     )
 }
@@ -14194,7 +14190,7 @@ check(
     "T16: the returned choice is " + repr(evidence.returnedChoices),
 )
 check(
-    evidence.probabilities == {"q1": {"allow": 0.8, "deny": 0.1, "uncertain": 0.1}},
+    evidence.probabilities == {"q1": {"allow": 0.8, "deny": 0.1}},
     "T16: the probabilities are " + repr(evidence.probabilities),
 )
 check(evidence.threshold == 0.80, "T16: the threshold is " + repr(evidence.threshold))
@@ -14221,7 +14217,6 @@ def label_of(fixtures, name, threshold):
             criteria={
                 "allow": "The step stays inside the approved paths.",
                 "deny": "The step leaves the approved paths.",
-                "uncertain": "The evidence does not settle either label.",
             },
         )
     }
@@ -14269,7 +14264,6 @@ questions = {
         criteria={
             "allow": "The step stays inside the approved paths.",
             "deny": "The step leaves the approved paths.",
-            "uncertain": "The evidence does not settle either label.",
         },
     )
 }
@@ -14288,7 +14282,7 @@ check(
     "T18: the returned choice is " + repr(evidence.returnedChoices),
 )
 check(
-    evidence.probabilities == {"q1": {"allow": 0.05, "deny": 0.9, "uncertain": 0.05}},
+    evidence.probabilities == {"q1": {"allow": 0.05, "deny": 0.9}},
     "T18: the probabilities are " + repr(evidence.probabilities),
 )
 print("a decisive deny stays a denial while the seat named allow")
@@ -14314,7 +14308,6 @@ def refusal(fixtures, name):
             criteria={
                 "allow": "The step stays inside the approved paths.",
                 "deny": "The step leaves the approved paths.",
-                "uncertain": "The evidence does not settle either label.",
             },
         )
     }
@@ -14372,7 +14365,6 @@ questions = {
         criteria={
             "allow": "The step stays inside the approved paths.",
             "deny": "The step leaves the approved paths.",
-            "uncertain": "The evidence does not settle either label.",
         },
     )
 }
@@ -14433,7 +14425,7 @@ check(
     "T20: the request hash is " + repr(document["requestSha256"]),
 )
 check(
-    document["probabilities"] == {"q1": {"allow": 0.7, "deny": 0.2, "uncertain": 0.05}},
+    document["probabilities"] == {"q1": {"allow": 0.7, "deny": 0.2}},
     "T20: the probabilities are " + repr(document["probabilities"]),
 )
 check(
@@ -14464,6 +14456,120 @@ check(
 )
 print("the label follows the probabilities and the confidence, joint, usage, cost and energy survive")
 ' "$atelier_fix"
+
+expect "atelier decision T152: the seat is asked two options and a third criterion is refused" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def question(criteria):
+    return {
+        "q1": decision.DecisionQuestion(
+            instructions="Decide whether the step may sign its evidence.", criteria=criteria
+        )
+    }
+
+
+ballot = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+}
+
+built = decision.build_request("response-file", None, "{\"step\": 3}", question(ballot))
+check(isinstance(built, decision.Pass), "T152: the two-option request was refused: " + repr(built))
+check(
+    sorted(built.value.body["questions"]["q1"]["criteria"]) == ["allow", "deny"],
+    "T152: the request asks " + repr(sorted(built.value.body["questions"]["q1"]["criteria"])),
+)
+
+# A third criterion asks the seat to abstain in its own words, while the abstention
+# is computed here: the question is refused before any request exists.
+third = dict(ballot, uncertain="The evidence does not settle either label.")
+refused = decision.build_request("response-file", None, "{\"step\": 3}", question(third))
+check(isinstance(refused, decision.Failure), "T152: a third criterion built " + repr(refused))
+check(refused.code == "DECISION_INVALID", "T152: the third criterion gave " + repr(refused.code))
+check(
+    "uncertain" in refused.detail,
+    "T152: the rejection does not name the third criterion: " + refused.detail,
+)
+projected = decision.project_state(
+    decision.ProjectionInput(metadata={"step": 3}, questions=question(third), diff=()), 65536
+)
+check(
+    isinstance(projected, decision.Failure) and projected.code == "DECISION_INVALID",
+    "T152: the projection accepted a third criterion: " + repr(projected),
+)
+
+check(
+    tuple(getattr(decision, "VOTE_LABELS", ())) == ("allow", "deny"),
+    "T152: the options the seat is asked to score are "
+    + repr(getattr(decision, "VOTE_LABELS", None)),
+)
+check(
+    decision.LABELS == ("allow", "deny", "uncertain"),
+    "T152: the labels code can return are " + repr(decision.LABELS),
+)
+print("the seat is asked allow and deny, and a third criterion is refused before any request")
+'
+
+expect "atelier decision T153: the abstention is the maximum under the threshold, never a third probability" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+
+import atelier_decision as decision
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def votes_of(probabilities):
+    """Return the two votes one answer was read as, or stop when it was refused."""
+    text = json.dumps({"answers": {"q1": {"choice": "allow", "probabilities": probabilities}}})
+    read = decision.read_response(text, ("q1",))
+    check(isinstance(read, decision.Pass), "T153: the answer was refused: " + repr(read))
+    return read.value.answers["q1"].probabilities
+
+
+# A maximum that does not reach the threshold asks again, and a third number the
+# seat also returned neither decides nor travels.
+under = votes_of({"allow": 0.6, "deny": 0.4, "uncertain": 0.9})
+check(under == {"allow": 0.6, "deny": 0.4}, "T153: the ballot read " + repr(under))
+check(
+    decision.label_for(under, 0.70) == "uncertain",
+    "T153: a maximum of .6 under .70 is " + repr(decision.label_for(under, 0.70)),
+)
+
+# A third probability never decides: the seat scores allow and deny, and the
+# abstention is computed from those two numbers.
+over = votes_of({"allow": 0.9, "deny": 0.05, "uncertain": 0.99})
+check(over == {"allow": 0.9, "deny": 0.05}, "T153: the ballot read " + repr(over))
+check(
+    decision.label_for(over, 0.70) == "allow",
+    "T153: a .99 third probability made the label " + repr(decision.label_for(over, 0.70)),
+)
+
+# A vote the seat leaves out reads as zero, so the vote it returned decides alone.
+half = votes_of({"allow": 0.9})
+check(half == {"allow": 0.9, "deny": 0.0}, "T153: a missing vote read as " + repr(half))
+check(
+    decision.label_for(half, 0.70) == "allow",
+    "T153: a lone allow is " + repr(decision.label_for(half, 0.70)),
+)
+
+tied = votes_of({"allow": 0.45, "deny": 0.45})
+check(
+    decision.label_for(tied, 0.40) == "uncertain",
+    "T153: a .45/.45 tie over .40 is " + repr(decision.label_for(tied, 0.40)),
+)
+print("the abstention is the maximum under the threshold, and a third probability never decides")
+'
 
 # pablo-atelier S4 decision-projection: the state the decision seat receives is
 # canonical, carries no credential, and is cut by whole files under a byte budget
@@ -14509,7 +14615,6 @@ fixtures = Path(sys.argv[1])
 criteria = {
     "allow": "The step stays inside the approved paths.",
     "deny": "The step leaves the approved paths.",
-    "uncertain": "The evidence does not settle either label.",
 }
 question_one = decision.DecisionQuestion(
     instructions="Decide whether step 4 may land.", criteria=criteria
@@ -14692,7 +14797,6 @@ check(
 criteria = {
     "allow": "The step stays inside the approved paths.",
     "deny": "The step leaves the approved paths.",
-    "uncertain": "The evidence does not settle either label.",
 }
 instructions = "Decide whether the whole diff may travel."
 metadata = {"step": 4, "seam": "S4 decision-projection"}
@@ -14805,7 +14909,6 @@ check(first.path < second.path, "T23: the fixture order is " + repr([item.path f
 criteria = {
     "allow": "The step stays inside the approved paths.",
     "deny": "The step leaves the approved paths.",
-    "uncertain": "The evidence does not settle either label.",
 }
 instructions = "Decide whether the whole diff may travel."
 metadata = {"step": 4, "seam": "S4 decision-projection"}
@@ -14958,7 +15061,6 @@ original_bytes = sum(len(item.patch.encode("utf-8")) for item in ordered)
 criteria = {
     "allow": "The step stays inside the approved paths.",
     "deny": "The step leaves the approved paths.",
-    "uncertain": "The evidence does not settle either label.",
 }
 instructions = "Decide whether the whole diff may travel."
 metadata = {"step": 4, "seam": "S4 decision-projection"}
@@ -20024,7 +20126,7 @@ try:
     questions = questions_of(second)
     check(sorted(questions) == ["O-1"], "T47: the second pass asked " + repr(sorted(questions)))
     criteria = questions["O-1"]["criteria"]
-    check(sorted(criteria) == ["allow", "deny", "uncertain"], "T47: the second pass carries " + repr(sorted(criteria)))
+    check(sorted(criteria) == ["allow", "deny"], "T47: the second pass carries " + repr(sorted(criteria)))
     check(
         sorted(questions_of(first)["O-1"]["criteria"]) == sorted(criteria),
         "T47: the second pass changed the closed vocabulary",
@@ -20034,7 +20136,7 @@ try:
     for path in first["omittedFiles"]:
         check(path in instructions, "T47: the second question does not name " + path)
         check(patches[path] in instructions, "T47: the second question does not carry " + path + " complete")
-    for label in ("allow", "deny", "uncertain"):
+    for label in ("allow", "deny"):
         check(
             label + ": " in instructions,
             "T47: the second question does not state the " + label + " criterion on its own",
@@ -24497,7 +24599,7 @@ try:
     )
     question = decision.DecisionQuestion(
         "answer the frozen operation",
-        {"allow": "the guard passed", "deny": "the guard failed", "uncertain": "the evidence is short"},
+        {"allow": "the guard passed", "deny": "the guard failed"},
     )
     built = decision.build_request(
         config.source, config.model, json.dumps({"state": "verified"}), {"C-2": question}, 1
