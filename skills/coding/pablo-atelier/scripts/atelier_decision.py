@@ -8,9 +8,9 @@ for itself.
 The label a decision produces is derived by code from the probabilities the
 model returns. The choice, confidence and joint fields a response also carries
 are kept as opaque evidence: this module reads them, and never decides with
-them. Values that decide, such as the threshold, arrive from the environment
-and have no default here; an absent or invalid threshold is a rejection, never
-a fallback.
+them. Each question family has its own threshold, declared here as a default and
+overridden by the environment; a present value that cannot be read is a
+rejection, never a fallback.
 """
 
 from __future__ import annotations
@@ -48,20 +48,47 @@ ENDPOINT_PATH = "/v1/systemone"
 
 DEFAULT_TIMEOUT_SECONDS = 120.0
 
-# The run freezes these four at `init`, records them in its own config document and
-# names the threshold it applied in every decision receipt. They carry a default so a
-# fresh clone behaves the same on any machine; the environment overrides them.
-DEFAULT_THRESHOLD = 0.70
+# The run freezes these at `init`, records them in its own config document and names
+# the family and the number of the threshold it applied in every decision receipt.
+# They carry a default so a fresh clone behaves the same on any machine; the
+# environment overrides them.
 DEFAULT_STATE_BYTES = 65536
 DEFAULT_STATE_BYTES_SECOND = 131072
+
+THRESHOLD_KINDS: Tuple[str, ...] = (
+    "plan",
+    "commit",
+    "delete",
+    "push",
+    "rebase",
+    "global-install",
+    "open-pr",
+)
+
+PLAN_KIND = "plan"
+
+DEFAULT_THRESHOLDS: Mapping[str, float] = {
+    "plan": 0.70,
+    "commit": 0.70,
+    "delete": 0.93,
+    "push": 0.85,
+    "rebase": 0.93,
+    "global-install": 0.93,
+    "open-pr": 0.85,
+}
 
 BASE_URL_VARIABLE = "SYSTEMONE_BASE_URL"
 API_KEY_VARIABLE = "SYSTEMONE_API_KEY"
 MODEL_VARIABLE = "SYSTEMONE_MODEL"
-THRESHOLD_VARIABLE = "ATELIER_DECISION_THRESHOLD"
+RETIRED_THRESHOLD_VARIABLE = "ATELIER_DECISION_THRESHOLD"
 TIMEOUT_VARIABLE = "ATELIER_DECISION_TIMEOUT_SECONDS"
 STATE_BYTES_VARIABLE = "ATELIER_DECISION_STATE_BYTES"
 STATE_BYTES_SECOND_VARIABLE = "ATELIER_DECISION_STATE_BYTES_SECOND"
+
+
+def threshold_variable(kind: str) -> str:
+    """Return the variable one threshold family is set through."""
+    return RETIRED_THRESHOLD_VARIABLE + "_" + kind.upper().replace("-", "_")
 
 
 def _parse_number(text: Optional[str]) -> Optional[float]:
@@ -82,11 +109,43 @@ class DecisionConfig:
     """The seat as the environment configures it."""
 
     source: str
-    threshold: float
+    thresholds: Mapping[str, float]
     timeout_seconds: float
     base_url: Optional[str] = None
     api_key: Optional[str] = None
     model: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Threshold:
+    """One threshold with the family of questions it decides."""
+
+    kind: str
+    value: float
+
+
+def _read_threshold(kind: str, value: Any) -> Union[Pass[Threshold], Failure]:
+    """Return the threshold of one family, or the rejection of a family or a number it cannot place."""
+    if kind not in THRESHOLD_KINDS:
+        return Failure(
+            "DECISION_INVALID",
+            "the threshold kind must be one of "
+            + ", ".join(THRESHOLD_KINDS)
+            + ", got "
+            + repr(kind),
+        )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return Failure("DECISION_INVALID", "the threshold must be a number between 0 and 1")
+    number = float(value)
+    if not math.isfinite(number) or number < 0.0 or number > 1.0:
+        return Failure("DECISION_INVALID", "the threshold must be a number between 0 and 1")
+    return Pass(Threshold(kind, number))
+
+
+def threshold_for(config: DecisionConfig, kind: str) -> Union[Pass[Threshold], Failure]:
+    """Return the threshold one family of questions is decided with, or the rejection of a bad one."""
+    thresholds = config.thresholds if isinstance(config.thresholds, Mapping) else {}
+    return _read_threshold(kind, thresholds.get(kind))
 
 
 def config_from_environment(
@@ -94,18 +153,30 @@ def config_from_environment(
 ) -> Union[Pass[DecisionConfig], Failure]:
     """Return the configuration the environment carries, or the rejection of a bad one.
 
-    The threshold, the two state budgets and the timeout fall back to the defaults this
-    module declares, so a fresh clone runs without being configured. A saved response
-    needs no base URL, no key and no model, so in that mode those three names are never
-    read: the file is the whole boundary and the process environment stays untouched.
-    The three that belong to an account keep no default and fail closed when absent.
+    Every threshold family falls back to the default this module declares, so a fresh
+    clone runs without being configured. A family that is present with a value the seat
+    cannot read, an empty one included, is not an absent name and is refused, and so is
+    the retired single name. A saved response needs no base URL, no key and no model, so
+    in that mode those three names are never read: the file is the whole boundary and
+    the process environment stays untouched. The three that belong to an account keep
+    no default and fail closed when absent.
     """
     details: List[str] = []
-    threshold = _parse_number(environ.get(THRESHOLD_VARIABLE))
-    if threshold is None:
-        threshold = DEFAULT_THRESHOLD
-    if threshold < 0.0 or threshold > 1.0:
-        details.append(THRESHOLD_VARIABLE + " must be a number between 0 and 1")
+    if environ.get(RETIRED_THRESHOLD_VARIABLE) is not None:
+        details.append(
+            RETIRED_THRESHOLD_VARIABLE
+            + " is retired: name one threshold per family with "
+            + ", ".join(threshold_variable(kind) for kind in THRESHOLD_KINDS)
+        )
+    thresholds: Dict[str, float] = {}
+    for kind in THRESHOLD_KINDS:
+        name = threshold_variable(kind)
+        raw = environ.get(name)
+        value = DEFAULT_THRESHOLDS[kind] if raw is None else _parse_number(raw)
+        if value is None or value < 0.0 or value > 1.0:
+            details.append(name + " must be a number between 0 and 1, got " + repr(raw))
+            continue
+        thresholds[kind] = value
     timeout_text = environ.get(TIMEOUT_VARIABLE)
     timeout = DEFAULT_TIMEOUT_SECONDS if timeout_text is None else _parse_number(timeout_text)
     if timeout is None or timeout <= 0.0:
@@ -133,7 +204,7 @@ def config_from_environment(
             details.append("missing environment variable(s): " + ", ".join(missing))
     if details:
         return Failure("DECISION_INVALID", "; ".join(details))
-    return Pass(DecisionConfig(source, threshold, timeout, base_url, api_key, model))
+    return Pass(DecisionConfig(source, thresholds, timeout, base_url, api_key, model))
 
 
 @dataclass(frozen=True)
@@ -272,10 +343,11 @@ class ProjectionRecord:
 
 @dataclass(frozen=True)
 class Projection:
-    """The state the seat reads, next to the record of what it left out."""
+    """The state the seat reads, next to the record of what it left out and the questions asked."""
 
     state: str
     record: ProjectionRecord
+    questions: Mapping[str, Any]
 
 
 def _questions_document(questions: Mapping[str, DecisionQuestion]) -> Mapping[str, Any]:
@@ -297,7 +369,6 @@ def _diff_bytes(files: Tuple[DiffFile, ...]) -> int:
 
 def _state_text(
     metadata: Mapping[str, Any],
-    questions: Mapping[str, Any],
     ordered: Tuple[DiffFile, ...],
     included: Tuple[DiffFile, ...],
 ) -> str:
@@ -307,7 +378,6 @@ def _state_text(
     return canonical_json(
         {
             "metadata": dict(metadata),
-            "questions": questions,
             "diff": {
                 "files": [{"path": item.path, "patch": item.patch} for item in included],
                 "omittedFiles": list(omitted),
@@ -332,12 +402,11 @@ def project_state(
     if isinstance(resolved, Failure):
         return resolved
     ordered = tuple(sorted(input.diff, key=lambda item: item.path))
-    questions = _questions_document(resolved)
-    fixed = _state_text(input.metadata, questions, ordered, ())
+    fixed = _state_text(input.metadata, ordered, ())
     if byte_size(fixed) > budget_bytes:
         return Failure(
             "EVIDENCE_TOO_LARGE",
-            "the fixed metadata and questions alone are "
+            "the fixed metadata alone is "
             + str(byte_size(fixed))
             + " bytes, the budget is "
             + str(budget_bytes)
@@ -346,11 +415,11 @@ def project_state(
     included: Tuple[DiffFile, ...] = ()
     for item in ordered:
         candidate = included + (item,)
-        text = _state_text(input.metadata, questions, ordered, candidate)
+        text = _state_text(input.metadata, ordered, candidate)
         if byte_size(text) > budget_bytes:
             continue
         included = candidate
-    state = _state_text(input.metadata, questions, ordered, included)
+    state = _state_text(input.metadata, ordered, included)
     included_paths = tuple(item.path for item in included)
     omitted_paths = tuple(item.path for item in ordered if item not in included)
     return Pass(
@@ -364,6 +433,7 @@ def project_state(
                 includedFiles=included_paths,
                 omittedFiles=omitted_paths,
             ),
+            _questions_document(resolved),
         )
     )
 
@@ -687,6 +757,7 @@ class DecisionEvidence:
     requestSha256: str
     responseSha256: str
     threshold: float
+    thresholdKind: str
     labels: Mapping[str, str]
     probabilities: Mapping[str, Mapping[str, float]]
     returnedChoices: Mapping[str, Optional[str]]
@@ -716,6 +787,7 @@ class DecisionEvidence:
             },
             "returnedChoices": dict(self.returnedChoices),
             "threshold": self.threshold,
+            "thresholdKind": self.thresholdKind,
             "labels": dict(self.labels),
             "confidence": dict(self.confidence),
             "joint": dict(self.joint),
@@ -727,11 +799,13 @@ class DecisionEvidence:
 
 
 def decide(
-    request: DecisionRequest, threshold: float, transport: DecisionTransport
+    request: DecisionRequest, threshold: Threshold, transport: DecisionTransport
 ) -> Union[Pass[DecisionEvidence], Failure]:
     """Return the evidence of one decision, or the rejection that refuses it."""
-    if not math.isfinite(threshold) or threshold < 0.0 or threshold > 1.0:
-        return Failure("DECISION_INVALID", "the threshold must be a number between 0 and 1")
+    checked = _read_threshold(threshold.kind, threshold.value)
+    if isinstance(checked, Failure):
+        return checked
+    value = checked.value.value
     fetched = transport.fetch(request)
     if isinstance(fetched, Failure):
         return fetched
@@ -751,7 +825,7 @@ def decide(
     for question_id in request.questions:
         answer = answers[question_id]
         probabilities[question_id] = answer.probabilities
-        labels[question_id] = label_for(answer.probabilities, threshold)
+        labels[question_id] = label_for(answer.probabilities, value)
         returned_choices[question_id] = answer.returnedChoice
         confidence[question_id] = answer.confidence
         joint[question_id] = answer.joint
@@ -762,7 +836,8 @@ def decide(
             passNumber=request.passNumber,
             requestSha256=request.sha256,
             responseSha256=sha256_hex(response_text),
-            threshold=threshold,
+            threshold=value,
+            thresholdKind=checked.value.kind,
             labels=labels,
             probabilities=probabilities,
             returnedChoices=returned_choices,
@@ -787,6 +862,7 @@ class DecisionOutcome:
 
 def decide_projected(
     config: DecisionConfig,
+    kind: str,
     passNumber: int,
     environ: Mapping[str, str],
     input: ProjectionInput,
@@ -794,9 +870,12 @@ def decide_projected(
 ) -> Union[Pass[DecisionOutcome], Failure]:
     """Return one pass decided, or the rejection that stops it before any call.
 
-    The budget and the projection come before the transport, so a state the
-    budget cannot hold never costs a call.
+    The family of the question and the budget come before the transport, so a family the
+    run did not freeze and a state the budget cannot hold never cost a call.
     """
+    threshold = threshold_for(config, kind)
+    if isinstance(threshold, Failure):
+        return threshold
     budget = state_budget(environ, passNumber)
     if isinstance(budget, Failure):
         return budget
@@ -812,7 +891,7 @@ def decide_projected(
     )
     if isinstance(built, Failure):
         return built
-    decided = decide(built.value, config.threshold, transport)
+    decided = decide(built.value, threshold.value, transport)
     if isinstance(decided, Failure):
         return decided
     return Pass(DecisionOutcome(built.value, projected.value, decided.value))

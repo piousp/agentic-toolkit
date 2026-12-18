@@ -88,7 +88,7 @@
   "receipts": [
     {
       "requestId": "R-1",
-      "payloadSha256": "c3b1e02b7d7723c3cf37b168d9e5b4351482b0d76d7d55e96320d3f0b3c25df3",
+      "payloadSha256": "8b3f2855ddfedee692dc69e1097938e1486fe78b51ec5fb838f7f161115ef64e",
       "revision": 1,
       "from": null,
       "requested": "init",

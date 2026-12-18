@@ -78,7 +78,7 @@ its result.
 | File | What it is |
 |---|---|
 | `run.json` | The run document: eighteen top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. |
-| `config.json` | The frozen decision configuration, sibling of `run.json`: threshold, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. |
+| `config.json` | The frozen decision configuration, sibling of `run.json`: one threshold per question family, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. A file frozen before the families carries one `threshold` and still reads, as that one number for the seven families. |
 | `review/` | The output directory the review writes into, sealed before the review starts. |
 
 Nothing of this lives inside the target repository. A corrupt document is refused with
@@ -118,14 +118,22 @@ a lock, CAS or protocol conflict, an unsupported schema or a corrupt document, w
 
 ## The decision seat
 
-Four numbers configure the seat. This module carries a default for each one, so a fresh clone runs
-without being configured, and the run freezes the four at `init`: they land in the run's own
-`config.json`, the applied threshold travels in every decision receipt, and the environment only
-everrides them.
+Seven thresholds, one per question family, configure the risk policy, beside the two state budgets and
+the timeout. This module carries a default for each one, so a fresh clone runs without being
+configured, and the run freezes them at `init`: they land in the run's own `config.json`, the applied
+threshold and the family it belongs to travel in every decision receipt, and the environment only
+overrides them. The retired single name `ATELIER_DECISION_THRESHOLD` is refused with
+`DECISION_INVALID`, naming the seven replacements, and so is a per-family value the seat cannot read.
 
 | Variable | Default | What it is |
 |---|---|---|
-| `ATELIER_DECISION_THRESHOLD` | `0.70` | the probability a label needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_PLAN` | `0.70` | the probability a plan answer needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_COMMIT` | `0.70` | the probability a commit needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_DELETE` | `0.93` | the probability a delete needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_PUSH` | `0.85` | the probability a push needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_REBASE` | `0.93` | the probability a rebase needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL` | `0.93` | the probability a global install needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_OPEN_PR` | `0.85` | the probability opening a pull request needs to be decisive |
 | `ATELIER_DECISION_STATE_BYTES` | `65536` | the evidence the first pass may carry |
 | `ATELIER_DECISION_STATE_BYTES_SECOND` | `131072` | the evidence the second pass may carry, always larger |
 | `ATELIER_DECISION_TIMEOUT_SECONDS` | `120` | how long a call may take |
@@ -138,10 +146,13 @@ the three, and then the file is the whole boundary.
 A confirmation is one question in the `choice` contract of the decision endpoint: the seat scores
 `allow` and `deny`, each with its own criterion, and the abstention is computed here. A criteria map
 carrying a third label is refused before the call. The label is derived in code from the two returned
-probabilities and the frozen threshold, never from the returned choice or its confidence; an exact
-tie between the two, or a unique maximum below the threshold, is `uncertain`, and a probability under
+probabilities and the threshold of the question's family, never from the returned choice or its
+confidence; an exact
+tie between the two, or a unique maximum below that threshold, is `uncertain`, and a probability under
 any other key is ignored. An answer that scores neither vote is refused with
-`MODEL_OUTPUT_INVALID`.
+`MODEL_OUTPUT_INVALID`. The family of a question is `plan` for the batch of plan questions and the
+`kind` of the operation otherwise, and a family the frozen configuration does not carry is
+`DECISION_INVALID` before any call.
 
 The escalation has two rungs and no more:
 
@@ -150,8 +161,8 @@ The escalation has two rungs and no more:
    and only when its projection is strictly larger than the first one: more diff bytes or more
    files. Asking the same seat the same question with the same evidence is refused with
    `INVALID_TRANSITION` before spending the call. The second question is written by code: the full
-   diff of the files the first pass saw truncated, each label's criterion on its own, and the guard
-   evidence the first pass did not carry.
+   diff of the files the first pass saw truncated and each label's criterion on its own; the guard of
+   the operation travels in the first pass, with the measured facts the code read.
 3. A second `uncertain` opens the `analyst`, read-only, one row per question. `allow` executes when
    its verification is not empty, `deny` closes with `CONFIRMATION_DENIED`, and `uncertain` does not
    execute and does not wait: the run records the pending operation, its evidence and the resume
@@ -159,7 +170,8 @@ The escalation has two rungs and no more:
    person.
 
 Every decision leaves in its receipt the source, the model when there is a real one, the pass, the
-hash of the request and the response, every probability, the threshold, the label the code chose,
+hash of the request and the response, every probability, the threshold, the family of that threshold
+(`thresholdKind`), the label the code chose,
 the confidence, the joint, the usage, the cost, the energy and the projection it saw. A saved
 response file records `source: response-file` and no model: it does not claim a seat that was not
 called.

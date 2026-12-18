@@ -14030,7 +14030,7 @@ endpoint_names = (
     "SYSTEMONE_MODEL",
 )
 
-environment = RecordedEnvironment({"ATELIER_DECISION_THRESHOLD": "0.80"})
+environment = RecordedEnvironment({"ATELIER_DECISION_THRESHOLD_COMMIT": "0.80"})
 resolved = decision.config_from_environment(environment, use_response_file=True)
 check(isinstance(resolved, decision.Pass), "T15: the response file was refused: " + repr(resolved))
 config = resolved.value
@@ -14038,32 +14038,35 @@ check(config.source == "response-file", "T15: the source is " + repr(config.sour
 check(config.model is None, "T15: the model is " + repr(config.model))
 check(config.base_url is None, "T15: the base url is " + repr(config.base_url))
 check(config.api_key is None, "T15: an api key was resolved")
-check(config.threshold == 0.80, "T15: the threshold is " + repr(config.threshold))
+check(
+    config.thresholds["commit"] == 0.80,
+    "T15: the commit threshold is " + repr(config.thresholds.get("commit")),
+)
 check(config.timeout_seconds == 120.0, "T15: the timeout is " + repr(config.timeout_seconds))
 unread = [name for name in environment.read if name in endpoint_names]
 check(unread == [], "T15: the response file read the endpoint environment: " + repr(unread))
 
-# The four that are not the account carry a default, so a fresh clone runs
+# The families that are not the account carry a default, so a fresh clone runs
 # without being configured; the environment overrides any of them.
 check(
-    decision.DEFAULT_THRESHOLD == 0.70,
-    "T15: the default threshold is " + repr(decision.DEFAULT_THRESHOLD),
+    decision.DEFAULT_THRESHOLDS["commit"] == 0.70,
+    "T15: the default threshold is " + repr(decision.DEFAULT_THRESHOLDS.get("commit")),
 )
 bare = RecordedEnvironment({"SYSTEMONE_BASE_URL": "https://example.test",
                             "SYSTEMONE_API_KEY": "synthetic",
                             "SYSTEMONE_MODEL": "synthetic-model"})
 defaulted = decision.config_from_environment(bare, use_response_file=False)
 check(isinstance(defaulted, decision.Pass), "T15: the defaulted config was refused: " + repr(defaulted))
-check(defaulted.value.threshold == decision.DEFAULT_THRESHOLD,
-      "T15: the threshold default is " + repr(defaulted.value.threshold))
+check(defaulted.value.thresholds["commit"] == decision.DEFAULT_THRESHOLDS["commit"],
+      "T15: the threshold default is " + repr(defaulted.value.thresholds.get("commit")))
 overridden = decision.config_from_environment(
-    dict(bare, ATELIER_DECISION_THRESHOLD="0.95"), use_response_file=False
+    dict(bare, ATELIER_DECISION_THRESHOLD_COMMIT="0.95"), use_response_file=False
 )
 check(isinstance(overridden, decision.Pass), "T15: the override was refused: " + repr(overridden))
-check(overridden.value.threshold == 0.95,
-      "T15: the override is " + repr(overridden.value.threshold))
+check(overridden.value.thresholds["commit"] == 0.95,
+      "T15: the override is " + repr(overridden.value.thresholds.get("commit")))
 bad = decision.config_from_environment(
-    dict(bare, ATELIER_DECISION_THRESHOLD="1.5"), use_response_file=False
+    dict(bare, ATELIER_DECISION_THRESHOLD_COMMIT="1.5"), use_response_file=False
 )
 check(isinstance(bad, decision.Failure) and bad.code == "DECISION_INVALID",
       "T15: an out-of-range threshold was accepted: " + repr(bad))
@@ -14134,7 +14137,9 @@ check(
 )
 
 transport = decision.ResponseFileTransport(str(fixture))
-decided = decision.decide(request, config.threshold, transport)
+decided = decision.decide(
+    request, decision.Threshold("commit", config.thresholds["commit"]), transport
+)
 check(isinstance(decided, decision.Pass), "T15: the saved answer was refused: " + repr(decided))
 evidence = decided.value
 check(evidence.source == "response-file", "T15: the evidence source is " + repr(evidence.source))
@@ -14178,7 +14183,7 @@ questions = {
 built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
 check(isinstance(built, decision.Pass), "T16: the request was refused: " + repr(built))
 transport = decision.ResponseFileTransport(str(fixtures / "decision-response-allow.json"))
-decided = decision.decide(built.value, 0.80, transport)
+decided = decision.decide(built.value, decision.Threshold("commit", 0.80), transport)
 check(isinstance(decided, decision.Pass), "T16: the saved answer was refused: " + repr(decided))
 evidence = decided.value
 check(
@@ -14223,7 +14228,7 @@ def label_of(fixtures, name, threshold):
     built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
     check(isinstance(built, decision.Pass), "T17: the request was refused: " + repr(built))
     transport = decision.ResponseFileTransport(str(fixtures / name))
-    decided = decision.decide(built.value, threshold, transport)
+    decided = decision.decide(built.value, decision.Threshold("commit", threshold), transport)
     check(isinstance(decided, decision.Pass), "T17: the saved answer was refused: " + repr(decided))
     return decided.value.labels["q1"]
 
@@ -14270,7 +14275,7 @@ questions = {
 built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
 check(isinstance(built, decision.Pass), "T18: the request was refused: " + repr(built))
 transport = decision.ResponseFileTransport(str(fixtures / "decision-response-deny.json"))
-decided = decision.decide(built.value, 0.80, transport)
+decided = decision.decide(built.value, decision.Threshold("commit", 0.80), transport)
 check(isinstance(decided, decision.Pass), "T18: the saved answer was refused: " + repr(decided))
 evidence = decided.value
 check(
@@ -14314,7 +14319,7 @@ def refusal(fixtures, name):
     built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
     check(isinstance(built, decision.Pass), "T19: the request was refused: " + repr(built))
     transport = decision.ResponseFileTransport(str(fixtures / name))
-    return decision.decide(built.value, 0.80, transport)
+    return decision.decide(built.value, decision.Threshold("commit", 0.80), transport)
 
 
 fixtures = Path(sys.argv[1])
@@ -14372,7 +14377,7 @@ built = decision.build_request("response-file", None, "{\"step\": 3}", questions
 check(isinstance(built, decision.Pass), "T20: the request was refused: " + repr(built))
 request = built.value
 transport = decision.ResponseFileTransport(str(fixtures / "decision-response-metadata.json"))
-decided = decision.decide(request, 0.60, transport)
+decided = decision.decide(request, decision.Threshold("commit", 0.60), transport)
 check(isinstance(decided, decision.Pass), "T20: the saved answer was refused: " + repr(decided))
 evidence = decided.value
 
@@ -14395,6 +14400,7 @@ check(
         "probabilities",
         "returnedChoices",
         "threshold",
+        "thresholdKind",
         "labels",
         "confidence",
         "joint",
@@ -14433,6 +14439,10 @@ check(
     "T20: the returned choices are " + repr(document["returnedChoices"]),
 )
 check(document["threshold"] == 0.60, "T20: the threshold is " + repr(document["threshold"]))
+check(
+    document["thresholdKind"] == "commit",
+    "T20: the threshold family is " + repr(document.get("thresholdKind")),
+)
 check(document["labels"] == {"q1": "allow"}, "T20: the labels are " + repr(document["labels"]))
 check(
     document["confidence"] == {"q1": {"allow": 0.02, "deny": 0.97, "uncertain": 0.01}},
@@ -14585,7 +14595,7 @@ print("the abstention is the maximum under the threshold, and a third probabilit
 # the whole boundary.
 expect "atelier projection T21: the projection is canonical and carries no credential" 0 \
   env SYSTEMONE_API_KEY=fixture-decision-key-not-a-real-credential \
-  ATELIER_DECISION_THRESHOLD=0.80 \
+  ATELIER_DECISION_THRESHOLD_PLAN=0.80 \
   ATELIER_DECISION_STATE_BYTES=65536 \
   ATELIER_DECISION_STATE_BYTES_SECOND=131072 \
   PYTHONPATH="$atelier_scripts" python3 -c '
@@ -14672,7 +14682,7 @@ check(
 check(state == spec_json(json.loads(state)), "T21: the state is not canonical JSON: " + repr(state))
 document = json.loads(state)
 check(
-    list(document) == ["diff", "metadata", "questions"],
+    list(document) == ["diff", "metadata"],
     "T21: the state carries " + repr(list(document)),
 )
 check(
@@ -14687,18 +14697,19 @@ check(
     "T21: an empty diff projects as " + repr(document["diff"]),
 )
 check(document["metadata"]["step"] == 4, "T21: the metadata is " + repr(document["metadata"]))
+asked = projected.value.questions
 check(
-    document["questions"]["q1"]
+    asked["q1"]
     == {
         "type": "choice",
         "instructions": "Decide whether step 4 may land.",
         "criteria": criteria,
     },
-    "T21: the question is " + repr(document["questions"]["q1"]),
+    "T21: the question is " + repr(asked.get("q1")),
 )
 check(
-    sorted(document["questions"]) == ["q1", "q2"],
-    "T21: the questions are " + repr(sorted(document["questions"])),
+    sorted(asked) == ["q1", "q2"],
+    "T21: the questions are " + repr(sorted(asked)),
 )
 
 record = projected.value.record
@@ -14729,7 +14740,7 @@ check(api_key != "", "T21: the environment carries no api key to keep out")
 config = decision.config_from_environment(os.environ, use_response_file=True)
 check(isinstance(config, decision.Pass), "T21: the config was refused: " + repr(config))
 transport = decision.ResponseFileTransport(str(fixtures / "projection-response-two-questions.json"))
-decided = decide_projected(config.value, 1, os.environ, first, transport)
+decided = decide_projected(config.value, "plan", 1, os.environ, first, transport)
 check(isinstance(decided, decision.Pass), "T21: the decision was refused: " + repr(decided))
 outcome = decided.value
 check(outcome.request.state == state, "T21: the request state is " + repr(outcome.request.state))
@@ -14846,13 +14857,6 @@ check(
 # The whole state, spelled out: the two files in path order, each one complete.
 expected = {
     "metadata": metadata,
-    "questions": {
-        "q1": {
-            "type": "choice",
-            "instructions": instructions,
-            "criteria": criteria,
-        }
-    },
     "diff": {
         "files": [{"path": item.path, "patch": item.patch} for item in ordered],
         "omittedFiles": [],
@@ -14862,6 +14866,11 @@ expected = {
     },
 }
 check(state == spec_json(expected), "T22: the state is " + repr(state))
+check(
+    projected.value.questions
+    == {"q1": {"type": "choice", "instructions": instructions, "criteria": criteria}},
+    "T22: the projection carries " + repr(projected.value.questions),
+)
 check("ñandú" in state, "T22: the non-ASCII content arrived escaped: " + repr(state))
 
 carried = json.loads(state)["diff"]["files"]
@@ -14928,13 +14937,6 @@ original_bytes = sum(len(item.patch.encode("utf-8")) for item in ordered)
 def expected_state(included, omitted):
     return {
         "metadata": metadata,
-        "questions": {
-            "q1": {
-                "type": "choice",
-                "instructions": instructions,
-                "criteria": criteria,
-            }
-        },
         "diff": {
             "files": [{"path": item.path, "patch": item.patch} for item in included],
             "omittedFiles": [item.path for item in omitted],
@@ -15079,13 +15081,6 @@ input_value = ProjectionInput(metadata=metadata, questions=questions, diff=files
 def expected_state(included, omitted):
     return {
         "metadata": metadata,
-        "questions": {
-            "q1": {
-                "type": "choice",
-                "instructions": instructions,
-                "criteria": criteria,
-            }
-        },
         "diff": {
             "files": [{"path": item.path, "patch": item.patch} for item in included],
             "omittedFiles": [item.path for item in omitted],
@@ -15166,7 +15161,7 @@ class CountedTransport:
 
 
 config = decision.config_from_environment(
-    {"ATELIER_DECISION_THRESHOLD": "0.80"}, use_response_file=True
+    {"ATELIER_DECISION_THRESHOLD_PLAN": "0.80"}, use_response_file=True
 )
 check(isinstance(config, decision.Pass), "T24: the config was refused: " + repr(config))
 response = str(fixtures / "projection-response-two-questions.json")
@@ -15178,7 +15173,7 @@ minimal = {
     "ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget),
 }
 unpaid = CountedTransport(response)
-stopped = decide_projected(config.value, 1, minimal, input_value, unpaid)
+stopped = decide_projected(config.value, "plan", 1, minimal, input_value, unpaid)
 check(
     isinstance(stopped, decision.Failure),
     "T24: over-budget metadata was projected anyway: " + repr(stopped),
@@ -15196,9 +15191,9 @@ growing = {
     "ATELIER_DECISION_STATE_BYTES_SECOND": str(two_file_budget),
 }
 paid = CountedTransport(response)
-early = decide_projected(config.value, 1, growing, input_value, paid)
+early = decide_projected(config.value, "plan", 1, growing, input_value, paid)
 check(isinstance(early, decision.Pass), "T24: the first pass was refused: " + repr(early))
-later = decide_projected(config.value, 2, growing, input_value, paid)
+later = decide_projected(config.value, "plan", 2, growing, input_value, paid)
 check(isinstance(later, decision.Pass), "T24: the second pass was refused: " + repr(later))
 check(paid.calls == 2, "T24: the transport was called " + str(paid.calls) + " time(s)")
 
@@ -18582,7 +18577,8 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 
-os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+for kind in ("PLAN", "COMMIT", "DELETE", "PUSH", "REBASE", "GLOBAL_INSTALL", "OPEN_PR"):
+    os.environ["ATELIER_DECISION_THRESHOLD_" + kind] = "0.7"
 os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
 os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
 for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
@@ -18780,7 +18776,7 @@ def answer(*labels):
 
 
 def allowing(base, name="allow.json", operation_id="O-1"):
-    return response_file(base, name, {operation_id: answer(("allow", 0.9), ("deny", 0.05), ("uncertain", 0.05))})
+    return response_file(base, name, {operation_id: answer(("allow", 0.95), ("deny", 0.03), ("uncertain", 0.02))})
 
 
 def guarded_run(base, check_argv=("python3", "-V"), allowed=("src",), operations=(), context=()):
@@ -19731,7 +19727,8 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 
-os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+for kind in ("PLAN", "COMMIT", "DELETE", "PUSH", "REBASE", "GLOBAL_INSTALL", "OPEN_PR"):
+    os.environ["ATELIER_DECISION_THRESHOLD_" + kind] = "0.7"
 os.environ["ATELIER_DECISION_TIMEOUT_SECONDS"] = "30"
 for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
     os.environ.pop(name, None)
@@ -19892,7 +19889,7 @@ def open_run(base, name, first_bytes=4096, second_bytes=200000, files=None, allo
     return {"base": directory, "repo": repo, "run": run, "head": head, "plan": plan_path}
 
 
-def escalated_run(base, name, edits=None, first_bytes=4096, second_bytes=200000, example=None):
+def escalated_run(base, name, edits=None, first_bytes=2000, second_bytes=200000, example=None):
     """A run whose attempt passed its guards, with two files the passes can cut apart."""
     files = {"src/alpha.py": body("alpha"), "src/beta.py": body("beta")}
     files.update(edits or {})
@@ -19970,7 +19967,7 @@ def escalation_of(document):
 
 
 def questions_of(projection):
-    return json.loads(projection["state"])["questions"]
+    return projection["questions"]
 
 
 def patches_of(projection):
@@ -20625,8 +20622,8 @@ expect "atelier escalation T125: a second pass whose projection exceeds the froz
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
 base = tempfile.mkdtemp(prefix="atelier-escalation-t125-")
 try:
-    # The second budget is frozen above the first one and below what the metadata and the omitted
-    # diff weigh together, so pass 2 can never be built: the question must not stay wedged at pass-2.
+    # The second budget is frozen above the first one and below the omitted diff, so the second
+    # projection can carry no more than the first: the question must not stay wedged at pass-2.
     ctx = escalated_run(base, "second-budget", first_bytes=2000, second_bytes=2500)
     open_commit(ctx)
     status, output, error = decide(ctx, "escalation-pass-uncertain.json", "1", "D-1")
@@ -20639,7 +20636,7 @@ try:
     # The answer file does not exist: a call would have said so, so this refusal pays nothing.
     status, output, error = decide(ctx, os.path.join(base, "no-such-answer.json"), "2", "D-2")
     check(status == 1, "T125: the second pass that cannot be projected exited " + str(status) + ": " + repr(output))
-    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T125: the second pass that cannot be projected carries " + repr(code_of(output)))
+    check(code_of(output) == "INVALID_TRANSITION", "T125: the second pass that cannot be projected carries " + repr(code_of(output)))
     check("analyst" in reason_of(output), "T125: the refusal names no consequence: " + repr(reason_of(output)))
     document = document_of(ctx["run"])
     check(escalation_of(document)["stage"] == "analyst", "T125: the refused second pass leaves the escalation at " + repr(escalation_of(document)["stage"]))
@@ -20670,8 +20667,8 @@ expect "atelier escalation T126: a plan question whose second pass cannot be pro
   env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
 base = tempfile.mkdtemp(prefix="atelier-escalation-t126-")
 try:
-    # The second budget is frozen above the first one and below what the metadata and the omitted
-    # diff weigh together, so the second pass of the batch can never be built.
+    # The second budget is frozen above the first one and below the omitted diff, so the second
+    # pass of the batch can carry no more than the first one.
     ctx = open_run(
         base,
         "second-budget",
@@ -20697,7 +20694,7 @@ try:
         ctx["run"], "plan-decide", "--pass", "2", "--response-file", os.path.join(base, "no-such-answer.json"), request_id="P-2"
     )
     check(status == 1, "T126: the second batch pass that cannot be projected exited " + str(status) + ": " + repr(output))
-    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T126: the second batch pass that cannot be projected carries " + repr(code_of(output)))
+    check(code_of(output) == "INVALID_TRANSITION", "T126: the second batch pass that cannot be projected carries " + repr(code_of(output)))
     check("analyst" in reason_of(output), "T126: the refusal names no consequence: " + repr(reason_of(output)))
     document = document_of(ctx["run"])
     decision = document["planDecision"]
@@ -20771,7 +20768,8 @@ root = sys.argv[1]
 fixtures = sys.argv[2]
 machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
 
-os.environ["ATELIER_DECISION_THRESHOLD"] = "0.7"
+for kind in ("PLAN", "COMMIT", "DELETE", "PUSH", "REBASE", "GLOBAL_INSTALL", "OPEN_PR"):
+    os.environ["ATELIER_DECISION_THRESHOLD_" + kind] = "0.7"
 os.environ["ATELIER_DECISION_STATE_BYTES"] = "65536"
 os.environ["ATELIER_DECISION_STATE_BYTES_SECOND"] = "131072"
 for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
@@ -20970,7 +20968,7 @@ def answer(*labels):
 
 def allowed_response(ctx, name, operation_id):
     path = os.path.join(ctx["base"], name)
-    write_json(path, {"answers": {operation_id: answer(("allow", 0.9), ("deny", 0.05), ("uncertain", 0.05))}})
+    write_json(path, {"answers": {operation_id: answer(("allow", 0.95), ("deny", 0.03), ("uncertain", 0.02))}})
     return path
 
 
@@ -21995,7 +21993,13 @@ ACCOUNT = (
     ("SYSTEMONE_MODEL", "fixture-account-model"),
 )
 NUMBERS = (
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22003,7 +22007,15 @@ NUMBERS = (
 DEFAULTS = {
     "stateBytes": 65536,
     "stateBytesSecond": 131072,
-    "threshold": 0.7,
+    "thresholds": {
+        "plan": 0.7,
+        "commit": 0.7,
+        "delete": 0.93,
+        "push": 0.85,
+        "rebase": 0.93,
+        "global-install": 0.93,
+        "open-pr": 0.85,
+    },
     "timeoutSeconds": 120.0,
 }
 
@@ -22136,7 +22148,13 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22144,7 +22162,15 @@ CLEARED = (
 DEFAULTS = {
     "stateBytes": 65536,
     "stateBytesSecond": 131072,
-    "threshold": 0.7,
+    "thresholds": {
+        "plan": 0.7,
+        "commit": 0.7,
+        "delete": 0.93,
+        "push": 0.85,
+        "rebase": 0.93,
+        "global-install": 0.93,
+        "open-pr": 0.85,
+    },
     "timeoutSeconds": 120.0,
 }
 
@@ -22277,7 +22303,13 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22285,7 +22317,15 @@ CLEARED = (
 DEFAULTS = {
     "stateBytes": 65536,
     "stateBytesSecond": 131072,
-    "threshold": 0.7,
+    "thresholds": {
+        "plan": 0.7,
+        "commit": 0.7,
+        "delete": 0.93,
+        "push": 0.85,
+        "rebase": 0.93,
+        "global-install": 0.93,
+        "open-pr": 0.85,
+    },
     "timeoutSeconds": 120.0,
 }
 
@@ -22418,7 +22458,13 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22430,7 +22476,15 @@ ACCOUNT = (
 DEFAULTS = {
     "stateBytes": 65536,
     "stateBytesSecond": 131072,
-    "threshold": 0.7,
+    "thresholds": {
+        "plan": 0.7,
+        "commit": 0.7,
+        "delete": 0.93,
+        "push": 0.85,
+        "rebase": 0.93,
+        "global-install": 0.93,
+        "open-pr": 0.85,
+    },
     "timeoutSeconds": 120.0,
 }
 
@@ -22576,7 +22630,13 @@ ACCOUNT = (
     ("SYSTEMONE_MODEL", "fixture-account-model"),
 )
 NUMBERS = (
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22711,16 +22771,22 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
 )
 OPERANDS = (
     (
-        "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_THRESHOLD_PUSH",
         "",
-        "ATELIER_DECISION_THRESHOLD must be a number between 0 and 1, got \x27\x27",
+        "ATELIER_DECISION_THRESHOLD_PUSH must be a number between 0 and 1, got \x27\x27",
     ),
     (
         "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22738,9 +22804,9 @@ OPERANDS = (
         "ATELIER_DECISION_STATE_BYTES_SECOND must be a positive number of bytes",
     ),
     (
-        "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_THRESHOLD_PUSH",
         "80%",
-        "ATELIER_DECISION_THRESHOLD must be a number between 0 and 1, got \x2780%\x27",
+        "ATELIER_DECISION_THRESHOLD_PUSH must be a number between 0 and 1, got \x2780%\x27",
     ),
 )
 
@@ -22869,7 +22935,7 @@ try:
 
     for cleared in CLEARED:
         os.environ.pop(cleared, None)
-    os.environ["ATELIER_DECISION_THRESHOLD"] = "0.80"
+    os.environ["ATELIER_DECISION_THRESHOLD_PUSH"] = "0.80"
     run_dir = os.path.join(base, "run-accepted")
     os.makedirs(run_dir)
     status, output, error = machine_run(
@@ -22910,8 +22976,8 @@ try:
     with open(config_path, "rb") as handle:
         sealed = json.loads(handle.read().decode("utf-8"))
     check(
-        sealed["config"]["threshold"] == 0.8,
-        "T113: the frozen threshold is " + repr(sealed["config"]["threshold"]),
+        sealed["config"]["thresholds"]["push"] == 0.8,
+        "T113: the frozen threshold is " + repr(sealed["config"].get("thresholds")),
     )
     check(
         os.path.isfile(os.path.join(run_dir, "run.json")),
@@ -22944,7 +23010,13 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -22953,7 +23025,7 @@ NON_FINITE = ("nan", "inf")
 OPERANDS = tuple(
     (name, value)
     for name in (
-        "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_THRESHOLD_PUSH",
         "ATELIER_DECISION_TIMEOUT_SECONDS",
         "ATELIER_DECISION_STATE_BYTES",
         "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -23097,13 +23169,19 @@ CLEARED = (
     "SYSTEMONE_BASE_URL",
     "SYSTEMONE_API_KEY",
     "SYSTEMONE_MODEL",
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
 )
 NAMES = (
-    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
@@ -24599,7 +24677,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
     config = decision.DecisionConfig(
         source="endpoint",
-        threshold=0.7,
+        thresholds=dict(decision.DEFAULT_THRESHOLDS),
         timeout_seconds=10.0,
         base_url="http://" + host + ":" + str(server.server_address[1]),
         api_key="synthetic-seat-key",
@@ -24614,7 +24692,9 @@ try:
     )
     check(isinstance(built, decision.Pass), "T64: the request was refused: " + repr(built))
     decided = decision.decide(
-        built.value, config.threshold, decision.EndpointTransport(config.base_url, config.api_key, 10.0)
+        built.value,
+        decision.Threshold("commit", 0.7),
+        decision.EndpointTransport(config.base_url, config.api_key, 10.0),
     )
     check(isinstance(decided, decision.Pass), "T64: the temporary endpoint was refused: " + repr(decided))
 finally:
@@ -26624,6 +26704,1019 @@ check(
 )
 print("the decision line names the labels the receipt carries and none when it carries none")
 ' "$atelier_fix" "$ROOT"
+
+expect "atelier projection T155: the state carries metadata and diff only and the questions travel once" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+
+import atelier_decision as decision
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+}
+questions = {
+    "q1": decision.DecisionQuestion(
+        instructions="Decide whether step 4 may land.", criteria=criteria
+    ),
+    "q2": decision.DecisionQuestion(
+        instructions="Decide whether the diff may travel whole.", criteria=criteria
+    ),
+}
+metadata = {"step": 4, "seam": "T155 projection"}
+files = (decision.DiffFile("src/a.py", "+x\n"),)
+input_value = decision.ProjectionInput(metadata=metadata, questions=questions, diff=files)
+
+projected = decision.project_state(input_value, 65536)
+check(isinstance(projected, decision.Pass), "T155: the projection was refused: " + repr(projected))
+state = projected.value.state
+document = json.loads(state)
+check(
+    list(document) == ["diff", "metadata"],
+    "T155: the state carries " + repr(list(document)),
+)
+check("questions" not in document, "T155: the state carries the questions: " + repr(state))
+check(
+    sorted(projected.value.questions) == ["q1", "q2"],
+    "T155: the projection holds " + repr(getattr(projected.value, "questions", None)),
+)
+
+built = decision.build_request("response-file", None, state, questions)
+check(isinstance(built, decision.Pass), "T155: the request was refused: " + repr(built))
+check(
+    sorted(built.value.body["questions"]) == ["q1", "q2"],
+    "T155: the request carries " + repr(sorted(built.value.body["questions"])),
+)
+check(
+    "questions" not in built.value.body["state"],
+    "T155: the request state carries the questions as well: " + repr(built.value.body["state"]),
+)
+
+recorded = machine.projection_document(projected.value)
+check(
+    list(recorded)
+    == [
+        "sha256",
+        "truncated",
+        "originalDiffBytes",
+        "includedDiffBytes",
+        "includedFiles",
+        "omittedFiles",
+        "state",
+        "questions",
+    ],
+    "T155: the recorded projection carries " + repr(list(recorded)),
+)
+check(recorded["state"] == state, "T155: the recorded state is " + repr(recorded["state"]))
+check(
+    sorted(recorded.get("questions") or {}) == ["q1", "q2"],
+    "T155: the recorded projection carries " + repr(recorded.get("questions")),
+)
+check(
+    recorded["questions"]["q1"]
+    == {"type": "choice", "instructions": "Decide whether step 4 may land.", "criteria": criteria},
+    "T155: the recorded question is " + repr(recorded["questions"]["q1"]),
+)
+
+empty = decision.project_state(
+    decision.ProjectionInput(metadata=metadata, questions=questions, diff=()), 65536
+)
+check(isinstance(empty, decision.Pass), "T155: the empty projection was refused: " + repr(empty))
+fixed_document = {
+    "metadata": metadata,
+    "diff": {
+        "files": [],
+        "omittedFiles": ["src/a.py"],
+        "truncated": True,
+        "originalDiffBytes": len("+x\n".encode("utf-8")),
+        "includedDiffBytes": 0,
+    },
+}
+fixed = len(
+    json.dumps(
+        fixed_document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+)
+stopped = decision.project_state(input_value, 1)
+check(
+    isinstance(stopped, decision.Failure),
+    "T155: the over-budget metadata was projected anyway: " + repr(stopped),
+)
+check(stopped.code == "EVIDENCE_TOO_LARGE", "T155: the rejection is " + repr(stopped.code))
+check(
+    stopped.detail == "the fixed metadata alone is " + str(fixed) + " bytes, the budget is 1 bytes",
+    "T155: the refusal detail is " + repr(stopped.detail),
+)
+print(
+    "the state carries metadata and diff only, the questions travel once in the request and "
+    "in the recorded projection, and the fixed metadata alone is the budget"
+)
+'
+
+expect "atelier operation T156: every operation question carries its measured facts, the measured guards and no hash" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+import re
+
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def required(name):
+    value = getattr(machine, name, None)
+    check(value is not None, "T156: the module does not carry " + name)
+    return value
+
+
+HEX64 = re.compile(r"[0-9a-f]{64}")
+BRANCH = "run-branch"
+HEAD = "1" * 40
+BASE = "2" * 40
+
+criteria = required("OPERATION_CRITERIA")
+for label, text in criteria.items():
+    check(
+        "guard" not in text,
+        "T156: the " + label + " criterion still asks about the guard: " + repr(text),
+    )
+
+
+guard = {
+    "name": "operation",
+    "status": "passed",
+    "checks": [
+        {"name": "state", "status": "passed", "detail": "the run is verified"},
+        {"name": "evidence", "status": "passed", "detail": "the attempt is the registered one"},
+    ],
+}
+bare_guard = {"name": "operation", "status": "passed", "checks": []}
+evidence_text = required("guard_evidence_text")
+check(
+    evidence_text(guard) == "state passed, evidence passed",
+    "T156: the guard reads " + repr(evidence_text(guard)),
+)
+check(
+    evidence_text(bare_guard) == "none",
+    "T156: a guard with no check reads " + repr(evidence_text(bare_guard)),
+)
+
+commit = machine.Commit("O-1", "atelier: close the step [O-1]")
+delete = machine.Delete("O-2", ("src/a.py",))
+push = machine.Push("O-3", "origin")
+rebase = machine.Rebase("O-4", "main")
+install = machine.GlobalInstall(
+    "O-5", ("npm", "install", "-g", "tool@1.2.3"), ("tool", "--version")
+)
+open_pr = machine.OpenPr("O-6", "the run", "pr-body.md")
+
+base_frozen = {
+    "state": "guarded",
+    "branch": BRANCH,
+    "head": HEAD,
+    "base": BASE,
+    "clean": False,
+    "diffSha256": "a" * 64,
+    "checkSha256": "b" * 64,
+}
+commit_frozen = dict(base_frozen, paths=["src/a.py", "src/b.py"])
+open_pr_frozen = dict(base_frozen, body="one body", bodySha256="c" * 64)
+
+facts = required("operation_facts")
+check(
+    facts(commit, commit_frozen)
+    == ("measured paths: src/a.py, src/b.py", "their diff travels in the state"),
+    "T156: the commit facts are " + repr(facts(commit, commit_frozen)),
+)
+check(
+    facts(open_pr, open_pr_frozen)
+    == (
+        "the pull request body is the file pr-body.md",
+        "and is one entry of the state diff",
+    ),
+    "T156: the open-pr facts are " + repr(facts(open_pr, open_pr_frozen)),
+)
+for other in (delete, push, rebase, install):
+    check(
+        facts(other, base_frozen) == (),
+        "T156: the " + other.kind + " facts are " + repr(facts(other, base_frozen)),
+    )
+
+operation_question = required("operation_question")
+for operation, frozen in (
+    (commit, commit_frozen),
+    (delete, base_frozen),
+    (push, base_frozen),
+    (rebase, base_frozen),
+    (install, base_frozen),
+    (open_pr, open_pr_frozen),
+):
+    question = operation_question(operation, frozen, guard)
+    text = question.instructions
+    opened = operation.operationId + ": " + machine.operation_action(operation) + "."
+    check(
+        text.startswith(opened),
+        "T156: the " + operation.kind + " question opens " + repr(text),
+    )
+    check(
+        "branch " + BRANCH + ", head " + HEAD + ", base " + BASE + "." in text,
+        "T156: the " + operation.kind + " question reads " + repr(text),
+    )
+    check(
+        "guards: state passed, evidence passed." in text,
+        "T156: the " + operation.kind + " question reads " + repr(text),
+    )
+    check(
+        HEX64.search(text) is None,
+        "T156: the " + operation.kind + " question carries a 64-hex value: " + repr(text),
+    )
+    check(
+        dict(question.criteria) == dict(criteria),
+        "T156: the " + operation.kind + " criteria are " + repr(question.criteria),
+    )
+
+commit_text = operation_question(commit, commit_frozen, guard).instructions
+check(
+    "measured paths: src/a.py, src/b.py; their diff travels in the state." in commit_text,
+    "T156: the commit question reads " + repr(commit_text),
+)
+open_pr_text = operation_question(open_pr, open_pr_frozen, guard).instructions
+check(
+    "the pull request body is the file pr-body.md; and is one entry of the state diff."
+    in open_pr_text,
+    "T156: the open-pr question reads " + repr(open_pr_text),
+)
+for other in (delete, push, rebase, install):
+    text = operation_question(other, base_frozen, guard).instructions
+    check(
+        text.endswith("guards: state passed, evidence passed."),
+        "T156: the " + other.kind + " question carries facts: " + repr(text),
+    )
+check(
+    operation_question(delete, base_frozen, bare_guard).instructions.endswith("guards: none."),
+    "T156: an empty guard reads "
+    + repr(operation_question(delete, base_frozen, bare_guard).instructions),
+)
+
+metadata = machine.operation_metadata(
+    {"runId": "run-t156", "state": "guarded"}, commit, commit_frozen, 1
+)
+check(
+    metadata["evidence"] == {"branch": BRANCH, "head": HEAD, "base": BASE},
+    "T156: the metadata evidence is " + repr(metadata["evidence"]),
+)
+check(
+    "checkSha256" not in metadata["evidence"],
+    "T156: the metadata carries " + repr(metadata["evidence"]),
+)
+check(
+    HEX64.search(json.dumps(metadata, sort_keys=True)) is None,
+    "T156: the metadata carries a 64-hex value: " + repr(metadata),
+)
+print(
+    "every operation question carries the measured action, the branch, head and base, the "
+    "measured guards and the facts of its kind, and no hash reaches the seat"
+)
+'
+
+expect "atelier operation T157: the pull request body is one file of the projection diff and the budget cuts it" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import atelier_decision as decision
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+class StubGit:
+    """The one diff of one tracked path, answered without a repository."""
+
+    def __init__(self):
+        self.calls = []
+
+    def run(self, args):
+        self.calls.append(tuple(args))
+        return StubResult(0, "src/a.py\n" if args[0] == "ls-files" else "+one\n")
+
+
+class StubResult:
+    def __init__(self, status, stdout):
+        self.status = status
+        self.stdout = stdout
+
+
+body = "".join("line " + str(index) + " of the pull request body\n" for index in range(1, 70))
+check(len(body.encode("utf-8")) >= 2048, "T157: the body is " + str(len(body)) + " bytes")
+
+open_pr = machine.OpenPr("O-6", "the run", "pr-body.md")
+commit = machine.Commit("O-1", "atelier: close the step [O-1]")
+document = {"runId": "run-t157", "state": "guarded"}
+frozen = {
+    "state": "guarded",
+    "branch": "run-branch",
+    "head": "1" * 40,
+    "base": "2" * 40,
+    "paths": ["src/a.py"],
+    "body": body,
+    "bodySha256": "c" * 64,
+}
+
+files = machine.operation_diff(document, open_pr, frozen, StubGit())
+check(
+    files == (machine.DiffFile("pr-body.md", body),),
+    "T157: the open-pr diff is " + repr(files),
+)
+check(
+    machine.operation_diff(document, open_pr, dict(frozen, body=""), StubGit()) == (),
+    "T157: an empty body travelled anyway",
+)
+missing = {key: value for key, value in frozen.items() if key != "body"}
+check(
+    machine.operation_diff(document, open_pr, missing, StubGit()) == (),
+    "T157: a missing body travelled anyway",
+)
+check(
+    machine.operation_diff(document, commit, frozen, StubGit())
+    == (machine.DiffFile("src/a.py", "+one\n"),),
+    "T157: the commit diff is " + repr(machine.operation_diff(document, commit, frozen, StubGit())),
+)
+
+question = decision.DecisionQuestion(
+    instructions="Decide the pull request.",
+    criteria={"allow": "the body is the verified one", "deny": "the body is not the verified one"},
+)
+input_value = decision.ProjectionInput(
+    metadata=machine.operation_metadata(document, open_pr, frozen, 1),
+    questions={"O-6": question},
+    diff=files,
+)
+fitting = decision.project_state(input_value, 65536)
+check(isinstance(fitting, decision.Pass), "T157: the fitting budget was refused: " + repr(fitting))
+check(
+    fitting.value.record.includedFiles == ("pr-body.md",),
+    "T157: the fitting budget included " + repr(fitting.value.record.includedFiles),
+)
+check(
+    fitting.value.record.omittedFiles == (),
+    "T157: the fitting budget omitted " + repr(fitting.value.record.omittedFiles),
+)
+check(fitting.value.record.truncated is False, "T157: the fitting budget truncated the state")
+
+cut = decision.project_state(input_value, len(body.encode("utf-8")))
+check(isinstance(cut, decision.Pass), "T157: the cutting budget was refused: " + repr(cut))
+check(
+    cut.value.record.omittedFiles == ("pr-body.md",),
+    "T157: the cut omitted " + repr(cut.value.record.omittedFiles),
+)
+check(
+    cut.value.record.includedFiles == (),
+    "T157: the cut included " + repr(cut.value.record.includedFiles),
+)
+check(cut.value.record.truncated is True, "T157: the cut was not truncated")
+check("pr-body.md" in cut.value.state, "T157: the cut does not name the omitted body")
+check(body not in cut.value.state, "T157: the cut carried the body anyway")
+print(
+    "the pull request body is one file of the projection diff, cut whole by the budget and "
+    "named when it does not fit"
+)
+'
+
+expect "atelier escalation T158: the plan question carries the area, the branch, the base and the step and no plan hash, and pass 2 carries no guard clause" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+import re
+
+import atelier_decision as decision
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+HEX64 = re.compile(r"[0-9a-f]{64}")
+BASE = "2" * 40
+document = {
+    "runId": "run-t158",
+    "state": "baselined",
+    "approvedPlanSha256": "d" * 64,
+    "request": {
+        "step": {"number": 3, "ticket": {}, "dispatch": "mode: tdd", "seam": "S8"}
+    },
+    "repo": {"branch": "run-branch", "head": "1" * 40},
+    "workspace": {"baseCommit": BASE},
+}
+
+asked = machine.plan_question("Q-1", document, ("src",))
+check(
+    asked.instructions
+    == "Q-1: resolve the plan question the run declared before implementation. paths an "
+    "answer may choose: src. branch run-branch, base " + BASE + ", step 3.",
+    "T158: the plan question reads " + repr(asked.instructions),
+)
+check("src" in asked.instructions, "T158: the area is missing from " + repr(asked.instructions))
+check(
+    "run-branch" in asked.instructions,
+    "T158: the branch is missing from " + repr(asked.instructions),
+)
+check(
+    BASE in asked.instructions,
+    "T158: the base is missing from " + repr(asked.instructions),
+)
+check(
+    "step 3" in asked.instructions,
+    "T158: the step is missing from " + repr(asked.instructions),
+)
+check(
+    HEX64.search(asked.instructions) is None,
+    "T158: the plan question carries a 64-hex value: " + repr(asked.instructions),
+)
+check(
+    sorted(asked.criteria) == ["allow", "deny"],
+    "T158: the plan criteria are " + repr(sorted(asked.criteria)),
+)
+empty = machine.plan_question("Q-2", document, ())
+check(
+    "paths an answer may choose: none. branch " in empty.instructions,
+    "T158: an empty area reads " + repr(empty.instructions),
+)
+
+metadata = machine.plan_metadata(document, ("src",), 1)
+check(
+    metadata["plan"] == {"step": 3, "paths": ["src"]},
+    "T158: the plan metadata is " + repr(metadata["plan"]),
+)
+check(
+    "sha256" not in metadata["plan"],
+    "T158: the plan metadata carries " + repr(metadata["plan"]),
+)
+check(
+    HEX64.search(json.dumps(metadata, sort_keys=True)) is None,
+    "T158: the plan metadata carries a 64-hex value: " + repr(metadata),
+)
+
+first = decision.DecisionQuestion(
+    instructions="Q-1: resolve the plan question.",
+    criteria={"allow": "the area is enough", "deny": "the area is not enough"},
+)
+second = machine.second_pass_question(first, ("a.py",), {"a.py": "+x"})
+text = second.instructions
+check(
+    "Files the first pass left out, complete: a.py: +x." in text,
+    "T158: the second pass question reads " + repr(text),
+)
+check(
+    "Criterion of each label, on its own: allow: the area is enough; "
+    "deny: the area is not enough." in text,
+    "T158: the second pass criteria read " + repr(text),
+)
+check(
+    "Guard evidence" not in text,
+    "T158: the second pass question carries a guard clause: " + repr(text),
+)
+check(
+    text.startswith(first.instructions + " Second pass of the same question, over more evidence."),
+    "T158: the second pass question opens " + repr(text),
+)
+unpatched = machine.second_pass_question(first, ("a.py",), {})
+check(
+    "Files the first pass left out, complete: none." in unpatched.instructions,
+    "T158: an omitted file without a patch reads " + repr(unpatched.instructions),
+)
+print(
+    "the plan question carries the area, the branch, the base and the step with no plan hash, "
+    "and the second pass carries no guard clause"
+)
+'
+
+expect "atelier state T159: init freezes one threshold per family and refuses a value it cannot read and the retired name" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = sys.argv[1]
+fixtures = sys.argv[2]
+machine = os.path.join(root, "skills", "coding", "pablo-atelier", "scripts", "atelier_machine.py")
+sys.path.insert(0, os.path.join(root, "skills", "coding", "pablo-atelier", "scripts"))
+import atelier_decision as decision
+
+EXPECTED = (
+    ("plan", "ATELIER_DECISION_THRESHOLD_PLAN", 0.70),
+    ("commit", "ATELIER_DECISION_THRESHOLD_COMMIT", 0.70),
+    ("delete", "ATELIER_DECISION_THRESHOLD_DELETE", 0.93),
+    ("push", "ATELIER_DECISION_THRESHOLD_PUSH", 0.85),
+    ("rebase", "ATELIER_DECISION_THRESHOLD_REBASE", 0.93),
+    ("global-install", "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL", 0.93),
+    ("open-pr", "ATELIER_DECISION_THRESHOLD_OPEN_PR", 0.85),
+)
+RETIRED = "ATELIER_DECISION_THRESHOLD"
+LADDER = {kind: default for kind, name, default in EXPECTED}
+CLEARED = tuple(name for kind, name, default in EXPECTED) + (
+    RETIRED,
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
+)
+ACCOUNT = (
+    ("SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("SYSTEMONE_MODEL", "fixture-account-model"),
+)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def required(module, name):
+    value = getattr(module, name, None)
+    check(value is not None, "T159: the module does not carry " + name)
+    return value
+
+
+def git(directory, *args):
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout.strip()
+
+
+def machine_run(run_dir, *args):
+    completed = subprocess.run(
+        (sys.executable, machine, run_dir) + tuple(args), capture_output=True, text=True
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def refusal(output):
+    document = json.loads(output)
+    return document["error"]["code"], document["error"]["detail"]
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t159-")
+try:
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(fixtures, "plan.txt"), "rb") as handle:
+        plan_bytes = handle.read()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-thresholds",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-159",
+                "title": "thresholds per family",
+                "objective": "freeze one threshold per family at init",
+                "testIntent": "the seven defaults are frozen and a bad value is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    with open(request_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+    def open_run(name, extra=None):
+        for cleared in CLEARED:
+            os.environ.pop(cleared, None)
+        for name_of, value in ACCOUNT:
+            os.environ[name_of] = value
+        for name_of, value in (extra or {}).items():
+            os.environ[name_of] = value
+        run_dir = os.path.join(base, name)
+        os.makedirs(run_dir)
+        status, output, error = machine_run(
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        return run_dir, status, output, error
+
+    # A fresh init freezes one threshold per family and the single name is gone.
+    run_dir, status, output, error = open_run("run-default")
+    check(
+        status == 0,
+        "T159: a fresh init exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    check(os.path.isfile(config_path), "T159: init wrote no config.json")
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    check(
+        sealed["config"].get("thresholds") == LADDER,
+        "T159: the frozen thresholds are " + repr(sealed["config"].get("thresholds")),
+    )
+    check(
+        "threshold" not in sealed["config"],
+        "T159: the frozen configuration still carries " + repr(sealed["config"].get("threshold")),
+    )
+    check(
+        sorted(sealed["config"]) == ["stateBytes", "stateBytesSecond", "thresholds", "timeoutSeconds"],
+        "T159: the frozen configuration carries " + repr(sorted(sealed["config"])),
+    )
+
+    # One per-family override moves that family alone.
+    run_dir, status, output, error = open_run(
+        "run-push", {"ATELIER_DECISION_THRESHOLD_PUSH": "0.88"}
+    )
+    check(
+        status == 0,
+        "T159: the push override exited " + str(status) + " printing " + repr(output) + " and " + repr(error),
+    )
+    with open(os.path.join(run_dir, "config.json"), "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    check(
+        sealed["config"].get("thresholds") == dict(LADDER, push=0.88),
+        "T159: the frozen thresholds are " + repr(sealed["config"].get("thresholds")),
+    )
+
+    # A present value the seat cannot read is refused, and nothing is frozen.
+    for name, raw, kind in (
+        ("ATELIER_DECISION_THRESHOLD_COMMIT", "1.5", "commit"),
+        ("ATELIER_DECISION_THRESHOLD_PLAN", "abc", "plan"),
+    ):
+        run_dir, status, output, error = open_run("run-bad-" + kind, {name: raw})
+        check(
+            status == 2,
+            "T159: with " + name + " = " + repr(raw) + " init exited " + str(status) + " printing " + repr(output),
+        )
+        code, detail = refusal(output)
+        check(code == "DECISION_INVALID", "T159: " + name + " refused with " + repr(code))
+        expected = name + " must be a number between 0 and 1, got " + repr(raw)
+        check(detail == expected, "T159: " + name + " refused with " + repr(detail))
+        for written in ("config.json", "run.json"):
+            check(
+                not os.path.exists(os.path.join(run_dir, written)),
+                "T159: with " + name + " init wrote " + written,
+            )
+
+    # The retired single name is refused, naming the seven replacements.
+    run_dir, status, output, error = open_run("run-retired", {RETIRED: "0.8"})
+    check(
+        status == 2,
+        "T159: with the retired name init exited " + str(status) + " printing " + repr(output),
+    )
+    code, detail = refusal(output)
+    check(code == "DECISION_INVALID", "T159: the retired name refused with " + repr(code))
+    expected = RETIRED + " is retired: name one threshold per family with " + ", ".join(
+        name for kind, name, default in EXPECTED
+    )
+    check(detail == expected, "T159: the retired name refused with " + repr(detail))
+    for kind, name, default in EXPECTED:
+        check(name in detail, "T159: the refusal does not name " + name + ": " + repr(detail))
+    check(
+        not os.path.exists(os.path.join(run_dir, "config.json")),
+        "T159: the retired name still froze a configuration",
+    )
+
+    # The ladder and the names the module publishes.
+    defaults = required(decision, "DEFAULT_THRESHOLDS")
+    check(dict(defaults) == LADDER, "T159: the defaults are " + repr(dict(defaults)))
+    kinds = required(decision, "THRESHOLD_KINDS")
+    check(
+        tuple(kinds) == tuple(kind for kind, name, default in EXPECTED),
+        "T159: the families are " + repr(tuple(kinds)),
+    )
+    variable = required(decision, "threshold_variable")
+    check(
+        variable("global-install") == "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+        "T159: the install variable is " + repr(variable("global-install")),
+    )
+    for kind, name, default in EXPECTED:
+        check(variable(kind) == name, "T159: the variable of " + kind + " is " + repr(variable(kind)))
+    plan_kind = required(decision, "PLAN_KIND")
+    check(plan_kind == "plan", "T159: the plan family is " + repr(plan_kind))
+    retired = required(decision, "RETIRED_THRESHOLD_VARIABLE")
+    check(retired == RETIRED, "T159: the retired name is " + repr(retired))
+    print(
+        "init freezes one threshold per family, a per-family override moves that family alone, "
+        "an unreadable value and the retired name refuse init"
+    )
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T160: every decision receipt records the family and the number it applied and an unknown family is refused before any call" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+import atelier_decision as decision
+
+
+class CountedTransport:
+    """A transport that records whether the seat was reached at all."""
+
+    source = "response-file"
+
+    def __init__(self):
+        self.calls = 0
+
+    def fetch(self, request):
+        self.calls += 1
+        return decision.Failure("MODEL_UNAVAILABLE", "the transport was called")
+
+
+base = tempfile.mkdtemp(prefix="atelier-operation-t160-")
+try:
+    ctx = guarded_run(base)
+    status, output, error = open_commit(ctx)
+    check(status == 0, "T160: operation-open exited " + str(status) + ": " + repr(output))
+    status, output, error = decide(ctx, "O-1", allowing(base))
+    check(
+        status == 0,
+        "T160: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error),
+    )
+    evidence = json.loads(output)["decision"]
+    check(evidence["threshold"] == 0.7, "T160: the receipt threshold is " + repr(evidence["threshold"]))
+    check(
+        evidence.get("thresholdKind") == "commit",
+        "T160: the receipt family is " + repr(evidence.get("thresholdKind")),
+    )
+    keys = list(evidence)
+    check("thresholdKind" in keys, "T160: the receipt lists " + repr(keys))
+
+    config = decision.config_from_environment({}, use_response_file=True)
+    check(isinstance(config, decision.Pass), "T160: the config was refused: " + repr(config))
+    unknown = decision.threshold_for(config.value, "merge")
+    check(isinstance(unknown, decision.Failure), "T160: an unknown family resolved: " + repr(unknown))
+    check(unknown.code == "DECISION_INVALID", "T160: an unknown family carries " + repr(unknown.code))
+
+    question = decision.DecisionQuestion(
+        instructions="Decide the push.",
+        criteria={"allow": "the push stays on the run branch", "deny": "the push reaches another ref"},
+    )
+    input_value = decision.ProjectionInput(
+        metadata={"step": 1}, questions={"q1": question}, diff=()
+    )
+    counted = CountedTransport()
+    unpaid = decision.decide_projected(config.value, "merge", 1, {}, input_value, counted)
+    check(isinstance(unpaid, decision.Failure), "T160: an unknown family decided " + repr(unpaid))
+    check(unpaid.code == "DECISION_INVALID", "T160: an unknown family carries " + repr(unpaid.code))
+    check(counted.calls == 0, "T160: the transport was called " + str(counted.calls) + " time(s)")
+
+    built = decision.build_request("response-file", None, "{\"step\": 1}", {"q1": question})
+    check(isinstance(built, decision.Pass), "T160: the request was refused: " + repr(built))
+    out_of_range = CountedTransport()
+    refused = decision.decide(built.value, decision.Threshold("plan", 1.5), out_of_range)
+    check(isinstance(refused, decision.Failure), "T160: an out-of-range threshold decided " + repr(refused))
+    check(refused.code == "DECISION_INVALID", "T160: an out-of-range threshold carries " + repr(refused.code))
+    check(out_of_range.calls == 0, "T160: the transport was called " + str(out_of_range.calls))
+
+    pushed = decision.threshold_for(config.value, "push")
+    check(isinstance(pushed, decision.Pass), "T160: the push family was refused: " + repr(pushed))
+    check(pushed.value.value == 0.85, "T160: the push threshold is " + repr(pushed.value.value))
+    answered = decision.ResponseFileTransport(
+        response_file(base, "push.json", {"q1": answer(("allow", 0.9), ("deny", 0.05))})
+    )
+    decided = decision.decide(built.value, pushed.value, answered)
+    check(isinstance(decided, decision.Pass), "T160: the push decision was refused: " + repr(decided))
+    check(
+        decided.value.threshold == 0.85 and decided.value.thresholdKind == "push",
+        "T160: the push evidence is "
+        + repr((decided.value.threshold, decided.value.thresholdKind)),
+    )
+    document = decided.value.as_document()
+    check(
+        document["threshold"] == 0.85 and document["thresholdKind"] == "push",
+        "T160: the push document is " + repr(document),
+    )
+    listed = list(document)
+    check(
+        listed.index("thresholdKind") == listed.index("threshold") + 1
+        and listed.index("thresholdKind") < listed.index("labels"),
+        "T160: the evidence document lists " + repr(listed),
+    )
+    print(
+        "every decision receipt records the family and the number it applied, and an unknown "
+        "family is refused before any call"
+    )
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier state T161: a frozen configuration written before the threshold families reads its one threshold for all seven" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+
+import atelier_decision as decision
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def canonical(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+THRESHOLD = 0.77
+FAMILIES = (
+    "plan",
+    "commit",
+    "delete",
+    "push",
+    "rebase",
+    "global-install",
+    "open-pr",
+)
+legacy = {
+    "stateBytes": 65536,
+    "stateBytesSecond": 131072,
+    "threshold": THRESHOLD,
+    "timeoutSeconds": 120.0,
+}
+families = {
+    "stateBytes": 65536,
+    "stateBytesSecond": 131072,
+    "thresholds": {kind: THRESHOLD for kind in FAMILIES},
+    "timeoutSeconds": 120.0,
+}
+sealed = {
+    "approvedPlanSha256": "1" * 64,
+    "branch": "run-branch",
+    "command": "init",
+    "config": legacy,
+    "head": "2" * 40,
+    "repo": "repo",
+    "requestSha256": "3" * 64,
+}
+
+
+class CountedTransport:
+    source = "response-file"
+
+    def __init__(self, text):
+        self.text = text
+        self.calls = 0
+
+    def fetch(self, request):
+        self.calls += 1
+        return decision.Pass(self.text)
+
+
+base = tempfile.mkdtemp(prefix="atelier-state-t161-")
+try:
+
+    def run_dir_of(name, frozen, payload_frozen):
+        directory = os.path.join(base, name)
+        os.makedirs(directory)
+        payload = dict(sealed, config=payload_frozen)
+        document = {
+            "repo": {"name": "repo", "branch": "run-branch"},
+            "receipts": [
+                {
+                    "payloadSha256": hashlib.sha256(
+                        canonical(payload).encode("utf-8")
+                    ).hexdigest()
+                }
+            ],
+        }
+        with open(os.path.join(directory, "config.json"), "wb") as handle:
+            handle.write((canonical({"config": frozen, "sealed": payload}) + "\n").encode("utf-8"))
+        return directory, document
+
+    # The configuration this run froze before the families existed keeps reading.
+    directory, document = run_dir_of("legacy", legacy, legacy)
+    read = machine.read_config(directory, document)
+    check(isinstance(read, machine.Pass), "T161: the legacy configuration was refused: " + repr(read))
+    check(
+        read.value.get("thresholds") == {kind: THRESHOLD for kind in FAMILIES},
+        "T161: the normalized configuration is " + repr(read.value),
+    )
+    check("threshold" not in read.value, "T161: the normalized configuration is " + repr(read.value))
+
+    environ = machine.frozen_environment(read.value)
+    config = decision.config_from_environment(environ, use_response_file=True)
+    check(isinstance(config, decision.Pass), "T161: the environment was refused: " + repr(config))
+    check(
+        dict(config.value.thresholds) == {kind: THRESHOLD for kind in FAMILIES},
+        "T161: the seven families resolved to " + repr(dict(config.value.thresholds)),
+    )
+    for kind in FAMILIES:
+        resolved = decision.threshold_for(config.value, kind)
+        check(isinstance(resolved, decision.Pass), "T161: " + kind + " was refused: " + repr(resolved))
+        check(
+            resolved.value.value == THRESHOLD,
+            "T161: " + kind + " resolved to " + repr(resolved.value.value),
+        )
+
+    question = decision.DecisionQuestion(
+        instructions="Decide the delete.",
+        criteria={"allow": "the delete stays in the approved paths", "deny": "the delete leaves them"},
+    )
+    built = decision.build_request(
+        "response-file", None, "{\"step\": 1}", {"q1": question}
+    )
+    check(isinstance(built, decision.Pass), "T161: the request was refused: " + repr(built))
+    threshold = decision.threshold_for(config.value, "delete")
+    check(isinstance(threshold, decision.Pass), "T161: the delete family was refused: " + repr(threshold))
+    decided = decision.decide(
+        built.value,
+        threshold.value,
+        CountedTransport(canonical({"answers": {"q1": {"probabilities": {"allow": 0.9, "deny": 0.05}}}})),
+    )
+    check(isinstance(decided, decision.Pass), "T161: the decision was refused: " + repr(decided))
+    check(
+        decided.value.threshold == THRESHOLD and decided.value.thresholdKind == "delete",
+        "T161: the decision recorded "
+        + repr((decided.value.threshold, decided.value.thresholdKind)),
+    )
+    check(
+        decided.value.as_document()["thresholdKind"] == "delete",
+        "T161: the receipt records " + repr(decided.value.as_document()),
+    )
+
+    # A legacy number that is not a number, both shapes at once and two shapes in one file
+    # are a store that cannot be read.
+    for name, frozen, payload_frozen in (
+        ("not-a-number", dict(legacy, threshold="0.77"), dict(legacy, threshold="0.77")),
+        (
+            "both",
+            dict(legacy, thresholds={kind: THRESHOLD for kind in FAMILIES}),
+            dict(legacy, thresholds={kind: THRESHOLD for kind in FAMILIES}),
+        ),
+        ("mixed", legacy, families),
+    ):
+        directory, document = run_dir_of(name, frozen, payload_frozen)
+        refused = machine.read_config(directory, document)
+        check(
+            isinstance(refused, machine.Failure),
+            "T161: " + name + " was read as " + repr(refused),
+        )
+        check(
+            refused.code == "STORE_INCONSISTENT",
+            "T161: " + name + " carries " + repr(refused.code),
+        )
+    print(
+        "a frozen configuration written before the threshold families reads its one threshold "
+        "for all seven, and a shape it cannot read is STORE_INCONSISTENT"
+    )
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+'
 
 # --- summary ---
 if [ -s "$nf_log" ]; then

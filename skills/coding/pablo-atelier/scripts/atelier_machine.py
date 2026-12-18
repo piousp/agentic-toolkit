@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -34,9 +35,10 @@ from typing import (
 
 from atelier_decision import (
     LABELS,
+    PLAN_KIND,
     STATE_BYTES_SECOND_VARIABLE,
     STATE_BYTES_VARIABLE,
-    THRESHOLD_VARIABLE,
+    THRESHOLD_KINDS,
     TIMEOUT_VARIABLE,
     VOTE_LABELS,
     DiffFile,
@@ -44,12 +46,15 @@ from atelier_decision import (
     EndpointTransport,
     ProjectionInput,
     ResponseFileTransport,
+    Threshold,
     build_request,
     canonical_json,
     config_from_environment,
     decide,
     project_state,
     state_budget,
+    threshold_for,
+    threshold_variable,
 )
 from atelier_kernel import (
     DOMAIN_REJECTION_CODES,
@@ -99,7 +104,7 @@ CONFIG_FILE = "config.json"
 
 CONFIG_KEYS: Tuple[str, ...] = ("config", "sealed")
 
-FROZEN_KEYS: Tuple[str, ...] = ("stateBytes", "stateBytesSecond", "threshold", "timeoutSeconds")
+FROZEN_KEYS: Tuple[str, ...] = ("stateBytes", "stateBytesSecond", "thresholds", "timeoutSeconds")
 
 INIT_PAYLOAD_KEYS: Tuple[str, ...] = (
     "approvedPlanSha256",
@@ -484,42 +489,14 @@ def decisions_required(document: Mapping[str, Any]) -> bool:
     return bool(request.get("planQuestions")) or bool(request.get("operations"))
 
 
-def decision_configuration(
-    environ: Mapping[str, str]
-) -> Union[Pass[Dict[str, Any]], Failure]:
-    """Return the configuration a run freezes, the code defaults included when the environment names none.
-
-    A threshold that is present with a value the seat cannot read, an empty one
-    included, is not an absent name: the seat would replace it with its default,
-    so it is refused before any value is frozen. The timeout and the two budgets
-    refuse a present value they cannot read themselves, and the three account
-    names are resolved at call time.
-    """
-    frozen = frozen_configuration(environ)
-    if isinstance(frozen, Failure):
-        return frozen
-    written = environ.get(THRESHOLD_VARIABLE)
-    if written is not None:
-        try:
-            threshold = float(written)
-        except ValueError:
-            threshold = None
-        if threshold != frozen.value["threshold"]:
-            return Failure(
-                "DECISION_INVALID",
-                THRESHOLD_VARIABLE + " must be a number between 0 and 1, got " + repr(written),
-            )
-    return frozen
-
-
 def frozen_configuration(
     environ: Mapping[str, str]
 ) -> Union[Pass[Dict[str, Any]], Failure]:
-    """Return the four values a run freezes, or the rejection of a set that cannot be frozen.
+    """Return the values a run freezes, or the rejection of a set that cannot be frozen.
 
-    The threshold has no default, each pass declares its own budget, and the
-    second budget is strictly larger than the first: a second pass over the same
-    bytes would pay for noise.
+    One threshold per family is frozen beside the two budgets and the timeout, and
+    each pass declares its own budget: the second budget is strictly larger than the
+    first, because a second pass over the same bytes would pay for noise.
     """
     config = config_from_environment(environ, use_response_file=True)
     if isinstance(config, Failure):
@@ -545,20 +522,70 @@ def frozen_configuration(
         {
             "stateBytes": first.value,
             "stateBytesSecond": second.value,
-            "threshold": config.value.threshold,
+            "thresholds": dict(config.value.thresholds),
             "timeoutSeconds": config.value.timeout_seconds,
         }
     )
 
 
+def _frozen_shape(frozen: Any) -> str:
+    """Return whether one frozen configuration carries the single legacy threshold or the families."""
+    if not _is_record(frozen):
+        return "none"
+    legacy = "threshold" in frozen
+    families = "thresholds" in frozen
+    if legacy and families:
+        return "both"
+    if legacy:
+        return "legacy"
+    if families:
+        return "families"
+    return "none"
+
+
+def normalized_frozen(frozen: Mapping[str, Any]) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return one frozen configuration with the seven families, reading a legacy single threshold.
+
+    A configuration frozen before the families existed carries one `threshold` for every
+    family: it reads as that number for the seven. A number that is not finite and a
+    document that carries both shapes at once cannot be read.
+    """
+    if _frozen_shape(frozen) == "both":
+        return Failure("STORE_INCONSISTENT", "config carries both threshold and thresholds")
+    if _frozen_shape(frozen) != "legacy":
+        return Pass(dict(frozen))
+    value = frozen.get("threshold")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return Failure(
+            "STORE_INCONSISTENT", "config.threshold must be a finite number, got " + repr(value)
+        )
+    number = float(value)
+    if not math.isfinite(number):
+        return Failure(
+            "STORE_INCONSISTENT", "config.threshold must be a finite number, got " + repr(value)
+        )
+    normalized = {key: item for key, item in frozen.items() if key != "threshold"}
+    normalized["thresholds"] = {kind: number for kind in THRESHOLD_KINDS}
+    return Pass(normalized)
+
+
 def frozen_environment(frozen: Mapping[str, Any]) -> Dict[str, str]:
-    """Return the frozen values under the names one decision reads them by."""
-    return {
-        THRESHOLD_VARIABLE: repr(frozen.get("threshold")),
-        STATE_BYTES_VARIABLE: str(frozen.get("stateBytes")),
-        STATE_BYTES_SECOND_VARIABLE: str(frozen.get("stateBytesSecond")),
-        TIMEOUT_VARIABLE: str(frozen.get("timeoutSeconds")),
+    """Return the frozen values under the names one decision reads them by.
+
+    A configuration that carries no mapping under the families writes no number for
+    them, so the recompute refuses it instead of quieting a corrupt file.
+    """
+    thresholds = frozen.get("thresholds")
+    environ = {
+        threshold_variable(kind): repr(
+            thresholds.get(kind) if isinstance(thresholds, Mapping) else None
+        )
+        for kind in THRESHOLD_KINDS
     }
+    environ[STATE_BYTES_VARIABLE] = str(frozen.get("stateBytes"))
+    environ[STATE_BYTES_SECOND_VARIABLE] = str(frozen.get("stateBytesSecond"))
+    environ[TIMEOUT_VARIABLE] = str(frozen.get("timeoutSeconds"))
+    return environ
 
 
 def validate_config(value: Any, document: Mapping[str, Any]) -> List[str]:
@@ -578,19 +605,25 @@ def validate_config(value: Any, document: Mapping[str, Any]) -> List[str]:
             details.append("the frozen configuration is missing the field: " + key)
     frozen = value.get("config")
     payload = value.get("sealed")
+    resolved: Optional[Dict[str, Any]] = None
     if not _is_record(frozen):
         details.append("config must be a JSON object")
     else:
-        for key in _unknown_fields(frozen, FROZEN_KEYS):
-            details.append("config carries the unknown field: " + key)
-        for key in FROZEN_KEYS:
-            if key not in frozen:
-                details.append("config is missing the field: " + key)
-        again = frozen_configuration(frozen_environment(frozen))
-        if isinstance(again, Failure):
-            details.append(again.detail)
-        elif canonical_json(again.value) != canonical_json(frozen):
-            details.append("config does not hold the four frozen values")
+        normalized = normalized_frozen(frozen)
+        if isinstance(normalized, Failure):
+            details.append(normalized.detail)
+        else:
+            resolved = normalized.value
+            for key in _unknown_fields(resolved, FROZEN_KEYS):
+                details.append("config carries the unknown field: " + key)
+            for key in FROZEN_KEYS:
+                if key not in resolved:
+                    details.append("config is missing the field: " + key)
+            again = frozen_configuration(frozen_environment(resolved))
+            if isinstance(again, Failure):
+                details.append(again.detail)
+            elif canonical_json(again.value) != canonical_json(resolved):
+                details.append("config does not hold the four frozen values")
     if not _is_record(payload):
         details.append("sealed must be a JSON object")
         return details
@@ -601,8 +634,15 @@ def validate_config(value: Any, document: Mapping[str, Any]) -> List[str]:
             details.append("sealed is missing the field: " + key)
     if payload.get("command") != "init":
         details.append("sealed is not an init payload")
-    if payload.get("config") != frozen:
+    sealed_config = payload.get("config")
+    if resolved is None or _frozen_shape(sealed_config) != _frozen_shape(frozen):
         details.append("sealed does not carry the frozen values")
+    else:
+        sealed_normalized = normalized_frozen(sealed_config)
+        if isinstance(sealed_normalized, Failure) or canonical_json(
+            sealed_normalized.value
+        ) != canonical_json(resolved):
+            details.append("sealed does not carry the frozen values")
     repo = document.get("repo")
     if not _is_record(repo):
         details.append("the run document carries no repository")
@@ -644,7 +684,10 @@ def read_config(
         return Failure(
             "STORE_INCONSISTENT", "the frozen configuration is not canonical JSON"
         )
-    return Pass(dict(parsed["config"]))
+    normalized = normalized_frozen(parsed["config"])
+    if isinstance(normalized, Failure):
+        return normalized
+    return Pass(normalized.value)
 
 
 def decision_environment(
@@ -982,7 +1025,7 @@ def command_init(
             "TICKET_INVALID", "the run request that opens a run declares no resolvedFindings"
         )
     document = initial_document(parsed.value, manifest, plan_text.value, measured.value)
-    resolved_config = decision_configuration(os.environ)
+    resolved_config = frozen_configuration(os.environ)
     if isinstance(resolved_config, Failure):
         return refuse(resolved_config.code, resolved_config.detail)
     frozen = resolved_config.value
@@ -3002,8 +3045,8 @@ OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
 }
 
 OPERATION_CRITERIA: Mapping[str, str] = {
-    "allow": "allow when every guard of the operation passed and the evidence is the evidence the run registered",
-    "deny": "deny when the operation changes evidence the run did not approve, removes what it still needs, or reaches a ref, a remote or a global tool the run did not approve",
+    "allow": "allow when the operation is the one the approved step needs and touches nothing the goal forbids",
+    "deny": "deny when the operation reaches a path, a ref, a remote or a global tool the approved plan and goal did not authorize",
 }
 
 PATH_PATTERN = re.compile(r"[*?\[\]]")
@@ -4325,37 +4368,53 @@ def operation_action(operation: Operation) -> str:
 
 
 def operation_question(
-    operation: Operation, frozen: Mapping[str, Any]
+    operation: Operation, frozen: Mapping[str, Any], guard: Mapping[str, Any]
 ) -> DecisionQuestion:
     """Return the one question of an operation, written by code and never by a model."""
-    evidence = (
-        "state "
-        + str(frozen.get("state", ""))
-        + ", branch "
+    instructions = (
+        operation.operationId
+        + ": "
+        + operation_action(operation)
+        + ". branch "
         + str(frozen.get("branch", ""))
         + ", head "
         + str(frozen.get("head", ""))
         + ", base "
         + str(frozen.get("base", ""))
-        + ", "
-        + str(len(frozen.get("paths", ())))
-        + " measured path(s), diff "
-        + str(frozen.get("diffSha256", ""))
-        + ", check "
-        + str(frozen.get("checkSha256", ""))
-        + ", tree clean "
-        + str(frozen.get("clean", ""))
+        + ". guards: "
+        + guard_evidence_text(guard)
+        + "."
     )
-    return DecisionQuestion(
-        operation.operationId + ": " + operation_action(operation) + ". evidence: " + evidence,
-        dict(OPERATION_CRITERIA),
-    )
+    facts = operation_facts(operation, frozen)
+    if facts:
+        instructions = instructions + " " + "; ".join(facts) + "."
+    return DecisionQuestion(instructions, dict(OPERATION_CRITERIA))
+
+
+def operation_facts(operation: Operation, frozen: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return what the question of one operation says beyond the action and the guard."""
+    if isinstance(operation, Commit):
+        return (
+            "measured paths: " + ", ".join(str(path) for path in frozen.get("paths", ())),
+            "their diff travels in the state",
+        )
+    if isinstance(operation, OpenPr):
+        return (
+            "the pull request body is the file " + operation.bodyFile,
+            "and is one entry of the state diff",
+        )
+    return ()
 
 
 def operation_diff(
     document: Mapping[str, Any], operation: Operation, frozen: Mapping[str, Any], git: GitRunner
 ) -> Tuple[DiffFile, ...]:
     """Return the diff files the seat sees, one whole file at a time."""
+    if isinstance(operation, OpenPr):
+        body = frozen.get("body")
+        if isinstance(body, str) and body != "":
+            return (DiffFile(operation.bodyFile, body),)
+        return ()
     if not isinstance(operation, Commit):
         return ()
     base = str(frozen.get("base", ""))
@@ -4402,7 +4461,7 @@ def operation_metadata(
             ],
         },
         "evidence": {
-            key: str(frozen.get(key, "")) for key in ("branch", "head", "base", "checkSha256")
+            key: str(frozen.get(key, "")) for key in ("branch", "head", "base")
         },
     }
 
@@ -4431,7 +4490,7 @@ def operation_open_projection(
     run_dir: str,
     document: Mapping[str, Any],
     operation: Operation,
-    frozen: Mapping[str, Any],
+    guard: OperationGuard,
     git: GitRunner,
 ) -> Union[Pass[Any], Failure]:
     """Return the state the seat reads first, under the budget the run froze in init."""
@@ -4444,18 +4503,23 @@ def operation_open_projection(
     return operation_state(
         document,
         operation,
-        frozen,
+        guard.frozen,
         git,
         budget.value,
-        {operation.operationId: operation_question(operation, frozen)},
+        {
+            operation.operationId: operation_question(
+                operation, guard.frozen, guard_document(guard)
+            )
+        },
         1,
     )
 
 
 def projection_document(projection: Any) -> Dict[str, Any]:
-    """Return one projection as the document the run records, its state included."""
+    """Return one projection as the document the run records, its state and its questions included."""
     document = dict(projection.record.as_document())
     document["state"] = projection.state
+    document["questions"] = dict(projection.questions)
     return document
 
 
@@ -4481,20 +4545,17 @@ def second_pass_question(
     first: DecisionQuestion,
     omitted: Tuple[str, ...],
     patches: Mapping[str, str],
-    guard_detail: str,
 ) -> DecisionQuestion:
     """Return the second question of the same seat, written by code over more evidence.
 
     The template adds the complete diff of the files the first pass left out and the
-    criterion of each vote on its own. The votes stay the two the first question
-    asked, and the guard evidence the question did not carry is appended here.
+    criterion of each vote on its own. The votes stay the two the first question asked.
     """
     criteria = {label: label + ": " + first.criteria[label] for label in VOTE_LABELS}
     complete = "; ".join(path + ": " + patches[path] for path in omitted if path in patches)
     instructions = (
         first.instructions
         + " Second pass of the same question, over more evidence."
-        + " Guard evidence: " + guard_detail + "."
         + " Files the first pass left out, complete: "
         + (complete if complete else "none") + "."
         + " Criterion of each label, on its own: "
@@ -4633,7 +4694,7 @@ def operation_open_locked(
             guard=guard_doc,
             paths=repository_paths(list(guard.frozen.get("paths", ()))),
         )
-    projected = operation_open_projection(run_dir, document, operation, guard.frozen, git)
+    projected = operation_open_projection(run_dir, document, operation, guard, git)
     if isinstance(projected, Failure):
         return reject_transition(
             run_dir,
@@ -4724,7 +4785,7 @@ def pass_two_stage(pass_number: int) -> str:
 
 
 def guard_evidence_text(guard: Mapping[str, Any]) -> str:
-    """Return the guard of a frozen operation as the one line a second question carries."""
+    """Return the guard of a frozen operation as the one line a question carries."""
     checks = guard.get("checks")
     entries = tuple(
         entry for entry in (checks if isinstance(checks, list) else ()) if _is_record(entry)
@@ -4732,7 +4793,7 @@ def guard_evidence_text(guard: Mapping[str, Any]) -> str:
     named = ", ".join(
         str(entry.get("name", "")) + " " + str(entry.get("status", "")) for entry in entries
     )
-    return str(guard.get("status", "")) + " (" + named + ")"
+    return named if named else "none"
 
 
 @dataclass(frozen=True)
@@ -4836,7 +4897,7 @@ def operation_pass(
     before any call, and the analyst answers it.
     """
     frozen = pending.get("frozen") or {}
-    first = operation_question(operation, frozen)
+    first = operation_question(operation, frozen, pending.get("guard") or {})
     if pass_number == 1:
         return Pass((dict(pending["projection"]), first))
     git = SubprocessGitRunner(document["repo"]["dir"])
@@ -4846,9 +4907,7 @@ def operation_pass(
         else pending["projection"]
     )
     omitted, patches = omission_patches(previous, operation_diff(document, operation, frozen, git))
-    question = second_pass_question(
-        first, omitted, patches, guard_evidence_text(pending.get("guard") or {})
-    )
+    question = second_pass_question(first, omitted, patches)
     projected = operation_state(
         document, operation, frozen, git, budget, {operation.operationId: question}, 2
     )
@@ -5094,6 +5153,9 @@ def operation_decide_locked(
     config = config_from_environment(environment.value, response_file is not None)
     if isinstance(config, Failure):
         return refuse(config.code, config.detail)
+    threshold = threshold_for(config.value, operation.kind)
+    if isinstance(threshold, Failure):
+        return refuse(threshold.code, threshold.detail)
     prepared = operation_pass(document, operation, pending, escalation, pass_number, budget.value)
     if isinstance(prepared, SecondPassRefused):
         stage = pass_two_stage(pass_number)
@@ -5128,7 +5190,7 @@ def operation_decide_locked(
     )
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    decided = decide(built.value, config.value.threshold, decision_transport(response_file, config.value))
+    decided = decide(built.value, threshold.value, decision_transport(response_file, config.value))
     attempts = dict(document["attempts"])
     attempts["decision"] += 1
     projections = list(escalation["projections"]) + [projection]
@@ -5311,9 +5373,7 @@ def plan_question(
         question_id
         + ": resolve the plan question the run declared before implementation. paths an answer may choose: "
         + (", ".join(extension) if extension else "none")
-        + ". approved plan "
-        + str(document["approvedPlanSha256"])
-        + ", branch "
+        + ". branch "
         + str(document["repo"]["branch"])
         + ", base "
         + str(document["workspace"]["baseCommit"])
@@ -5341,7 +5401,6 @@ def plan_metadata(
         "pass": pass_number,
         "scope": "plan",
         "plan": {
-            "sha256": document["approvedPlanSha256"],
             "step": plan_number(document),
             "paths": list(extension),
         },
@@ -5519,6 +5578,9 @@ def plan_decide_locked(
     config = config_from_environment(environment.value, response_file is not None)
     if isinstance(config, Failure):
         return refuse(config.code, config.detail)
+    threshold = threshold_for(config.value, PLAN_KIND)
+    if isinstance(threshold, Failure):
+        return refuse(threshold.code, threshold.detail)
     open_ids = tuple(question_id for question_id in ids if question_id not in settled)
     git = SubprocessGitRunner(document["repo"]["dir"])
     previous: Mapping[str, Any] = {}
@@ -5538,10 +5600,7 @@ def plan_decide_locked(
         omitted, patches = omission_patches(previous, plan_diff(document, paths.value, git))
         questions = {
             question_id: second_pass_question(
-                plan_question(question_id, document, paths.value),
-                omitted,
-                patches,
-                "the batch of plan questions has no guard of its own",
+                plan_question(question_id, document, paths.value), omitted, patches
             )
             for question_id in open_ids
         }
@@ -5584,7 +5643,7 @@ def plan_decide_locked(
     )
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    decided = decide(built.value, config.value.threshold, decision_transport(response_file, config.value))
+    decided = decide(built.value, threshold.value, decision_transport(response_file, config.value))
     attempts = dict(document["attempts"])
     attempts["decision"] += 1
     projections = list(escalation["projections"]) + [projection]
