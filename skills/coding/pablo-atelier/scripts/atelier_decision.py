@@ -412,6 +412,16 @@ def project_state(
             + str(budget_bytes)
             + " bytes",
         )
+    questions_size = byte_size(canonical_json(_questions_document(resolved)))
+    if questions_size > budget_bytes:
+        return Failure(
+            "EVIDENCE_TOO_LARGE",
+            "the questions alone are "
+            + str(questions_size)
+            + " bytes, the budget is "
+            + str(budget_bytes)
+            + " bytes",
+        )
     included: Tuple[DiffFile, ...] = ()
     for item in ordered:
         candidate = included + (item,)

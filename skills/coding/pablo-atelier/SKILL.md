@@ -191,8 +191,8 @@ the files the first pass left out and the criterion of each label on its own; th
 carries travels in the first pass. The script refuses pass 2 and moves the batch to the analyst, which answers
 with the evidence pass 1 sent, in both causes: the projection that did not grow, refused with
 `INVALID_TRANSITION`, and the projection that could not be built at all under the frozen second budget,
-refused with the code that projection carries, `EVIDENCE_TOO_LARGE` when the fixed metadata alone does not
-fit under the budget. Either cause pays no call, and the refusal is not terminal. `implement-start` refuses
+refused with the code that projection carries, `EVIDENCE_TOO_LARGE` when the fixed metadata alone or
+the question of the pass does not fit under the budget. Either cause pays no call, and the refusal is not terminal. `implement-start` refuses
 a run whose batch is still open with `DECISION_PENDING`.
 
 ### 5. Implementation
@@ -498,6 +498,7 @@ execution without a post-state that says the first one did not happen.
 |---|---|
 | a guard is red | refuses the transition with the code of the guard (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `STORE_INCONSISTENT`, `EVIDENCE_TOO_LARGE`, `TOOL_REFUSED`) and commits the receipt; no model is asked and no effect runs |
 | the fixed metadata alone exceeds the byte budget | `EVIDENCE_TOO_LARGE` before a request is built, so no call is paid |
+| the question of a pass exceeds the byte budget | `EVIDENCE_TOO_LARGE` before a request is built, so no call is paid |
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
 | the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |

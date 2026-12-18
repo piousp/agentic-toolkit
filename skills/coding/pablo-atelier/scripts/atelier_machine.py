@@ -559,7 +559,12 @@ def normalized_frozen(frozen: Mapping[str, Any]) -> Union[Pass[Dict[str, Any]], 
         return Failure(
             "STORE_INCONSISTENT", "config.threshold must be a finite number, got " + repr(value)
         )
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return Failure(
+            "STORE_INCONSISTENT", "config.threshold must be a finite number, got " + repr(value)
+        )
     if not math.isfinite(number):
         return Failure(
             "STORE_INCONSISTENT", "config.threshold must be a finite number, got " + repr(value)

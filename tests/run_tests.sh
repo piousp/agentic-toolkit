@@ -20636,7 +20636,7 @@ try:
     # The answer file does not exist: a call would have said so, so this refusal pays nothing.
     status, output, error = decide(ctx, os.path.join(base, "no-such-answer.json"), "2", "D-2")
     check(status == 1, "T125: the second pass that cannot be projected exited " + str(status) + ": " + repr(output))
-    check(code_of(output) == "INVALID_TRANSITION", "T125: the second pass that cannot be projected carries " + repr(code_of(output)))
+    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T125: the second pass that cannot be projected carries " + repr(code_of(output)))
     check("analyst" in reason_of(output), "T125: the refusal names no consequence: " + repr(reason_of(output)))
     document = document_of(ctx["run"])
     check(escalation_of(document)["stage"] == "analyst", "T125: the refused second pass leaves the escalation at " + repr(escalation_of(document)["stage"]))
@@ -20694,7 +20694,7 @@ try:
         ctx["run"], "plan-decide", "--pass", "2", "--response-file", os.path.join(base, "no-such-answer.json"), request_id="P-2"
     )
     check(status == 1, "T126: the second batch pass that cannot be projected exited " + str(status) + ": " + repr(output))
-    check(code_of(output) == "INVALID_TRANSITION", "T126: the second batch pass that cannot be projected carries " + repr(code_of(output)))
+    check(code_of(output) == "EVIDENCE_TOO_LARGE", "T126: the second batch pass that cannot be projected carries " + repr(code_of(output)))
     check("analyst" in reason_of(output), "T126: the refusal names no consequence: " + repr(reason_of(output)))
     document = document_of(ctx["run"])
     decision = document["planDecision"]
@@ -27517,6 +27517,30 @@ try:
     check(refused.code == "DECISION_INVALID", "T160: an out-of-range threshold carries " + repr(refused.code))
     check(out_of_range.calls == 0, "T160: the transport was called " + str(out_of_range.calls))
 
+    for boundary, value in (
+        ("boolean", True),
+        ("nan", float("nan")),
+        ("inf", float("inf")),
+    ):
+        counted_boundary = CountedTransport()
+        boundary_refused = decision.decide(
+            built.value, decision.Threshold("plan", value), counted_boundary
+        )
+        check(
+            isinstance(boundary_refused, decision.Failure),
+            "T160: the " + boundary + " threshold decided " + repr(boundary_refused),
+        )
+        check(
+            boundary_refused.code == "DECISION_INVALID",
+            "T160: the " + boundary + " threshold carries " + repr(boundary_refused.code),
+        )
+        check(
+            counted_boundary.calls == 0,
+            "T160: the " + boundary + " threshold called the transport "
+            + str(counted_boundary.calls)
+            + " time(s)",
+        )
+
     pushed = decision.threshold_for(config.value, "push")
     check(isinstance(pushed, decision.Pass), "T160: the push family was refused: " + repr(pushed))
     check(pushed.value.value == 0.85, "T160: the push threshold is " + repr(pushed.value.value))
@@ -27689,8 +27713,10 @@ try:
         "T161: the receipt records " + repr(decided.value.as_document()),
     )
 
-    # A legacy number that is not a number, both shapes at once and two shapes in one file
-    # are a store that cannot be read.
+    # A legacy number that is not a number, both shapes at once, two shapes in one file, a
+    # sealed family whose number is another one, a boolean threshold and an integer no float
+    # holds are a store that cannot be read.
+    moved_families = dict(families, thresholds=dict(families["thresholds"], push=0.88))
     for name, frozen, payload_frozen in (
         ("not-a-number", dict(legacy, threshold="0.77"), dict(legacy, threshold="0.77")),
         (
@@ -27699,6 +27725,9 @@ try:
             dict(legacy, thresholds={kind: THRESHOLD for kind in FAMILIES}),
         ),
         ("mixed", legacy, families),
+        ("sealed-differs", moved_families, families),
+        ("boolean", dict(legacy, threshold=True), dict(legacy, threshold=True)),
+        ("huge", dict(legacy, threshold=10 ** 400), dict(legacy, threshold=10 ** 400)),
     ):
         directory, document = run_dir_of(name, frozen, payload_frozen)
         refused = machine.read_config(directory, document)
@@ -27717,6 +27746,255 @@ try:
 finally:
     shutil.rmtree(base, ignore_errors=True)
 '
+
+expect "atelier projection T162: a question over the pass budget is refused before any call" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c '
+import json
+
+import atelier_decision as decision
+import atelier_machine as machine
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+class CountedTransport:
+    """A transport that records whether the seat was reached at all."""
+
+    source = "response-file"
+
+    def __init__(self):
+        self.calls = 0
+
+    def fetch(self, request):
+        self.calls += 1
+        return decision.Failure("MODEL_UNAVAILABLE", "the transport was called")
+
+
+def canonical(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+criteria = {
+    "allow": "The step stays inside the approved paths.",
+    "deny": "The step leaves the approved paths.",
+}
+first = decision.DecisionQuestion(
+    instructions="Decide whether step 2 may land.", criteria=criteria
+)
+metadata = {"step": 2, "seam": "T162 question budget"}
+patch = "+" + "x" * 4000 + "\n"
+files = (decision.DiffFile("src/a.py", patch),)
+opening = decision.ProjectionInput(metadata=metadata, questions={"q1": first}, diff=files)
+
+projected = decision.project_state(opening, 1024)
+check(
+    isinstance(projected, decision.Pass),
+    "T162: the first projection was refused: " + repr(projected),
+)
+check(
+    projected.value.record.omittedFiles == ("src/a.py",),
+    "T162: the first pass cut " + repr(projected.value.record.omittedFiles),
+)
+
+second = machine.second_pass_question(first, ("src/a.py",), {"src/a.py": patch})
+document = {
+    "q1": {
+        "type": "choice",
+        "instructions": second.instructions,
+        "criteria": dict(second.criteria),
+    }
+}
+size = len(canonical(document).encode("utf-8"))
+check(
+    size > 1024,
+    "T162: the second question weighs " + str(size) + " bytes, the budget is 1024 bytes",
+)
+second_input = decision.ProjectionInput(
+    metadata=metadata, questions={"q1": second}, diff=files
+)
+
+refused = decision.project_state(second_input, 1024)
+check(
+    isinstance(refused, decision.Failure),
+    "T162: the over-budget question was projected anyway: " + repr(refused),
+)
+check(
+    refused.code == "EVIDENCE_TOO_LARGE",
+    "T162: the question refusal carries " + repr(refused.code),
+)
+check(
+    refused.detail == "the questions alone are " + str(size) + " bytes, the budget is 1024 bytes",
+    "T162: the question refusal detail is " + repr(refused.detail),
+)
+
+at_boundary = decision.project_state(second_input, size)
+check(
+    isinstance(at_boundary, decision.Pass),
+    "T162: the question at the budget was refused: " + repr(at_boundary),
+)
+over_boundary = decision.project_state(second_input, size - 1)
+check(
+    isinstance(over_boundary, decision.Failure),
+    "T162: the question one byte over the budget was projected: " + repr(over_boundary),
+)
+check(
+    over_boundary.code == "EVIDENCE_TOO_LARGE",
+    "T162: the one byte over the budget carries " + repr(over_boundary.code),
+)
+
+config = decision.config_from_environment({}, use_response_file=True)
+check(
+    isinstance(config, decision.Pass), "T162: the config was refused: " + repr(config)
+)
+counted = CountedTransport()
+unpaid = decision.decide_projected(
+    config.value,
+    "plan",
+    2,
+    {"ATELIER_DECISION_STATE_BYTES_SECOND": "1024"},
+    second_input,
+    counted,
+)
+check(
+    isinstance(unpaid, decision.Failure),
+    "T162: the over-budget second pass decided " + repr(unpaid),
+)
+check(
+    unpaid.code == "EVIDENCE_TOO_LARGE",
+    "T162: the over-budget second pass carries " + repr(unpaid.code),
+)
+check(
+    unpaid.detail == refused.detail,
+    "T162: the second pass refusal detail is " + repr(unpaid.detail),
+)
+check(counted.calls == 0, "T162: the transport was called " + str(counted.calls) + " time(s)")
+print(
+    "a question over the pass budget is refused before any file enters the state and before any call"
+)
+'
+
+expect "atelier escalation T163: the plan batch decides at the plan family's threshold" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t163-")
+try:
+    # The run freezes its thresholds at init, so both families are set before it opens.
+    os.environ["ATELIER_DECISION_THRESHOLD_PLAN"] = "0.80"
+    os.environ["ATELIER_DECISION_THRESHOLD_COMMIT"] = "0.70"
+    ctx = open_run(base, "plan-family", questions=("Q-1",))
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T163: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    answer_path = os.path.join(base, "plan-answer.json")
+    write_json(
+        answer_path,
+        {
+            "answers": {
+                "Q-1": {
+                    "probabilities": {"allow": 0.75, "deny": 0.20},
+                    "choice": "uncertain",
+                    "confidence": 0.5,
+                    "joint": 0.5,
+                }
+            }
+        },
+    )
+    status, output, error = change(
+        ctx["run"], "plan-decide", "--pass", "1", "--response-file", answer_path, request_id="P-1"
+    )
+    check(status == 1, "T163: the batch pass exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    check(code_of(output) == "DECISION_PENDING", "T163: the batch pass carries " + repr(code_of(output)))
+    evidence = json.loads(output)["decision"]
+    check(evidence["threshold"] == 0.80, "T163: the receipt threshold is " + repr(evidence["threshold"]))
+    check(
+        evidence["thresholdKind"] == "plan",
+        "T163: the receipt family is " + repr(evidence["thresholdKind"]),
+    )
+    document = document_of(ctx["run"])
+    batch = document["planDecision"]
+    check(batch["labels"] == {}, "T163: the uncertain batch settled " + repr(batch["labels"]))
+    check(
+        batch["escalation"]["stage"] == "pass-2",
+        "T163: the uncertain batch is at " + repr(batch["escalation"]["stage"]),
+    )
+    check(
+        document["attempts"]["decision"] == 1,
+        "T163: the batch pass spent " + repr(document["attempts"]["decision"]),
+    )
+    print("the batch of plan questions decides at the plan family, so an allow of 0.75 stays uncertain")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier operation T164: a non-commit operation decides at its own family's threshold" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_operation_python"'
+base = tempfile.mkdtemp(prefix="atelier-operation-t164-")
+try:
+    # The run freezes its thresholds at init, so both families are set before it opens.
+    os.environ["ATELIER_DECISION_THRESHOLD_DELETE"] = "0.93"
+    os.environ["ATELIER_DECISION_THRESHOLD_COMMIT"] = "0.70"
+    operation = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    ctx = open_run(
+        base,
+        allowed=("src", "notes.txt"),
+        operations=(operation,),
+        files={"src/keep.py": "def keep():\n    return 1\n"},
+    )
+    status, output, error = change(ctx["run"], "baseline", request_id="B-1")
+    check(status == 0, "T164: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error))
+    operation_path = os.path.join(base, "delete.json")
+    write_json(operation_path, operation)
+    status, output, error = change(
+        ctx["run"], "operation-open", "--operation", operation_path, request_id="O-1"
+    )
+    check(
+        status == 0,
+        "T164: the delete could not open: " + str(status) + " " + repr(output) + " " + repr(error),
+    )
+    answer_path = response_file(base, "delete-answer.json", {"O-1": answer(("allow", 0.80), ("deny", 0.05))})
+    status, output, error = decide(ctx, "O-1", answer_path)
+    check(status == 1, "T164: the delete decide exited " + str(status) + ": " + repr(output))
+    check(code_of(output) == "DECISION_PENDING", "T164: the delete decide carries " + repr(code_of(output)))
+    pending = document_of(ctx["run"])["pendingOperation"]
+    recorded = pending["decisions"][0]
+    check(recorded["threshold"] == 0.93, "T164: the receipt threshold is " + repr(recorded["threshold"]))
+    check(
+        recorded["thresholdKind"] == "delete",
+        "T164: the receipt family is " + repr(recorded["thresholdKind"]),
+    )
+    check(recorded["labels"] == {"O-1": "uncertain"}, "T164: the receipt labels are " + repr(recorded["labels"]))
+    check(pending["intent"] is None, "T164: the uncertain delete recorded an intent")
+    check(git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T164: the uncertain delete moved HEAD")
+    print("a delete opened on a baselined run decides at the delete family, so an allow of 0.80 stays uncertain")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
+
+expect "atelier escalation T165: the machine's operation question carries the measured guards on both passes" 0 \
+  env PYTHONPATH="$atelier_scripts" python3 -c "$atelier_escalation_python"'
+base = tempfile.mkdtemp(prefix="atelier-escalation-t165-")
+try:
+    ctx = escalated_run(base, "guarded-question")
+    open_commit(ctx)
+    pending = document_of(ctx["run"])["pendingOperation"]
+    expected = ", ".join(
+        entry["name"] + " " + entry["status"] for entry in pending["guard"]["checks"]
+    )
+    check(expected != "", "T165: the recorded guard carries no check: " + repr(pending["guard"]))
+    first = pending["projection"]["questions"]["O-1"]["instructions"]
+    check("guards: " + expected + "." in first, "T165: the first question reads " + repr(first))
+    check("guards: none." not in first, "T165: the first question carries no measured guard: " + repr(first))
+    escalated = escalate_to_analyst(ctx)
+    second = escalated["escalation"]["projections"][1]["questions"]["O-1"]["instructions"]
+    check("guards: " + expected + "." in second, "T165: the second question reads " + repr(second))
+    check("guards: none." not in second, "T165: the second question carries no measured guard: " + repr(second))
+    print("the operation question carries the measured guards on the first and on the second pass")
+finally:
+    shutil.rmtree(base, ignore_errors=True)
+' "$ROOT" "$atelier_fix"
 
 # --- summary ---
 if [ -s "$nf_log" ]; then
