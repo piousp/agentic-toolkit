@@ -1124,10 +1124,21 @@
     "openedAt": "2026-01-01T00:00:12Z"
   },
   "review": {
-    "objective": "1111111111111111111111111111111111111111..3333333333333333333333333333333333333333",
+    "objective": "2222222222222222222222222222222222222222..3333333333333333333333333333333333333333",
     "base": "1111111111111111111111111111111111111111",
+    "rangeBase": "2222222222222222222222222222222222222222",
     "head": "3333333333333333333333333333333333333333",
     "round": 2,
+    "confirms": [
+      {
+        "round": 1,
+        "id": "H1",
+        "severity": "HIGH",
+        "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
+        "title": "the fixture finding"
+      }
+    ],
+    "findings": [],
     "outDir": "/run/atelier/PR-1/review",
     "workDir": "/run/atelier/PR-1/review/round-2",
     "verdict": "PASS",
@@ -1142,7 +1153,7 @@
       "FYI": 0
     },
     "gate": "clean",
-    "itemsSha256": "f9b73ae842671bf2df21febbf713d210fd5ded18b362dead94a390eb5fea71fe"
+    "itemsSha256": "f27bd0c9e171bc22f1a136b629fc6b2ecf8288c0a1b47712f2c1e3e1bd825d9b"
   },
   "pendingOperation": null,
   "verdict": "verified"

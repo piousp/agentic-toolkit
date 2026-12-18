@@ -62,29 +62,26 @@ plans) lives in the session worklog outside this repository; this file is the po
 
 ## What is still open
 
-1. **D31 step 7**: let `pr-body` project a ledger whose review record read a delta range
-   (`rangeBase`, `confirms`, `objective == rangeBase..head`); one case; the lock is the ledger
-   fixture and the invariants in `atelier_pr_body.py`.
-2. **D32, the decision seat**: the plan is written but not implemented. Model answers only
+1. **D32, the decision seat**: the plan is written but not implemented. Model answers only
    `allow`/`deny`, `uncertain` is computed by code from the threshold; the question text carries
    measured facts instead of hashes and counts; one threshold per family frozen at init
    (plan and commit 0.70, push and open-pr 0.85, delete, rebase and global-install 0.93, each
    overridable by `ATELIER_DECISION_THRESHOLD_<KIND>`, the retired single name refused); the
    state carries metadata and diff only and the questions travel once.
-3. **Plan 2 steps 5 to 9, `pablo-retro`**: the ledger count with the three-run repetition rule,
+2. **Plan 2 steps 5 to 9, `pablo-retro`**: the ledger count with the three-run repetition rule,
    the seal of analyst proposals over seven closed categories, the guardrail inspection that
    finds unwired or broken checks before new ones, the integration as a step after closing the
    atelier, and the publication (README, the T60 gate case in the runner, the cases annex, index
    regeneration and the changelog).
-4. **Plan 2 step 4 residue**: the open-pr operation freezes `body` and `bodySha256`, but
+3. **Plan 2 step 4 residue**: the open-pr operation freezes `body` and `bodySha256`, but
    `evidenceSha256` is not recorded in the operation guard or receipt, and the T68 to T70 labels
    do not exist as such (the behavior is covered under other labels).
-5. **L3**: `check_changelog.py --base` exists and no hook or CI job calls it.
-6. **B, the authority in the goal**: plan only. Plan approval is still a prose field in the run
+4. **L3**: `check_changelog.py --base` exists and no hook or CI job calls it.
+5. **B, the authority in the goal**: plan only. Plan approval is still a prose field in the run
    request. The plan adds a closed projection in `goal.md`, coverage of success criteria decided
    by the seat, per-goal containment of paths and check, and the retirement of the free
    `approval` field.
-7. **The review round cost** (diagnosed by the operator, for a later session): a single `MEDIUM`
+6. **The review round cost** (diagnosed by the operator, for a later session): a single `MEDIUM`
    from one of the three reviewers blocks the gate, and each repair round re-reads the whole
    range until now, so a test-coverage gap costs a full round and a repair cycle (AC-9, AC-11,
    AC-13). D31's delta rounds and resolution confirmations replace the re-read; whether `MEDIUM`
