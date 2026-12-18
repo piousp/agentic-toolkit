@@ -7,6 +7,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/fixtures/pablo-atelier/pr-body/body.md`, `tests/fixtures/pablo-atelier/pr-body/ledger.json`, `tests/run_tests.sh`: the pr-body decision line renders the probability labels the receipt itself carries and prints `none` when it carries none, the pr-body ledger fixture and its golden body spell two-vote receipts, T154 pins the decision line, and an answer that scores neither vote is refused with `MODEL_OUTPUT_INVALID` in the words the skill and its README state.
+- `docs/atelier-handoff.md`: the open list records D32 at step 1 of 4, the AC-16 and AC-17 rows join the table, and the seat's three-option defect leaves the list.
 
 ## 2026-12-17
 

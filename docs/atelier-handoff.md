@@ -59,12 +59,15 @@ plans) lives in the session worklog outside this repository; this file is the po
 | AC-13 | failed, budget | D31 steps 1 to 3 implemented in 3 commits; round 3 left 4 MEDIUM, all test coverage |
 | AC-14 | completed/verified | closes those 4 MEDIUM in place; suite at 737 cases |
 | AC-15 | completed/verified, two repairs | D31 steps 4 to 6 (delta rounds, confirmations, review skill); suite at 750 cases |
+| AC-16 | blocked, repair-open, rev 11 | D32 step 1 (`ddc1544`); round 1 left B1 on the pr-body decision line |
+| AC-17 | completed/verified | closes B1 (`84c05cf`) in place; suite at 1314 cases |
 
 ## What is still open
 
-1. **D32, the decision seat**: the plan is written but not implemented. Model answers only
-   `allow`/`deny`, `uncertain` is computed by code from the threshold; the question text carries
-   measured facts instead of hashes and counts; one threshold per family frozen at init
+1. **D32, the decision seat**: step 1 landed in `ddc1544`; the model now answers only
+   `allow`/`deny` and `uncertain` is computed by code from the threshold and an exact tie. Still
+   open: the question text carries measured facts instead of hashes and counts; one threshold per
+   family frozen at init
    (plan and commit 0.70, push and open-pr 0.85, delete, rebase and global-install 0.93, each
    overridable by `ATELIER_DECISION_THRESHOLD_<KIND>`, the retired single name refused); the
    state carries metadata and diff only and the questions travel once.
@@ -97,8 +100,6 @@ plans) lives in the session worklog outside this repository; this file is the po
   `path == area or path.startswith(area + "/")`, so nothing inside such a path ever matches and
   the guard refuses every file of that directory with `DIFF_OUTSIDE_PATHS` (AC-8).
 - A `C-1`-shaped request id reused as an operation id is the same collision as above.
-- The seat still splits its mass over three options while a threshold of 0.70 applies, which is
-  what D32 removes.
 
 ## Where the evidence lives
 
