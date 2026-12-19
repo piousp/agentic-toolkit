@@ -1,0 +1,1144 @@
+"""Cases for the run document of pablo-atelier."""
+
+import hashlib
+import json
+import os
+import sys
+
+from atelier.helpers import FIXTURES, SCRIPTS, git, script
+
+MACHINE = SCRIPTS / "atelier_machine.py"
+machine = script("atelier_machine")
+decision = script("atelier_decision")
+
+
+def machine_run(run, run_dir, *args):
+    """Run one atelier_machine command and return its exit code and the two streams it wrote."""
+    result = run(
+        [sys.executable, str(MACHINE), str(run_dir), *args],
+        env={"PYTHONPATH": str(SCRIPTS)},
+    )
+    return result.code, result.out, result.err
+
+
+def write_json(path, document):
+    """Write one JSON document with the indentation the cases write a request with."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def refusal_code(output):
+    """The error code one refusal printed, or the fact that no error document was printed."""
+    try:
+        return json.loads(output)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+def base_repo(base):
+    """The repository the run measures: one branch and one base commit holding notes.txt."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    return repo, git(repo, "rev-parse", "HEAD")
+
+
+def approved_plan(base):
+    """Copy the fixture plan into the case's directory and return its path and its bytes."""
+    plan_bytes = (FIXTURES / "plan.txt").read_bytes()
+    plan_path = os.path.join(base, "plan.txt")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan_bytes)
+    return plan_path, plan_bytes
+
+
+def manifest_for(plan_bytes, head, check=None):
+    """The run request the cases seal: one approved plan, one step and one workspace."""
+    if check is None:
+        check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+    return {
+        "schemaVersion": 1,
+        "runId": "run-fixture",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": check,
+        },
+        "step": {
+            "number": 5,
+            "ticket": {
+                "id": "T-5",
+                "title": "run document",
+                "objective": "close the run document",
+                "testIntent": "a corrupt document is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 run-document",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": [],
+        "operations": [],
+    }
+
+
+def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_path):
+    """atelier state T25: init seals the approved plan and emits the first full receipt"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    manifest = manifest_for(plan_bytes, head)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T25: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    document_keys = (
+        "schemaVersion",
+        "runId",
+        "repo",
+        "request",
+        "requestSha256",
+        "approvedPlanText",
+        "approvedPlanSha256",
+        "approval",
+        "workspace",
+        "state",
+        "revision",
+        "receipts",
+        "attempts",
+        "planDecision",
+        "attempt",
+        "review",
+        "pendingOperation",
+        "verdict",
+    )
+    assert sorted(document) == sorted(document_keys), (
+        "T25: the document carries " + repr(sorted(document))
+    )
+    assert document["schemaVersion"] == 1, (
+        "T25: schemaVersion is " + repr(document["schemaVersion"])
+    )
+    assert document["runId"] == "run-fixture", "T25: runId is " + repr(document["runId"])
+    assert document["state"] == "initialized", "T25: state is " + repr(document["state"])
+    assert document["revision"] == 1, "T25: revision is " + repr(document["revision"])
+    assert document["request"] == manifest, "T25: the sealed request is " + repr(document["request"])
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert document["requestSha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest(), (
+        "T25: requestSha256 is " + repr(document["requestSha256"])
+    )
+    assert document["approvedPlanText"] == plan_bytes.decode("utf-8"), (
+        "T25: the sealed plan text differs from the approved plan"
+    )
+    assert document["approvedPlanSha256"] == hashlib.sha256(plan_bytes).hexdigest(), (
+        "T25: approvedPlanSha256 is " + repr(document["approvedPlanSha256"])
+    )
+    assert document["approval"] == {
+        "approval": "approved",
+        "approvedAt": "2026-01-01T00:00:00Z",
+    }, "T25: approval is " + repr(document["approval"])
+    assert document["workspace"] == {
+        "repo": "repo",
+        "branch": "run-branch",
+        "baseCommit": head,
+    }, "T25: workspace is " + repr(document["workspace"])
+    assert (
+        document["repo"]["name"] == "repo"
+        and document["repo"]["branch"] == "run-branch"
+        and document["repo"]["head"] == head
+    ), "T25: the measured repository is " + repr(document["repo"])
+    assert document["attempts"] == {
+        "implementation": 0,
+        "repair": 0,
+        "review": 0,
+        "decision": 0,
+    }, "T25: attempts are " + repr(document["attempts"])
+    for key in ("planDecision", "attempt", "review", "pendingOperation", "verdict"):
+        assert document[key] is None, "T25: " + key + " is " + repr(document[key])
+    assert len(document["receipts"]) == 1, (
+        "T25: the run starts with " + repr(len(document["receipts"])) + " receipts"
+    )
+    receipt = document["receipts"][0]
+    receipt_keys = (
+        "requestId",
+        "payloadSha256",
+        "revision",
+        "from",
+        "requested",
+        "outcome",
+        "code",
+        "guard",
+        "reason",
+        "paths",
+        "attemptRef",
+        "artifactSha256",
+        "createdAt",
+        "decision",
+        "operation",
+    )
+    assert sorted(receipt) == sorted(receipt_keys), (
+        "T25: the receipt carries " + repr(sorted(receipt))
+    )
+    assert receipt["requestId"] == "R-1", "T25: requestId is " + repr(receipt["requestId"])
+    assert receipt["revision"] == 1, "T25: the receipt revision is " + repr(receipt["revision"])
+    assert receipt["from"] is None and receipt["requested"] == "init", (
+        "T25: the receipt asks " + repr(receipt["requested"]) + " from " + repr(receipt["from"])
+    )
+    assert receipt["outcome"] == "advanced", (
+        "T25: the receipt outcome is " + repr(receipt["outcome"])
+    )
+    assert receipt["paths"] == [], "T25: the receipt paths are " + repr(receipt["paths"])
+    assert receipt["attemptRef"] is None and receipt["operation"] is None, (
+        "T25: the receipt refers to "
+        + repr(receipt["attemptRef"])
+        + " and "
+        + repr(receipt["operation"])
+    )
+    for key in ("code", "guard", "decision"):
+        assert key in receipt and receipt[key] is None, (
+            "T25: the failure field " + key + " is " + repr(receipt.get(key, "absent"))
+        )
+    for key in ("payloadSha256", "artifactSha256"):
+        assert isinstance(receipt[key], str) and len(receipt[key]) == 64, (
+            "T25: " + key + " is " + repr(receipt[key])
+        )
+    assert isinstance(receipt["createdAt"], str) and receipt["createdAt"].endswith("Z"), (
+        "T25: createdAt is " + repr(receipt["createdAt"])
+    )
+    assert json.loads(output) == receipt, (
+        "T25: the machine printed " + repr(output) + " beside the receipt " + repr(receipt)
+    )
+
+
+def test_an_identical_replay_is_idempotent_byte_for_byte(run, tmp_path):
+    """atelier state T26: an identical replay is idempotent byte for byte"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    manifest = manifest_for(plan_bytes, head)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    init_arguments = (
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+    first_status, first_output, first_error = machine_run(run, run_dir, *init_arguments)
+    assert first_status == 0, (
+        "T26: the first init exited "
+        + str(first_status)
+        + " printing "
+        + repr(first_output)
+        + " and "
+        + repr(first_error)
+    )
+    document_path = os.path.join(run_dir, "run.json")
+    with open(document_path, "rb") as handle:
+        before_bytes = handle.read()
+    before_stat = os.stat(document_path)
+    before_document = json.loads(before_bytes.decode("utf-8"))
+
+    second_status, second_output, second_error = machine_run(run, run_dir, *init_arguments)
+    assert second_status == 0, (
+        "T26: the replay exited "
+        + str(second_status)
+        + " printing "
+        + repr(second_output)
+        + " and "
+        + repr(second_error)
+    )
+    with open(document_path, "rb") as handle:
+        after_bytes = handle.read()
+    after_stat = os.stat(document_path)
+    assert after_bytes == before_bytes, "T26: the replay rewrote the document"
+    assert (after_stat.st_ino, after_stat.st_mtime_ns) == (
+        before_stat.st_ino,
+        before_stat.st_mtime_ns,
+    ), (
+        "T26: the replay replaced the document, inode "
+        + str(before_stat.st_ino)
+        + " became "
+        + str(after_stat.st_ino)
+    )
+    assert second_output == first_output, (
+        "T26: the replay printed " + repr(second_output) + " beside " + repr(first_output)
+    )
+    after_document = json.loads(after_bytes.decode("utf-8"))
+    assert after_document == before_document, "T26: the replay changed the document"
+    assert after_document["revision"] == 1, (
+        "T26: the replay left revision " + repr(after_document["revision"])
+    )
+    assert len(after_document["receipts"]) == 1, (
+        "T26: the replay left " + repr(len(after_document["receipts"])) + " receipts"
+    )
+    assert (
+        after_document["attempts"]
+        == before_document["attempts"]
+        == {"implementation": 0, "repair": 0, "review": 0, "decision": 0}
+    ), "T26: the replay moved the attempt counters to " + repr(after_document["attempts"])
+    assert json.loads(second_output) == before_document["receipts"][0], (
+        "T26: the replay returned "
+        + repr(second_output)
+        + " instead of the original receipt"
+    )
+
+
+def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing(run, tmp_path):
+    """atelier state T27: an id conflict, a stale revision and a repair declaration, empty or not, mutate nothing"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, approved_bytes = approved_plan(base)
+    other_bytes = b"# Another approved plan\n\nA second plan that was approved later.\n"
+    other_plan = os.path.join(base, "plan-other.txt")
+    with open(other_plan, "wb") as handle:
+        handle.write(other_bytes)
+    approved_request = os.path.join(base, "request.json")
+    other_request = os.path.join(base, "request-other.json")
+    write_json(approved_request, manifest_for(approved_bytes, head))
+    write_json(other_request, manifest_for(other_bytes, head))
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    first_status, first_output, first_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        approved_request,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert first_status == 0, (
+        "T27: the first init exited "
+        + str(first_status)
+        + " printing "
+        + repr(first_output)
+        + " and "
+        + repr(first_error)
+    )
+    with open(document_path, "rb") as handle:
+        committed_bytes = handle.read()
+    committed = json.loads(committed_bytes.decode("utf-8"))
+
+    conflict_status, conflict_output, conflict_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        other_request,
+        "--plan",
+        other_plan,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "1",
+    )
+    assert conflict_status == 2, (
+        "T27: the reused id exited "
+        + str(conflict_status)
+        + " printing "
+        + repr(conflict_output)
+        + " and "
+        + repr(conflict_error)
+    )
+    assert refusal_code(conflict_output) == "REQUEST_ID_CONFLICT", (
+        "T27: the reused id reported " + repr(conflict_output)
+    )
+    with open(document_path, "rb") as handle:
+        after_conflict = handle.read()
+    assert after_conflict == committed_bytes, "T27: the reused id mutated the document"
+
+    stale_status, stale_output, stale_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        approved_request,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-2",
+        "--expected-revision",
+        "0",
+    )
+    assert stale_status == 2, (
+        "T27: the stale revision exited "
+        + str(stale_status)
+        + " printing "
+        + repr(stale_output)
+        + " and "
+        + repr(stale_error)
+    )
+    assert refusal_code(stale_output) == "REVISION_CONFLICT", (
+        "T27: the stale revision reported " + repr(stale_output)
+    )
+    with open(document_path, "rb") as handle:
+        after_stale = handle.read()
+    assert after_stale == committed_bytes, "T27: the stale revision mutated the document"
+    assert (
+        json.loads(after_stale.decode("utf-8"))["requestSha256"] == committed["requestSha256"]
+        and json.loads(after_stale.decode("utf-8"))["approvedPlanSha256"]
+        == committed["approvedPlanSha256"]
+    ), "T27: a refused request changed the sealed hashes"
+    assert (
+        json.loads(after_stale.decode("utf-8"))["revision"] == 1
+        and len(json.loads(after_stale.decode("utf-8"))["receipts"]) == 1
+    ), "T27: the refused requests moved the revision"
+    declaring_request = os.path.join(base, "request-declaring.json")
+    declaring = manifest_for(approved_bytes, head)
+    declaring["resolvedFindings"] = [{"round": 1, "id": "H1"}]
+    write_json(declaring_request, declaring)
+    declaring_status, declaring_output, declaring_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        declaring_request,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-3",
+        "--expected-revision",
+        "1",
+    )
+    assert declaring_status == 2, (
+        "T27: the repair declaration exited "
+        + str(declaring_status)
+        + " printing "
+        + repr(declaring_output)
+        + " and "
+        + repr(declaring_error)
+    )
+    assert refusal_code(declaring_output) == "TICKET_INVALID", (
+        "T27: the repair declaration reported " + repr(declaring_output)
+    )
+    with open(document_path, "rb") as handle:
+        after_declaring = handle.read()
+    assert after_declaring == committed_bytes, "T27: the repair declaration mutated the document"
+    empty_request = os.path.join(base, "request-empty.json")
+    empty = manifest_for(approved_bytes, head)
+    empty["resolvedFindings"] = []
+    write_json(empty_request, empty)
+    empty_run = os.path.join(base, "run-empty")
+    os.makedirs(empty_run)
+    empty_status, empty_output, empty_error = machine_run(
+        run,
+        empty_run,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        empty_request,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-4",
+        "--expected-revision",
+        "0",
+    )
+    assert empty_status == 2, (
+        "T27: the empty repair declaration exited "
+        + str(empty_status)
+        + " printing "
+        + repr(empty_output)
+        + " and "
+        + repr(empty_error)
+    )
+    assert refusal_code(empty_output) == "TICKET_INVALID", (
+        "T27: the empty repair declaration reported " + repr(empty_output)
+    )
+    assert os.listdir(empty_run) == [], (
+        "T27: the empty repair declaration sealed " + repr(os.listdir(empty_run))
+    )
+
+
+def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
+    """atelier state T28: a second writer is refused while the lock is taken"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    manifest = manifest_for(plan_bytes, head)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    init_arguments = (
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+    lock_path = os.path.join(run_dir, "run.lock")
+    with open(lock_path, "w", encoding="utf-8") as handle:
+        handle.write("another writer\n")
+    busy_status, busy_output, busy_error = machine_run(run, run_dir, *init_arguments)
+    assert busy_status == 2, (
+        "T28: the second writer exited "
+        + str(busy_status)
+        + " printing "
+        + repr(busy_output)
+        + " and "
+        + repr(busy_error)
+    )
+    assert refusal_code(busy_output) == "RUN_BUSY", (
+        "T28: the second writer reported " + repr(busy_output)
+    )
+    assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+        "T28: the second writer committed a document while the lock was taken"
+    )
+    assert os.path.exists(lock_path), "T28: the second writer removed a lock it never took"
+    assert sorted(os.listdir(run_dir)) == ["run.lock"], (
+        "T28: the run directory holds " + repr(sorted(os.listdir(run_dir)))
+    )
+
+    os.unlink(lock_path)
+    free_status, free_output, free_error = machine_run(run, run_dir, *init_arguments)
+    assert free_status == 0, (
+        "T28: the same mutation with the lock free exited "
+        + str(free_status)
+        + " printing "
+        + repr(free_output)
+        + " and "
+        + repr(free_error)
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    assert document["revision"] == 1, (
+        "T28: the released lock left revision " + repr(document["revision"])
+    )
+    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+        "T28: the released lock left " + repr(sorted(os.listdir(run_dir)))
+    )
+
+
+def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
+    """atelier state T29: a corrupt state is refused and never repaired"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    manifest = manifest_for(plan_bytes, head)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    init_status, init_output, init_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert init_status == 0, (
+        "T29: init exited "
+        + str(init_status)
+        + " printing "
+        + repr(init_output)
+        + " and "
+        + repr(init_error)
+    )
+    with open(document_path, "rb") as handle:
+        healthy_bytes = handle.read()
+    healthy = json.loads(healthy_bytes.decode("utf-8"))
+
+    status, status_output, status_error = machine_run(run, run_dir, "status", "--json")
+    assert status == 0, (
+        "T29: status of the healthy document exited "
+        + str(status)
+        + " printing "
+        + repr(status_output)
+        + " and "
+        + repr(status_error)
+    )
+    assert json.loads(status_output) == healthy, (
+        "T29: status printed " + repr(status_output) + " for the healthy document"
+    )
+    summary_status, summary_output, summary_error = machine_run(run, run_dir, "status")
+    assert summary_status == 0 and summary_output.strip() != "", (
+        "T29: the plain status exited "
+        + str(summary_status)
+        + " printing "
+        + repr(summary_output)
+        + " and "
+        + repr(summary_error)
+    )
+
+    first_receipt = healthy["receipts"][0]
+    unmonotonic = dict(healthy)
+    unmonotonic["receipts"] = [
+        first_receipt,
+        dict(first_receipt, revision=3, requestId="R-2"),
+        dict(first_receipt, revision=2, requestId="R-3"),
+    ]
+    unmonotonic["revision"] = 2
+    corruptions = (
+        ("malformed JSON", b"{ this is not json\n"),
+        (
+            "unknown key",
+            (json.dumps(dict(healthy, supervisor="nobody"), indent=2) + "\n").encode("utf-8"),
+        ),
+        (
+            "bad request hash",
+            (json.dumps(dict(healthy, requestSha256="0" * 64), indent=2) + "\n").encode("utf-8"),
+        ),
+        ("non-monotonic receipts", (json.dumps(unmonotonic, indent=2) + "\n").encode("utf-8")),
+    )
+    for label, corrupt in corruptions:
+        with open(document_path, "wb") as handle:
+            handle.write(corrupt)
+        status, output, error = machine_run(run, run_dir, "status", "--json")
+        assert status == 2, (
+            "T29: "
+            + label
+            + " exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+            + " and "
+            + repr(error)
+        )
+        assert refusal_code(output) == "STORE_INCONSISTENT", (
+            "T29: " + label + " reported " + repr(output)
+        )
+        with open(document_path, "rb") as handle:
+            after = handle.read()
+        assert after == corrupt, "T29: " + label + " was rewritten instead of refused"
+        assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+            "T29: " + label + " left " + repr(sorted(os.listdir(run_dir)))
+        )
+
+
+def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_path):
+    """atelier state T30: a domain rejection registers a receipt and keeps the phase"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    red_check = {"argv": ["python3", "-c", "raise SystemExit(1)"], "cwd": ".", "timeoutMs": 30000}
+    manifest = manifest_for(plan_bytes, head, red_check)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    document_path = os.path.join(run_dir, "run.json")
+
+    init_status, init_output, init_error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert init_status == 0, (
+        "T30: init exited "
+        + str(init_status)
+        + " printing "
+        + repr(init_output)
+        + " and "
+        + repr(init_error)
+    )
+
+    baseline_status, baseline_output, baseline_error = machine_run(
+        run, run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "1"
+    )
+    assert baseline_status == 1, (
+        "T30: the red baseline exited "
+        + str(baseline_status)
+        + " printing "
+        + repr(baseline_output)
+        + " and "
+        + repr(baseline_error)
+    )
+    receipt = json.loads(baseline_output)
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T30: the rejection carries " + repr(receipt["code"])
+    )
+    assert receipt["outcome"] == "rejected", (
+        "T30: the rejection outcome is " + repr(receipt["outcome"])
+    )
+    assert receipt["guard"] is not None and receipt["guard"]["status"] == "failed", (
+        "T30: the rejection guard is " + repr(receipt["guard"])
+    )
+
+    with open(document_path, "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    assert document["revision"] == 2, (
+        "T30: the rejection left revision " + repr(document["revision"])
+    )
+    assert document["state"] == "initialized", (
+        "T30: the rejection left state " + repr(document["state"])
+    )
+    assert len(document["receipts"]) == 2, (
+        "T30: the document holds " + repr(len(document["receipts"])) + " receipts"
+    )
+    assert document["receipts"][-1] == receipt, (
+        "T30: the committed receipt is "
+        + repr(document["receipts"][-1])
+        + " beside "
+        + repr(receipt)
+    )
+    assert document["receipts"][-1]["from"] == "initialized", (
+        "T30: the rejection came from " + repr(document["receipts"][-1]["from"])
+    )
+    assert document["attempts"] == {
+        "implementation": 0,
+        "repair": 0,
+        "review": 0,
+        "decision": 0,
+    }, "T30: the rejection moved the counters to " + repr(document["attempts"])
+    assert document["verdict"] is None, (
+        "T30: the rejection set the verdict " + repr(document["verdict"])
+    )
+    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+        "T30: the rejection left " + repr(sorted(os.listdir(run_dir)))
+    )
+
+
+def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_read_and_the_retired_name(
+    run, tmp_path, monkeypatch
+):
+    """atelier state T159: init freezes one threshold per family and refuses a value it cannot read and the retired name"""
+    EXPECTED = (
+        ("plan", "ATELIER_DECISION_THRESHOLD_PLAN", 0.70),
+        ("commit", "ATELIER_DECISION_THRESHOLD_COMMIT", 0.70),
+        ("delete", "ATELIER_DECISION_THRESHOLD_DELETE", 0.93),
+        ("push", "ATELIER_DECISION_THRESHOLD_PUSH", 0.85),
+        ("rebase", "ATELIER_DECISION_THRESHOLD_REBASE", 0.93),
+        ("global-install", "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL", 0.93),
+        ("open-pr", "ATELIER_DECISION_THRESHOLD_OPEN_PR", 0.85),
+    )
+    RETIRED = "ATELIER_DECISION_THRESHOLD"
+    LADDER = {kind: default for kind, name, default in EXPECTED}
+    CLEARED = tuple(name for kind, name, default in EXPECTED) + (
+        RETIRED,
+        "ATELIER_DECISION_STATE_BYTES",
+        "ATELIER_DECISION_STATE_BYTES_SECOND",
+        "ATELIER_DECISION_TIMEOUT_SECONDS",
+        "SYSTEMONE_BASE_URL",
+        "SYSTEMONE_API_KEY",
+        "SYSTEMONE_MODEL",
+    )
+    ACCOUNT = (
+        ("SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+        ("SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+        ("SYSTEMONE_MODEL", "fixture-account-model"),
+    )
+
+    def required(module, name):
+        value = getattr(module, name, None)
+        assert value is not None, "T159: the module does not carry " + name
+        return value
+
+    def refusal(output):
+        document = json.loads(output)
+        return document["error"]["code"], document["error"]["detail"]
+
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    manifest = {
+        "schemaVersion": 1,
+        "runId": "run-thresholds",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-159",
+                "title": "thresholds per family",
+                "objective": "freeze one threshold per family at init",
+                "testIntent": "the seven defaults are frozen and a bad value is refused",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S5 configuration",
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": [],
+    }
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+
+    def open_run(name, extra=None):
+        for cleared in CLEARED:
+            monkeypatch.delenv(cleared, raising=False)
+        for name_of, value in ACCOUNT:
+            monkeypatch.setenv(name_of, value)
+        for name_of, value in (extra or {}).items():
+            monkeypatch.setenv(name_of, value)
+        run_dir = os.path.join(base, name)
+        os.makedirs(run_dir)
+        status, output, error = machine_run(
+            run,
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        return run_dir, status, output, error
+
+    # A fresh init freezes one threshold per family and the single name is gone.
+    run_dir, status, output, error = open_run("run-default")
+    assert status == 0, (
+        "T159: a fresh init exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    assert os.path.isfile(config_path), "T159: init wrote no config.json"
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    assert sealed["config"].get("thresholds") == LADDER, (
+        "T159: the frozen thresholds are " + repr(sealed["config"].get("thresholds"))
+    )
+    assert "threshold" not in sealed["config"], (
+        "T159: the frozen configuration still carries " + repr(sealed["config"].get("threshold"))
+    )
+    assert sorted(sealed["config"]) == [
+        "stateBytes",
+        "stateBytesSecond",
+        "thresholds",
+        "timeoutSeconds",
+    ], "T159: the frozen configuration carries " + repr(sorted(sealed["config"]))
+
+    # One per-family override moves that family alone.
+    run_dir, status, output, error = open_run(
+        "run-push", {"ATELIER_DECISION_THRESHOLD_PUSH": "0.88"}
+    )
+    assert status == 0, (
+        "T159: the push override exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    with open(os.path.join(run_dir, "config.json"), "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    assert sealed["config"].get("thresholds") == dict(LADDER, push=0.88), (
+        "T159: the frozen thresholds are " + repr(sealed["config"].get("thresholds"))
+    )
+
+    # A present value the seat cannot read is refused, and nothing is frozen.
+    for name, raw, kind in (
+        ("ATELIER_DECISION_THRESHOLD_COMMIT", "1.5", "commit"),
+        ("ATELIER_DECISION_THRESHOLD_PLAN", "abc", "plan"),
+    ):
+        run_dir, status, output, error = open_run("run-bad-" + kind, {name: raw})
+        assert status == 2, (
+            "T159: with "
+            + name
+            + " = "
+            + repr(raw)
+            + " init exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+        )
+        code, detail = refusal(output)
+        assert code == "DECISION_INVALID", "T159: " + name + " refused with " + repr(code)
+        expected = name + " must be a number between 0 and 1, got " + repr(raw)
+        assert detail == expected, "T159: " + name + " refused with " + repr(detail)
+        for written in ("config.json", "run.json"):
+            assert not os.path.exists(os.path.join(run_dir, written)), (
+                "T159: with " + name + " init wrote " + written
+            )
+
+    # The retired single name is refused, naming the seven replacements.
+    run_dir, status, output, error = open_run("run-retired", {RETIRED: "0.8"})
+    assert status == 2, (
+        "T159: with the retired name init exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+    )
+    code, detail = refusal(output)
+    assert code == "DECISION_INVALID", (
+        "T159: the retired name refused with " + repr(code)
+    )
+    expected = RETIRED + " is retired: name one threshold per family with " + ", ".join(
+        name for kind, name, default in EXPECTED
+    )
+    assert detail == expected, "T159: the retired name refused with " + repr(detail)
+    for kind, name, default in EXPECTED:
+        assert name in detail, (
+            "T159: the refusal does not name " + name + ": " + repr(detail)
+        )
+    assert not os.path.exists(os.path.join(run_dir, "config.json")), (
+        "T159: the retired name still froze a configuration"
+    )
+
+    # The ladder and the names the module publishes.
+    defaults = required(decision, "DEFAULT_THRESHOLDS")
+    assert dict(defaults) == LADDER, "T159: the defaults are " + repr(dict(defaults))
+    kinds = required(decision, "THRESHOLD_KINDS")
+    assert tuple(kinds) == tuple(kind for kind, name, default in EXPECTED), (
+        "T159: the families are " + repr(tuple(kinds))
+    )
+    variable = required(decision, "threshold_variable")
+    assert variable("global-install") == "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL", (
+        "T159: the install variable is " + repr(variable("global-install"))
+    )
+    for kind, name, default in EXPECTED:
+        assert variable(kind) == name, (
+            "T159: the variable of " + kind + " is " + repr(variable(kind))
+        )
+    plan_kind = required(decision, "PLAN_KIND")
+    assert plan_kind == "plan", "T159: the plan family is " + repr(plan_kind)
+    retired = required(decision, "RETIRED_THRESHOLD_VARIABLE")
+    assert retired == RETIRED, "T159: the retired name is " + repr(retired)
+
+
+def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_one_threshold_for_all_seven(
+    tmp_path,
+):
+    """atelier state T161: a frozen configuration written before the threshold families reads its one threshold for all seven"""
+
+    def canonical(value):
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
+
+    THRESHOLD = 0.77
+    FAMILIES = (
+        "plan",
+        "commit",
+        "delete",
+        "push",
+        "rebase",
+        "global-install",
+        "open-pr",
+    )
+    legacy = {
+        "stateBytes": 65536,
+        "stateBytesSecond": 131072,
+        "threshold": THRESHOLD,
+        "timeoutSeconds": 120.0,
+    }
+    families = {
+        "stateBytes": 65536,
+        "stateBytesSecond": 131072,
+        "thresholds": {kind: THRESHOLD for kind in FAMILIES},
+        "timeoutSeconds": 120.0,
+    }
+    sealed = {
+        "approvedPlanSha256": "1" * 64,
+        "branch": "run-branch",
+        "command": "init",
+        "config": legacy,
+        "head": "2" * 40,
+        "repo": "repo",
+        "requestSha256": "3" * 64,
+    }
+
+    class CountedTransport:
+        source = "response-file"
+
+        def __init__(self, text):
+            self.text = text
+            self.calls = 0
+
+        def fetch(self, request):
+            self.calls += 1
+            return decision.Pass(self.text)
+
+    base = str(tmp_path)
+
+    def run_dir_of(name, frozen, payload_frozen):
+        directory = os.path.join(base, name)
+        os.makedirs(directory)
+        payload = dict(sealed, config=payload_frozen)
+        document = {
+            "repo": {"name": "repo", "branch": "run-branch"},
+            "receipts": [
+                {
+                    "payloadSha256": hashlib.sha256(
+                        canonical(payload).encode("utf-8")
+                    ).hexdigest()
+                }
+            ],
+        }
+        with open(os.path.join(directory, "config.json"), "wb") as handle:
+            handle.write((canonical({"config": frozen, "sealed": payload}) + "\n").encode("utf-8"))
+        return directory, document
+
+    # The configuration this run froze before the families existed keeps reading.
+    directory, document = run_dir_of("legacy", legacy, legacy)
+    read = machine.read_config(directory, document)
+    assert isinstance(read, machine.Pass), (
+        "T161: the legacy configuration was refused: " + repr(read)
+    )
+    assert read.value.get("thresholds") == {kind: THRESHOLD for kind in FAMILIES}, (
+        "T161: the normalized configuration is " + repr(read.value)
+    )
+    assert "threshold" not in read.value, (
+        "T161: the normalized configuration is " + repr(read.value)
+    )
+
+    environ = machine.frozen_environment(read.value)
+    config = decision.config_from_environment(environ, use_response_file=True)
+    assert isinstance(config, decision.Pass), "T161: the environment was refused: " + repr(config)
+    assert dict(config.value.thresholds) == {kind: THRESHOLD for kind in FAMILIES}, (
+        "T161: the seven families resolved to " + repr(dict(config.value.thresholds))
+    )
+    for kind in FAMILIES:
+        resolved = decision.threshold_for(config.value, kind)
+        assert isinstance(resolved, decision.Pass), (
+            "T161: " + kind + " was refused: " + repr(resolved)
+        )
+        assert resolved.value.value == THRESHOLD, (
+            "T161: " + kind + " resolved to " + repr(resolved.value.value)
+        )
+
+    question = decision.DecisionQuestion(
+        instructions="Decide the delete.",
+        criteria={"allow": "the delete stays in the approved paths", "deny": "the delete leaves them"},
+    )
+    built = decision.build_request(
+        "response-file", None, "{\"step\": 1}", {"q1": question}
+    )
+    assert isinstance(built, decision.Pass), "T161: the request was refused: " + repr(built)
+    threshold = decision.threshold_for(config.value, "delete")
+    assert isinstance(threshold, decision.Pass), (
+        "T161: the delete family was refused: " + repr(threshold)
+    )
+    decided = decision.decide(
+        built.value,
+        threshold.value,
+        CountedTransport(
+            canonical({"answers": {"q1": {"probabilities": {"allow": 0.9, "deny": 0.05}}}})
+        ),
+    )
+    assert isinstance(decided, decision.Pass), "T161: the decision was refused: " + repr(decided)
+    assert decided.value.threshold == THRESHOLD and decided.value.thresholdKind == "delete", (
+        "T161: the decision recorded "
+        + repr((decided.value.threshold, decided.value.thresholdKind))
+    )
+    assert decided.value.as_document()["thresholdKind"] == "delete", (
+        "T161: the receipt records " + repr(decided.value.as_document())
+    )
+
+    # A legacy number that is not a number, both shapes at once, two shapes in one file, a
+    # sealed family whose number is another one, a boolean threshold and an integer no float
+    # holds are a store that cannot be read.
+    moved_families = dict(families, thresholds=dict(families["thresholds"], push=0.88))
+    for name, frozen, payload_frozen in (
+        ("not-a-number", dict(legacy, threshold="0.77"), dict(legacy, threshold="0.77")),
+        (
+            "both",
+            dict(legacy, thresholds={kind: THRESHOLD for kind in FAMILIES}),
+            dict(legacy, thresholds={kind: THRESHOLD for kind in FAMILIES}),
+        ),
+        ("mixed", legacy, families),
+        ("sealed-differs", moved_families, families),
+        ("boolean", dict(legacy, threshold=True), dict(legacy, threshold=True)),
+        ("huge", dict(legacy, threshold=10 ** 400), dict(legacy, threshold=10 ** 400)),
+    ):
+        directory, document = run_dir_of(name, frozen, payload_frozen)
+        refused = machine.read_config(directory, document)
+        assert isinstance(refused, machine.Failure), (
+            "T161: " + name + " was read as " + repr(refused)
+        )
+        assert refused.code == "STORE_INCONSISTENT", (
+            "T161: " + name + " carries " + repr(refused.code)
+        )

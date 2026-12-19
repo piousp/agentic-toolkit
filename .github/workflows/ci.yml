@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Python dependencies
-        run: python3 -m pip install pyyaml
+        run: python3 -m pip install pyyaml pytest pytest-xdist
       - name: Portability
         run: scripts/check_portability.sh
       - name: Artifact structure
@@ -30,7 +30,7 @@ jobs:
       - name: Report contract
         run: python3 scripts/check_report_contract.py
       - name: Checks have tests
-        run: tests/run_tests.sh
+        run: python3 -m pytest -n auto --dist worksteal
 
   overlap:
     runs-on: ubuntu-latest

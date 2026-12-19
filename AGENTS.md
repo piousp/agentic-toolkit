@@ -58,7 +58,7 @@ python3 scripts/check_changelog.py
 python3 scripts/check_links.py
 python3 scripts/check_mirror.py
 python3 scripts/check_report_contract.py
-tests/run_tests.sh
+python3 -m pytest -n auto --dist worksteal
 ```
 
 `scripts/check_overlap.py` is not in that list because it needs a decision model that belongs to an account, configured with `SYSTEMONE_BASE_URL`, `SYSTEMONE_MODEL` and `SYSTEMONE_API_KEY`. Run it on the artifact being added, before it joins the catalog; `--added-since REF` judges the artifacts a commit added, and `--all` audits the whole catalog, every artifact against every other one. CI runs the first form on a push or a pull request and the second on a manual dispatch. Without the three values it exits 2, never 0.

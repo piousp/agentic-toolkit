@@ -20,7 +20,11 @@
       ],
       "check": {
         "argv": [
-          "tests/run_tests.sh"
+          "python3",
+          "-m",
+          "pytest",
+          "tests/atelier/test_pr_body.py",
+          "-q"
         ],
         "cwd": ".",
         "timeoutMs": 420000
@@ -42,7 +46,11 @@
         ],
         "check": {
           "argv": [
-            "tests/run_tests.sh"
+            "python3",
+            "-m",
+            "pytest",
+            "tests/atelier/test_pr_body.py",
+            "-q"
           ],
           "cwd": ".",
           "timeoutMs": 420000
@@ -71,7 +79,7 @@
       }
     ]
   },
-  "requestSha256": "e774de1f0e80e8a134fda7a9d437fcd6455b4a5876f9aaf26066cd79571f345a",
+  "requestSha256": "1ab8cb119ef6de885a8fcd8d64827ae17a8591461cceba4dbce8d7b92d890cf9",
   "approvedPlanText": "the approved plan of the pr body\n",
   "approvedPlanSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
   "approval": {
@@ -118,7 +126,7 @@
           {
             "name": "baseline",
             "status": "passed",
-            "detail": "tests/run_tests.sh finished with exit 0"
+            "detail": "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0"
           }
         ]
       },
@@ -197,7 +205,7 @@
           {
             "name": "ticket-check",
             "status": "passed",
-            "detail": "tests/run_tests.sh finished with exit 0"
+            "detail": "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0"
           }
         ]
       },
@@ -442,7 +450,7 @@
       "reason": "the contained repair plan was sealed before its step is dispatched",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": {
         "kind": "repair",
@@ -498,14 +506,14 @@
           {
             "name": "ticket-check",
             "status": "passed",
-            "detail": "tests/run_tests.sh finished with exit 0\nstdout:\nok   atelier pr body T61: the body enumerates every piece of evidence without omitting a guard\nok   atelier pr body T62: the same ledger produces the same body with no network and no environment\nstderr:\nnone"
+            "detail": "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0\nstdout:\nok   atelier pr body T61: the body enumerates every piece of evidence without omitting a guard\nok   atelier pr body T62: the same ledger produces the same body with no network and no environment\nstderr:\nnone"
           }
         ]
       },
       "reason": "the objective guards of the attempt passed",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": {
         "kind": "repair",
@@ -528,7 +536,7 @@
       "reason": "the operation and its guard were frozen before any question was asked",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": {
         "kind": "repair",
@@ -629,7 +637,7 @@
       "reason": "the operation ran once and its post-state was recorded",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": {
         "kind": "repair",
@@ -710,7 +718,7 @@
       "reason": "the fresh review of round 2 at 3333333333333333333333333333333333333333 carries no blocking finding",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": null,
       "artifactSha256": "98eb9d066e347769ecf2c0e100c3f94af77f3411426759a2d3842adee186011f",
@@ -738,14 +746,14 @@
           {
             "name": "ticket-check",
             "status": "passed",
-            "detail": "tests/run_tests.sh finished with exit 0"
+            "detail": "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0"
           }
         ]
       },
       "reason": "the final verification repeated the containment and the approved check from a fresh run",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": null,
       "artifactSha256": "768c014fc2c45f626de777c5418070c3f2cda49ac14cf6e16db799b750fd14e3",
@@ -765,7 +773,7 @@
       "reason": "the operation and its guard were frozen before any question was asked",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": null,
       "artifactSha256": "c2c9e3cf7f1b12e3a3c8bd8e82c3ec0978e48369f97325c33a094ec5ae4747f3",
@@ -863,7 +871,7 @@
       "reason": "the operation ran once and its post-state was recorded",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": null,
       "artifactSha256": "c72983f17d97b4dd893fbcb54140fee63a3c84b2d0d79cb9867f0449478bb70b",
@@ -936,7 +944,7 @@
       "reason": "the operation and its guard were frozen before any question was asked",
       "paths": [
         "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-        "tests/run_tests.sh"
+        "tests/atelier/test_pr_body.py"
       ],
       "attemptRef": null,
       "artifactSha256": "5c80025bcf0d8895b87c1783da3dea6bf205ac9bfe75b01460023cc46d263444",
@@ -1088,7 +1096,7 @@
     "diffSha256": "7ea10ca163e619c7118ed03ba6c8f254ddf469174d31d1b2ef62cc67c97981ca",
     "paths": [
       "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-      "tests/run_tests.sh"
+      "tests/atelier/test_pr_body.py"
     ],
     "steps": [
       {
@@ -1107,7 +1115,11 @@
           ],
           "check": {
             "argv": [
-              "tests/run_tests.sh"
+              "python3",
+              "-m",
+              "pytest",
+              "tests/atelier/test_pr_body.py",
+              "-q"
             ],
             "cwd": ".",
             "timeoutMs": 420000

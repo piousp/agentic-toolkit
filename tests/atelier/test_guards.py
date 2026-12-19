@@ -1,0 +1,559 @@
+"""Cases for the objective guards of pablo-atelier."""
+
+import hashlib
+import os
+import time
+
+from atelier.helpers import git, script
+
+kernel = script("atelier_kernel")
+
+
+def write(root, name, data):
+    """Write `data` to `name` under `root`, bytes as bytes and text as UTF-8."""
+    mode = "wb" if isinstance(data, bytes) else "w"
+    arguments = {} if isinstance(data, bytes) else {"encoding": "utf-8"}
+    with open(os.path.join(root, name), mode, **arguments) as handle:
+        handle.write(data)
+
+
+def test_a_failed_baseline_or_an_unclassifiable_outcome_fails_closed():
+    """atelier guards T7: a failed baseline or an unclassifiable outcome fails closed"""
+
+    class UnusedGit:
+        root = "."
+
+        def run(self, args):
+            assert False, "T7: git ran before the baseline gate: " + " ".join(args)
+
+    # A baseline that did not pass, by exit code, by timeout or by a check that never
+    # started, stops the run before git is asked anything.
+    recorded = kernel.WorkspaceRecord(branch="main", head="0" * 40)
+    for outcome in (kernel.Exit(1), kernel.Timeout(), kernel.SpawnError("no such executable")):
+        baseline = kernel.BaselineEvidence(argv=("python3", "-m", "check"), outcome=outcome)
+        result = kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=recorded, baseRef="0" * 40, baseline=baseline),
+            UnusedGit(),
+        )
+        assert result.ok is False, "T7: a failed baseline gave " + repr(result)
+        assert tuple(error.code for error in result.error) == ("BASELINE_FAILED",), (
+            "T7: a failed baseline gave " + repr([error.code for error in result.error])
+        )
+
+    # A zero exit is the one baseline that continues, and a receipt that classifies
+    # without an error is the one check that passes.
+    receipt = kernel.CheckReceipt(
+        argv=("python3", "-m", "check"), cwd=".", outcome=kernel.Exit(0), stdout="", stderr=""
+    )
+    classified = kernel.classify_check(receipt)
+    assert classified.error is None, "T7: a zero exit gave " + repr(classified.error)
+    assert classified.entry.status == "passed", (
+        "T7: a zero exit is " + repr(classified.entry.status)
+    )
+
+    # An outcome kind this build cannot classify never passes a check.
+    for unknown in ("exit0", 3, {"kind": "exit", "code": 0}, None):
+        receipt = kernel.CheckReceipt(
+            argv=("python3", "-m", "check"), cwd=".", outcome=unknown, stdout="", stderr=""
+        )
+        classified = kernel.classify_check(receipt)
+        assert classified.entry.status == "failed", (
+            "T7: the unknown outcome " + repr(unknown) + " is " + repr(classified.entry.status)
+        )
+        assert classified.error is not None and classified.error.code == "CHECK_FAILED", (
+            "T7: the unknown outcome " + repr(unknown) + " gave " + repr(classified.error)
+        )
+
+
+def test_the_workspace_identity_is_the_sealed_branch_and_head(tmp_path):
+    """atelier guards T8: the workspace identity is the sealed branch and HEAD"""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    git(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    git(root, "add", "notes.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    head = git(root, "rev-parse", "HEAD")
+    with open(os.path.join(root, "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("second line\n")
+    git_runner = kernel.SubprocessGitRunner(root)
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+
+    # A branch or a HEAD that moved away from the sealed identity stops the run.
+    for recorded in (
+        kernel.WorkspaceRecord(branch="another-branch", head=head),
+        kernel.WorkspaceRecord(branch=branch, head="1" * 40),
+        kernel.WorkspaceRecord(branch="another-branch", head="1" * 40),
+    ):
+        result = kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=recorded, baseRef=head, baseline=baseline), git_runner
+        )
+        assert result.ok is False, "T8: " + repr(recorded) + " gave " + repr(result)
+        codes = tuple(error.code for error in result.error)
+        moved = int(recorded.branch != branch) + int(recorded.head != head)
+        assert codes == ("WORKSPACE_MISMATCH",) * moved, (
+            "T8: " + repr(recorded) + " gave " + repr(codes)
+        )
+
+    # The sealed identity continues: the same branch at the same HEAD is the
+    # workspace the ticket was approved on, and no rejection names it.
+    accepted = kernel.evaluate_workspace(
+        kernel.WorkspaceInput(
+            recorded=kernel.WorkspaceRecord(branch=branch, head=head),
+            baseRef=head,
+            baseline=baseline,
+        ),
+        git_runner,
+    )
+    assert accepted.ok is True, "T8: the sealed identity gave " + repr(accepted)
+    assert all(error.code != "WORKSPACE_MISMATCH" for error in accepted.error), (
+        "T8: the sealed identity was refused as a mismatch: " + repr(accepted.error)
+    )
+
+
+def test_an_empty_attempt_is_no_implementation_evidence(tmp_path):
+    """atelier guards T9: an empty attempt is no implementation evidence"""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    git(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    git(root, "add", "notes.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    git_runner = kernel.SubprocessGitRunner(root)
+
+    def evaluate():
+        return kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+            git_runner,
+        )
+
+    # A tree with neither a changed nor an untracked file against its base is no
+    # evidence that anything was implemented.
+    empty = evaluate()
+    assert empty.ok is False, "T9: the empty attempt gave " + repr(empty)
+    assert tuple(error.code for error in empty.error) == ("EMPTY_DIFF",), (
+        "T9: the empty attempt gave " + repr([error.code for error in empty.error])
+    )
+
+    # One new file git does not track is already an attempt.
+    with open(os.path.join(root, "draft.txt"), "w", encoding="utf-8") as handle:
+        handle.write("draft line\n")
+    attempted = evaluate()
+    assert attempted.ok is True, "T9: the new file gave " + repr(attempted)
+    assert attempted.value.untrackedFiles == ("draft.txt",), (
+        "T9: the new files are " + repr(attempted.value.untrackedFiles)
+    )
+
+
+def test_binary_content_and_whitespace_damage_are_refused_by_name(tmp_path):
+    """atelier guards T10: binary content and whitespace damage are refused by name"""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    git(root, "init", "-q")
+    write(root, "ws.txt", "first line\nsecond line\n")
+    write(root, "plain.txt", "plain line\n")
+    git(root, "add", "ws.txt", "plain.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    git_runner = kernel.SubprocessGitRunner(root)
+
+    def evaluate():
+        return kernel.evaluate_workspace(
+            kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+            git_runner,
+        )
+
+    def refused(blamed):
+        result = evaluate()
+        assert result.ok is False, "T10: " + repr(blamed) + " gave " + repr(result)
+        assert tuple(error.code for error in result.error) == ("DIFF_INVALID",), (
+            "T10: " + repr(blamed) + " gave " + repr([error.code for error in result.error])
+        )
+        assert result.error[0].paths == (blamed,), (
+            "T10: " + repr(blamed) + " blamed " + repr(result.error[0].paths)
+        )
+
+    # Trailing whitespace in a tracked file.
+    write(root, "ws.txt", "first line\nsecond line  \n")
+    refused("ws.txt")
+    git(root, "checkout", "--", "ws.txt")
+
+    # Trailing whitespace in a file git does not track yet.
+    write(root, "ws-new.txt", "new line  \n")
+    refused("ws-new.txt")
+    os.remove(os.path.join(root, "ws-new.txt"))
+
+    # A binary file, which git reports as a marker instead of content.
+    write(root, "blob.bin", b"binary\x00content\n")
+    refused("blob.bin")
+    os.remove(os.path.join(root, "blob.bin"))
+
+    # The same tree without damage is accepted, so the guard reads the damage
+    # and not the attempt itself.
+    write(root, "plain.txt", "plain line\nsecond line\n")
+    accepted = evaluate()
+    assert accepted.ok is True, "T10: the clean attempt gave " + repr(accepted)
+    assert accepted.value.diffCheck.output == "", (
+        "T10: the clean attempt reports " + repr(accepted.value.diffCheck.output)
+    )
+
+
+def test_evidence_over_its_ceiling_is_refused_and_never_truncated(tmp_path):
+    """atelier guards T11: evidence over its ceiling is refused and never truncated"""
+
+    class FixtureCommandRunner:
+        """A check runner whose two streams are the size the case needs to measure."""
+
+        def __init__(self, root, stdout="", stderr=""):
+            self.root = root
+            self.stdout = stdout
+            self.stderr = stderr
+
+        def run(self, request):
+            return kernel.CommandResult(
+                outcome=kernel.Exit(0), stdout=self.stdout, stderr=self.stderr
+            )
+
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+
+    # A diff one byte over the diff ceiling is refused, not cut down to size.
+    git(root, "init", "-q")
+    with open(os.path.join(root, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("first line\n")
+    git(root, "add", "notes.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+    baseline = kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0))
+    with open(os.path.join(root, "overflow.txt"), "w", encoding="utf-8") as handle:
+        handle.write("a" * 262145 + "\n")
+    result = kernel.evaluate_workspace(
+        kernel.WorkspaceInput(recorded=sealed, baseRef=sealed.head, baseline=baseline),
+        kernel.SubprocessGitRunner(root),
+    )
+    assert result.ok is False, (
+        "T11: the oversize diff was accepted: "
+        + repr([error.code for error in result.error])
+        + " with "
+        + repr(kernel.byte_size(result.value.patch) if result.value else 0)
+        + " bytes of patch"
+    )
+    assert tuple(error.code for error in result.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T11: the oversize diff gave " + repr([error.code for error in result.error])
+    )
+    assert result.value is None, "T11: the oversize diff kept evidence instead of refusing"
+
+    # Each stream of a check is measured against its own limit, and a stream that
+    # sits exactly on the limit is kept whole.
+    check_of_ticket = kernel.TicketCheck(argv=("python3", "-V"), cwd=".", timeoutMs=1000)
+    for stream in ("stdout", "stderr"):
+        runner = FixtureCommandRunner(root, **{stream: "a" * 1048577})
+        refused = kernel.run_check(check_of_ticket, runner)
+        assert refused.ok is False, "T11: the oversize " + stream + " gave " + repr(refused)
+        assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+            "T11: the oversize " + stream + " gave " + repr([error.code for error in refused.error])
+        )
+    exact = FixtureCommandRunner(root, stdout="a" * 1048576)
+    kept = kernel.run_check(check_of_ticket, exact)
+    assert kept.ok is True, "T11: the stream on the limit gave " + repr(kept)
+    assert kernel.byte_size(kept.value.stdout) == 1048576, (
+        "T11: the stream on the limit became " + repr(kernel.byte_size(kept.value.stdout))
+    )
+
+
+def test_the_path_policy_names_every_offender_and_context_paths_wins():
+    """atelier guards T12: the path policy names every offender and contextPaths wins"""
+    allowed = ("skills/coding/pablo-atelier/scripts", "docs/guide.md")
+    context = ("docs/guide.md", "docs/guide-notes.md")
+    inside = "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+    # A sibling directory that only shares the text of the allowed path: a prefix
+    # comparison accepts it, containment does not.
+    lookalike = "skills/coding/pablo-atelier/scripts-old/atelier_kernel.py"
+    both_lists = "docs/guide.md"
+    result = kernel.evaluate_path_policy(
+        kernel.PathPolicyInput(
+            allowedPaths=allowed,
+            contextPaths=context,
+            changedFiles=(inside, lookalike, both_lists),
+        )
+    )
+    assert result.ok is False, "T12: the offending attempt gave " + repr(result)
+    assert tuple(error.code for error in result.error) == ("DIFF_OUTSIDE_PATHS",) * 2, (
+        "T12: the offending attempt gave " + repr([error.code for error in result.error])
+    )
+    assert tuple(path for error in result.error for path in error.paths) == (
+        lookalike,
+        both_lists,
+    ), (
+        "T12: the policy blamed "
+        + repr(tuple(path for error in result.error for path in error.paths))
+    )
+    assert "contextPaths" in result.error[1].detail, (
+        "T12: a path in both lists was blamed as " + repr(result.error[1].detail)
+    )
+
+    # A change that stays inside the scope is accepted, and the value is empty.
+    clean = kernel.evaluate_path_policy(
+        kernel.PathPolicyInput(
+            allowedPaths=allowed,
+            contextPaths=context,
+            changedFiles=(inside, "docs/nested.md"),
+        )
+    )
+    assert clean.ok is False, "T12: docs/nested.md is outside the two lists: " + repr(clean)
+    accepted = kernel.evaluate_path_policy(
+        kernel.PathPolicyInput(allowedPaths=allowed, contextPaths=context, changedFiles=(inside,))
+    )
+    assert accepted.ok is True, "T12: the contained attempt gave " + repr(accepted)
+    assert accepted.value == (), "T12: the contained attempt returned " + repr(accepted.value)
+
+
+def test_a_valid_attempt_leaves_complete_evidence_and_an_exact_receipt(tmp_path):
+    """atelier guards T13: a valid attempt leaves complete evidence and an exact receipt"""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    git(root, "init", "-q")
+    write(root, "notes.txt", "first line\n")
+    write(root, "draft.txt", "draft line\n")
+    git(root, "add", "notes.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+    write(root, "notes.txt", "first line\nsecond line\n")
+    runner = kernel.SubprocessCommandRunner(root)
+
+    def ticket_with(check):
+        return kernel.Ticket(
+            id="t13",
+            title="the guard slice",
+            objective="read the workspace",
+            testIntent="one check",
+            allowedPaths=("notes.txt", "draft.txt"),
+            contextPaths=(),
+            check=check,
+        )
+
+    def evaluate(check):
+        return kernel.evaluate_implementation(
+            kernel.ImplementationInput(
+                ticket=ticket_with(check),
+                git=kernel.SubprocessGitRunner(root),
+                runner=runner,
+                recorded=sealed,
+                baseRef=sealed.head,
+                baseline=kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0)),
+            )
+        )
+
+    # A green, bounded check over a tracked and a new file is complete evidence.
+    green = kernel.TicketCheck(
+        argv=(
+            "python3",
+            "-c",
+            "import sys; print(\"checked\"); print(\"warn\", file=sys.stderr)",
+        ),
+        cwd=".",
+        timeoutMs=60000,
+    )
+    outcome = evaluate(green)
+    assert outcome.ok is True, "T13: the green attempt gave " + repr(outcome.error)
+    assert outcome.error == (), "T13: the green attempt gave " + repr(outcome.error)
+    evidence = outcome.evidence
+    assert evidence.diff is not None, "T13: the evidence carries no diff"
+    assert evidence.diff.files == ("draft.txt", "notes.txt"), (
+        "T13: the evidence names " + repr(evidence.diff.files)
+    )
+    for fragment in ("+++ b/notes.txt", "+++ b/draft.txt", "+second line", "+draft line"):
+        assert fragment in evidence.diff.patch, (
+            "T13: the patch does not carry " + repr(fragment)
+        )
+    assert (
+        evidence.diff.sha256
+        == hashlib.sha256(evidence.diff.patch.encode("utf-8")).hexdigest()
+    ), "T13: the patch hash is " + repr(evidence.diff.sha256)
+    receipt = evidence.ticketCheck
+    assert receipt is not None, "T13: the evidence carries no check receipt"
+    assert receipt.argv == green.argv, "T13: the receipt argv is " + repr(receipt.argv)
+    assert receipt.cwd == root, "T13: the receipt cwd is " + repr(receipt.cwd)
+    assert receipt.stdout == "checked\n", "T13: the receipt stdout is " + repr(receipt.stdout)
+    assert receipt.stderr == "warn\n", "T13: the receipt stderr is " + repr(receipt.stderr)
+    assert isinstance(receipt.outcome, kernel.Exit) and receipt.outcome.code == 0, (
+        "T13: the receipt outcome is " + repr(receipt.outcome)
+    )
+    assert evidence.guard.status == "passed", (
+        "T13: the guard status is " + repr(evidence.guard.status)
+    )
+    assert tuple(entry.name for entry in evidence.guard.checks) == (
+        "workspace",
+        "path-policy",
+        "ticket-check",
+    ), "T13: the guard checks are " + repr([entry.name for entry in evidence.guard.checks])
+
+    # A check that exits non-zero refuses the attempt.
+    failed = evaluate(
+        kernel.TicketCheck(
+            argv=("python3", "-c", "import sys; sys.exit(3)"), cwd=".", timeoutMs=60000
+        )
+    )
+    assert failed.ok is False, "T13: the exit 3 attempt gave " + repr(failed.ok)
+    assert tuple(error.code for error in failed.error) == ("CHECK_FAILED",), (
+        "T13: the exit 3 attempt gave " + repr([error.code for error in failed.error])
+    )
+
+    # A check that passes its limit is stopped, and the child never survives it.
+    sleeper = (
+        "python3",
+        "-c",
+        "import os, sys, time; print(os.getpid(), flush=True); time.sleep(10)",
+    )
+    started = time.monotonic()
+    timed_out = evaluate(kernel.TicketCheck(argv=sleeper, cwd=".", timeoutMs=200))
+    elapsed = time.monotonic() - started
+    assert timed_out.ok is False, "T13: the timeout attempt gave " + repr(timed_out.ok)
+    assert tuple(error.code for error in timed_out.error) == ("CHECK_TIMEOUT",), (
+        "T13: the timeout attempt gave " + repr([error.code for error in timed_out.error])
+    )
+    assert elapsed < 10.0, "T13: the timeout waited " + repr(round(elapsed, 1)) + " seconds"
+    child = int(timed_out.evidence.ticketCheck.stdout.split()[0])
+    try:
+        os.kill(child, 0)
+    except ProcessLookupError:
+        dead = True
+    else:
+        dead = False
+    assert dead, "T13: the child " + repr(child) + " survived the timeout"
+
+    # A check whose executable does not exist never started, and never passes.
+    missing = evaluate(
+        kernel.TicketCheck(argv=("atelier-no-such-executable",), cwd=".", timeoutMs=1000)
+    )
+    assert missing.ok is False, "T13: the missing executable gave " + repr(missing.ok)
+    assert tuple(error.code for error in missing.error) == ("CHECK_FAILED",), (
+        "T13: the missing executable gave " + repr([error.code for error in missing.error])
+    )
+
+
+def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp_path):
+    """atelier guards T14: the objective recheck reports the current red and the current green"""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    check_of_ticket = kernel.TicketCheck(
+        argv=(
+            "python3",
+            "-c",
+            "import sys; data = open(\"state.txt\").read().strip();"
+            " print(\"observed:\" + data); sys.exit(0 if data == \"ok\" else 1)",
+        ),
+        cwd=".",
+        timeoutMs=60000,
+    )
+    ticket = kernel.Ticket(
+        id="t14",
+        title="the objective recheck",
+        objective="report the current run of the check",
+        testIntent="one check that reads the workspace",
+        allowedPaths=("state.txt",),
+        contextPaths=(),
+        check=check_of_ticket,
+    )
+    runner = kernel.SubprocessCommandRunner(root)
+
+    # The workspace is broken now: the receipt says so and carries what it saw.
+    write(root, "state.txt", "broken\n")
+    red = kernel.recheck_objective(ticket, runner)
+    assert red.ok is True, "T14: the red recheck gave " + repr(red)
+    assert red.value is not None, "T14: the red recheck carries no receipt"
+    assert red.value.status == "failed", "T14: the red recheck is " + repr(red.value.status)
+    assert red.value.check.stdout == "observed:broken\n", (
+        "T14: the red receipt stdout is " + repr(red.value.check.stdout)
+    )
+    assert isinstance(red.value.check.outcome, kernel.Exit) and red.value.check.outcome.code == 1, (
+        "T14: the red receipt outcome is " + repr(red.value.check.outcome)
+    )
+
+    # The workspace was corrected: a second recheck runs the check again instead
+    # of reporting the receipt it kept.
+    write(root, "state.txt", "ok\n")
+    green = kernel.recheck_objective(ticket, runner)
+    assert green.ok is True, "T14: the green recheck gave " + repr(green)
+    assert green.value is not None, "T14: the green recheck carries no receipt"
+    assert green.value.status == "passed", (
+        "T14: the green recheck is " + repr(green.value.status)
+    )
+    assert green.value.check.stdout == "observed:ok\n", (
+        "T14: the green receipt stdout is " + repr(green.value.check.stdout)
+    )
+    assert green.value.check.stdout != red.value.check.stdout, (
+        "T14: the green receipt reused the stale output " + repr(green.value.check.stdout)
+    )
+    assert (
+        isinstance(green.value.check.outcome, kernel.Exit)
+        and green.value.check.outcome.code == 0
+    ), "T14: the green receipt outcome is " + repr(green.value.check.outcome)
