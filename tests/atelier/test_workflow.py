@@ -1,0 +1,1861 @@
+"""Cases for the workflow transitions of pablo-atelier."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+from atelier.helpers import FIXTURES, SCRIPTS, git, script
+
+MACHINE = SCRIPTS / "atelier_machine.py"
+machine = script("atelier_machine")
+
+
+def git_raw(directory, *args):
+    """Run one git command in `directory` and return its stdout as written."""
+    completed = subprocess.run(
+        ("git",) + args, cwd=directory, capture_output=True, text=True, check=True
+    )
+    return completed.stdout
+
+
+def write_json(path, document):
+    """Write one JSON document with the indentation the cases write a request with."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def read_json(path):
+    """Read one JSON document of a case."""
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def read_bytes(path):
+    """Return the bytes one file holds."""
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def document_of(run_dir):
+    """Return the run document of one run directory."""
+    return read_json(os.path.join(run_dir, "run.json"))
+
+
+def revision_of(run_dir):
+    """Return the revision the run document of one run directory is at."""
+    return document_of(run_dir)["revision"]
+
+
+def call(run, run_dir, *args):
+    """Run one atelier_machine command and return its exit code and the two streams it wrote."""
+    result = run(
+        [sys.executable, str(MACHINE), str(run_dir), *args],
+        env={"PYTHONPATH": str(SCRIPTS)},
+    )
+    return result.code, result.out, result.err
+
+
+def change(run, run_dir, command, *args, request_id):
+    """Run one mutation of a run at the revision its document holds."""
+    return call(
+        run,
+        run_dir,
+        command,
+        *args,
+        "--request-id",
+        request_id,
+        "--expected-revision",
+        str(revision_of(run_dir)),
+    )
+
+
+def commit(repo, message):
+    """Commit everything the case wrote and return the new head."""
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def request_document(plan_sha256, head, check_argv, allowed, area, questions, dispatch, seam, run_id):
+    """The run request the workflow cases seal: one approved plan, one step and one workspace."""
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": plan_sha256,
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": list(area),
+            "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "workflow transitions",
+                "objective": "close the workflow transitions",
+                "testIntent": "a red guard stops the review",
+                "allowedPaths": list(allowed),
+                "contextPaths": [],
+                "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+            },
+            "dispatch": dispatch,
+            "seam": seam,
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": list(questions),
+        "operations": [],
+    }
+
+
+def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), questions=()):
+    """A repository on its run branch, its approved request and revision 1."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(str(FIXTURES / "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    manifest = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        head,
+        check_argv,
+        allowed,
+        area,
+        questions,
+        "mode: tdd",
+        "S6 workflow-transitions",
+        "run-workflow",
+    )
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    return {
+        "base": base,
+        "repo": repo,
+        "run": run_dir,
+        "head": head,
+        "request": manifest,
+        "plan": plan_path,
+        "dispatch": manifest["step"]["dispatch"],
+    }
+
+
+def baseline_of(run, ctx, request_id="B-1"):
+    """Measure the approved check of an initialized run."""
+    return change(run, ctx["run"], "baseline", request_id=request_id)
+
+
+def implementation(run, ctx, report="workflow-report-done.md"):
+    """Open and seal the approved step, record its report, pass the guards and commit it."""
+    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    assert status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--report",
+        str(FIXTURES / report),
+        request_id="I-2",
+    )
+    assert status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    return commit(ctx["repo"], "implement the step")
+
+
+def review_work(ctx, round_number, items, head=None, base=None):
+    """The work dir one code-review round leaves, from the real diff and one items fixture."""
+    head = head or git(ctx["repo"], "rev-parse", "HEAD")
+    base = base or ctx["head"]
+    slug = "repo-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repo"], "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base + ".." + head
+    )
+    with open(os.path.join(work, "diff.patch"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(patch)
+    write_json(
+        os.path.join(work, "items.json"),
+        items if isinstance(items, dict) else read_json(str(FIXTURES / items)),
+    )
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": "repo"},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
+def confirming(items, rows):
+    """The item list of a fixture with the confirmation rows a delta round answers with."""
+    document = read_json(str(FIXTURES / items))
+    document["confirmations"] = rows
+    return document
+
+
+def confirmation_row(finding, status="resolved", reason="the repair changed it"):
+    """One confirmation row answering a finding the previous round left blocking."""
+    return dict(finding, status=status, reason=reason)
+
+
+def review_ready(run, base, items="workflow-items-clean.json"):
+    """A run whose first review is open at the committed implementation."""
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["items"] = items
+    return ctx
+
+
+def repair_manifest(
+    run,
+    ctx,
+    path,
+    plan_fixture="workflow-repair-plan.md",
+    allowed=("src",),
+    check_argv=("python3", "-V"),
+    dispatch="mode: tdd",
+    number=1,
+    resolved=None,
+):
+    """A repair manifest of the shape the run request has, based on the head the repair starts from."""
+    plan = read_bytes(str(FIXTURES / plan_fixture))
+    document = request_document(
+        hashlib.sha256(plan).hexdigest(),
+        git(ctx["repo"], "rev-parse", "HEAD"),
+        check_argv,
+        allowed,
+        ("src",),
+        (),
+        dispatch,
+        "S6 workflow-transitions",
+        "run-workflow",
+    )
+    document["step"]["number"] = number
+    if resolved is None:
+        sealed = document_of(ctx["run"])["review"] or {}
+        resolved = [
+            {"round": finding["round"], "id": finding["id"]}
+            for finding in sealed.get("findings") or []
+        ]
+    document["resolvedFindings"] = resolved
+    write_json(path, document)
+    return path
+
+
+def repair_reports(base, count=1, name="workflow-report-done.md"):
+    """A reports dir holding exactly `count` copies of one S7 report."""
+    directory = os.path.join(base, "reports-" + str(count))
+    os.makedirs(directory, exist_ok=True)
+    for index in range(count):
+        shutil.copyfile(
+            str(FIXTURES / name), os.path.join(directory, "report-" + str(index) + ".md")
+        )
+    return directory
+
+
+def repair_cycle(run, ctx, base, round_number):
+    """One repair cycle: open, seal the plan, record the report, pass the guards and commit."""
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-" + str(round_number))
+    assert status == 0, "repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    manifest = repair_manifest(run, ctx, os.path.join(base, "repair-manifest-" + str(round_number) + ".json"))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-" + str(round_number),
+    )
+    assert status == 0, "repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-record",
+        "--reports",
+        repair_reports(base),
+        request_id="X-" + str(round_number),
+    )
+    assert status == 0, "repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return " + str(10 + round_number) + "\n")
+    status, output, error = change(
+        run, ctx["run"], "guard", "--scope", "attempt", request_id="H-" + str(round_number)
+    )
+    assert status == 0, "the repair guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    return commit(ctx["repo"], "repair the step " + str(round_number))
+
+
+def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_closed_report_replays(run, tmp_path):
+    """atelier workflow T31: the implementation is dispatched after its opening transition and a closed report replays"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T31: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "baselined", "T31: the green baseline left " + repr(document["state"])
+    assert (
+        document["receipts"][-1]["outcome"] == "advanced" and document["receipts"][-1]["code"] is None
+    ), "T31: the green baseline receipt is " + repr(document["receipts"][-1])
+
+    # An initialization alone dispatches nothing: the opening transition comes first.
+    alone = open_run(run, os.path.join(base, "alone"))
+    status, output, error = change(run, alone["run"], "implement-start", request_id="I-1")
+    assert status == 1, "T31: the dispatch before its transition exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "INVALID_TRANSITION"
+    ), "T31: the early dispatch carries " + repr(json.loads(output)["code"])
+    alone_document = document_of(alone["run"])
+    assert (
+        alone_document["state"] == "initialized" and alone_document["attempts"]["implementation"] == 0
+    ), "T31: the early dispatch left " + repr(alone_document["state"]) + " and " + repr(alone_document["attempts"])
+    assert alone_document["attempt"] is None, "T31: the early dispatch sealed " + repr(alone_document["attempt"])
+
+    # The opening transition prints the approved dispatch and seals its hash.
+    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    assert status == 0, "T31: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert output == ctx["dispatch"], "T31: implement-start printed " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", "T31: the opening left " + repr(document["state"])
+    assert document["attempts"] == {
+        "implementation": 1,
+        "repair": 0,
+        "review": 0,
+        "decision": 0,
+    }, "T31: the opening moved the counters to " + repr(document["attempts"])
+    attempt = document["attempt"]
+    assert attempt["kind"] == "implementation" and attempt["number"] == 1, "T31: the attempt is " + repr(attempt)
+    assert attempt["baseHead"] == ctx["head"], "T31: the attempt base is " + repr(attempt["baseHead"])
+    assert attempt["dispatchSha256"] == hashlib.sha256(ctx["dispatch"].encode("utf-8")).hexdigest(), (
+        "T31: the sealed dispatch hash is " + repr(attempt["dispatchSha256"])
+    )
+    assert attempt["seam"] == "S6 workflow-transitions", "T31: the sealed seam is " + repr(attempt["seam"])
+    assert attempt["reportSha256s"] == [], "T31: the opening sealed " + repr(attempt["reportSha256s"])
+    assert attempt["commitReceipt"] is None, "T31: the opening registered " + repr(attempt["commitReceipt"])
+    assert document["receipts"][-1]["attemptRef"] == {"kind": "implementation", "attempt": 1}, (
+        "T31: the opening receipt refers to " + repr(document["receipts"][-1]["attemptRef"])
+    )
+
+    # A report without its four sections seals nothing.
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--report",
+        str(FIXTURES / "workflow-report-partial.md"),
+        request_id="I-2",
+    )
+    assert status == 1, "T31: the partial report exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "TICKET_INVALID"
+    ), "T31: the partial report carries " + repr(json.loads(output)["code"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", "T31: the partial report left " + repr(document["state"])
+    assert document["attempt"]["reportSha256s"] == [], "T31: the partial report sealed " + repr(document["attempt"])
+
+    # A closed report is sealed once, with the hash of its bytes.
+    report_path = str(FIXTURES / "workflow-report-done.md")
+    status, output, error = change(
+        run, ctx["run"], "implement-record", "--report", report_path, request_id="I-3"
+    )
+    assert status == 0, "T31: implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", "T31: the record left " + repr(document["state"])
+    assert document["attempt"]["reportSha256s"] == [
+        hashlib.sha256(read_bytes(report_path)).hexdigest()
+    ], "T31: the sealed reports are " + repr(document["attempt"]["reportSha256s"])
+    sealed_receipt = json.loads(output)
+    assert (
+        document["receipts"][-1] == sealed_receipt
+    ), "T31: the committed receipt is " + repr(document["receipts"][-1]) + " beside " + repr(sealed_receipt)
+    sealed_document = read_bytes(os.path.join(ctx["run"], "run.json"))
+
+    # The replay returns what was sealed and leaves the document byte for byte.
+    status, output, error = call(
+        run, ctx["run"], "implement-record", "--report", report_path, "--request-id", "I-3", "--expected-revision", "3"
+    )
+    assert status == 0, "T31: the record replay exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert json.loads(output) == sealed_receipt, "T31: the record replay printed " + repr(output)
+    assert (
+        read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_document
+    ), "T31: the record replay changed the document"
+    status, output, error = call(
+        run, ctx["run"], "implement-start", "--request-id", "I-1", "--expected-revision", "2"
+    )
+    assert status == 0, "T31: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert output == ctx["dispatch"], "T31: the opening replay printed " + repr(output)
+    assert (
+        read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_document
+    ), "T31: the opening replay changed the document"
+    document = document_of(ctx["run"])
+    assert document["attempts"]["implementation"] == 1 and document["revision"] == 5, (
+        "T31: the replays left " + repr(document["attempts"]) + " at revision " + repr(document["revision"])
+    )
+
+
+def test_a_failed_implementation_guard_stops_the_review_and_no_stored_allow_overrides_it(run, tmp_path):
+    """atelier workflow T32: a failed implementation guard stops the review and no stored allow overrides it"""
+    base = str(tmp_path)
+    check_argv = ("python3", "-c", "import os, sys; sys.exit(1 if os.path.exists(\"src/red.txt\") else 0)")
+    ctx = open_run(run, base, check_argv=check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T32: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    assert status == 0, "T32: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2",
+    )
+    assert status == 0, "T32: implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    # A decision that allowed the operation is stored before the guard measures the attempt.
+    stored_allow = {
+        "kind": "commit",
+        "status": "allowed",
+        "decision": {"source": "response-file", "pass": 1, "labels": {"commit": "allow"}},
+    }
+    document = document_of(ctx["run"])
+    document["pendingOperation"] = stored_allow
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    # A path outside the approved step wins, whatever the stored allow says.
+    with open(os.path.join(ctx["repo"], "docs-outside.md"), "w", encoding="utf-8") as handle:
+        handle.write("outside the approved step\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 1, "T32: the out-of-scope guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", "T32: the out-of-scope guard carries " + repr(receipt["code"])
+    assert (
+        receipt["paths"] == ["docs-outside.md"]
+    ), "T32: the out-of-scope guard blames " + repr(receipt["paths"])
+    assert receipt["guard"]["status"] == "failed", (
+        "T32: the out-of-scope guard is " + repr(receipt["guard"])
+    )
+    assert any("docs-outside.md" in entry["detail"] for entry in receipt["guard"]["checks"]), (
+        "T32: the guard receipt names no file: " + repr(receipt["guard"])
+    )
+    assert receipt["operation"] is None, "T32: the guard receipt carries " + repr(receipt["operation"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T32: the failed guard left " + repr(document["state"])
+    )
+    assert document["review"] is None, "T32: the failed guard sealed a review: " + repr(document["review"])
+    assert document["pendingOperation"] == stored_allow, (
+        "T32: the failed guard changed the stored decision to " + repr(document["pendingOperation"])
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
+        "T32: the failed guard moved HEAD to " + repr(git(ctx["repo"], "rev-parse", "HEAD"))
+    )
+
+    # The review cannot open over a failed guard.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 1, "T32: the review over a failed guard exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "INVALID_TRANSITION"
+    ), "T32: the review over a failed guard carries " + repr(json.loads(output)["code"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded" and document["review"] is None, (
+        "T32: the review over a failed guard left " + repr(document["state"]) + " and " + repr(document["review"])
+    )
+    assert document["attempts"] == {"implementation": 1, "repair": 0, "review": 0, "decision": 0}, (
+        "T32: the review over a failed guard moved the counters to " + repr(document["attempts"])
+    )
+
+    # A red check wins the same way, with the stored allow still in place.
+    os.unlink(os.path.join(ctx["repo"], "docs-outside.md"))
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "red.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the approved check is red over this file\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    assert status == 1, "T32: the red check guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "CHECK_FAILED", "T32: the red check guard carries " + repr(receipt["code"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T32: the red check guard left " + repr(document["state"])
+    )
+    assert document["pendingOperation"] == stored_allow and document["review"] is None, (
+        "T32: the red check guard changed " + repr(document["pendingOperation"]) + " or " + repr(document["review"])
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"] and os.path.exists(
+        os.path.join(ctx["repo"], "notes.txt")
+    ), "T32: the red check guard ran an operation: HEAD is " + repr(git(ctx["repo"], "rev-parse", "HEAD"))
+
+
+def test_a_fresh_pass_review_without_a_blocking_severity_leaves_the_review_clean(run, tmp_path):
+    """atelier workflow T33: a fresh PASS review without a blocking severity leaves the review clean"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T33: the opening left " + repr(document["state"])
+    review = document["review"]
+    assert review["head"] == ctx["commit"], "T33: the sealed head is " + repr(review["head"])
+    assert review["objective"] == ctx["head"] + ".." + ctx["commit"], (
+        "T33: the sealed objective is " + repr(review["objective"])
+    )
+    assert review["round"] == 1, "T33: the sealed round is " + repr(review["round"])
+    assert review["outDir"] == os.path.join(os.path.realpath(ctx["run"]), "review"), (
+        "T33: the sealed output directory is " + repr(review["outDir"])
+    )
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T33: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T33: the clean review receipt is " + repr(receipt)
+    )
+    assert receipt["guard"]["name"] == "review-gate" and receipt["guard"]["status"] == "passed", (
+        "T33: the clean review guard is " + repr(receipt["guard"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", "T33: the clean review left " + repr(document["state"])
+    assert document["review"]["verdict"] == "PASS", (
+        "T33: the review verdict is " + repr(document["review"]["verdict"])
+    )
+    assert document["review"]["gate"] == "clean", "T33: the review gate is " + repr(document["review"]["gate"])
+    assert document["review"]["workDir"] == os.path.realpath(work), (
+        "T33: the sealed work dir is " + repr(document["review"]["workDir"])
+    )
+    assert document["review"]["itemsSha256"] == hashlib.sha256(
+        read_bytes(os.path.join(work, "items.json"))
+    ).hexdigest(), "T33: the sealed items hash is " + repr(document["review"]["itemsSha256"])
+    assert document["review"]["counts"] == {
+        name: 0 for name in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI")
+    }, "T33: the review counts are " + repr(document["review"]["counts"])
+    assert document["attempts"] == {"implementation": 1, "repair": 0, "review": 1, "decision": 0}, (
+        "T33: the clean review moved the counters to " + repr(document["attempts"])
+    )
+    assert document["verdict"] is None, "T33: the clean review closed the run as " + repr(document["verdict"])
+
+
+def test_a_medium_item_blocks_even_though_the_review_verdict_is_pass(run, tmp_path):
+    """atelier workflow T34: a MEDIUM item blocks even though the review verdict is PASS"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T34: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] is None, "T34: the blocking review receipt carries " + repr(receipt["code"])
+    assert (
+        receipt["guard"]["status"] == "failed" and receipt["guard"]["name"] == "review-gate"
+    ), "T34: the gate guard is " + repr(receipt["guard"])
+    assert any(
+        entry["name"] == "medium-count" and entry["status"] == "failed"
+        for entry in receipt["guard"]["checks"]
+    ), "T34: the gate names no MEDIUM count: " + repr(receipt["guard"])
+    assert any(
+        entry["name"] == "verdict" and entry["status"] == "passed"
+        for entry in receipt["guard"]["checks"]
+    ), "T34: the gate did not read the PASS verdict: " + repr(receipt["guard"])
+    assert receipt["paths"] == ["src/example.py"], "T34: the blocking review blames " + repr(receipt["paths"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", "T34: the blocking review left " + repr(document["state"])
+    assert document["review"]["verdict"] == "PASS", (
+        "T34: the recorded verdict is " + repr(document["review"]["verdict"])
+    )
+    assert document["review"]["gate"] == "blocked", (
+        "T34: the recorded gate is " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["counts"]["MEDIUM"] == 1, (
+        "T34: the recorded counts are " + repr(document["review"]["counts"])
+    )
+    assert document["attempts"]["repair"] == 0, (
+        "T34: the blocking review moved the repair counter to " + repr(document["attempts"]["repair"])
+    )
+
+
+def test_block_high_and_a_gating_agent_verdict_block_and_a_stale_head_or_target_is_refused(run, tmp_path):
+    """atelier workflow T35: BLOCK, HIGH and a gating agent verdict block, and a stale head or target is refused"""
+    base = str(tmp_path)
+    for name in ("workflow-items-block.json", "workflow-items-high.json", "workflow-items-agent-gated.json"):
+        ctx = review_ready(run, os.path.join(base, name), items=name)
+        work = review_work(ctx, 1, name)
+        status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+        assert status == 0, (
+            "T35: " + name + " exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        document = document_of(ctx["run"])
+        assert document["state"] == "review-recorded", (
+            "T35: " + name + " left " + repr(document["state"])
+        )
+        assert document["review"]["gate"] == "blocked", (
+            "T35: " + name + " recorded the gate " + repr(document["review"]["gate"])
+        )
+
+    gated = document_of(os.path.join(base, "workflow-items-agent-gated.json", "run"))
+    assert gated["review"]["verdict"] == "PASS" and gated["review"]["gate"] == "blocked", (
+        "T35: the gating agent left " + repr(gated["review"])
+    )
+    assert gated["receipts"][-1]["guard"]["status"] == "failed" and any(
+        entry["name"] == "agent-verdicts" and entry["status"] == "failed"
+        for entry in gated["receipts"][-1]["guard"]["checks"]
+    ), "T35: the gating agent receipt is " + repr(gated["receipts"][-1]["guard"])
+
+    # A manifest of another head is never clean.
+    stale = review_ready(run, os.path.join(base, "stale-head"))
+    work = review_work(stale, 1, stale["items"], head=stale["head"])
+    status, output, error = change(run, stale["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, "T35: the stale head exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "REVIEW_BLOCKED"
+    ), "T35: the stale head carries " + repr(json.loads(output)["code"])
+    document = document_of(stale["run"])
+    assert document["state"] == "review-open" and document["review"]["verdict"] is None, (
+        "T35: the stale head left " + repr(document["state"]) + " and " + repr(document["review"])
+    )
+    assert document["review"]["gate"] is None, (
+        "T35: the stale head recorded the gate " + repr(document["review"]["gate"])
+    )
+
+    # A manifest of the sealed head and the sealed diff over another target is not the
+    # sealed review either.
+    foreign = review_ready(run, os.path.join(base, "stale-target"))
+    work = review_work(foreign, 1, foreign["items"])
+    sealed = document_of(foreign["run"])["review"]
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    assert manifest["head_sha"] == sealed["head"], (
+        "T35: the stale target fixture sealed the head " + repr(manifest["head_sha"])
+    )
+    assert manifest["target"]["text"] == sealed["objective"], (
+        "T35: the stale target fixture sealed " + repr(manifest["target"]["text"])
+    )
+    manifest["target"]["text"] = "another-range.." + manifest["head_sha"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(run, foreign["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, "T35: the stale target exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "REVIEW_BLOCKED"
+    ), "T35: the stale target carries " + repr(json.loads(output)["code"])
+    document = document_of(foreign["run"])
+    assert document["state"] == "review-open" and document["review"]["gate"] is None, (
+        "T35: the stale target left " + repr(document["state"]) + " and " + repr(document["review"])
+    )
+
+    # A manifest whose target is not a record is refused, not read.
+    malformed = review_ready(run, os.path.join(base, "malformed-target"))
+    work = review_work(malformed, 1, malformed["items"])
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    manifest["target"] = manifest["target"]["text"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(run, malformed["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, "T35: the malformed target exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "REVIEW_BLOCKED"
+    ), "T35: the malformed target carries " + repr(json.loads(output)["code"])
+    assert "Traceback" not in error, "T35: the malformed target raised " + repr(error)
+    assert document_of(malformed["run"])["state"] == "review-open", (
+        "T35: the malformed target left " + repr(document_of(malformed["run"])["state"])
+    )
+
+    # A fresh round whose real diff is the diff of the sealed range, and only the head it
+    # names is another one: the head comparison alone has to refuse it.
+    oldhead = review_ready(run, os.path.join(base, "old-head"), items="workflow-items-clean.json")
+    work = review_work(oldhead, 1, oldhead["items"])
+    sealed = document_of(oldhead["run"])["review"]
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    assert manifest["head_sha"] == sealed["head"], (
+        "T35: the old head fixture sealed the head " + repr(manifest["head_sha"])
+    )
+    manifest["head_sha"] = oldhead["head"]
+    assert manifest["head_sha"] != sealed["head"], "T35: the old head names the sealed head"
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(run, oldhead["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, (
+        "T35: the old head alone exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert (
+        json.loads(output)["code"] == "REVIEW_BLOCKED"
+    ), "T35: the old head alone carries " + repr(json.loads(output)["code"])
+    document = document_of(oldhead["run"])
+    assert document["state"] == "review-open" and document["review"]["gate"] is None, (
+        "T35: the old head alone left " + repr(document["state"]) + " and " + repr(document["review"])
+    )
+    assert document["review"]["verdict"] is None and document["attempts"]["review"] == 1, (
+        "T35: the old head alone recorded "
+        + repr(document["review"]["verdict"])
+        + " and "
+        + repr(document["attempts"])
+    )
+
+
+def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, tmp_path):
+    """atelier workflow T36: two repairs get a new verdict each and a third cycle never opens"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T36: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    commits = [implementation(run, ctx)]
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T36: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    for cycle in range(3):
+        round_number = cycle + 1
+        document = document_of(ctx["run"])
+        assert document["state"] == "review-open", (
+            "T36: round " + str(round_number) + " opened from " + repr(document["state"])
+        )
+        assert document["review"]["round"] == round_number, (
+            "T36: the sealed round is " + repr(document["review"]["round"])
+        )
+        assert document["review"]["head"] == git(ctx["repo"], "rev-parse", "HEAD"), (
+            "T36: the sealed head is " + repr(document["review"]["head"])
+        )
+        items_document = confirming(
+            "workflow-items-block.json",
+            [confirmation_row(finding) for finding in document["review"]["confirms"]],
+        )
+        work = review_work(ctx, round_number, items_document, base=document["review"]["rangeBase"])
+        status, output, error = change(
+            run, ctx["run"], "review-record", "--work", work, request_id="W-" + str(round_number)
+        )
+        if cycle < 2:
+            assert status == 0, (
+                "T36: round " + str(round_number) + " exited " + str(status) + ": " + repr(output) + " " + repr(error)
+            )
+            document = document_of(ctx["run"])
+            assert document["state"] == "review-recorded", (
+                "T36: round " + str(round_number) + " left " + repr(document["state"])
+            )
+            assert document["review"]["gate"] == "blocked", (
+                "T36: round "
+                + str(round_number)
+                + " recorded the gate "
+                + repr(document["review"]["gate"])
+            )
+            commits.append(repair_cycle(run, ctx, base, round_number))
+            document = document_of(ctx["run"])
+            assert document["attempts"]["repair"] == round_number, (
+                "T36: the repair counter is " + repr(document["attempts"]["repair"])
+            )
+            assert document["attempt"]["kind"] == "repair" and document["attempt"]["number"] == round_number, (
+                "T36: the repair attempt is " + repr(document["attempt"])
+            )
+            status, output, error = change(
+                run, ctx["run"], "review-start", request_id="V-" + str(round_number + 1)
+            )
+            assert status == 0, (
+                "T36: the review after repair "
+                + str(round_number)
+                + " exited "
+                + str(status)
+                + ": "
+                + repr(output)
+            )
+        else:
+            assert status == 1, (
+                "T36: the third blocking review exited " + str(status) + ": " + repr(output)
+            )
+            receipt = json.loads(output)
+            assert receipt["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+                "T36: the third blocking review carries " + repr(receipt["code"])
+            )
+            assert receipt["outcome"] == "rejected", (
+                "T36: the third blocking review is " + repr(receipt["outcome"])
+            )
+            document = document_of(ctx["run"])
+            assert document["state"] == "failed", "T36: the budget closed the run as " + repr(document["state"])
+            assert document["verdict"] == "failed", "T36: the budget left the verdict " + repr(document["verdict"])
+            assert document["attempts"] == {"implementation": 1, "repair": 2, "review": 3, "decision": 0}, (
+                "T36: the budget left the counters at " + repr(document["attempts"])
+            )
+            assert document["review"]["round"] == 3, (
+                "T36: the closed run holds round " + repr(document["review"]["round"])
+            )
+            assert document["review"].get("findings") == [
+                {
+                    "round": 3,
+                    "id": "B1",
+                    "severity": "BLOCK",
+                    "location": "src/example.py:1-2",
+                    "title": "the fixture finding",
+                }
+            ], "T36: the exhausted budget sealed " + repr(document["review"].get("findings"))
+
+            # No fourth round opens, and the terminal state refuses every mutation.
+            status, output, error = change(run, ctx["run"], "review-start", request_id="V-9")
+            assert status == 1, "T36: the fourth review exited " + str(status) + ": " + repr(output)
+            assert (
+                json.loads(output)["code"] == "RUN_COMPLETED"
+            ), "T36: the fourth review carries " + repr(json.loads(output)["code"])
+            closed = document_of(ctx["run"])
+            assert closed["state"] == "failed", "T36: the refused fourth review left " + repr(closed["state"])
+            assert closed["attempts"]["review"] == 3 and closed["review"]["round"] == 3, (
+                "T36: the refused fourth review opened r" + repr(closed["review"]["round"])
+            )
+            assert (
+                os.path.exists(os.path.join(ctx["run"], "review")) is False
+                or not any(
+                    name.endswith("-r4.work") for name in os.listdir(os.path.join(ctx["run"], "review"))
+                )
+            ), "T36: a fourth review work dir exists"
+
+    assert len(commits) == 3, "T36: the run made " + repr(len(commits)) + " commits"
+    assert git(ctx["repo"], "rev-list", "--count", "HEAD") == "4", (
+        "T36: the branch holds " + repr(git(ctx["repo"], "rev-list", "--count", "HEAD")) + " commits"
+    )
+
+
+def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
+    """atelier workflow T37: a repair plan cannot widen the approved step"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T37: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T37: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    plan = str(FIXTURES / "workflow-repair-plan.md")
+    sealed_implementation = document_of(ctx["run"])["attempt"]
+
+    # A path outside the approved step is refused before anything is dispatched.
+    outside = repair_manifest(run, ctx, os.path.join(base, "outside.json"), allowed=("src", "docs/notes.md"))
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", outside, request_id="Q-1"
+    )
+    assert status == 1, "T37: the widening path exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", "T37: the widening path carries " + repr(receipt["code"])
+    assert receipt["paths"] == ["docs/notes.md"], "T37: the widening path blames " + repr(receipt["paths"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", "T37: the widening path left " + repr(document["state"])
+    assert document["attempt"] == sealed_implementation, (
+        "T37: the widening path sealed the attempt " + repr(document["attempt"])
+    )
+
+    # Another check than the approved one is refused the same way.
+    changed = repair_manifest(
+        run,
+        ctx,
+        os.path.join(base, "check.json"),
+        check_argv=("python3", "-c", "import sys; sys.exit(0)"),
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", changed, request_id="Q-2"
+    )
+    assert status == 1, "T37: the changed check exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "TICKET_OUTSIDE_GOAL"
+    ), "T37: the changed check carries " + repr(json.loads(output)["code"])
+    assert document_of(ctx["run"])["state"] == "repair-open", (
+        "T37: the changed check left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # A repair is never a refactor lane.
+    refactor = repair_manifest(run, ctx, os.path.join(base, "refactor.json"), dispatch="mode: refactor")
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", refactor, request_id="Q-3"
+    )
+    assert status == 1, "T37: the refactor dispatch exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "TICKET_INVALID"
+    ), "T37: the refactor dispatch carries " + repr(json.loads(output)["code"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open" and document["attempt"] == sealed_implementation, (
+        "T37: the refactor dispatch left " + repr(document["state"]) + " and " + repr(document["attempt"])
+    )
+
+    # A contained TDD plan is sealed before its step is dispatched.
+    contained = repair_manifest(run, ctx, os.path.join(base, "contained.json"))
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", contained, request_id="Q-4"
+    )
+    assert status == 0, "T37: the contained plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", "T37: the contained plan left " + repr(document["state"])
+    attempt = document["attempt"]
+    assert attempt["kind"] == "repair" and attempt["number"] == 1, "T37: the repair attempt is " + repr(attempt)
+    assert attempt["planSha256"] == hashlib.sha256(read_bytes(plan)).hexdigest(), (
+        "T37: the sealed plan hash is " + repr(attempt["planSha256"])
+    )
+    assert len(attempt["steps"]) == 1, "T37: the sealed steps are " + repr(attempt["steps"])
+
+    # Exactly one closed report per sealed step: none and two are both refused.
+    empty = os.path.join(base, "reports-empty")
+    os.makedirs(empty)
+    status, output, error = change(run, ctx["run"], "repair-record", "--reports", empty, request_id="X-1")
+    assert status == 1, "T37: the missing report exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "TICKET_INVALID"
+    ), "T37: the missing report carries " + repr(json.loads(output)["code"])
+    assert document_of(ctx["run"])["state"] == "repair-dispatched", (
+        "T37: the missing report left " + repr(document_of(ctx["run"])["state"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-2"
+    )
+    assert status == 1, "T37: the extra report exited " + str(status) + ": " + repr(output)
+    assert (
+        json.loads(output)["code"] == "TICKET_INVALID"
+    ), "T37: the extra report carries " + repr(json.loads(output)["code"])
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 1), request_id="X-3"
+    )
+    assert status == 0, "T37: the exact report exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-recorded", "T37: the exact report left " + repr(document["state"])
+    assert document["attempt"]["reportSha256s"] == [
+        hashlib.sha256(read_bytes(os.path.join(repair_reports(base, 1), "report-0.md"))).hexdigest()
+    ], "T37: the sealed repair reports are " + repr(document["attempt"]["reportSha256s"])
+
+
+def test_a_repaired_review_whose_manifest_names_another_head_is_refused(run, tmp_path):
+    """atelier workflow T108: a repaired review whose manifest names another head is refused"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T108: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    repaired = repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T108: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    assert sealed["round"] == 2 and sealed["head"] == repaired, (
+        "T108: the sealed review is " + repr(sealed)
+    )
+
+    # The work dir the review skill leaves after the repair, over the delta the sealed round
+    # reads, with the head it names moved back to the pre-repair commit.
+    work = review_work(ctx, 1, "workflow-items-clean.json", base=ctx["commit"])
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    assert manifest["head_sha"] == sealed["head"] and manifest["target"]["text"] == sealed["objective"], (
+        "T108: the repaired work dir carries "
+        + repr(manifest["head_sha"])
+        + " and "
+        + repr(manifest["target"]["text"])
+    )
+    manifest["head_sha"] = ctx["commit"]
+    write_json(os.path.join(work, "manifest.json"), manifest)
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 1, (
+        "T108: the stale head of the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T108: the stale head of the repair carries " + repr(receipt["code"])
+    )
+    assert ctx["commit"] in receipt["reason"] and sealed["head"] in receipt["reason"], (
+        "T108: the stale head of the repair reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T108: the stale head of the repair left " + repr(document["state"])
+    )
+    assert document["review"]["verdict"] is None and document["review"]["gate"] is None and document["review"]["workDir"] is None, (
+        "T108: the stale head of the repair sealed " + repr(document["review"])
+    )
+
+
+def test_a_repaired_review_whose_manifest_names_another_round_is_recorded(run, tmp_path):
+    """atelier workflow T109: a repaired review whose manifest names another round is recorded"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T109: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    repaired = repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T109: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    assert sealed["round"] == 2 and sealed["head"] == repaired, (
+        "T109: the sealed review is " + repr(sealed)
+    )
+
+    # The review skill numbers its rounds per target slug, so the fresh review of the
+    # repaired range opens at round 1 over the sealed objective and the sealed head.
+    work = review_work(
+        ctx,
+        1,
+        confirming(
+            "workflow-items-clean.json",
+            [confirmation_row(finding) for finding in sealed["confirms"]],
+        ),
+        base=ctx["commit"],
+    )
+    manifest = read_json(os.path.join(work, "manifest.json"))
+    assert manifest["round"] == 1, "T109: the repaired work dir is round " + repr(manifest["round"])
+    assert manifest["head_sha"] == sealed["head"] and manifest["target"]["text"] == sealed["objective"], (
+        "T109: the repaired work dir names "
+        + repr(manifest["head_sha"])
+        + " over "
+        + repr(manifest["target"]["text"])
+    )
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 0, "T109: the repaired review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T109: the repaired review receipt is " + repr(receipt)
+    )
+    assert receipt["reason"] == "the fresh review of round 2 at " + repaired + " carries no blocking finding", (
+        "T109: the repaired review reason is " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", "T109: the repaired review left " + repr(document["state"])
+    assert document["review"]["verdict"] == "PASS" and document["review"]["gate"] == "clean", (
+        "T109: the repaired review sealed "
+        + repr(document["review"]["verdict"])
+        + " and "
+        + repr(document["review"]["gate"])
+    )
+    assert document["review"]["round"] == 2, (
+        "T109: the recorded review is round " + repr(document["review"]["round"])
+    )
+    assert document["review"]["workDir"] == os.path.realpath(work), (
+        "T109: the sealed work dir is " + repr(document["review"]["workDir"])
+    )
+    assert document["review"]["itemsSha256"] == hashlib.sha256(
+        read_bytes(os.path.join(work, "items.json"))
+    ).hexdigest(), "T109: the sealed items hash is " + repr(document["review"]["itemsSha256"])
+
+
+def test_a_blocking_round_seals_the_findings_it_leaves(run, tmp_path):
+    """atelier workflow T129: a blocking round seals the findings it leaves"""
+    base = str(tmp_path)
+    blocking = review_ready(run, os.path.join(base, "blocking"), items="workflow-items-medium.json")
+    work = review_work(blocking, 1, blocking["items"])
+    status, output, error = change(run, blocking["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T129: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(blocking["run"])["review"]
+    assert sealed.get("findings") == [
+        {
+            "round": 1,
+            "id": "M1",
+            "severity": "MEDIUM",
+            "location": "src/example.py:1-2",
+            "title": "the fixture finding",
+        }
+    ], "T129: the blocking round sealed " + repr(sealed.get("findings"))
+    clean = review_ready(run, os.path.join(base, "clean"), items="workflow-items-clean.json")
+    work = review_work(clean, 1, clean["items"])
+    status, output, error = change(run, clean["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T129: the clean review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(clean["run"])["review"].get("findings") == [], (
+        "T129: the clean round sealed " + repr(document_of(clean["run"])["review"].get("findings"))
+    )
+
+
+def test_a_repair_manifest_that_does_not_name_a_blocking_finding_is_refused_before_dispatch(run, tmp_path):
+    """atelier workflow T130: a repair manifest that does not name a blocking finding is refused before dispatch"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T130: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T130: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    undeclared = repair_manifest(run, ctx, os.path.join(base, "undeclared.json"), resolved=[])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        undeclared,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T130: the undeclared repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_INVALID", "T130: the undeclared repair carries " + repr(receipt["code"])
+    assert "r1:M1" in receipt["reason"], "T130: the undeclared repair reasons " + repr(receipt["reason"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", "T130: the undeclared repair left " + repr(document["state"])
+    assert document["attempt"] == sealed_attempt, (
+        "T130: the undeclared repair sealed " + repr(document["attempt"])
+    )
+    assert document["attempts"]["repair"] == 1, (
+        "T130: the undeclared repair moved the counter to " + repr(document["attempts"]["repair"])
+    )
+
+
+def test_a_manifest_that_names_a_finding_no_sealed_review_left_blocking_is_refused(run, tmp_path):
+    """atelier workflow T131: a manifest that names a finding no sealed review left blocking is refused"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T131: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T131: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    plan = str(FIXTURES / "workflow-repair-plan.md")
+    refused = (
+        ("the unknown id", [{"round": 1, "id": "H9"}], "r1:M1"),
+        ("the right id of another round", [{"round": 2, "id": "M1"}], "r1:M1"),
+        ("the unknown finding beside the sealed one", [{"round": 1, "id": "M1"}, {"round": 1, "id": "H9"}], "r1:H9"),
+    )
+    for index, (name, rows, blamed) in enumerate(refused):
+        manifest = repair_manifest(run, ctx, os.path.join(base, "named-" + str(index) + ".json"), resolved=rows)
+        status, output, error = change(
+            run, ctx["run"], "repair-start", "--plan", plan, "--manifest", manifest, request_id="Q-" + str(index)
+        )
+        assert status == 1, (
+            "T131: " + name + " exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        receipt = json.loads(output)
+        assert receipt["code"] == "TICKET_INVALID", (
+            "T131: " + name + " carries " + repr(receipt["code"])
+        )
+        assert blamed in receipt["reason"], (
+            "T131: " + name + " reasons " + repr(receipt["reason"])
+        )
+        document = document_of(ctx["run"])
+        assert document["state"] == "repair-open", "T131: " + name + " left " + repr(document["state"])
+        assert document["attempt"] == sealed_attempt, (
+            "T131: " + name + " sealed " + repr(document["attempt"])
+        )
+
+
+def test_a_manifest_naming_every_blocking_finding_is_sealed(run, tmp_path):
+    """atelier workflow T132: a manifest naming every blocking finding is sealed"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T132: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T132: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    manifest = repair_manifest(run, ctx, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T132: the declared repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] is None, "T132: the sealed repair carries " + repr(receipt["code"])
+    assert receipt["outcome"] == "advanced", "T132: the sealed repair is " + repr(receipt["outcome"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", "T132: the sealed repair left " + repr(document["state"])
+    assert document["attempt"]["kind"] == "repair" and document["attempt"]["number"] == 1, (
+        "T132: the sealed attempt is " + repr(document["attempt"])
+    )
+
+
+def test_an_item_seals_its_display_location_and_only_a_blocking_item_becomes_a_finding():
+    """atelier workflow T135: an item seals its display location and only a blocking item becomes a finding"""
+    located = (
+        (
+            "a display location string",
+            {"location": "src/a.py:9", "locations": [{"path": "src/z.py", "start": 1, "end": 2}]},
+            "src/a.py:9",
+        ),
+        (
+            "a location whose end equals its start",
+            {"location": {"path": "src/a.py", "start": 3, "end": 3}},
+            "src/a.py:3",
+        ),
+        ("a location without an end", {"location": {"path": "src/a.py", "start": 4}}, "src/a.py:4"),
+        ("a location without a start", {"location": {"path": "src/a.py"}}, "src/a.py"),
+        (
+            "the first anchor of a location-less item",
+            {"locations": [{"path": "src/a.py", "start": 5}]},
+            "src/a.py:5",
+        ),
+        (
+            "the first anchor with its end",
+            {"locations": [{"path": "src/a.py", "start": 5, "end": 8}]},
+            "src/a.py:5-8",
+        ),
+        ("an item without a location", {}, ""),
+        ("an empty display location", {"location": "", "locations": []}, ""),
+        ("a location without a path", {"location": {"start": 5}}, ""),
+        ("a location whose path is empty", {"location": {"path": "", "start": 5}}, ""),
+    )
+    for name, item, expected in located:
+        got = machine.item_location(item)
+        assert got == expected, "T135: " + name + " gave " + repr(got) + ", expected " + repr(expected)
+    blocking = machine.blocking_findings(
+        1,
+        [
+            "not-an-item",
+            {
+                "id": "L1",
+                "severity": "LOW",
+                "title": "the non-blocking finding",
+                "location": "src/b.py:1",
+            },
+            {"id": "H1", "severity": "HIGH", "title": None, "location": {"path": "src/a.py", "start": 2}},
+        ],
+    )
+    assert blocking == (machine.Finding(1, "H1", "HIGH", "src/a.py:2", ""),), (
+        "T135: the blocking findings are " + repr(blocking)
+    )
+    none_blocking = machine.blocking_findings(
+        1, [{"id": "L1", "severity": "LOW", "title": "the non-blocking finding"}]
+    )
+    assert none_blocking == (), "T135: the non-blocking item became " + repr(none_blocking)
+    non_objects = machine.blocking_findings(1, ["not-an-item"])
+    assert non_objects == (), "T135: the non-object item became " + repr(non_objects)
+
+
+def test_a_blocking_round_seals_one_row_per_blocking_item(run, tmp_path):
+    """atelier workflow T136: a blocking round seals one row per blocking item in the shape the pipeline writes"""
+    ctx = review_ready(run, str(tmp_path), items="workflow-items-production.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T136: the production review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", (
+        "T136: the production round left " + repr(document["state"])
+    )
+    sealed = document["review"]
+    assert sealed.get("gate") == "blocked", "T136: the production gate is " + repr(sealed.get("gate"))
+    assert sealed.get("findings") == [
+        {
+            "round": 1,
+            "id": "H1",
+            "severity": "HIGH",
+            "location": "src/example.py:1-2",
+            "title": "the display finding",
+        },
+        {
+            "round": 1,
+            "id": "M1",
+            "severity": "MEDIUM",
+            "location": "src/beta.py:7",
+            "title": "the merged finding",
+        },
+        {
+            "round": 1,
+            "id": "M2",
+            "severity": "MEDIUM",
+            "location": "src/gamma.py:4",
+            "title": "the anchor-only finding",
+        },
+        {
+            "round": 1,
+            "id": "M3",
+            "severity": "MEDIUM",
+            "location": "\u2014",
+            "title": "the unlocated finding",
+        },
+    ], "T136: the production round sealed " + repr(sealed.get("findings"))
+
+
+def test_an_item_without_a_non_empty_string_id_is_refused_before_any_finding_is_sealed(run, tmp_path):
+    """atelier workflow T137: an item without a non-empty string id is refused before any finding is sealed"""
+    ctx = review_ready(run, str(tmp_path), items="workflow-items-noid.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, (
+        "T137: the id-less review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T137: the id-less review carries " + repr(receipt["code"])
+    assert receipt["reason"] == "items.json.items[0] carries no id", (
+        "T137: the id-less review reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T137: the id-less review left " + repr(document["state"])
+    assert document["review"]["findings"] == [], (
+        "T137: the id-less review sealed " + repr(document["review"]["findings"])
+    )
+    items_path = os.path.join(work, "items.json")
+    items_document = read_json(items_path)
+    items_document["items"][0]["id"] = ""
+    write_json(items_path, items_document)
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 1, (
+        "T137: the empty id review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T137: the empty id review carries " + repr(receipt["code"])
+    assert receipt["reason"] == "items.json.items[0] carries no id", (
+        "T137: the empty id review reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T137: the empty id review left " + repr(document["state"])
+
+
+def test_a_sealed_review_without_a_positive_round_is_refused_at_review_record(run, tmp_path):
+    """atelier workflow T138: a sealed review without a positive round is refused at review-record"""
+    ctx = review_ready(run, str(tmp_path), items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    document = document_of(ctx["run"])
+    document["review"].pop("round")
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 1, (
+        "T138: the round-less review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T138: the round-less review carries " + repr(receipt["code"])
+    assert receipt["reason"] == "the sealed review carries no round", (
+        "T138: the round-less review reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T138: the round-less review left " + repr(document["state"])
+    assert document["review"]["findings"] == [], (
+        "T138: the round-less review sealed " + repr(document["review"]["findings"])
+    )
+    document["review"]["round"] = 0
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 1, (
+        "T138: the zero round review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T138: the zero round review carries " + repr(receipt["code"])
+    assert receipt["reason"] == "the sealed review carries no round", (
+        "T138: the zero round review reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T138: the zero round review left " + repr(document["state"])
+    document["review"]["round"] = True
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-3")
+    assert status == 1, (
+        "T138: the boolean round review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T138: the boolean round review carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"] == "the sealed review carries no round", (
+        "T138: the boolean round review reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T138: the boolean round review left " + repr(document["state"])
+    )
+
+
+def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_with_no_usable_round_or_id(
+    run, tmp_path
+):
+    """atelier workflow T139: repair-start reads an absent findings list as none and ignores a row with no usable round or id"""
+    base = str(tmp_path)
+    plan = str(FIXTURES / "workflow-repair-plan.md")
+
+    # A sealed review left by the version before the findings list: no key, no finding.
+    absent = review_ready(run, os.path.join(base, "absent"), items="workflow-items-medium.json")
+    work = review_work(absent, 1, absent["items"])
+    status, output, error = change(run, absent["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T139: the absent review exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, absent["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T139: the absent repair-open exited " + str(status) + ": " + repr(output)
+    document = document_of(absent["run"])
+    document["review"].pop("findings")
+    write_json(os.path.join(absent["run"], "run.json"), document)
+    named = repair_manifest(run, absent, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    status, output, error = change(
+        run, absent["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-1"
+    )
+    assert status == 1, "T139: the undeclared absent repair exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_INVALID", "T139: the absent repair carries " + repr(receipt["code"])
+    assert receipt["reason"] == "the repair manifest names r1:M1, which no sealed review left blocking", (
+        "T139: the absent repair reasons " + repr(receipt["reason"])
+    )
+    assert document_of(absent["run"])["state"] == "repair-open", (
+        "T139: the absent repair left " + repr(document_of(absent["run"])["state"])
+    )
+    empty = repair_manifest(run, absent, os.path.join(base, "empty.json"), resolved=[])
+    status, output, error = change(
+        run, absent["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-2"
+    )
+    assert status == 0, (
+        "T139: the empty absent repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(absent["run"])["state"] == "repair-dispatched", (
+        "T139: the empty absent repair left " + repr(document_of(absent["run"])["state"])
+    )
+
+    # A sealed findings list that holds one usable row beside seven malformed ones.
+    malformed = review_ready(run, os.path.join(base, "malformed"), items="workflow-items-medium.json")
+    work = review_work(malformed, 1, malformed["items"])
+    status, output, error = change(run, malformed["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T139: the malformed review exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, malformed["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T139: the malformed repair-open exited " + str(status) + ": " + repr(output)
+    document = document_of(malformed["run"])
+    document["review"]["findings"] = [
+        {"round": 1},
+        {"id": "M1"},
+        {"round": True, "id": "M1"},
+        {"round": 1, "id": ""},
+        "M1",
+        {"round": 0, "id": "M1"},
+        {"round": -1, "id": "M1"},
+        {"round": 1, "id": "M1"},
+    ]
+    write_json(os.path.join(malformed["run"], "run.json"), document)
+    empty = repair_manifest(run, malformed, os.path.join(base, "malformed-empty.json"), resolved=[])
+    status, output, error = change(
+        run, malformed["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-1"
+    )
+    assert status == 1, "T139: the undeclared malformed repair exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_INVALID", "T139: the malformed repair carries " + repr(receipt["code"])
+    assert (
+        receipt["reason"] == "the repair manifest leaves the blocking finding r1:M1 of the sealed review undeclared"
+    ), "T139: the malformed repair reasons " + repr(receipt["reason"])
+    named = repair_manifest(
+        run, malformed, os.path.join(base, "malformed-named.json"), resolved=[{"round": 1, "id": "M1"}]
+    )
+    status, output, error = change(
+        run, malformed["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-2"
+    )
+    assert status == 0, (
+        "T139: the declared malformed repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(malformed["run"])["state"] == "repair-dispatched", (
+        "T139: the declared malformed repair left " + repr(document_of(malformed["run"])["state"])
+    )
+
+
+def test_a_repair_manifest_that_widens_the_area_and_leaves_its_finding_undeclared_is_refused_for_the_widening(
+    run, tmp_path
+):
+    """atelier workflow T141: a repair manifest that both widens the approved area and leaves its blocking finding undeclared is refused for the widening"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T141: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T141: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+    plan = str(FIXTURES / "workflow-repair-plan.md")
+    widened = repair_manifest(
+        run, ctx, os.path.join(base, "widened.json"), allowed=("src", "docs/notes.md"), resolved=[]
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", widened, request_id="Q-1"
+    )
+    assert status == 1, "T141: the widened repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", "T141: the widened repair carries " + repr(receipt["code"])
+    assert receipt["paths"] == ["docs/notes.md"], "T141: the widened repair blames " + repr(receipt["paths"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", "T141: the widened repair left " + repr(document["state"])
+    assert document["attempt"] == sealed_attempt, "T141: the widened repair sealed " + repr(document["attempt"])
+
+
+def test_a_delta_round_that_does_not_answer_a_finding_is_review_blocked(run, tmp_path):
+    """atelier workflow T146: a delta round that does not answer a finding is REVIEW_BLOCKED"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T146: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T146: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", []), base=previous["head"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 1, (
+        "T146: the unanswered review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T146: the unanswered review carries " + repr(receipt["code"])
+    assert "r1:M1" in receipt["reason"], "T146: the unanswered review reasons " + repr(receipt["reason"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T146: the unanswered review left " + repr(document["state"])
+    assert document["review"]["verdict"] is None and document["review"]["gate"] is None, (
+        "T146: the unanswered review sealed " + repr(document["review"])
+    )
+
+
+def test_a_delta_round_that_answers_a_finding_it_was_not_asked_about_is_review_blocked(run, tmp_path):
+    """atelier workflow T147: a delta round that answers a finding it was not asked about is REVIEW_BLOCKED"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T147: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T147: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    asked = previous["findings"][0]
+    rows = [confirmation_row(asked), confirmation_row(dict(asked, id="H9"))]
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", rows), base=previous["head"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 1, (
+        "T147: the over-answered review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", "T147: the over-answered review carries " + repr(receipt["code"])
+    assert "r1:H9" in receipt["reason"], "T147: the over-answered review reasons " + repr(receipt["reason"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", "T147: the over-answered review left " + repr(document["state"])
+    assert document["review"]["verdict"] is None and document["review"]["gate"] is None, (
+        "T147: the over-answered review sealed " + repr(document["review"])
+    )
+
+
+def test_a_delta_round_that_leaves_a_finding_open_blocks_the_gate_and_carries_it(run, tmp_path):
+    """atelier workflow T145: a delta round that leaves a finding open blocks the gate and carries it"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T145: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T145: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    asked = previous["findings"][0]
+    rows = [confirmation_row(asked, status="open", reason="the delta leaves it")]
+    work = review_work(ctx, 1, confirming("workflow-items-clean.json", rows), base=previous["head"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 0, (
+        "T145: the open confirmation exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T145: the open confirmation receipt is " + repr(receipt)
+    )
+    assert receipt["reason"].endswith("blocks and a repair cycle is required"), (
+        "T145: the open confirmation reasons " + repr(receipt["reason"])
+    )
+    checks = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert checks.get("confirmation-r1-m1", {}).get("status") == "failed", (
+        "T145: the open confirmation checks " + repr(sorted(checks))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", (
+        "T145: the open confirmation left " + repr(document["state"])
+    )
+    assert document["review"]["gate"] == "blocked", (
+        "T145: the open confirmation recorded the gate " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["findings"] == [asked], (
+        "T145: the open confirmation carried " + repr(document["review"]["findings"])
+    )
+
+
+def test_a_delta_round_that_confirms_every_finding_resolved_leaves_the_gate_clean(run, tmp_path):
+    """atelier workflow T144: a delta round that confirms every finding resolved leaves the gate clean"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T144: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T144: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    asked = previous["findings"][0]
+    work = review_work(
+        ctx,
+        1,
+        confirming("workflow-items-clean.json", [confirmation_row(asked)]),
+        base=previous["head"],
+    )
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 0, (
+        "T144: the resolved confirmation exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T144: the resolved confirmation receipt is " + repr(receipt)
+    )
+    checks = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert checks.get("confirmation-r1-m1") == {
+        "name": "confirmation-r1-m1",
+        "status": "passed",
+        "detail": "r1:M1 resolved",
+    }, "T144: the resolved confirmation checks " + repr(checks.get("confirmation-r1-m1"))
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", "T144: the resolved confirmation left " + repr(document["state"])
+    assert document["review"]["gate"] == "clean", (
+        "T144: the resolved confirmation recorded the gate " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["findings"] == [], (
+        "T144: the resolved confirmation carried " + repr(document["review"]["findings"])
+    )
+
+
+def test_the_round_after_a_repair_reviews_only_the_delta_and_names_what_it_must_confirm(run, tmp_path):
+    """atelier workflow T142: the round after a repair reviews only the delta and names what it must confirm"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T142: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repaired = repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T142: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    assert sealed["round"] == 2, "T142: the round after the repair is " + repr(sealed["round"])
+    assert sealed["rangeBase"] == previous["head"], (
+        "T142: the round after the repair ranges from " + repr(sealed["rangeBase"])
+    )
+    assert sealed["objective"] == previous["head"] + ".." + repaired and sealed["head"] == repaired, (
+        "T142: the round after the repair names " + repr(sealed["objective"]) + " at " + repr(sealed["head"])
+    )
+    assert sealed["confirms"] == [
+        {
+            "round": 1,
+            "id": "M1",
+            "severity": "MEDIUM",
+            "location": "src/example.py:1-2",
+            "title": "the fixture finding",
+        }
+    ], "T142: the round after the repair confirms " + repr(sealed["confirms"])
+    assert sealed["findings"] == [], "T142: the round after the repair sealed " + repr(sealed["findings"])
+    confirm_path = os.path.join(sealed["outDir"], "confirm-r2.json")
+    assert os.path.isfile(confirm_path), "T142: the round wrote no confirm input at " + confirm_path
+    assert read_json(confirm_path) == {
+        "schema": "pablo-code-review/confirms/v1",
+        "findings": sealed["confirms"],
+    }, "T142: the confirm input of the round is " + repr(read_json(confirm_path))
+
+
+def test_round_1_keeps_the_whole_approved_range_and_confirms_nothing(run, tmp_path):
+    """atelier workflow T143: round 1 keeps the whole approved range and confirms nothing"""
+    ctx = review_ready(run, str(tmp_path), items="workflow-items-clean.json")
+    sealed = document_of(ctx["run"])["review"]
+    assert sealed["round"] == 1, "T143: the first review is round " + repr(sealed["round"])
+    assert sealed["objective"] == ctx["head"] + ".." + ctx["commit"], (
+        "T143: the first review names " + repr(sealed["objective"])
+    )
+    assert sealed["base"] == ctx["head"], "T143: the sealed base is " + repr(sealed["base"])
+    assert sealed.get("rangeBase") == sealed["base"], (
+        "T143: round 1 ranges from " + repr(sealed.get("rangeBase"))
+    )
+    assert sealed.get("confirms") == [], "T143: round 1 confirms " + repr(sealed.get("confirms"))
+    assert sealed.get("findings") == [], "T143: round 1 leaves " + repr(sealed.get("findings"))
+    assert os.path.exists(os.path.join(sealed["outDir"], "confirm-r1.json")) is False, (
+        "T143: round 1 wrote a confirm input"
+    )
+
+
+def test_a_round_after_a_block_that_left_no_finding_rows_reads_the_whole_approved_range(run, tmp_path):
+    """atelier workflow T149: a round after a block that left no finding rows reads the whole approved range"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-agent-gated.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T149: the gating review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", "T149: the gating review left " + repr(document["state"])
+    assert document["review"]["gate"] == "blocked", (
+        "T149: the gating review recorded the gate " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["findings"] == [], (
+        "T149: the gating review left " + repr(document["review"]["findings"])
+    )
+    repaired = repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T149: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    assert sealed["round"] == 2, "T149: the round after the repair is " + repr(sealed["round"])
+    assert sealed["head"] == repaired, "T149: the round after the repair reads " + repr(sealed["head"])
+    assert sealed["rangeBase"] == ctx["head"], (
+        "T149: the round after the repair ranges from " + repr(sealed["rangeBase"])
+    )
+    assert sealed["objective"] == ctx["head"] + ".." + repaired, (
+        "T149: the round after the repair names " + repr(sealed["objective"])
+    )
+    assert sealed["confirms"] == [], "T149: the round after the repair confirms " + repr(sealed["confirms"])
+    assert os.path.exists(os.path.join(sealed["outDir"], "confirm-r2.json")) is False, (
+        "T149: the round after the repair wrote a confirm input"
+    )
+
+
+def test_a_malformed_confirmation_row_is_review_blocked_and_leaves_the_run_review_open(run, tmp_path):
+    """atelier workflow T150: a malformed confirmation row is REVIEW_BLOCKED and leaves the run review-open"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T150: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    previous = document_of(ctx["run"])["review"]
+    repair_cycle(run, ctx, base, 1)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T150: the review after the repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    assert [row["id"] for row in sealed["confirms"]] == ["M1"], (
+        "T150: the delta round confirms " + repr(sealed["confirms"])
+    )
+    asked = sealed["confirms"][0]
+    good = confirmation_row(asked)
+    clean = confirming("workflow-items-clean.json", [])
+    work = review_work(ctx, 1, clean, base=previous["head"])
+    cases = [
+        ("rows-object", {"round": 1}, "items.json.confirmations is not an array"),
+        ("rows-string", ["r1:M1"], "items.json.confirmations[0] is not an object"),
+        (
+            "row-extra",
+            [dict(good, extra=1)],
+            "items.json.confirmations[0] carries the unknown field: extra",
+        ),
+        (
+            "row-missing",
+            [{key: value for key, value in good.items() if key != "reason"}],
+            "items.json.confirmations[0] is missing the field: reason",
+        ),
+        ("round-true", [dict(good, round=True)], "items.json.confirmations[0] carries the round True"),
+        ("round-zero", [dict(good, round=0)], "items.json.confirmations[0] carries the round 0"),
+        ("empty-id", [dict(good, id="")], "items.json.confirmations[0] carries no id"),
+        (
+            "bad-severity",
+            [dict(good, severity="X")],
+            "items.json.confirmations[0] carries the severity " + repr("X"),
+        ),
+        (
+            "location-number",
+            [dict(good, location=3)],
+            "items.json.confirmations[0].location must be a string",
+        ),
+        ("title-null", [dict(good, title=None)], "items.json.confirmations[0].title must be a string"),
+        (
+            "status-pending",
+            [dict(good, status="pending")],
+            "items.json.confirmations[0].status: must be resolved or open",
+        ),
+        (
+            "reason-blank",
+            [dict(good, reason="   ")],
+            "items.json.confirmations[0].reason: must be null or a single non-empty line",
+        ),
+        (
+            "reason-multiline",
+            [dict(good, reason="a\nb")],
+            "items.json.confirmations[0].reason: must be null or a single non-empty line",
+        ),
+    ]
+    for index, (name, rows, want) in enumerate(cases):
+        write_json(os.path.join(work, "items.json"), dict(clean, confirmations=rows))
+        status, output, error = change(
+            run, ctx["run"], "review-record", "--work", work, request_id="W-3" + str(index)
+        )
+        assert status == 1, (
+            "T150: the " + name + " review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        receipt = json.loads(output)
+        assert receipt["code"] == "REVIEW_BLOCKED", (
+            "T150: the " + name + " review carries " + repr(receipt["code"])
+        )
+        assert receipt["reason"] == want, (
+            "T150: the " + name + " review reasons " + repr(receipt["reason"]) + ", want " + repr(want)
+        )
+        document = document_of(ctx["run"])
+        assert document["state"] == "review-open", (
+            "T150: the " + name + " review left " + repr(document["state"])
+        )
+        sealed = document["review"]
+        assert sealed["verdict"] is None and sealed["gate"] is None and sealed["workDir"] is None, (
+            "T150: the " + name + " review sealed " + repr(sealed)
+        )
+    write_json(os.path.join(work, "items.json"), dict(clean, confirmations=[good]))
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-9")
+    assert status == 0, (
+        "T150: the corrected review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "review-clean", (
+        "T150: the corrected review left " + repr(document_of(ctx["run"])["state"])
+    )

@@ -1,0 +1,673 @@
+"""Cases for one offline run of pablo-atelier."""
+
+import hashlib
+import json
+import os
+
+from atelier.helpers import FIXTURES, git
+from atelier.test_operation import (
+    allowing,
+    answer,
+    code_of,
+    decide,
+    execute,
+    open_commit,
+    operation_environment,
+    response_file,
+    review_work,
+    write_text,
+)
+from atelier.test_workflow import (
+    baseline_of,
+    call,
+    change,
+    commit,
+    document_of,
+    read_bytes,
+    request_document,
+    write_json,
+)
+
+
+def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), run_id="run-offline"):
+    """A repository on its run branch, its approved request and revision 1."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    write_text(os.path.join(repo, "notes.txt"), "the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = read_bytes(str(FIXTURES / "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    plan_sha256 = hashlib.sha256(plan).hexdigest()
+    manifest = request_document(
+        plan_sha256, head, check_argv, allowed, area, (), "mode: tdd", "S9 offline-run", run_id
+    )
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    return {
+        "base": base,
+        "repo": repo,
+        "run": run_dir,
+        "head": head,
+        "planSha256": plan_sha256,
+        "dispatch": manifest["step"]["dispatch"],
+    }
+
+
+def dispatched(run, ctx):
+    """Open the approved step and seal its closed report, without any production change."""
+    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    assert status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2",
+    )
+    assert status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+
+def write_step(ctx):
+    """The file the approved step adds, inside its allowed path."""
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    write_text(os.path.join(ctx["repo"], "src", "example.py"), "def example():\n    return 1\n")
+
+
+def write_outside(ctx):
+    """A file the run never approved: it sits outside its allowed paths."""
+    os.makedirs(os.path.join(ctx["repo"], "outside"), exist_ok=True)
+    write_text(os.path.join(ctx["repo"], "outside", "data.txt"), "outside the approved paths\n")
+
+
+def guard_attempt(run, ctx, request_id="G-1"):
+    """Run the guard of the attempt over the paths the run holds."""
+    return change(run, ctx["run"], "guard", "--scope", "attempt", request_id=request_id)
+
+
+def commit_step(run, ctx, name="allow.json"):
+    """The mandatory commit of the guarded attempt, allowed by a response file."""
+    status, output, error = open_commit(run, ctx, request_id="C-1")
+    assert status == 0, "operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = decide(run, ctx, "C-1", allowing(ctx["base"], name, "C-1"), request_id="C-2")
+    assert status == 0, "operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = execute(run, ctx, request_id="C-3")
+    assert status == 0, "operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    return git(ctx["repo"], "rev-parse", "HEAD")
+
+
+def review_clean(run, ctx, round_number=1):
+    """Seal one review and record its fresh clean gate."""
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", review_work(ctx, round_number), request_id="V-2"
+    )
+    assert status == 0, "review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+
+def walked_run(run, base, name="run", check_argv=("python3", "-V")):
+    """A run that walked from its approved plan to the clean review of its commit."""
+    ctx = open_run(run, base, check_argv=check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    dispatched(run, ctx)
+    write_step(ctx)
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 0, "the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    commit_step(run, ctx, name + "-allow.json")
+    review_clean(run, ctx)
+    return ctx
+
+
+def completed_run(run, base, name="run"):
+    """A run that walked to its verdict and closed on its branch."""
+    ctx = walked_run(run, base, name)
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-2")
+    assert status == 0, "complete exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    return ctx
+
+
+def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_verdict(run, tmp_path, monkeypatch):
+    """atelier run T53: a full offline run emits every receipt and a deterministic verified verdict"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = walked_run(run, base, "first")
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", "T53: the walked run is " + repr(document["state"])
+    assert "verdict" in document, "T53: the document dropped the verdict key"
+    assert document["verdict"] is None, "T53: the open run carries the verdict " + repr(document["verdict"])
+    requested = [receipt["requested"] for receipt in document["receipts"]]
+    assert requested == [
+        "init",
+        "baseline",
+        "implement-start",
+        "implement-record",
+        "guard",
+        "operation-open",
+        "operation-decide",
+        "operation-execute",
+        "review-start",
+        "review-record",
+    ], "T53: the receipts are " + repr(requested)
+    revisions = [receipt["revision"] for receipt in document["receipts"]]
+    assert revisions == list(range(1, len(revisions) + 1)), "T53: the revisions are " + repr(revisions)
+    approved = document["receipts"][0]
+    assert (
+        approved["requested"] == "init" and approved["code"] is None and approved["outcome"] == "advanced"
+    ), "T53: the approved plan receipt is " + repr(approved)
+    assert document["approvedPlanSha256"] == ctx["planSha256"], (
+        "T53: the run bound the plan " + repr(document["approvedPlanSha256"])
+    )
+    executed = document["receipts"][7]
+    assert executed["operation"]["kind"] == "commit", (
+        "T53: the commit receipt is " + repr(executed["operation"])
+    )
+    assert executed["operation"]["status"] == "executed", (
+        "T53: the commit status is " + repr(executed["operation"]["status"])
+    )
+    assert document["receipts"][6]["decision"]["labels"] == {"C-1": "allow"}, (
+        "T53: the commit label is " + repr(document["receipts"][6]["decision"]["labels"])
+    )
+    assert executed["paths"] == ["src/example.py"], "T53: the committed paths are " + repr(executed["paths"])
+    assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
+        "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s"))
+    )
+    gate = document["receipts"][9]["guard"]
+    assert gate["name"] == "review-gate" and gate["status"] == "passed", (
+        "T53: the review gate is " + repr(gate)
+    )
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "T53: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    verified = json.loads(output)
+    assert verified["requested"] == "verify", "T53: the verification receipt is " + repr(verified["requested"])
+    assert verified["outcome"] == "advanced" and verified["code"] is None, (
+        "T53: the verification is " + repr(verified)
+    )
+    assert verified["decision"] is None, "T53: the final verification read a decision " + repr(
+        verified["decision"]
+    )
+    assert verified["guard"]["status"] == "passed", "T53: the verification guard is " + repr(verified["guard"])
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    assert "ticket-check" in entries, "T53: the verification guard names " + repr(entries)
+    assert entries["ticket-check"]["status"] == "passed", (
+        "T53: the fresh check is " + repr(entries["ticket-check"])
+    )
+    assert "python3 -V" in entries["ticket-check"]["detail"], (
+        "T53: the fresh check reads " + repr(entries["ticket-check"]["detail"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", "T53: the verification left " + repr(document["state"])
+    assert document["verdict"] == "verified", "T53: the verification left the verdict " + repr(
+        document["verdict"]
+    )
+
+    # The verdict is deterministic: a second run over the same fixture measures the same thing.
+    twin = walked_run(run, os.path.join(base, "second"), "second")
+    status, output, error = change(run, twin["run"], "verify", request_id="W-1")
+    assert status == 0, "T53: the twin verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    repeated = json.loads(output)
+    fields = ("outcome", "code", "guard", "reason")
+    assert {key: repeated[key] for key in fields} == {key: verified[key] for key in fields}, (
+        "T53: the twin verification is " + repr({key: repeated[key] for key in fields})
+    )
+
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-2")
+    assert status == 0, "T53: complete exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    closing = json.loads(output)
+    assert closing["requested"] == "complete", "T53: the closing receipt is " + repr(closing["requested"])
+    assert closing["outcome"] == "completed", "T53: the closing outcome is " + repr(closing["outcome"])
+    assert closing["code"] is None, "T53: the closing carries " + repr(closing["code"])
+    assert closing["revision"] == verified["revision"] + 1, "T53: the closing revision is " + repr(
+        closing["revision"]
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "completed", "T53: the closed run is " + repr(document["state"])
+    assert document["verdict"] == "verified", "T53: the closed run carries the verdict " + repr(
+        document["verdict"]
+    )
+    assert git(ctx["repo"], "rev-parse", "--abbrev-ref", "HEAD") == "run-branch", (
+        "T53: the run branch is " + repr(git(ctx["repo"], "rev-parse", "--abbrev-ref", "HEAD"))
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == head, "T53: the closed run moved HEAD"
+    assert document["repo"]["head"] == head, "T53: the registered head is " + repr(document["repo"]["head"])
+    assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
+        "T53: the run branch holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all"))
+    )
+
+
+def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(run, tmp_path, monkeypatch):
+    """atelier run T54: a resumed run never repeats a closed implementation or a closed commit"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+
+    def sealed():
+        """The observable a resume must leave untouched."""
+        document = document_of(ctx["run"])
+        return {
+            "state": document["state"],
+            "revision": document["revision"],
+            "attempts": document["attempts"],
+            "receipts": len(document["receipts"]),
+            "reports": document["attempt"]["reportSha256s"] if document["attempt"] else None,
+            "head": git(ctx["repo"], "rev-parse", "HEAD"),
+            "bytes": read_bytes(os.path.join(ctx["run"], "run.json")),
+        }
+
+    def resumed(before, label):
+        """Hold one resume to the observable the interruption left."""
+        after = sealed()
+        assert after["state"] == before["state"], label + ": the state moved to " + repr(after["state"])
+        assert after["revision"] == before["revision"], label + ": the revision moved to " + repr(
+            after["revision"]
+        )
+        assert after["attempts"] == before["attempts"], label + ": the counters moved to " + repr(
+            after["attempts"]
+        )
+        assert after["receipts"] == before["receipts"], label + ": the receipts are now " + repr(
+            after["receipts"]
+        )
+        assert after["reports"] == before["reports"], label + ": the sealed reports are now " + repr(
+            after["reports"]
+        )
+        assert after["head"] == before["head"], label + ": HEAD moved to " + repr(after["head"])
+        assert after["bytes"] == before["bytes"], label + ": the run document was written again"
+
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T54: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    dispatched(run, ctx)
+
+    # The first interruption: the step is recorded and nothing after it was run.
+    recorded = sealed()
+    assert recorded["state"] == "implementation-recorded", "T54: the recorded run is " + repr(
+        recorded["state"]
+    )
+    status, output, error = call(run, ctx["run"], "status")
+    assert status == 0, "T54: status exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert "state=implementation-recorded" in output, "T54: status printed " + repr(output)
+    status, output, error = call(run, ctx["run"], "status", "--json")
+    assert status == 0, "T54: status --json exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert json.loads(output) == document_of(ctx["run"]), "T54: status --json printed another document"
+    resumed(recorded, "T54: the status read")
+    status, output, error = call(
+        run,
+        ctx["run"],
+        "implement-start",
+        "--request-id",
+        "I-1",
+        "--expected-revision",
+        str(recorded["revision"]),
+    )
+    assert status == 0, "T54: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    assert output == ctx["dispatch"], "T54: the opening replay printed " + repr(output)
+    resumed(recorded, "T54: the opening replay")
+    stored = document_of(ctx["run"])["receipts"][-1]
+    status, output, error = call(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        "--request-id",
+        "I-2",
+        "--expected-revision",
+        str(recorded["revision"]),
+    )
+    assert status == 0, "T54: the record replay exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    assert json.loads(output) == stored, "T54: the record replay printed " + repr(output)
+    resumed(recorded, "T54: the record replay")
+
+    # The run continues from where it stopped, and the second interruption follows the commit.
+    write_step(ctx)
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 0, "T54: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    commit_step(run, ctx, "t54-allow.json")
+    committed = sealed()
+    assert committed["state"] == "guarded", "T54: the committed run is " + repr(committed["state"])
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T54: the run made " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+    )
+    status, output, error = call(run, ctx["run"], "status", "--json")
+    assert status == 0, "T54: the second status exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    assert json.loads(output)["state"] == "guarded", "T54: the second status is " + repr(
+        json.loads(output)["state"]
+    )
+    resumed(committed, "T54: the second status read")
+    for command, arguments, request_id in (
+        ("guard", ("--scope", "attempt"), "G-1"),
+        (
+            "operation-open",
+            ("--kind", "commit"),
+            "C-1",
+        ),
+        (
+            "operation-decide",
+            ("--pass", "1", "--response-file", allowing(ctx["base"], "t54-allow.json", "C-1")),
+            "C-2",
+        ),
+        ("operation-execute", (), "C-3"),
+    ):
+        status, output, error = call(
+            run,
+            ctx["run"],
+            command,
+            *arguments,
+            "--request-id",
+            request_id,
+            "--expected-revision",
+            str(committed["revision"]),
+        )
+        assert status == 0, "T54: the replay of " + command + " exited " + str(status) + ": " + repr(
+            output
+        ) + " " + repr(error)
+        assert json.loads(output)["requestId"] == request_id, (
+            "T54: the replay of " + command + " printed " + repr(output)
+        )
+        resumed(committed, "T54: the replay of " + command)
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T54: the replays left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+    )
+    document = document_of(ctx["run"])
+    assert [receipt["requested"] for receipt in document["receipts"]].count("implement-start") == 1, (
+        "T54: the run sealed " + repr([receipt["requested"] for receipt in document["receipts"]])
+    )
+    assert document["attempts"]["implementation"] == 1, "T54: the implementation counter is " + repr(
+        document["attempts"]["implementation"]
+    )
+    assert document["attempts"]["review"] == 0, "T54: the review counter is " + repr(
+        document["attempts"]["review"]
+    )
+
+    # A third interruption: the run is closed, and the resume of the closure repeats nothing.
+    review_clean(run, ctx)
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "T54: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-2")
+    assert status == 0, "T54: complete exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    closed = sealed()
+    assert closed["state"] == "completed", "T54: the closed run is " + repr(closed["state"])
+    status, output, error = call(run, ctx["run"], "status", "--json")
+    assert status == 0, "T54: the closing status exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    assert json.loads(output)["verdict"] == "verified", "T54: the closing status carries " + repr(
+        json.loads(output)["verdict"]
+    )
+    resumed(closed, "T54: the closing status read")
+    stored_closing = document_of(ctx["run"])["receipts"][-1]
+    for command, request_id in (("complete", "W-2"), ("verify", "W-1")):
+        status, output, error = call(
+            run, ctx["run"], command, "--request-id", request_id, "--expected-revision", str(closed["revision"])
+        )
+        assert status == 0, "T54: the replay of " + command + " exited " + str(status) + ": " + repr(
+            output
+        ) + " " + repr(error)
+        assert json.loads(output)["requestId"] == request_id, (
+            "T54: the replay of " + command + " printed " + repr(output)
+        )
+        resumed(closed, "T54: the replay of " + command)
+    assert (
+        json.loads(
+            call(
+                run,
+                ctx["run"],
+                "complete",
+                "--request-id",
+                "W-2",
+                "--expected-revision",
+                str(closed["revision"]),
+            )[1]
+        )
+        == stored_closing
+    ), "T54: the replay of the closure printed another receipt"
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T54: the closure left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+    )
+
+
+def test_a_change_outside_the_approved_paths_never_reaches_a_successful_final_state(run, tmp_path, monkeypatch):
+    """atelier run T55: a change outside the approved paths never reaches a successful final state"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T55: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    dispatched(run, ctx)
+    write_step(ctx)
+    write_outside(ctx)
+    outside = os.path.join(ctx["repo"], "outside", "data.txt")
+
+    # The attempt carries a path the run never approved: the guard names it and nothing is committed.
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 1, "T55: the guard over the offender exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the offender carries " + repr(code_of(output))
+    rejected = json.loads(output)
+    assert rejected["paths"] == ["outside/data.txt"], "T55: the offender paths are " + repr(rejected["paths"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", "T55: the refused guard left " + repr(
+        document["state"]
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the refused guard committed anyway"
+    assert document["attempts"]["review"] == 0, "T55: the refused guard reviewed " + repr(
+        document["attempts"]["review"]
+    )
+
+    # The offender goes, the attempt passes its guards and the seat allows the mandatory commit.
+    os.remove(outside)
+    status, output, error = guard_attempt(run, ctx, "G-2")
+    assert status == 0, "T55: the clean guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = open_commit(run, ctx, request_id="C-1")
+    assert status == 0, "T55: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = decide(run, ctx, "C-1", allowing(ctx["base"], "t55-allow.json", "C-1"), request_id="C-2")
+    assert status == 0, "T55: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    # The offender comes back: the stored allow never commits it.
+    write_outside(ctx)
+    status, output, error = execute(run, ctx, request_id="C-3")
+    assert status == 1, "T55: the execute over the offender exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the allowed commit carries " + repr(code_of(output))
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T55: the allowed commit left " + repr(document["state"])
+    assert document["pendingOperation"]["result"] is None, "T55: the allowed commit recorded " + repr(
+        document["pendingOperation"]["result"]
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the allowed commit ran anyway"
+
+    # With the offender gone the same approved commit runs once.
+    os.remove(outside)
+    status, output, error = execute(run, ctx, request_id="C-4")
+    assert status == 0, "T55: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    committed = git(ctx["repo"], "rev-parse", "HEAD")
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T55: the run left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+    )
+    review_clean(run, ctx)
+
+    # A path the run never approved reaches the committed range: the verification refuses it.
+    write_outside(ctx)
+    commit(ctx["repo"], "a path the run never measured")
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 1, "T55: the verification over the stray commit exited " + str(status) + ": " + repr(
+        output
+    )
+    assert code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the stray commit carries " + repr(code_of(output))
+    assert json.loads(output)["paths"] == ["outside/data.txt"], "T55: the verification names " + repr(
+        json.loads(output)["paths"]
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", "T55: the refused verification left " + repr(document["state"])
+    assert document["verdict"] is None, "T55: the refused verification left the verdict " + repr(
+        document["verdict"]
+    )
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-2")
+    assert status == 1, "T55: the close of an unverified run exited " + str(status) + ": " + repr(output)
+    assert document_of(ctx["run"])["state"] == "review-clean", "T55: the refused close left " + repr(
+        document_of(ctx["run"])["state"]
+    )
+
+    # The offender leaves and the valid run closes: no path outside the scope survives.
+    git(ctx["repo"], "reset", "--hard", committed)
+    assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
+        "T55: the repository holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all"))
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-3")
+    assert status == 0, "T55: the valid verification exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    verified = json.loads(output)
+    assert verified["paths"] == ["src/example.py"], "T55: the verified paths are " + repr(verified["paths"])
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-4")
+    assert status == 0, "T55: the valid close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "completed", "T55: the valid run closed in " + repr(document["state"])
+    assert document["verdict"] == "verified", "T55: the valid run carries the verdict " + repr(
+        document["verdict"]
+    )
+    assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
+        "T55: the closed run holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all"))
+    )
+    changed = git(ctx["repo"], "diff", "--name-only", ctx["head"] + "..HEAD").split("\n")
+    assert changed == ["src/example.py"], "T55: the closed range names " + repr(changed)
+    assert not any(path.startswith("outside/") for path in changed), "T55: the closed range holds " + repr(
+        changed
+    )
+
+
+def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp_path, monkeypatch):
+    """atelier run T56: a terminal run refuses every later mutation with RUN_COMPLETED"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = completed_run(run, base, "closed")
+    document = document_of(ctx["run"])
+    assert document["state"] == "completed", "T56: the closed run is " + repr(document["state"])
+    assert document["verdict"] == "verified", "T56: the closed run carries the verdict " + repr(
+        document["verdict"]
+    )
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+
+    # Every mutation after the successful closure is refused, and it still leaves its receipt.
+    for command, arguments, request_id in (
+        ("guard", ("--scope", "attempt"), "T-1"),
+        ("verify", (), "T-2"),
+        ("complete", (), "T-3"),
+        ("operation-open", ("--kind", "commit"), "T-4"),
+    ):
+        before = document_of(ctx["run"])
+        status, output, error = change(run, ctx["run"], command, *arguments, request_id=request_id)
+        assert status == 1, "T56: " + command + " after the closure exited " + str(status) + ": " + repr(
+            output
+        )
+        receipt = json.loads(output)
+        assert receipt["code"] == "RUN_COMPLETED", "T56: " + command + " after the closure carries " + repr(
+            receipt["code"]
+        )
+        assert receipt["outcome"] == "rejected", "T56: " + command + " after the closure is " + repr(
+            receipt["outcome"]
+        )
+        assert receipt["requestId"] == request_id, "T56: the receipt names " + repr(receipt["requestId"])
+        after = document_of(ctx["run"])
+        assert after["state"] == "completed", "T56: " + command + " left the run in " + repr(after["state"])
+        assert after["verdict"] == "verified", "T56: " + command + " left the verdict " + repr(
+            after["verdict"]
+        )
+        assert after["revision"] == before["revision"] + 1, "T56: " + command + " left revision " + repr(
+            after["revision"]
+        )
+        assert receipt["revision"] == before["revision"] + 1, "T56: the receipt of " + command + " is " + repr(
+            receipt["revision"]
+        )
+        assert len(after["receipts"]) == len(before["receipts"]) + 1, "T56: " + command + " left " + repr(
+            len(after["receipts"])
+        ) + " receipts"
+        assert git(ctx["repo"], "rev-parse", "HEAD") == head, "T56: " + command + " moved HEAD"
+        assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
+            "T56: " + command + " left " + repr(git(ctx["repo"], "status", "--untracked-files=all"))
+        )
+
+    # A run that closed in failure refuses the same mutations, with its own verdict untouched.
+    failed = open_run(run, os.path.join(base, "failed"), run_id="run-failed")
+    status, output, error = baseline_of(run, failed)
+    assert status == 0, "T56: the failed fixture baseline exited " + str(status) + ": " + repr(output)
+    dispatched(run, failed)
+    write_step(failed)
+    status, output, error = guard_attempt(run, failed)
+    assert status == 0, "T56: the failed fixture guard exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    status, output, error = open_commit(run, failed, request_id="C-1")
+    assert status == 0, "T56: the failed fixture open exited " + str(status) + ": " + repr(output) + " " + repr(
+        error
+    )
+    denial = response_file(
+        failed["base"],
+        "deny.json",
+        {"C-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))},
+    )
+    status, output, error = decide(run, failed, "C-1", denial, request_id="C-2")
+    assert status == 1, "T56: the denial exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(failed["run"])
+    assert document["state"] == "failed", "T56: the denial left " + repr(document["state"])
+    assert document["verdict"] == "failed", "T56: the denial left the verdict " + repr(document["verdict"])
+    for command, request_id in (("verify", "T-5"), ("complete", "T-6")):
+        before = document_of(failed["run"])
+        status, output, error = change(run, failed["run"], command, request_id=request_id)
+        assert status == 1, "T56: " + command + " after the failure exited " + str(status) + ": " + repr(
+            output
+        )
+        receipt = json.loads(output)
+        assert receipt["code"] == "RUN_COMPLETED", "T56: " + command + " after the failure carries " + repr(
+            receipt["code"]
+        )
+        after = document_of(failed["run"])
+        assert after["state"] == "failed", "T56: " + command + " left the failed run in " + repr(after["state"])
+        assert after["verdict"] == "failed", "T56: " + command + " left the failed verdict " + repr(
+            after["verdict"]
+        )
+        assert after["revision"] == before["revision"] + 1, "T56: " + command + " left revision " + repr(
+            after["revision"]
+        )
+        assert len(after["receipts"]) == len(before["receipts"]) + 1, "T56: " + command + " left " + repr(
+            len(after["receipts"])
+        ) + " receipts"
+    assert git(failed["repo"], "rev-parse", "HEAD") == failed["head"], (
+        "T56: the failed run committed after its denial"
+    )

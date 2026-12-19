@@ -1,18 +1,18 @@
 {
   "test_framework": {
-    "value": "bash",
-    "evidence": "tests/run_tests.sh:1"
+    "value": "pytest",
+    "evidence": "pytest.ini:1"
   },
   "test_layout_naming": {
-    "value": "tests/run_tests.sh",
-    "evidence": "tests/run_tests.sh:1"
+    "value": "tests/<area>/test_*.py",
+    "evidence": "tests/atelier/test_pr_body.py:1"
   },
   "source_layout_naming": {
     "value": "skills/<category>/<name>/scripts/<name>.py",
     "evidence": "skills/coding/pablo-refactor/scripts/refactor_machine.py:1"
   },
   "full_suite_command": {
-    "value": "bash tests/run_tests.sh",
-    "evidence": "tests/run_tests.sh:1"
+    "value": "python3 -m pytest -n auto --dist worksteal",
+    "evidence": "pytest.ini:1"
   }
 }

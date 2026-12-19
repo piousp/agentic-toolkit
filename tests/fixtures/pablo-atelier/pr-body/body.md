@@ -17,14 +17,14 @@ seam: S12 pr-body-contract
 base commit: 1111111111111111111111111111111111111111
 baseline receipt: 2, outcome: advanced, code: none
 baseline guard: passed (baseline)
-- baseline/passed: tests/run\_tests.sh finished with exit 0
+- baseline/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
 
 ## guards
 
 receipt 5: guard attempt passed, outcome advanced, code none
 - workspace/passed: branch atelier/workflow at 2222222222222222222222222222222222222222, 1 file(s) against 1111111111111111111111111111111111111111
 - path-policy/passed: 1 file(s) inside the ticket scope
-- ticket-check/passed: tests/run\_tests.sh finished with exit 0
+- ticket-check/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
 receipt 10: review-record review-gate failed, outcome advanced, code none
 - block-count/passed: 0 BLOCK item(s)
 - high-count/failed: 1 HIGH item(s)
@@ -36,7 +36,7 @@ receipt 14: guard attempt passed, outcome advanced, code none
 - path-policy/passed: 2 file(s) inside the ticket scope
 - ticket-check/passed:
 ```
-tests/run_tests.sh finished with exit 0
+python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0
 stdout:
 ok   atelier pr body T61: the body enumerates every piece of evidence without omitting a guard
 ok   atelier pr body T62: the same ledger produces the same body with no network and no environment
@@ -52,13 +52,13 @@ receipt 19: review-record review-gate passed, outcome advanced, code none
 
 ## objective check
 
-argv: tests/run\_tests.sh
+argv: python3 -m pytest tests/atelier/test\_pr\_body.py -q
 cwd: .
 timeoutMs: 420000
 outcome: passed
 recorded output:
 ```
-tests/run_tests.sh finished with exit 0
+python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0
 stdout:
 ok   atelier pr body T61: the body enumerates every piece of evidence without omitting a guard
 ok   atelier pr body T62: the same ledger produces the same body with no network and no environment
@@ -86,7 +86,7 @@ repair 1 recorded: revision 13
 repair 1 plan sha256: b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8
 repair 1 manifest sha256: 8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08
 repair 1 reports: 68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489
-repair 1 paths: skills/coding/pablo-atelier/scripts/atelier\_pr\_body.py, tests/run\_tests.sh
+repair 1 paths: skills/coding/pablo-atelier/scripts/atelier\_pr\_body.py, tests/atelier/test\_pr\_body.py
 repair 2: none (0)
 
 ## decisions
@@ -121,7 +121,7 @@ decision 3 (operation-decide, revision 22):
 verification receipt: 20, outcome: advanced, code: none
 verification guard: passed (verification)
 - path-policy/passed: 2 committed file(s) inside the approved paths
-- ticket-check/passed: tests/run\_tests.sh finished with exit 0
+- ticket-check/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
 
 ## verdict
 
@@ -130,4 +130,4 @@ state: verified
 
 ## binding
 
-evidenceSha256: 67674a76bb3f81406e8882ae0bbaa6133c74eed5c01bd9b3f6fabc65c1d5aae2
+evidenceSha256: 130ec97646a06e188e714abd130a426c0c565a251226dfa918478e1762584795

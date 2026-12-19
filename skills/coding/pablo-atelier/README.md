@@ -226,7 +226,7 @@ skills/coding/pablo-atelier/
 ```
 
 The four scripts are siblings and import each other as siblings: the skill is portable as one
-directory, with no package and no third dependency. The tests live in the repository's own runner,
-`tests/run_tests.sh`, and select their cases with the `atelier ` prefix of the label; their fixtures
-are under `tests/fixtures/pablo-atelier/`. Nothing in them reaches the network: the endpoint is
+directory, with no package and no third dependency. The tests live under `tests/atelier/` and run
+with the repository's pytest suite, selected by path or `-k`; their fixtures are under
+`tests/fixtures/pablo-atelier/`. Nothing in them reaches the network: the endpoint is
 covered with saved responses.

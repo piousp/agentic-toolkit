@@ -1,0 +1,455 @@
+"""Cases for the S5 configuration and the recorded check tail of pablo-atelier."""
+
+import json
+import os
+import re
+import sys
+
+from atelier.helpers import SCRIPTS
+from atelier.test_state import (
+    MACHINE,
+    approved_plan,
+    base_repo,
+    machine_run,
+    manifest_for,
+    refusal_code,
+    write_json,
+)
+
+CLEARED = (
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+NUMERIC = (
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+)
+
+
+def configured_run(run, run_dir, name, value, *args):
+    """Run one atelier_machine command with `name` set and every other decision name cleared."""
+    env = {cleared: None for cleared in CLEARED}
+    env[name] = value
+    env["PYTHONPATH"] = str(SCRIPTS)
+    result = run([sys.executable, str(MACHINE), str(run_dir), *args], env=env)
+    return result.code, result.out, result.err
+
+
+def prepared_request(base, check=None):
+    """Create the base repository, the approved plan and the request of one case."""
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest_for(plan_bytes, head, check))
+    return repo, plan_path, request_path
+
+
+def init_arguments(repo, request_path, plan_path):
+    """The arguments one case initials its run with."""
+    return (
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+
+def refusal(output):
+    """Return the error code and detail one refusal printed."""
+    try:
+        document = json.loads(output)
+        return document["error"]["code"], document["error"]["detail"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document", "no error document in " + repr(output)
+
+
+def document_of(run_dir):
+    """Return the run document one run directory holds."""
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def ticket_check_entries(document):
+    """Return the guard entries of the last receipt, which the tail cases read."""
+    return document["receipts"][-1]["guard"]["checks"]
+
+
+def test_a_non_finite_decision_value_refuses_init_with_decision_invalid(run, tmp_path):
+    """atelier state T114: a non-finite decision value refuses init with DECISION_INVALID"""
+    base = str(tmp_path)
+    repo, plan_path, request_path = prepared_request(base)
+    arguments = init_arguments(repo, request_path, plan_path)
+
+    for position, (name, value) in enumerate(
+        (name, value) for name in NUMERIC for value in ("nan", "inf")
+    ):
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
+        os.makedirs(run_dir)
+        status, output, error = configured_run(run, run_dir, name, value, *arguments)
+        label = "T114: with " + name + " = " + repr(value)
+        assert status == 2, (
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+        )
+        assert refusal_code(output) == "DECISION_INVALID", (
+            label + " init refused with " + repr(refusal_code(output))
+        )
+        for written in ("config.json", "run.json"):
+            assert not os.path.exists(os.path.join(run_dir, written)), (
+                label + " init wrote " + written
+            )
+
+
+def carried(detail):
+    """Return every decision name the detail carries as a whole token.
+
+    An underscore is a word character, so a name that appears only inside a
+    longer name, as STATE_BYTES does inside STATE_BYTES_SECOND, is not carried.
+    """
+    return tuple(
+        name
+        for name in NUMERIC
+        if re.search("(?<![A-Z_])" + name + "(?![A-Z_])", detail) is not None
+    )
+
+
+def test_the_refusal_of_an_unreadable_decision_value_names_exactly_that_name(run, tmp_path):
+    """atelier state T115: the refusal of an unreadable decision value names exactly that name"""
+    base = str(tmp_path)
+    repo, plan_path, request_path = prepared_request(base)
+    arguments = init_arguments(repo, request_path, plan_path)
+
+    for position, (name, value) in enumerate(
+        (name, value) for name in NUMERIC for value in ("abc", "")
+    ):
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
+        os.makedirs(run_dir)
+        status, output, error = configured_run(run, run_dir, name, value, *arguments)
+        label = "T115: with " + name + " = " + repr(value)
+        assert status == 2, (
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+        )
+        code, detail = refusal(output)
+        assert code == "DECISION_INVALID", label + " init refused with " + repr(code)
+        opening = detail.split()[0] if detail.split() else ""
+        assert opening == name, (
+            label + " the detail opens with " + repr(opening) + " in " + repr(detail)
+        )
+        assert carried(detail) == (name,), (
+            label + " the detail names " + repr(carried(detail)) + " in " + repr(detail)
+        )
+
+
+def test_a_passing_check_records_its_exit_code_and_the_tail_of_its_output(run, tmp_path):
+    """atelier state T116: a passing check records its exit code and the tail of its output"""
+    base = str(tmp_path)
+    tail_line = "atelier check tail T116"
+    printed = ("atelier early line", "second line", "third line", "fourth line", tail_line)
+    check = ["python3", "-c", "; ".join("print(" + repr(line) + ")" for line in printed)]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T116: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 0, (
+        "T116: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["state"] == "baselined", "T116: the baseline left " + repr(document["state"])
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T116: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    assert "finished with exit 0" in detail, "T116: the detail records " + repr(detail)
+    tail = detail.splitlines()[-3:]
+    assert tail == ["third line", "fourth line", tail_line], (
+        "T116: the detail ends with the lines " + repr(tail) + " in " + repr(detail)
+    )
+
+
+def test_a_failing_check_records_its_exit_code_and_the_failing_output(run, tmp_path):
+    """atelier state T117: a failing check records its exit code and the failing output"""
+    base = str(tmp_path)
+    tail_line = "atelier check tail T117"
+    printed = ("atelier early line", "second line", "third line", "fourth line", "fifth line")
+    check = [
+        "python3",
+        "-c",
+        "; ".join("print(" + repr(line) + ")" for line in printed)
+        + "; import sys; print("
+        + repr(tail_line)
+        + ", file=sys.stderr); sys.exit(3)",
+    ]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T117: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 1, (
+        "T117: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    receipt = document["receipts"][-1]
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T117: the baseline refused with " + repr(receipt["code"])
+    )
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T117: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    assert "exited 3" in detail, "T117: the detail records " + repr(detail)
+    tail = detail.splitlines()[1:]
+    assert tail == ["stdout:", "third line", "fourth line", "fifth line", "stderr:", tail_line], (
+        "T117: the detail holds the labelled tails " + repr(tail) + " in " + repr(detail)
+    )
+
+
+def test_the_recorded_tail_keeps_the_last_three_lines_of_each_stream_and_the_last_400_characters_of_a_long_line(
+    run, tmp_path
+):
+    """atelier state T118: the recorded tail keeps the last three lines of each stream and the last 400 characters of a long line"""
+    base = str(tmp_path)
+    early = ("one", "two", "three", "four", "five", "six")
+    progress = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta")
+    long_line = "atelier long line " + "x" * 900 + " end of the long line"
+    check = [
+        "python3",
+        "-c",
+        "; ".join(
+            ["import sys"]
+            + ["print(" + repr(line) + ")" for line in early]
+            + ["print(" + repr(line) + ", file=sys.stderr)" for line in progress]
+            + ["print(" + repr(long_line) + ", file=sys.stderr)"]
+        ),
+    ]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T118: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 0, (
+        "T118: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["state"] == "baselined", "T118: the baseline left " + repr(document["state"])
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T118: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    assert lines[0] == " ".join(check) + " finished with exit 0", (
+        "T118: the detail starts with " + repr(lines[0])
+    )
+    assert lines[1:] == ["stdout:", "four", "five", "six", "stderr:", long_line[-400:]], (
+        "T118: the detail records the tails " + repr(lines[1:]) + " in " + repr(detail)
+    )
+
+
+def test_a_verdict_printed_on_stdout_after_the_progress_lines_on_stderr_survives_in_the_guard_detail(
+    run, tmp_path
+):
+    """atelier state T119: a verdict printed on stdout after the progress lines on stderr survives in the guard detail"""
+    base = str(tmp_path)
+    progress = ("progress one", "progress two", "progress three", "progress four")
+    verdict = "FAILED test_parse"
+    check = [
+        "python3",
+        "-c",
+        "; ".join(
+            ["import sys"]
+            + ["print(" + repr(line) + ", file=sys.stderr)" for line in progress]
+            + ["print(" + repr(verdict) + ")", "raise SystemExit(3)"]
+        ),
+    ]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T119: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 1, (
+        "T119: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    receipt = document["receipts"][-1]
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T119: the baseline refused with " + repr(receipt["code"])
+    )
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T119: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    assert verdict in lines, "T119: the detail records " + repr(lines) + " in " + repr(detail)
+    assert lines[1:] == [
+        "stdout:",
+        verdict,
+        "stderr:",
+        "progress two",
+        "progress three",
+        "progress four",
+    ], "T119: the detail records the tails " + repr(lines[1:]) + " in " + repr(detail)
+
+
+def test_a_blank_line_a_check_prints_leaves_no_empty_line_in_the_guard_detail(run, tmp_path):
+    """atelier state T120: a blank line a check prints leaves no empty line in the guard detail"""
+    base = str(tmp_path)
+    printed = ("alpha", "", "beta")
+    check = ["python3", "-c", "; ".join("print(" + repr(line) + ")" for line in printed)]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T120: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 0, (
+        "T120: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["state"] == "baselined", "T120: the baseline left " + repr(document["state"])
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T120: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    lines = detail.splitlines()
+    assert lines[1:] == ["stdout:", "alpha", "beta"], (
+        "T120: the detail records " + repr(lines[1:]) + " in " + repr(detail)
+    )
+
+
+def test_a_check_that_prints_nothing_leaves_the_bare_finished_detail_with_no_trailing_newline(
+    run, tmp_path
+):
+    """atelier state T121: a check that prints nothing leaves the bare finished detail with no trailing newline"""
+    base = str(tmp_path)
+    check = ["python3", "-c", "raise SystemExit(0)"]
+    repo, plan_path, request_path = prepared_request(
+        base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path)
+    )
+    assert status == 0, (
+        "T121: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 0, (
+        "T121: the baseline exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["state"] == "baselined", "T121: the baseline left " + repr(document["state"])
+    entries = ticket_check_entries(document)
+    assert len(entries) == 1 and entries[0]["name"] == "ticket-check", (
+        "T121: the guard records " + repr(entries)
+    )
+    detail = entries[0]["detail"]
+    assert detail == " ".join(check) + " finished with exit 0", (
+        "T121: the detail records " + repr(detail)
+    )

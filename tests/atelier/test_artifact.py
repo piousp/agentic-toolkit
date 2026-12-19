@@ -1,0 +1,855 @@
+"""Cases for the published artifact of pablo-atelier."""
+
+import argparse
+import glob
+import hashlib
+import importlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+from atelier.helpers import FIXTURES, SCRIPTS, script
+from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
+from support.paths import ROOT
+
+SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
+# The case defines the two synthetic values T59 searches for, so it is the one file the scan leaves out.
+CASE_FILE = "tests/atelier/test_artifact.py"
+INDEX_ROW = "[`pablo-atelier`](./coding/pablo-atelier/SKILL.md)"
+DATED = "## 2026-12-15"
+ARTIFACT = "`skills/coding/pablo-atelier/"
+CHANGELOG_ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
+REPAIR = "### 9. Repair"
+REPAIR_START_ROW = "| `M repair-start"
+UNDOCUMENTED = "t60-synthetic-command"
+COMMAND_ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
+MODEL_VALUE = "atelier-synthetic-primary-model-value"
+SECOND_VALUE = "atelier-synthetic-second-pass-budget"
+MODEL_LINE = "model: synthetic-identity"
+ACCOUNT = (
+    ("SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+    ("SYSTEMONE_MODEL", "fixture-account-model"),
+)
+SINGLE_VARIABLES = (
+    ("base-url", "SYSTEMONE_BASE_URL", "https://example.test/v1/systemone"),
+    ("api-key", "SYSTEMONE_API_KEY", "fixture-account-key-not-a-real-credential"),
+)
+NUMBERS = (
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+CLEARED = ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL") + NUMBERS
+DEFAULTS = {
+    "stateBytes": 65536,
+    "stateBytesSecond": 131072,
+    "thresholds": {
+        "plan": 0.7,
+        "commit": 0.7,
+        "delete": 0.93,
+        "push": 0.85,
+        "rebase": 0.93,
+        "global-install": 0.93,
+        "open-pr": 0.85,
+    },
+    "timeoutSeconds": 120.0,
+}
+OPERANDS = (
+    (
+        "ATELIER_DECISION_THRESHOLD_PUSH",
+        "",
+        "ATELIER_DECISION_THRESHOLD_PUSH must be a number between 0 and 1, got ''",
+    ),
+    (
+        "ATELIER_DECISION_TIMEOUT_SECONDS",
+        "",
+        "ATELIER_DECISION_TIMEOUT_SECONDS must be a positive number of seconds",
+    ),
+    (
+        "ATELIER_DECISION_STATE_BYTES",
+        "",
+        "ATELIER_DECISION_STATE_BYTES must be a positive number of bytes",
+    ),
+    (
+        "ATELIER_DECISION_STATE_BYTES_SECOND",
+        "",
+        "ATELIER_DECISION_STATE_BYTES_SECOND must be a positive number of bytes",
+    ),
+    (
+        "ATELIER_DECISION_THRESHOLD_PUSH",
+        "80%",
+        "ATELIER_DECISION_THRESHOLD_PUSH must be a number between 0 and 1, got '80%'",
+    ),
+)
+
+
+def text_of(path):
+    """The text of the document at `path`."""
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def read_bytes(path):
+    """The bytes the file at `path` holds."""
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def check_repo_module():
+    """The repository checker, imported with its scripts directory on sys.path."""
+    directory = str(ROOT / "scripts")
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    return importlib.import_module("check_repo")
+
+
+def dated_block(text):
+    """The lines under the dated heading of a changelog, or None when it holds no such heading."""
+    lines = text.split("\n")
+    if DATED not in lines:
+        return None
+    start = lines.index(DATED)
+    block = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        block.append(line)
+    return block
+
+
+def without_block(text, heading):
+    """The text with the block of `heading` removed."""
+    lines = text.split("\n")
+    if heading not in lines:
+        return text
+    start = lines.index(heading)
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("## "):
+        end += 1
+    return "\n".join(lines[:start] + lines[end:])
+
+
+def catalog_problems(index, changelog):
+    """One line per way the catalog or the changelog fails to describe the artifact."""
+    problems = []
+    if INDEX_ROW not in index:
+        problems.append("T58: the generated index does not list pablo-atelier with its path")
+    block = dated_block(changelog)
+    if block is None:
+        problems.append("T58: the changelog carries no " + DATED + " block")
+        return problems
+    entries = [line for line in block if CHANGELOG_ENTRY.match(line)]
+    if not entries:
+        problems.append("T58: the " + DATED + " block holds no entry whose first element is a path")
+    if not any(ARTIFACT in line for line in entries):
+        problems.append("T58: no entry of the block names " + ARTIFACT)
+    return problems
+
+
+def flat(text):
+    """The text with its runs of whitespace collapsed into one space."""
+    return " ".join(text.split())
+
+
+def repair_section(text):
+    """The repair section of the runbook, whitespace collapsed."""
+    at = text.index(REPAIR)
+    after = text.find("### ", at + len(REPAIR))
+    return flat(text[at:after if after != -1 else len(text)])
+
+
+def command_rows(text):
+    """The repair-start command rows of a document, whitespace collapsed."""
+    return [flat(line) for line in text.split("\n") if flat(line).startswith(REPAIR_START_ROW)]
+
+
+def value_hits(paths):
+    """One line per file of `paths` that carries a synthetic identity value."""
+    hits = []
+    for path in paths:
+        try:
+            data = read_bytes(path)
+        except OSError:
+            continue
+        for value in (MODEL_VALUE, SECOND_VALUE):
+            if value.encode("utf-8") in data:
+                hits.append(path + " carries " + value)
+    return hits
+
+
+def frontmatter_model(path):
+    """Whether the frontmatter of the document at `path` declares a model."""
+    try:
+        text = read_bytes(path).decode("utf-8", "replace")
+    except OSError:
+        return False
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return False
+        if line.startswith("model:"):
+            return True
+    return False
+
+
+def commands_section(text):
+    """The lines under the Commands heading of the skill, or an empty list without that heading."""
+    lines = text.split("\n")
+    if "## Commands" not in lines:
+        return []
+    start = lines.index("## Commands")
+    section = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        section.append(line)
+    return section
+
+
+def documented_commands(text):
+    """The subcommands the Commands table of the skill documents."""
+    commands = []
+    for line in commands_section(text):
+        columns = line.split("|")
+        if line.startswith("|") and len(columns) > 2:
+            found = COMMAND_ROW.search(columns[1])
+            if found:
+                commands.append(found.group(1))
+    return commands
+
+
+def parser_commands(module):
+    """The subcommands the parser of `module` registers."""
+    for action in module.build_parser()._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return list(action.choices)
+    return []
+
+
+def repeated(names):
+    """The names that appear more than once, sorted."""
+    return sorted({name for name in names if names.count(name) > 1})
+
+
+def compare(documented, accepted):
+    """One line per difference between the documented and the accepted subcommands."""
+    problems = []
+    if not documented:
+        problems.append("the Commands table documents no subcommand")
+    if not accepted:
+        problems.append("the parser registers no subcommand")
+    if repeated(documented):
+        problems.append("the Commands table repeats " + repr(repeated(documented)))
+    if repeated(accepted):
+        problems.append("the parser registers " + repr(repeated(accepted)) + " twice")
+    for name in sorted(set(documented) - set(accepted)):
+        problems.append("the Commands table documents and the parser refuses " + repr(name))
+    for name in sorted(set(accepted) - set(documented)):
+        problems.append("the parser accepts and the Commands table does not document " + repr(name))
+    return problems
+
+
+def configuration_manifest(
+    plan_bytes, head, *, run_id, ticket_id, title, objective, intent, seam, operations=()
+):
+    """The run request a configuration case seals: one approved plan, one step and one workspace."""
+    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+    return {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+            "approval": "approved",
+            "approvedAt": "2026-01-01T00:00:00Z",
+            "areaScope": ["skills/coding/pablo-atelier"],
+            "check": check,
+        },
+        "step": {
+            "number": 1,
+            "ticket": {
+                "id": ticket_id,
+                "title": title,
+                "objective": objective,
+                "testIntent": intent,
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
+                "check": check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": seam,
+        },
+        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "planQuestions": ["Q-1"],
+        "operations": list(operations),
+    }
+
+
+def machine_init(run, run_dir, repo, request_path, plan_path):
+    """Run one init of a configuration case and return its exit code and the two streams it wrote."""
+    return machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+
+def refusal_detail(output):
+    """The error detail one refusal printed, or the fact that no error document was printed."""
+    try:
+        return json.loads(output)["error"]["detail"]
+    except (ValueError, KeyError, TypeError):
+        return "no error document in " + repr(output)
+
+
+def sealed_config(run_dir):
+    """The configuration one init froze in the run directory."""
+    with open(os.path.join(run_dir, "config.json"), "rb") as handle:
+        return json.loads(handle.read().decode("utf-8")).get("config")
+
+
+def configuration_run(base, plan_bytes, head, **fields):
+    """Write the request of a configuration case, make its run directory and return both paths."""
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, configuration_manifest(plan_bytes, head, **fields))
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    return request_path, run_dir
+
+
+def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_runtime():
+    """atelier artifact T57: the skill declares its dependencies and its contracts without another runtime"""
+    check_repo = check_repo_module()
+    skill = str(SKILL)
+
+    skill_text = text_of(os.path.join(skill, "SKILL.md"))
+    fields, error = check_repo.parse_frontmatter(skill_text)
+    assert error is None, "T57: the frontmatter does not parse: " + str(error)
+    fields = fields if isinstance(fields, dict) else {}
+    assert fields.get("name") == "pablo-atelier", "T57: the name is " + repr(fields.get("name"))
+    summary = fields.get("summary", "")
+    assert 0 < len(summary) <= 100, (
+        "T57: the summary is " + repr(summary) + " with " + str(len(summary)) + " characters"
+    )
+    assert fields.get("model") is None, (
+        "T57: the frontmatter carries the harness field model: " + repr(fields.get("model"))
+    )
+    description = fields.get("description", "")
+    assert len(description) >= 20, "T57: the description is shorter than a routing line"
+
+    published = {}
+    for path in glob.glob(os.path.join(str(ROOT), "skills", "*", "*", "SKILL.md")):
+        parsed, broken = check_repo.parse_frontmatter(text_of(path))
+        if broken is None and isinstance(parsed, dict):
+            published[parsed.get("name")] = path
+    dependencies = set(check_repo.SKILL_REF_RE.findall(skill_text))
+    assert dependencies == {"pablo-code-review", "find-pi-session"}, (
+        "T57: the declared dependencies are " + repr(sorted(dependencies))
+    )
+    for dependency in sorted(dependencies):
+        assert dependency in published, "T57: the dependency skill:" + dependency + " is not published"
+        assert "skill:" + dependency in description, (
+            "T57: the description does not name skill:" + dependency
+        )
+
+    required = (
+        "## Harness prerequisite",
+        "## Dependencies",
+        "## The sequence",
+        "## Configuration",
+        "## How a label is decided",
+        "## Escalation",
+        "## Operations",
+        "## Fail closed",
+        "## Never",
+        "HUMAN_APPROVAL_REQUIRED",
+        "**Approved run:**",
+        "**Corrida aprobada:**",
+        "**Irreversible operations in a run:**",
+        "**Operaciones irreversibles en corrida:**",
+        "code-implementer",
+        "mode: tdd",
+        "seam confirmed:",
+        "code-planner",
+        "analyst",
+        "code-review",
+        "status --json",
+        "init",
+        "baseline",
+        "plan-decide",
+        "implement-start",
+        "implement-record",
+        "guard --scope attempt",
+        "review-start",
+        "review-record",
+        "repair-open",
+        "repair-start",
+        "repair-record",
+        "verify",
+        "complete",
+        "operation-open",
+        "operation-decide",
+        "operation-execute",
+        "decision-analyst",
+        "decision-human",
+        "SYSTEMONE_BASE_URL",
+        "SYSTEMONE_API_KEY",
+        "SYSTEMONE_MODEL",
+        "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_STATE_BYTES",
+        "ATELIER_DECISION_STATE_BYTES_SECOND",
+        "ATELIER_DECISION_TIMEOUT_SECONDS",
+        "so a run that declares plan questions or an operation still needs them before the",
+        "final verification 4 KiB, verdict 1 KiB",
+        "config.json",
+        "DECISION_PENDING",
+        "CONFIRMATION_DENIED",
+        "MODEL_UNAVAILABLE",
+        "MODEL_OUTPUT_INVALID",
+        "ATTEMPT_BUDGET_EXHAUSTED",
+        "RUN_COMPLETED",
+        "REVIEW_BLOCKED",
+        "INVALID_TRANSITION",
+        "needsHuman",
+    )
+    # A needle is a phrase of the runbook, not a byte sequence of one of its lines: both sides are read
+    # with their runs of whitespace collapsed, so a re-wrap of a sentence keeps the case green while a
+    # reworded one still reddens it.
+    flat_skill_text = " ".join(skill_text.split())
+    for needle in required:
+        assert " ".join(needle.split()) in flat_skill_text, (
+            "T57: the skill does not carry " + repr(needle)
+        )
+
+    found = set()
+    for directory, subdirectories, names in os.walk(skill):
+        subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
+        for name in names:
+            if name.endswith(".pyc"):
+                continue
+            found.add(os.path.relpath(os.path.join(directory, name), skill))
+    expected = {
+        "README.md",
+        "SKILL.md",
+        "scripts/atelier_decision.py",
+        "scripts/atelier_kernel.py",
+        "scripts/atelier_machine.py",
+        "scripts/atelier_pr_body.py",
+    }
+    assert found == expected, "T57: the artifact holds " + repr(sorted(found))
+    for name in ("atelier_decision.py", "atelier_kernel.py", "atelier_machine.py", "atelier_pr_body.py"):
+        assert os.path.isfile(os.path.join(str(SCRIPTS), name)), (
+            "T57: the skill runs no script named " + name
+        )
+    for name in ("pyproject.toml", "setup.py", "setup.cfg", "package.json", "__init__.py", "__main__.py"):
+        assert not glob.glob(os.path.join(skill, "**", name), recursive=True), (
+            "T57: the artifact carries a runtime entry point: " + name
+        )
+
+    fixture_names = sorted(os.path.basename(path) for path in glob.glob(os.path.join(str(FIXTURES), "*")))
+    cases = [
+        text_of(path)
+        for path in glob.glob(os.path.join(str(ROOT), "tests", "**", "test_*.py"), recursive=True)
+    ]
+    orphans = [name for name in fixture_names if not any(name in text for text in cases)]
+    assert not orphans, "T57: no case of the runner names the fixtures " + repr(orphans)
+
+
+def test_the_generated_catalog_and_the_dated_changelog_describe_the_artifact():
+    """atelier artifact T58: the generated catalog and the dated changelog describe the artifact"""
+    index_text = text_of(os.path.join(str(ROOT), "skills", "README.md"))
+    changelog_text = text_of(os.path.join(str(ROOT), "CHANGELOG.md"))
+
+    problems = catalog_problems(index_text, changelog_text)
+    if not catalog_problems(index_text.replace(INDEX_ROW, ""), changelog_text):
+        problems.append("T58: the case stays green without the index row")
+    if not catalog_problems(index_text, without_block(changelog_text, DATED)):
+        problems.append("T58: the case stays green without the dated block")
+    assert not problems, "\n".join(problems)
+
+
+def test_the_runbook_pairs_the_widening_refusal_with_ticket_outside_goal_and_both_rows_name_resolved_findings():
+    """atelier artifact T140: the runbook pairs the widening refusal with TICKET_OUTSIDE_GOAL and both repair-start rows name resolvedFindings"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    readme_text = text_of(os.path.join(str(SKILL), "README.md"))
+
+    assert REPAIR in skill_text, "T140: the runbook carries no " + REPAIR + " section"
+    section = repair_section(skill_text)
+    assert "widen" in section, "T140: the repair step states no widening refusal"
+    at = section.index("widen")
+    clause = section[at:section.index(".", at)]
+    assert "TICKET_OUTSIDE_GOAL" in clause, (
+        "T140: the widening clause names no TICKET_OUTSIDE_GOAL: " + clause
+    )
+    assert "TICKET_INVALID" not in clause, "T140: the widening clause names TICKET_INVALID: " + clause
+    for name, text in (("SKILL.md", skill_text), ("README.md", readme_text)):
+        rows = command_rows(text)
+        assert len(rows) == 1, (
+            "T140: " + name + " carries " + str(len(rows)) + " repair-start command rows"
+        )
+        assert "resolvedFindings" in rows[0], (
+            "T140: the repair-start row of " + name + " names no resolvedFindings: " + rows[0]
+        )
+
+
+def test_no_configured_provider_or_model_identity_enters_a_versioned_file(tmp_path):
+    """atelier artifact T59: no configured provider or model identity enters a versioned file"""
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+    )
+    assert listed.returncode == 0, (
+        "T59: git ls-files exited " + str(listed.returncode) + ": " + listed.stderr.strip()
+    )
+    scanned = [os.path.join(str(ROOT), rel) for rel in listed.stdout.split("\n") if rel]
+    scanned = [path for path in scanned if os.path.relpath(path, str(ROOT)) != CASE_FILE]
+    problems = value_hits(scanned)
+    for path in scanned:
+        if os.path.basename(path) == "SKILL.md" and frontmatter_model(path):
+            problems.append(os.path.relpath(path, str(ROOT)) + " carries model: in its frontmatter")
+    assert not problems, "\n".join(problems)
+
+    # Control positive: a temporary copy of the published skill, with either value in it,
+    # is reported by the same two readers, so the scan above can go red.
+    source = os.path.join(str(SKILL), "SKILL.md")
+    first = str(tmp_path / "first.md")
+    shutil.copyfile(source, first)
+    with open(first, "a", encoding="utf-8") as handle:
+        handle.write("\n" + MODEL_VALUE + "\n")
+    assert value_hits([first]), "T59: the value scan does not report a copy that carries " + MODEL_VALUE
+    second = str(tmp_path / "second.md")
+    with open(second, "w", encoding="utf-8") as handle:
+        handle.write("budget: " + SECOND_VALUE + "\n")
+    assert value_hits([second]), "T59: the value scan does not report a copy that carries " + SECOND_VALUE
+    overridden = str(tmp_path / "overridden" / "SKILL.md")
+    os.makedirs(os.path.dirname(overridden))
+    lines = text_of(source).split("\n")
+    with open(overridden, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines[:1] + [MODEL_LINE] + lines[1:]))
+    assert frontmatter_model(overridden), (
+        "T59: the frontmatter reader does not report model: in a temporary copy"
+    )
+    assert not value_hits([overridden]), (
+        "T59: the frontmatter control carries a configured value and confuses the two readers"
+    )
+
+    golden = os.path.join(str(FIXTURES), "pr-body")
+    fixture_document = json.loads(read_bytes(os.path.join(golden, "ledger.json")).decode("utf-8"))
+    for index, receipt in enumerate(fixture_document["receipts"]):
+        record = receipt.get("decision")
+        if record is None:
+            continue
+        assert record.get("source") == "response-file" and record.get("model") is None, (
+            "T59: the fixture decision "
+            + str(index + 1)
+            + " carries the source "
+            + repr(record.get("source"))
+            + " and the model "
+            + repr(record.get("model"))
+        )
+    model_lines = [
+        line
+        for line in read_bytes(os.path.join(golden, "body.md")).decode("utf-8").split("\n")
+        if line.strip().startswith("model:")
+    ]
+    assert model_lines == ["  model: not recorded (response-file)"] * 3, (
+        "T59: the versioned golden carries the model lines " + repr(model_lines)
+    )
+
+
+def test_the_documented_subcommands_are_exactly_the_parser_subcommands():
+    """atelier artifact T60: the documented subcommands are exactly the parser subcommands"""
+    documented = documented_commands(text_of(os.path.join(str(SKILL), "SKILL.md")))
+    accepted = parser_commands(script("atelier_machine"))
+    problems = compare(documented, accepted)
+    assert not problems, "\n".join("T60: " + problem for problem in problems)
+
+    mutants = (
+        ("one documented command removed", documented[1:], accepted),
+        ("one undocumented subcommand added", documented, accepted + [UNDOCUMENTED]),
+    )
+    for label, left, right in mutants:
+        assert compare(left, right), "T60: the comparison stays green with " + label
+
+
+def test_init_freezes_the_default_configuration_when_only_the_account_variables_are_set(
+    run, tmp_path, monkeypatch
+):
+    """atelier state T106: init freezes the default configuration when only the account variables are set"""
+    for name in NUMBERS:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in ACCOUNT:
+        monkeypatch.setenv(name, value)
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, run_dir = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-default-config",
+        ticket_id="T-106",
+        title="default configuration",
+        objective="freeze the four defaults at init",
+        intent="only the account variables are set",
+        seam="S5 configuration",
+    )
+
+    status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+    assert status == 0, (
+        "T106: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    assert os.path.isfile(config_path), (
+        "T106: init wrote no config.json and printed " + repr(output) + " and " + repr(error)
+    )
+    frozen = sealed_config(run_dir)
+    assert frozen == DEFAULTS, "T106: the frozen configuration is " + repr(frozen)
+
+
+def test_init_freezes_the_defaults_when_only_the_model_variable_is_set(run, tmp_path, monkeypatch):
+    """atelier state T107: init freezes defaults when only SYSTEMONE_MODEL is set"""
+    for name in CLEARED:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SYSTEMONE_MODEL", "fixture-account-model")
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, run_dir = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-model-only-config",
+        ticket_id="T-107",
+        title="model-only configuration",
+        objective="freeze the four defaults at init",
+        intent="only the model is set",
+        seam="S5 configuration",
+    )
+
+    status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+    assert status == 0, (
+        "T107: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    assert os.path.isfile(config_path), (
+        "T107: init wrote no config.json and printed " + repr(output) + " and " + repr(error)
+    )
+    frozen = sealed_config(run_dir)
+    assert frozen == DEFAULTS, "T107: the frozen configuration is " + repr(frozen)
+
+
+def test_init_always_freezes_the_configuration_including_with_an_empty_decision_environment(
+    run, tmp_path, monkeypatch
+):
+    """atelier state T110: init always freezes the configuration, including with an empty decision environment"""
+    for name in CLEARED:
+        monkeypatch.delenv(name, raising=False)
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, run_dir = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-empty-decision-environment",
+        ticket_id="T-110",
+        title="empty decision environment",
+        objective="freeze the four code defaults at init",
+        intent="the environment names no decision variable",
+        seam="S5 configuration",
+        operations=[{"kind": "commit", "operationId": "O-1", "message": "record the change"}],
+    )
+
+    status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+    assert status == 0, (
+        "T110: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    assert os.path.isfile(config_path), (
+        "T110: init wrote no config.json and printed " + repr(output) + " and " + repr(error)
+    )
+    frozen = sealed_config(run_dir)
+    assert frozen == DEFAULTS, "T110: the frozen configuration is " + repr(frozen)
+
+
+def test_the_base_url_and_the_key_each_turn_the_frozen_configuration_on(run, tmp_path, monkeypatch):
+    """atelier state T111: the base URL and the key each turn the frozen configuration on"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, _ = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-one-operand-config",
+        ticket_id="T-111",
+        title="one operand",
+        objective="freeze the four values from one account variable",
+        intent="the base URL alone and the key alone",
+        seam="S5 configuration",
+    )
+
+    for label, name, value in SINGLE_VARIABLES:
+        for cleared in CLEARED:
+            monkeypatch.delenv(cleared, raising=False)
+        monkeypatch.setenv(name, value)
+        run_dir = os.path.join(base, "run-" + label)
+        os.makedirs(run_dir)
+        status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+        assert status == 0, (
+            "T111: with the "
+            + label
+            + " init exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+            + " and "
+            + repr(error)
+        )
+        config_path = os.path.join(run_dir, "config.json")
+        assert os.path.isfile(config_path), (
+            "T111: with the "
+            + label
+            + " init wrote no config.json and printed "
+            + repr(output)
+            + " and "
+            + repr(error)
+        )
+        frozen = sealed_config(run_dir)
+        assert frozen == DEFAULTS, (
+            "T111: with the " + label + " the frozen configuration is " + repr(frozen)
+        )
+
+
+def test_a_run_whose_configuration_was_frozen_at_init_reaches_its_baseline(run, tmp_path, monkeypatch):
+    """atelier state T112: a run whose configuration was frozen at init reaches its baseline"""
+    for name in NUMBERS:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in ACCOUNT:
+        monkeypatch.setenv(name, value)
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, run_dir = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-frozen-configuration-baseline",
+        ticket_id="T-112",
+        title="baseline of a frozen run",
+        objective="reach the baseline of a run whose configuration was frozen at init",
+        intent="the frozen configuration is read and the baseline advances",
+        seam="S5 baseline",
+    )
+
+    status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+    assert status == 0, (
+        "T112: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+    )
+    assert status == 0, (
+        "T112: the baseline exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    assert document["state"] == "baselined", "T112: the baseline left " + repr(document["state"])
+
+
+def test_an_empty_or_unparsable_numeric_decision_value_refuses_init_with_decision_invalid(
+    run, tmp_path, monkeypatch
+):
+    """atelier state T113: an empty or unparsable numeric decision value refuses init with DECISION_INVALID"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    request_path, _ = configuration_run(
+        base,
+        plan_bytes,
+        head,
+        run_id="run-unreadable-decision-value",
+        ticket_id="T-113",
+        title="unreadable decision value",
+        objective="refuse a numeric decision value that init cannot read",
+        intent="an empty numeric value and an unparsable threshold",
+        seam="S5 configuration",
+    )
+
+    for position, (name, value, expected) in enumerate(OPERANDS):
+        for cleared in CLEARED:
+            monkeypatch.delenv(cleared, raising=False)
+        monkeypatch.setenv(name, value)
+        run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
+        os.makedirs(run_dir)
+        status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+        label = "T113: with " + name + " = " + repr(value)
+        assert status == 2, (
+            label + " init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+        )
+        assert refusal_code(output) == "DECISION_INVALID", (
+            label + " init refused with " + repr(refusal_code(output))
+        )
+        assert refusal_detail(output) == expected, (
+            label + " the refusal detail is " + repr(refusal_detail(output))
+        )
+        for written in ("config.json", "run.json"):
+            assert not os.path.exists(os.path.join(run_dir, written)), label + " init wrote " + written
+
+    for cleared in CLEARED:
+        monkeypatch.delenv(cleared, raising=False)
+    monkeypatch.setenv("ATELIER_DECISION_THRESHOLD_PUSH", "0.80")
+    run_dir = os.path.join(base, "run-accepted")
+    os.makedirs(run_dir)
+    status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
+    assert status == 0, (
+        "T113: with ATELIER_DECISION_THRESHOLD = "
+        + repr("0.80")
+        + " init exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    config_path = os.path.join(run_dir, "config.json")
+    assert os.path.isfile(config_path), (
+        "T113: with ATELIER_DECISION_THRESHOLD = "
+        + repr("0.80")
+        + " init wrote no config.json and printed "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    with open(config_path, "rb") as handle:
+        sealed = json.loads(handle.read().decode("utf-8"))
+    assert sealed["config"]["thresholds"]["push"] == 0.8, (
+        "T113: the frozen threshold is " + repr(sealed["config"].get("thresholds"))
+    )
+    assert os.path.isfile(os.path.join(run_dir, "run.json")), (
+        "T113: with ATELIER_DECISION_THRESHOLD = " + repr("0.80") + " init wrote no run.json"
+    )

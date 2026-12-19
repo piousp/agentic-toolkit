@@ -1,0 +1,274 @@
+"""Cases for the closed kernel of pablo-atelier."""
+
+import hashlib
+import json
+
+from atelier.helpers import fixture, script
+
+kernel = script("atelier_kernel")
+machine = script("atelier_machine")
+
+
+def test_rejection_vocabulary_is_closed_and_literal():
+    """atelier kernel T1: the rejection vocabulary is closed and literal"""
+    # The two families as they are specified apart from the module: the 30 domain
+    # codes, the three additions among them, and the 4 protocol codes.
+    domain = (
+        "ATTEMPT_BUDGET_EXHAUSTED",
+        "ATTEMPT_IN_FLIGHT",
+        "BASELINE_FAILED",
+        "CHECK_DISAGREEMENT",
+        "CHECK_FAILED",
+        "CHECK_TIMEOUT",
+        "CONFIRMATION_DENIED",
+        "DECISION_INVALID",
+        "DECISION_PENDING",
+        "DERIVATION_PENDING",
+        "DIFF_INVALID",
+        "DIFF_OUTSIDE_PATHS",
+        "EMPTY_DIFF",
+        "ESCALATION_EXHAUSTED",
+        "EVIDENCE_TOO_LARGE",
+        "GOAL_INVALID",
+        "HUMAN_APPROVAL_REQUIRED",
+        "INVALID_TRANSITION",
+        "MODEL_OUTPUT_INVALID",
+        "MODEL_UNAVAILABLE",
+        "OBJECTIVE_RECHECK_FAILED",
+        "RESTART_LIMIT_REACHED",
+        "REVIEW_BLOCKED",
+        "RUN_COMPLETED",
+        "SCHEMA_UNSUPPORTED",
+        "TICKET_INVALID",
+        "TICKET_OUTSIDE_GOAL",
+        "TOOL_ENV_MISSING",
+        "TOOL_REFUSED",
+        "WORKSPACE_MISMATCH",
+    )
+    protocol = (
+        "RUN_BUSY",
+        "REQUEST_ID_CONFLICT",
+        "REVISION_CONFLICT",
+        "STORE_INCONSISTENT",
+    )
+    assert tuple(kernel.DOMAIN_REJECTION_CODES) == domain, (
+        "T1: the domain vocabulary is " + repr(tuple(kernel.DOMAIN_REJECTION_CODES))
+    )
+    assert tuple(kernel.PROTOCOL_ERROR_CODES) == protocol, (
+        "T1: the protocol vocabulary is " + repr(tuple(kernel.PROTOCOL_ERROR_CODES))
+    )
+
+
+def test_a_repository_path_stays_inside_the_repository():
+    """atelier kernel T2: a repository path stays inside the repository"""
+    # Each of the six ways a path leaves the repository, and the nested path that stays in it.
+    rejected = (
+        "/etc/passwd",
+        "C:/temp/file.py",
+        "src\\nested\\file.py",
+        "src/../file.py",
+        "src/.git/config",
+        "",
+    )
+    for path in rejected:
+        assert (
+            kernel.is_safe_repository_path(path) is False
+        ), "T2: accepted the path " + repr(path)
+    assert (
+        kernel.is_safe_repository_path("src/nested/file.py") is True
+    ), "T2: refused src/nested/file.py"
+
+
+def test_the_check_names_argv_the_root_and_a_positive_integer_timeout():
+    """atelier kernel T3: the check names argv, the root and a positive integer timeout"""
+    rejected = (
+        "check-argv-empty.json",
+        "check-cwd.json",
+        "check-timeout-zero.json",
+        "check-timeout-negative.json",
+        "check-timeout-fraction.json",
+        "check-timeout-boolean.json",
+    )
+    for name in rejected:
+        result = kernel.parse_ticket_check(fixture(name))
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T3: " + name + " gave " + repr(result)
+        )
+    accepted = kernel.parse_ticket_check(fixture("check-valid.json"))
+    assert isinstance(accepted, kernel.Pass), "T3: the valid check gave " + repr(accepted)
+    assert accepted.value.argv == ("python3", "-V"), "T3: argv is " + repr(accepted.value.argv)
+    assert accepted.value.cwd == ".", "T3: cwd is " + repr(accepted.value.cwd)
+    assert accepted.value.timeoutMs == 1000, "T3: timeoutMs is " + repr(accepted.value.timeoutMs)
+
+
+def test_the_run_request_refuses_an_unsupported_or_unknown_shape():
+    """atelier kernel T4: the run request refuses an unsupported or unknown shape"""
+    plan = fixture("plan.txt").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    refused = (
+        ("request-unknown-key.json", "TICKET_INVALID"),
+        ("request-schema-2.json", "SCHEMA_UNSUPPORTED"),
+        ("request-duplicate-paths.json", "TICKET_INVALID"),
+        ("request-empty-paths.json", "TICKET_INVALID"),
+        ("request-hash-mismatch.json", "GOAL_INVALID"),
+    )
+    for name, code in refused:
+        result = kernel.parse_run_request(fixture(name), plan, identity)
+        assert isinstance(result, kernel.Failure) and result.code == code, (
+            "T4: " + name + " gave " + repr(result)
+        )
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, identity)
+    assert isinstance(accepted, kernel.Pass), "T4: the valid request gave " + repr(accepted)
+    assert accepted.value.runId == "run-fixture", "T4: runId is " + repr(accepted.value.runId)
+    assert accepted.value.step.ticket.allowedPaths == ("skills/coding/pablo-atelier/scripts",), (
+        "T4: allowedPaths is " + repr(accepted.value.step.ticket.allowedPaths)
+    )
+
+
+def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
+    """atelier kernel T5: a step stays inside the approved area and uses its check"""
+
+    def check_of(argv, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier",)
+    approved = check_of(("python3", "-V"), 1000)
+    inside = kernel.contain_step(
+        area,
+        ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+        approved,
+        approved,
+    )
+    assert inside.ok is True, "T5: a contained step is " + repr(inside)
+    assert inside.code is None, "T5: a contained step carries " + repr(inside.code)
+    at_area = kernel.contain_step(area, ("skills/coding/pablo-atelier",), approved, approved)
+    assert at_area.ok is True, "T5: the area path itself is " + repr(at_area)
+    outside = kernel.contain_step(
+        area,
+        (
+            "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+            "skills/coding/pablo-atelier-evil/step.py",
+        ),
+        approved,
+        approved,
+    )
+    assert outside.ok is False, "T5: a path outside the area is " + repr(outside)
+    assert outside.code == "TICKET_OUTSIDE_GOAL", "T5: the path rejection is " + repr(outside.code)
+    assert outside.paths == ("skills/coding/pablo-atelier-evil/step.py",), (
+        "T5: the rejected paths are " + repr(outside.paths)
+    )
+    for argv, timeout in ((("python3", "-W"), 1000), (("python3", "-V"), 2000)):
+        changed = kernel.contain_step(
+            area,
+            ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+            check_of(argv, timeout),
+            approved,
+        )
+        assert changed.ok is False and changed.code == "TICKET_OUTSIDE_GOAL", (
+            "T5: a changed check gave " + repr(changed)
+        )
+
+
+def test_the_hashes_and_the_limits_count_utf8_bytes():
+    """atelier kernel T6: the hashes and the limits count UTF-8 bytes"""
+    # The hash and the size of the literal are measured apart from the module, and
+    # the ceiling is the diff limit the plan states in bytes.
+    text = "kernel: ñandú"
+    assert kernel.sha256_hex(text) == hashlib.sha256(text.encode("utf-8")).hexdigest(), (
+        "T6: the sha256 of the UTF-8 bytes is " + kernel.sha256_hex(text)
+    )
+    assert kernel.byte_size(text) == len(text.encode("utf-8")), (
+        "T6: the size is " + repr(kernel.byte_size(text))
+    )
+    assert kernel.byte_size(text) != len(text), (
+        "T6: the size counted characters, not bytes: " + repr(kernel.byte_size(text))
+    )
+    limits = {
+        "TICKET_MAX_BYTES": 65536,
+        "GOAL_MAX_BYTES": 131072,
+        "DIFF_MAX_BYTES": 262144,
+        "CHECK_STREAM_MAX_BYTES": 1048576,
+        "JUDGE_OUTPUT_MAX_BYTES": 65536,
+    }
+    for name, value in limits.items():
+        assert getattr(kernel, name) == value, (
+            "T6: " + name + " is " + repr(getattr(kernel, name)) + ", want " + repr(value)
+        )
+    accepted = kernel.enforce_evidence_ceiling("a" * 262144, 262144)
+    assert isinstance(accepted, kernel.Pass) and accepted.value == 262144, (
+        "T6: the diff exactly at the limit gave " + repr(accepted)
+    )
+    refused = kernel.enforce_evidence_ceiling("a" * 262145, 262144)
+    assert isinstance(refused, kernel.Failure) and refused.code == "EVIDENCE_TOO_LARGE", (
+        "T6: the diff one byte over the limit gave " + repr(refused)
+    )
+
+
+def test_a_run_request_names_the_findings_a_repair_resolves():
+    """atelier kernel T128: a run request names the findings a repair resolves"""
+
+    def request(resolved):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["resolvedFindings"] = resolved
+        return json.dumps(manifest)
+
+    plan = fixture("plan.txt").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, identity)
+    assert isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted)
+    assert accepted.value.resolvedFindings == (kernel.FindingIdentity(1, "H1"),), (
+        "T128: the declared findings are " + repr(accepted.value.resolvedFindings)
+    )
+    absent = kernel.parse_run_request(fixture("request-valid.json"), plan, identity)
+    assert isinstance(absent, kernel.Pass), "T128: the absent declaration gave " + repr(absent)
+    assert absent.value.resolvedFindings == (), (
+        "T128: the absent declaration is " + repr(absent.value.resolvedFindings)
+    )
+    refused = (
+        ("a repeated identity", [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]),
+        ("a round of zero", [{"round": 0, "id": "H1"}]),
+        ("a round that is no integer", [{"round": "1", "id": "H1"}]),
+        ("an empty id", [{"round": 1, "id": ""}]),
+        ("an unknown row key", [{"round": 1, "id": "H1", "severity": "HIGH"}]),
+        ("a declaration that is no array", {"round": 1, "id": "H1"}),
+        ("a row that is no object", ["H1"]),
+        ("a boolean round", [{"round": True, "id": "H1"}]),
+        ("an id that is no string", [{"round": 1, "id": 1}]),
+        ("a round without an id", [{"round": 1}]),
+        ("an id without a round", [{"id": "H1"}]),
+    )
+    for name, rows in refused:
+        result = kernel.parse_run_request(request(rows), plan, identity)
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T128: " + name + " gave " + repr(result)
+        )
+
+
+def test_the_finding_identity_is_spelled_by_one_helper():
+    """atelier kernel T133: the finding identity is spelled r<round>:<id> by one helper"""
+    helper = getattr(kernel, "finding_identity", None)
+    assert callable(helper), "T133: the kernel exposes no finding_identity helper: " + repr(helper)
+    assert helper(1, "H1") == "r1:H1", (
+        "T133: the identity of round 1 H1 is " + repr(helper(1, "H1"))
+    )
+    assert helper(12, "M9") == "r12:M9", (
+        "T133: the identity of round 12 M9 is " + repr(helper(12, "M9"))
+    )
+    sealed_rows = ({"round": 2, "id": "M9"},)
+    assert machine.finding_identities(sealed_rows) == ("r2:M9",), (
+        "T133: the sealed identities are " + repr(machine.finding_identities(sealed_rows))
+    )
+    declared = (kernel.FindingIdentity(1, "H1"),)
+    assert machine.declared_identities(declared) == ("r1:H1",), (
+        "T133: the declared identities are " + repr(machine.declared_identities(declared))
+    )
+    plan = fixture("plan.txt").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["resolvedFindings"] = [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]
+    repeated = kernel.parse_run_request(json.dumps(manifest), plan, identity)
+    assert (
+        isinstance(repeated, kernel.Failure)
+        and repeated.code == "TICKET_INVALID"
+        and repeated.detail == "resolvedFindings repeats the finding r1:H1"
+    ), "T133: the repeated declaration gave " + repr(repeated)
