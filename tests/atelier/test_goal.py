@@ -933,3 +933,60 @@ def test_the_coverage_of_a_replaced_plan_is_decided_at_the_baselined_state(
         + " and "
         + error
     )
+
+
+def test_the_second_coverage_pass_asks_the_question_over_the_evidence_it_left_out(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T203: the second coverage pass asks the question over the evidence it left out"""
+    clear_decision_environment(monkeypatch)
+    monkeypatch.setenv("ATELIER_DECISION_STATE_BYTES", "600")
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T203: the uncertain first pass exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T203: the uncertain first pass printed " + repr(printed_code(output))
+    )
+    first = run_document(run_dir)
+    record = first["coverageDecision"]["escalation"]["projections"][0]
+    assert record["omittedFiles"] == ["approved-plan.md", "goal.md"], (
+        "T203: the first pass omitted " + repr(record["omittedFiles"])
+    )
+    assert record["includedFiles"] == [], (
+        "T203: the first pass included " + repr(record["includedFiles"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-uncertain.json", "R-3", first["revision"], 2),
+    )
+    assert status == 1, (
+        "T203: the second pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T203: the second pass printed " + repr(printed_code(output))
+    )
+    second = run_document(run_dir)
+    projections = second["coverageDecision"]["escalation"]["projections"]
+    assert len(projections) == 2, (
+        "T203: the coverage record holds " + str(len(projections)) + " projections"
+    )
+    instructions = projections[1]["questions"]["goal-coverage"]["instructions"]
+    assert "Second pass of the same question" in instructions, (
+        "T203: the instructions of the second pass are " + repr(instructions)
+    )
+    assert "approved-plan.md: # Approved plan" in instructions, (
+        "T203: the second question carries no approved plan: " + repr(instructions)
+    )
+    assert "goal.md: # Goal: " in instructions, (
+        "T203: the second question carries no goal: " + repr(instructions)
+    )

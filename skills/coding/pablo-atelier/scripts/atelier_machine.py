@@ -42,9 +42,9 @@ from atelier_decision import (
     TIMEOUT_VARIABLE,
     VOTE_LABELS,
     DiffFile,
+    DecisionConfig,
     DecisionQuestion,
     EndpointTransport,
-    Projection,
     ProjectionInput,
     ResponseFileTransport,
     Threshold,
@@ -740,6 +740,37 @@ def decision_environment(
         return frozen
     environ.update(frozen_environment(frozen.value))
     return Pass(environ)
+
+
+@dataclass(frozen=True)
+class DecisionPass:
+    """What one pass of a question is admitted with: its config, its budget and its threshold."""
+
+    config: DecisionConfig
+    budget: int
+    threshold: Threshold
+
+
+def decision_pass(
+    run_dir: str,
+    document: Mapping[str, Any],
+    pass_number: int,
+    response_file: Optional[str],
+) -> Union[Pass[DecisionPass], Failure]:
+    """Return the admission of one pass: the environment, the budget, the config and the threshold."""
+    environment = decision_environment(run_dir, document)
+    if isinstance(environment, Failure):
+        return environment
+    budget = state_budget(environment.value, pass_number)
+    if isinstance(budget, Failure):
+        return budget
+    config = config_from_environment(environment.value, response_file is not None)
+    if isinstance(config, Failure):
+        return config
+    threshold = threshold_for(config.value, PLAN_KIND)
+    if isinstance(threshold, Failure):
+        return threshold
+    return Pass(DecisionPass(config.value, budget.value, threshold.value))
 
 
 class LockHeld(Exception):
@@ -4922,6 +4953,22 @@ def second_pass_question(
     return DecisionQuestion(instructions, criteria)
 
 
+def pass_questions(
+    first: Mapping[str, DecisionQuestion],
+    previous: Mapping[str, Any],
+    files: Tuple[DiffFile, ...],
+    pass_number: int,
+) -> Dict[str, DecisionQuestion]:
+    """Return the questions of one pass: the first pass as asked, the second over the files it left out."""
+    if pass_number == 1:
+        return dict(first)
+    omitted, patches = omission_patches(previous, files)
+    return {
+        question_id: second_pass_question(question, omitted, patches)
+        for question_id, question in first.items()
+    }
+
+
 def coverage_question(goal: GoalProjection) -> DecisionQuestion:
     """Return the coverage question: every criterion of the goal, and the two votes of the seat."""
     listed = "; ".join(
@@ -4965,21 +5012,15 @@ def coverage_metadata(document: Mapping[str, Any], pass_number: int) -> Mapping[
 
 
 def coverage_state(
-    document: Mapping[str, Any], pass_number: int, budget: int
-) -> Union[Pass[Projection], Failure]:
+    document: Mapping[str, Any],
+    files: Tuple[DiffFile, ...],
+    questions: Mapping[str, DecisionQuestion],
+    pass_number: int,
+    budget: int,
+) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the coverage question sends, under the budget the run froze."""
-    files = coverage_files(document)
-    if isinstance(files, Failure):
-        return files
-    goal = goal_projection(document)
-    if isinstance(goal, Failure):
-        return goal
     return project_state(
-        ProjectionInput(
-            coverage_metadata(document, pass_number),
-            {COVERAGE_QUESTION_ID: coverage_question(goal.value)},
-            files.value,
-        ),
+        ProjectionInput(coverage_metadata(document, pass_number), questions, files),
         budget,
     )
 
@@ -5942,18 +5983,14 @@ def plan_diff(
 def plan_state(
     document: Mapping[str, Any],
     extension: Sequence[str],
-    git: GitRunner,
+    files: Tuple[DiffFile, ...],
     budget: int,
     questions: Mapping[str, DecisionQuestion],
     pass_number: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the plan batch sends, under the budget the run froze."""
     return project_state(
-        ProjectionInput(
-            plan_metadata(document, extension, pass_number),
-            questions,
-            plan_diff(document, extension, git),
-        ),
+        ProjectionInput(plan_metadata(document, extension, pass_number), questions, files),
         budget,
     )
 
@@ -6080,34 +6117,16 @@ def coverage_decide_locked(
             refusal.detail,
             created_at,
         )
-    environment = decision_environment(run_dir, document)
-    if isinstance(environment, Failure):
-        return refuse(environment.code, environment.detail)
-    budget = state_budget(environment.value, pass_number)
-    if isinstance(budget, Failure):
-        return refuse(budget.code, budget.detail)
-    config = config_from_environment(environment.value, response_file is not None)
-    if isinstance(config, Failure):
-        return refuse(config.code, config.detail)
-    threshold = threshold_for(config.value, PLAN_KIND)
-    if isinstance(threshold, Failure):
-        return refuse(threshold.code, threshold.detail)
+    admitted = decision_pass(run_dir, document, pass_number, response_file)
+    if isinstance(admitted, Failure):
+        return refuse(admitted.code, admitted.detail)
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
-    questions = {COVERAGE_QUESTION_ID: coverage_question(goal.value)}
-    projected = coverage_state(document, pass_number, budget.value)
-    if isinstance(projected, Failure) and pass_number != 2:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "coverage-decide",
-            projected.code,
-            projected.detail,
-            created_at,
-        )
+    files = coverage_files(document)
+    if isinstance(files, Failure):
+        return refuse(files.code, files.detail)
+    previous: Mapping[str, Any] = {}
     if pass_number == 2:
         previous = escalation["projections"][0] if escalation.get("projections") else {}
         if not _is_record(previous):
@@ -6121,6 +6140,22 @@ def coverage_decide_locked(
                 "the second pass needs the state of the first one",
                 created_at,
             )
+    questions = pass_questions(
+        {COVERAGE_QUESTION_ID: coverage_question(goal.value)}, previous, files.value, pass_number
+    )
+    projected = coverage_state(document, files.value, questions, pass_number, admitted.value.budget)
+    if isinstance(projected, Failure) and pass_number != 2:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            projected.code,
+            projected.detail,
+            created_at,
+        )
+    if pass_number == 2:
         grown = second_pass_projection(previous, projected)
         if isinstance(grown, SecondPassRefused):
             stage = pass_two_stage(pass_number)
@@ -6146,11 +6181,17 @@ def coverage_decide_locked(
     else:
         projection = projection_document(projected.value)
     built = build_request(
-        config.value.source, config.value.model, str(projection["state"]), questions, pass_number
+        admitted.value.config.source,
+        admitted.value.config.model,
+        str(projection["state"]),
+        questions,
+        pass_number,
     )
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    decided = decide(built.value, threshold.value, decision_transport(response_file, config.value))
+    decided = decide(
+        built.value, admitted.value.threshold, decision_transport(response_file, admitted.value.config)
+    )
     attempts = dict(document["attempts"])
     attempts["decision"] += 1
     projections = list(escalation["projections"]) + [projection]
@@ -6326,19 +6367,10 @@ def plan_decide_locked(
         return reject_transition(
             run_dir, document, request_id, payload_sha256, "plan-decide", paths.code, paths.detail, created_at
         )
-    environment = decision_environment(run_dir, document)
-    if isinstance(environment, Failure):
-        return refuse(environment.code, environment.detail)
-    budget = state_budget(environment.value, pass_number)
-    if isinstance(budget, Failure):
-        return refuse(budget.code, budget.detail)
-    config = config_from_environment(environment.value, response_file is not None)
-    if isinstance(config, Failure):
-        return refuse(config.code, config.detail)
-    threshold = threshold_for(config.value, PLAN_KIND)
-    if isinstance(threshold, Failure):
-        return refuse(threshold.code, threshold.detail)
     open_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    admitted = decision_pass(run_dir, document, pass_number, response_file)
+    if isinstance(admitted, Failure):
+        return refuse(admitted.code, admitted.detail)
     git = SubprocessGitRunner(document["repo"]["dir"])
     previous: Mapping[str, Any] = {}
     if pass_number == 2:
@@ -6354,16 +6386,13 @@ def plan_decide_locked(
                 "the second pass needs the state of the first one",
                 created_at,
             )
-        omitted, patches = omission_patches(previous, plan_diff(document, paths.value, git))
-        questions = {
-            question_id: second_pass_question(
-                plan_question(question_id, document, paths.value), omitted, patches
-            )
-            for question_id in open_ids
-        }
-    else:
-        questions = plan_questions(open_ids, document, paths.value)
-    projected = plan_state(document, paths.value, git, budget.value, questions, pass_number)
+    files = plan_diff(document, paths.value, git)
+    questions = pass_questions(
+        plan_questions(open_ids, document, paths.value), previous, files, pass_number
+    )
+    projected = plan_state(
+        document, paths.value, files, admitted.value.budget, questions, pass_number
+    )
     if isinstance(projected, Failure) and pass_number != 2:
         return reject_transition(
             run_dir, document, request_id, payload_sha256, "plan-decide", projected.code, projected.detail, created_at
@@ -6396,11 +6425,17 @@ def plan_decide_locked(
     else:
         projection = projection_document(projected.value)
     built = build_request(
-        config.value.source, config.value.model, str(projection["state"]), questions, pass_number
+        admitted.value.config.source,
+        admitted.value.config.model,
+        str(projection["state"]),
+        questions,
+        pass_number,
     )
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    decided = decide(built.value, threshold.value, decision_transport(response_file, config.value))
+    decided = decide(
+        built.value, admitted.value.threshold, decision_transport(response_file, admitted.value.config)
+    )
     attempts = dict(document["attempts"])
     attempts["decision"] += 1
     projections = list(escalation["projections"]) + [projection]
