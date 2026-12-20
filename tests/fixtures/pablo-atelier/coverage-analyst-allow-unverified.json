@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "questionId": "goal-coverage",
+      "recommendation": "allow",
+      "verification": "Unverified",
+      "evidence": "tests/atelier/test_goal.py:1",
+      "rationale": "every success criterion of the goal names a step of the approved plan",
+      "notCovered": "nothing the coverage question needs is left out"
+    }
+  ]
+}

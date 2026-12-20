@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "questionId": "goal-coverage",
+      "recommendation": "deny",
+      "verification": "Verified",
+      "evidence": "tests/atelier/test_goal.py:1",
+      "rationale": "the third success criterion of the goal names no step of the approved plan",
+      "notCovered": "SC-3 has no step of the approved plan covering it"
+    }
+  ]
+}
