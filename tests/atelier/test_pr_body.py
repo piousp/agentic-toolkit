@@ -1910,3 +1910,33 @@ def test_the_published_body_names_every_step_of_the_plan(run, tmp_path):
         "## binding",
     ):
         assert section in text, "T192: the body omits the section " + repr(section)
+
+
+def test_the_objective_check_section_reports_the_goal_check(run, tmp_path):
+    """atelier pr body T208: the objective check section reports the goal check"""
+    document = ledger()
+    goal_text = document["goalText"]
+    opening = "```atelier-goal\n"
+    start = goal_text.index(opening) + len(opening)
+    end = goal_text.index("\n```", start)
+    block = json.loads(goal_text[start:end])
+    block["check"] = {
+        "argv": ["python3", "-m", "pytest", "tests/atelier", "-q"],
+        "cwd": ".",
+        "timeoutMs": 90000,
+    }
+    document["goalText"] = (
+        goal_text[:start] + json.dumps(block, ensure_ascii=False, indent=2) + goal_text[end:]
+    )
+    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "goal-check"))))
+    assert isinstance(built, pr_body.Pass), "T208: the ledger was refused: " + repr(built)
+    objective = section_of(built.value.text, "objective check")
+    assert "argv: python3 -m pytest tests/atelier -q" in objective, (
+        "T208: the objective check is " + repr(objective)
+    )
+    assert "timeoutMs: 90000" in objective, (
+        "T208: the objective check is " + repr(objective)
+    )
+    assert "test\\_pr\\_body.py" not in objective, (
+        "T208: the objective check still reads a step ticket: " + repr(objective)
+    )
