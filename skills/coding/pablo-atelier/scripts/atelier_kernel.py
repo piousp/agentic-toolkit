@@ -75,6 +75,10 @@ TICKET_MAX_BYTES: int = 64 * 1024
 
 GOAL_MAX_BYTES: int = 128 * 1024
 
+GOAL_BLOCK_INFO: str = "atelier-goal"
+
+GOAL_SC_ID = re.compile(r"^SC-([1-9][0-9]*)$")
+
 DIFF_MAX_BYTES: int = 256 * 1024
 
 CHECK_STREAM_MAX_BYTES: int = 1024 * 1024
@@ -106,6 +110,8 @@ TICKET_KEYS: Tuple[str, ...] = (
     "check",
 )
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
+GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "successCriteria")
+GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 
 
 def is_safe_repository_path(path: str) -> bool:
@@ -306,6 +312,121 @@ def _read_paths(
         if not is_safe_repository_path(path):
             details.append(label + "." + key + " escapes the repository: " + path)
     return paths
+
+
+@dataclass(frozen=True)
+class GoalSuccessCriterion:
+    """One success criterion of the goal: the id a plan covers and the observation it takes."""
+
+    id: str
+    observation: str
+
+
+@dataclass(frozen=True)
+class GoalProjection:
+    """The goal document as closed types: the area it grants, what it forbids and its criteria."""
+
+    areaScope: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...]
+    check: TicketCheck
+    successCriteria: Tuple[GoalSuccessCriterion, ...]
+
+
+def _goal_fences(raw: str) -> Optional[Tuple[Tuple[Tuple[str, str], ...], str]]:
+    """Return the fenced blocks of a goal document and the prose outside them.
+
+    None is the document whose last fence is never closed.
+    """
+    blocks: List[Tuple[str, str]] = []
+    prose: List[str] = []
+    info: Optional[str] = None
+    body: List[str] = []
+    for line in raw.splitlines():
+        if line.strip().startswith("```"):
+            if info is None:
+                info = line.strip()[3:].strip()
+            else:
+                blocks.append((info, "\n".join(body)))
+                info = None
+            body = []
+            continue
+        if info is None:
+            prose.append(line)
+        else:
+            body.append(line)
+    if info is not None:
+        return None
+    return tuple(blocks), "\n".join(prose)
+
+
+def _goal_block(raw: str) -> Union[Mapping[str, Any], Failure]:
+    """Return the object one goal document declares in its atelier-goal block."""
+    ceiling = enforce_evidence_ceiling(raw, GOAL_MAX_BYTES)
+    if isinstance(ceiling, Failure):
+        return Failure("GOAL_INVALID", "the goal is over GOAL_MAX_BYTES: " + ceiling.detail)
+    fences = _goal_fences(raw)
+    if fences is None:
+        return Failure("GOAL_INVALID", "the goal carries an unterminated fenced block")
+    blocks, prose = fences
+    goal_blocks = tuple(body for info, body in blocks if info == GOAL_BLOCK_INFO)
+    if goal_blocks == ():
+        return Failure("GOAL_INVALID", "the goal carries no atelier-goal fenced block")
+    if len(goal_blocks) > 1:
+        return Failure("GOAL_INVALID", "the goal carries more than one atelier-goal fenced block")
+    if prose.strip() == "":
+        return Failure("GOAL_INVALID", "the goal carries no prose outside the atelier-goal block")
+    try:
+        parsed = json.loads(goal_blocks[0])
+    except json.JSONDecodeError:
+        return Failure("GOAL_INVALID", "the atelier-goal block is not valid JSON")
+    if not _is_record(parsed):
+        return Failure("GOAL_INVALID", "the atelier-goal block must be a JSON object")
+    return parsed
+
+
+def _read_goal_criteria(value: Any, details: List[str]) -> Tuple[GoalSuccessCriterion, ...]:
+    """Return the success criteria a goal declares, recording every defect it found."""
+    if not isinstance(value, list):
+        details.append("the goal.successCriteria must be an array of JSON objects")
+        return ()
+    if value == []:
+        details.append("the goal.successCriteria must not be empty")
+        return ()
+    criteria: List[GoalSuccessCriterion] = []
+    for index, row in enumerate(value, start=1):
+        label = "the goal.successCriteria[" + str(index) + "]"
+        if not _is_record(row):
+            details.append(label + " must be a JSON object")
+            continue
+        for key in _unknown_fields(row, GOAL_CRITERION_KEYS):
+            details.append(label + " carries the unknown field: " + key)
+        identifier = _read_non_empty_string(row, "id", label, details)
+        observation = _read_non_empty_string(row, "observation", label, details)
+        if identifier is None or observation is None:
+            continue
+        match = GOAL_SC_ID.match(identifier)
+        if match is None or int(match.group(1)) != index:
+            details.append(label + ".id must be SC-" + str(index) + ", got " + identifier)
+            continue
+        criteria.append(GoalSuccessCriterion(identifier, observation))
+    return tuple(criteria)
+
+
+def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
+    """Return the projection a goal document declares, or the rejection that refuses it."""
+    block = _goal_block(raw)
+    if isinstance(block, Failure):
+        return block
+    details: List[str] = []
+    for key in _unknown_fields(block, GOAL_KEYS):
+        details.append("the atelier-goal block carries the unknown field: " + key)
+    area_scope = _read_paths(block, "areaScope", "the goal", details, allow_empty=False)
+    forbidden_paths = _read_paths(block, "forbiddenPaths", "the goal", details, allow_empty=True)
+    check = _read_check(block.get("check"), "the goal.check", details)
+    criteria = _read_goal_criteria(block.get("successCriteria"), details)
+    if details:
+        return Failure("GOAL_INVALID", "; ".join(details))
+    return Pass(GoalProjection(area_scope, forbidden_paths, check, criteria))
 
 
 def _read_approved_plan(value: Any, approved_plan_bytes: bytes) -> Union[ApprovedPlan, Failure]:

@@ -272,3 +272,52 @@ def test_the_finding_identity_is_spelled_by_one_helper():
         and repeated.code == "TICKET_INVALID"
         and repeated.detail == "resolvedFindings repeats the finding r1:H1"
     ), "T133: the repeated declaration gave " + repr(repeated)
+
+
+def test_the_goal_projection_reads_the_declared_authority_exactly():
+    """atelier kernel T166: the goal projection reads the declared authority exactly"""
+    parse_goal = getattr(kernel, "parse_goal", None)
+    assert callable(parse_goal), "T166: the kernel exposes no parse_goal parser: " + repr(parse_goal)
+    assert kernel.GOAL_BLOCK_INFO == "atelier-goal", (
+        "T166: the goal block info string is " + repr(kernel.GOAL_BLOCK_INFO)
+    )
+    accepted = parse_goal(fixture("goal-valid.md"))
+    assert isinstance(accepted, kernel.Pass), "T166: the valid goal gave " + repr(accepted)
+    goal = accepted.value
+    assert goal.areaScope == ("skills/coding/pablo-atelier", "tests/atelier"), (
+        "T166: areaScope is " + repr(goal.areaScope)
+    )
+    assert goal.forbiddenPaths == ("CHANGELOG.md", "skills/coding/pablo-atelier/SKILL.md"), (
+        "T166: forbiddenPaths is " + repr(goal.forbiddenPaths)
+    )
+    assert goal.check == kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
+    ), "T166: check is " + repr(goal.check)
+    assert goal.successCriteria == (
+        kernel.GoalSuccessCriterion(
+            "SC-1", "a goal document projects into the closed types of the kernel"
+        ),
+        kernel.GoalSuccessCriterion(
+            "SC-2", "a goal document with any defect is refused with GOAL_INVALID"
+        ),
+        kernel.GoalSuccessCriterion("SC-3", "every path of every step stays inside the goal area"),
+    ), "T166: successCriteria is " + repr(goal.successCriteria)
+
+
+def test_a_goal_without_a_closed_complete_projection_is_goal_invalid():
+    """atelier kernel T167: a goal without a closed complete projection is GOAL_INVALID"""
+    refused = (
+        ("goal-missing-block.md", "atelier-goal"),
+        ("goal-two-blocks.md", "more than one"),
+        ("goal-no-prose.md", "prose"),
+        ("goal-bad-sc.md", "SC-2"),
+        ("goal-unsafe-path.md", "escapes the repository"),
+        ("goal-unknown-key.md", "unknown field"),
+        ("goal-over-size.md", "131072"),
+    )
+    for name, defect in refused:
+        result = kernel.parse_goal(fixture(name))
+        assert isinstance(result, kernel.Failure) and result.code == "GOAL_INVALID", (
+            "T167: " + name + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T167: " + name + " reported " + repr(result.detail)
