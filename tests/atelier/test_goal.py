@@ -132,12 +132,15 @@ def coverage_arguments(response_name, request_id, expected_revision, pass_number
 
 def refused_by_the_seal(run, run_dir, label, code):
     """Assert that baseline and implement-start are both refused with `code` and open no attempt."""
-    for position, command in enumerate(("baseline", "implement-start")):
+    for position, (command, extra) in enumerate(
+        (("baseline", ()), ("implement-start", ("--step", "1")))
+    ):
         revision = run_document(run_dir)["revision"]
         status, output, error = machine_run(
             run,
             run_dir,
             command,
+            *extra,
             "--request-id",
             "R-9" + str(position),
             "--expected-revision",

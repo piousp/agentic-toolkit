@@ -792,7 +792,28 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
     )
 
     baseline_status, baseline_output, baseline_error = machine_run(
-        run, run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "1"
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        "1",
+    )
+    assert baseline_status == 0, (
+        "T30: the coverage of the run exited "
+        + str(baseline_status)
+        + " printing "
+        + repr(baseline_output)
+        + " and "
+        + repr(baseline_error)
+    )
+    baseline_status, baseline_output, baseline_error = machine_run(
+        run, run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "2"
     )
     assert baseline_status == 1, (
         "T30: the red baseline exited "
@@ -815,13 +836,13 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
 
     with open(document_path, "rb") as handle:
         document = json.loads(handle.read().decode("utf-8"))
-    assert document["revision"] == 2, (
+    assert document["revision"] == 3, (
         "T30: the rejection left revision " + repr(document["revision"])
     )
     assert document["state"] == "initialized", (
         "T30: the rejection left state " + repr(document["state"])
     )
-    assert len(document["receipts"]) == 2, (
+    assert len(document["receipts"]) == 3, (
         "T30: the document holds " + repr(len(document["receipts"])) + " receipts"
     )
     assert document["receipts"][-1] == receipt, (
@@ -837,7 +858,7 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
         "implementation": 0,
         "repair": 0,
         "review": 0,
-        "decision": 0,
+        "decision": 1,
     }, "T30: the rejection moved the counters to " + repr(document["attempts"])
     assert document["verdict"] is None, (
         "T30: the rejection set the verdict " + repr(document["verdict"])

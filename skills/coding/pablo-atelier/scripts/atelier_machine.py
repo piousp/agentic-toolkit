@@ -1429,16 +1429,46 @@ def repository_paths(value: Any) -> Tuple[str, ...]:
     return tuple(path for path in value if isinstance(path, str) and is_safe_repository_path(path))
 
 
-def sealed_step(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Return the step the sealed request carries, with the dispatch and the seam it was approved with."""
+def sealed_plan_length(document: Mapping[str, Any]) -> int:
+    """Return how many steps the sealed plan declares."""
     request = document.get("request")
-    step = request.get("step") if _is_record(request) else None
-    if not _is_record(step):
+    steps = request.get("steps") if _is_record(request) else None
+    return len(steps) if isinstance(steps, list) else 0
+
+
+def current_step_number(document: Mapping[str, Any]) -> Optional[int]:
+    """Return the number of the step the run is on: the one the open attempt sealed."""
+    attempt = document.get("attempt")
+    steps = attempt.get("steps") if _is_record(attempt) else None
+    if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
+        return None
+    number = steps[0].get("number")
+    if isinstance(number, bool) or not isinstance(number, int):
+        return None
+    return number
+
+
+def sealed_step(
+    document: Mapping[str, Any], number: Optional[int] = None
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return one sealed step of the plan by its number, or the step the run is on."""
+    request = document.get("request")
+    steps = request.get("steps") if _is_record(request) else None
+    if not isinstance(steps, list) or not steps:
         return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
-    for key in ("number", "ticket", "dispatch", "seam"):
-        if key not in step:
-            return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
-    return Pass(step)
+    wanted = current_step_number(document) if number is None else number
+    for row in steps:
+        if not _is_record(row):
+            continue
+        if wanted is not None and row.get("number") != wanted:
+            continue
+        for key in ("number", "ticket", "dispatch", "seam"):
+            if key not in row:
+                return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
+        return Pass(row)
+    if wanted is None:
+        return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
+    return Failure("STORE_INCONSISTENT", "the sealed request carries no step " + str(wanted))
 
 
 def plan_questions_pending(document: Mapping[str, Any]) -> bool:
@@ -1630,26 +1660,30 @@ def attempt_document(
 
 
 def command_implement_start(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Open the approved step, seal its dispatch and print the bytes the skill dispatches."""
+    """Open one sealed step, seal its dispatch and print the bytes the skill dispatches."""
     return with_lock(
         run_dir,
-        lambda directory: implement_start_locked(directory, request_id, expected_revision, created_at),
+        lambda directory: implement_start_locked(
+            directory, step_number, request_id, expected_revision, created_at
+        ),
     )
 
 
 def implement_start_locked(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Seal the dispatch of the approved step under the lock, or return what stopped it."""
+    """Seal the dispatch of the named step under the lock, or return what stopped it."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
     blocked = coverage_seal_refusal(document)
     if blocked is not None:
-        payload_sha256 = request_payload("implement-start", {"coverage": blocked.code})
+        payload_sha256 = request_payload(
+            "implement-start", {"step": step_number, "coverage": blocked.code}
+        )
         planned = plan_mutation(
             run_dir,
             document,
@@ -1673,50 +1707,54 @@ def implement_start_locked(
             blocked.detail,
             created_at,
         )
-    sealed = sealed_step(document)
-    if isinstance(sealed, Failure):
-        return refuse(sealed.code, sealed.detail)
-    step = sealed.value
-    dispatch = step["dispatch"]
-    payload_sha256 = request_payload(
-        "implement-start",
-        {"dispatchSha256": sha256_hex(dispatch), "seam": step["seam"]},
-    )
+    payload_sha256 = request_payload("implement-start", {"step": step_number})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "implement-start", created_at
     )
     if isinstance(planned, Outcome):
         return planned
-    if planned.value is not None:
+    replay = planned.value is not None
+    if not replay:
+        stopped = step_opening_refusal(document, step_number)
+        if stopped is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "implement-start",
+                "INVALID_TRANSITION",
+                stopped,
+                created_at,
+            )
+        if plan_questions_pending(document):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "implement-start",
+                "DECISION_PENDING",
+                "the single batch of plan questions is still open",
+                created_at,
+            )
+    sealed = sealed_step(document, step_number)
+    if isinstance(sealed, Failure):
+        return refuse(sealed.code, sealed.detail)
+    step = sealed.value
+    dispatch = step["dispatch"]
+    if replay:
         return Outcome(0, dispatch)
-    if document["state"] != "baselined":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "implement-start",
-            "INVALID_TRANSITION",
-            "the implementation opens from baselined, the run is " + document["state"],
-            created_at,
-        )
-    if plan_questions_pending(document):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "implement-start",
-            "DECISION_PENDING",
-            "the single batch of plan questions is still open",
-            created_at,
-        )
     repo_dir = document["repo"]["dir"]
     measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
     if isinstance(measured, Refusal):
         return refuse(measured.code, measured.detail)
-    base_commit = document["workspace"]["baseCommit"]
-    if measured.value.head != base_commit:
+    expected_head = (
+        document["workspace"]["baseCommit"]
+        if step_number == 1
+        else str(document["repo"]["head"])
+    )
+    if measured.value.head != expected_head:
         return reject_transition(
             run_dir,
             document,
@@ -1724,15 +1762,16 @@ def implement_start_locked(
             payload_sha256,
             "implement-start",
             "WORKSPACE_MISMATCH",
-            "HEAD is " + measured.value.head + ", the run was approved on " + base_commit,
+            "HEAD is " + measured.value.head + ", step " + str(step_number) + " opens on " + expected_head,
             created_at,
         )
     attempts = dict(document["attempts"])
     attempts["implementation"] += 1
+    number = attempts["implementation"]
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
     attempt = attempt_document(
         "implementation",
-        1,
+        number,
         measured.value.head,
         dispatch,
         step["seam"],
@@ -1749,36 +1788,81 @@ def implement_start_locked(
         "advanced",
         None,
         None,
-        "the approved step was opened and its dispatch sealed",
+        "step " + str(step["number"]) + " was opened and its dispatch sealed",
         repository_paths(ticket.get("allowedPaths")),
         created_at,
         updates={"attempts": attempts, "attempt": attempt},
-        attempt_ref={"kind": "implementation", "attempt": 1},
+        attempt_ref={"kind": "implementation", "attempt": number},
     )
     return Outcome(0, dispatch)
 
 
+def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[str]:
+    """Return why the named step may not open now, or None when the loop edge admits it."""
+    if document["state"] not in ("baselined", "guarded"):
+        return (
+            "the implementation opens from baselined or guarded, the run is " + document["state"]
+        )
+    expected = document["attempts"]["implementation"] + 1
+    if step_number != expected:
+        return (
+            "the sealed plan opens its steps in order: step "
+            + str(expected)
+            + " is the next one and the request names step "
+            + str(step_number)
+        )
+    if step_number > sealed_plan_length(document):
+        return (
+            "the sealed plan holds "
+            + str(sealed_plan_length(document))
+            + " steps and the request names step "
+            + str(step_number)
+        )
+    previous = document.get("attempt")
+    if step_number > 1 and not (_is_record(previous) and previous.get("commitReceipt")):
+        return (
+            "step "
+            + str(step_number)
+            + " opens after the commit receipt of step "
+            + str(step_number - 1)
+            + ", and the last attempt carries none"
+        )
+    return None
+
+
 def command_implement_record(
-    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: int,
+    report_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
     """Seal a closed S7 report for the open step, without running the implementer again."""
     return with_lock(
         run_dir,
         lambda directory: implement_record_locked(
-            directory, report_path, request_id, expected_revision, created_at
+            directory, step_number, report_path, request_id, expected_revision, created_at
         ),
     )
 
 
 def implement_record_locked(
-    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: int,
+    report_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
     """Seal the report of the open attempt under the lock, or return what stopped it."""
     report = read_text(report_path, "the implementation report")
     if isinstance(report, Refusal):
         return refuse(report.code, report.detail)
     report_sha256 = sha256_hex(report.value)
-    payload_sha256 = request_payload("implement-record", {"reportSha256": report_sha256})
+    payload_sha256 = request_payload(
+        "implement-record", {"step": step_number, "reportSha256": report_sha256}
+    )
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
@@ -1804,6 +1888,21 @@ def implement_record_locked(
     attempt = document["attempt"]
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the open run carries no attempt")
+    if current_step_number(document) != step_number:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-record",
+            "INVALID_TRANSITION",
+            "the open attempt seals step "
+            + str(current_step_number(document))
+            + " and the report names step "
+            + str(step_number),
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
     defects = report_defects(report.value)
     if defects:
         return reject_transition(
@@ -2047,6 +2146,35 @@ def review_start_locked(
         )
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
+    sealed_steps = sealed_plan_length(document)
+    if document["attempts"]["implementation"] < sealed_steps:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens after every sealed step was committed: "
+            + str(document["attempts"]["implementation"])
+            + " of "
+            + str(sealed_steps)
+            + " steps were opened",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not attempt.get("commitReceipt"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
     repo_dir = document["repo"]["dir"]
     git = SubprocessGitRunner(repo_dir)
     status = git.run(("status", "--porcelain", "--untracked-files=all"))
@@ -7895,9 +8023,11 @@ def build_parser() -> argparse.ArgumentParser:
     implement_start = commands.add_parser(
         "implement-start", help="open the approved step and seal its dispatch"
     )
+    implement_start.add_argument("--step", required=True, type=int, dest="step_number")
     implement_record = commands.add_parser(
         "implement-record", help="seal a closed S7 report for the open step"
     )
+    implement_record.add_argument("--step", required=True, type=int, dest="step_number")
     implement_record.add_argument("--report", required=True, dest="report")
     guard = commands.add_parser("guard", help="measure the current attempt against its guards")
     guard.add_argument("--scope", required=True, dest="scope")
@@ -8005,6 +8135,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "implement-start":
             outcome = command_implement_start(
                 arguments.run_dir,
+                arguments.step_number,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -8012,6 +8143,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "implement-record":
             outcome = command_implement_record(
                 arguments.run_dir,
+                arguments.step_number,
                 arguments.report,
                 arguments.request_id,
                 arguments.expected_revision,
