@@ -117,6 +117,7 @@ the document.
 | `M status [--json]` | read the state or the whole document; never writes |
 | `M init --repo DIR --request FILE --plan FILE` | create revision 1 from the approved plan and the run manifest |
 | `M baseline` | run the approved check on the clean base and record its receipt |
+| `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
 | `M implement-start` | seal the approved step and print its dispatch verbatim |
 | `M implement-record --report FILE` | seal a closed implementation report for the open step |
