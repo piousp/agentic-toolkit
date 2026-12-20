@@ -563,3 +563,25 @@ def test_the_sealed_steps_are_numbered_one_to_n_in_order():
         assert "numbered 1.." in refused.detail, (
             "T198: " + name + " reported " + repr(refused.detail)
         )
+
+
+def test_every_defect_of_the_goal_block_is_goal_invalid():
+    """atelier kernel T206: every defect of the goal block is GOAL_INVALID"""
+    refused = (
+        ("goal-unterminated-fence.md", "unterminated fenced block"),
+        ("goal-not-json.md", "not valid JSON"),
+        ("goal-array-block.md", "must be a JSON object"),
+        ("goal-criteria-object.md", "must be an array of JSON objects"),
+        ("goal-no-criteria.md", "must not be empty"),
+        ("goal-criterion-not-object.md", "the goal.successCriteria[1] must be a JSON object"),
+        (
+            "goal-criterion-unknown-key.md",
+            "the goal.successCriteria[1] carries the unknown field: evidence",
+        ),
+    )
+    for name, defect in refused:
+        result = kernel.parse_goal(fixture(name))
+        assert isinstance(result, kernel.Failure) and result.code == "GOAL_INVALID", (
+            "T206: " + name + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T206: " + name + " reported " + repr(result.detail)
