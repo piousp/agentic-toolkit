@@ -1859,3 +1859,202 @@ def test_a_malformed_confirmation_row_is_review_blocked_and_leaves_the_run_revie
     assert document_of(ctx["run"])["state"] == "review-clean", (
         "T150: the corrected review left " + repr(document_of(ctx["run"])["state"])
     )
+
+
+def printed_code(output):
+    """The code the receipt one command printed carries, or the fact that it printed none."""
+    try:
+        return json.loads(output)["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no receipt in " + repr(output)
+
+
+def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
+    """atelier workflow T186: a repair is contained by the goal as well as its step"""
+    base = str(tmp_path)
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+    area = "skills/coding/pablo-atelier/scripts"
+    step_area = area + "/handlers"
+    forbidden = step_area + "/atelier_machine.py"
+    goal_text = (
+        "# Goal: the repair of a workflow case\n"
+        "\n"
+        "A workflow case repairs one step inside the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n"
+        + json.dumps(
+            {
+                "areaScope": [area],
+                "forbiddenPaths": [forbidden],
+                "check": check,
+                "successCriteria": [
+                    {
+                        "id": "SC-1",
+                        "observation": "a repair stays inside the goal and off its forbidden paths",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n```\n"
+    )
+    goal_bytes = goal_text.encode("utf-8")
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    plan = read_bytes(str(FIXTURES / "plan.txt"))
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    repair_plan = str(FIXTURES / "workflow-repair-plan.md")
+    repair_sha256 = hashlib.sha256(read_bytes(repair_plan)).hexdigest()
+    goal_sha256 = hashlib.sha256(goal_bytes).hexdigest()
+
+    def step_document(outside, step_check):
+        """One step of the sealed plan, with the paths and the check the case hands it."""
+        return {
+            "number": 1,
+            "ticket": {
+                "id": "T-1",
+                "title": "workflow transitions",
+                "objective": "close the workflow transitions",
+                "testIntent": "a red guard stops the review",
+                "allowedPaths": [outside],
+                "contextPaths": [],
+                "check": step_check,
+            },
+            "dispatch": "mode: tdd",
+            "seam": "S8 repair-admission",
+        }
+
+    run_id = "run-workflow"
+    request_path = os.path.join(base, "request.json")
+    write_json(
+        request_path,
+        {
+            "schemaVersion": 2,
+            "runId": run_id,
+            "approvedPlan": {
+                "sha256": hashlib.sha256(plan).hexdigest(),
+                "goalSha256": goal_sha256,
+            },
+            "steps": [step_document(step_area, check)],
+            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "planQuestions": [],
+            "operations": [],
+        },
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T186: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+
+    # The review that opens a repair cycle belongs to another seam: the case seals the
+    # state the cycle opens from and drives the repair itself.
+    document = document_of(run_dir)
+    document["state"] = "review-recorded"
+    write_json(os.path.join(run_dir, "run.json"), document)
+    status, output, error = change(run, run_dir, "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T186: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    def repair_manifest(name, outside, repair_check):
+        """The repair manifest of the one sealed step, with the paths and check the case asks for."""
+        path = os.path.join(base, name)
+        write_json(
+            path,
+            {
+                "schemaVersion": 2,
+                "runId": run_id,
+                "approvedPlan": {"sha256": repair_sha256, "goalSha256": goal_sha256},
+                "steps": [step_document(outside, repair_check)],
+                "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+                "planQuestions": [],
+                "operations": [],
+                "resolvedFindings": [],
+            },
+        )
+        return path
+
+    # A repair inside the sealed step area that writes a goal forbidden path.
+    forbidden_manifest = repair_manifest("forbidden.json", forbidden, check)
+    status, output, error = change(
+        run,
+        run_dir,
+        "repair-start",
+        "--plan",
+        repair_plan,
+        "--manifest",
+        forbidden_manifest,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T186: the forbidden repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T186: the forbidden repair carries " + repr(printed_code(output))
+    )
+    assert "pathForbidden" in json.loads(output)["reason"], (
+        "T186: the forbidden repair reasons " + repr(json.loads(output)["reason"])
+    )
+    assert document_of(run_dir)["state"] == "repair-open", (
+        "T186: the forbidden repair left " + repr(document_of(run_dir)["state"])
+    )
+
+    # A repair inside the sealed step area whose check is not the goal check.
+    changed_manifest = repair_manifest(
+        "changed.json",
+        step_area + "/atelier_kernel.py",
+        {"argv": ["python3", "-W", "error", "-V"], "cwd": ".", "timeoutMs": 30000},
+    )
+    status, output, error = change(
+        run,
+        run_dir,
+        "repair-start",
+        "--plan",
+        repair_plan,
+        "--manifest",
+        changed_manifest,
+        request_id="Q-2",
+    )
+    assert status == 1, (
+        "T186: the changed repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T186: the changed repair carries " + repr(printed_code(output))
+    )
+    assert "checkMismatch" in json.loads(output)["reason"], (
+        "T186: the changed repair reasons " + repr(json.loads(output)["reason"])
+    )
+    assert document_of(run_dir)["state"] == "repair-open", (
+        "T186: the changed repair left " + repr(document_of(run_dir)["state"])
+    )

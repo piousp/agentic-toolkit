@@ -2951,9 +2951,14 @@ def repair_start_locked(
             "the repair plan is sealed from repair-open, the run is " + document["state"],
             created_at,
         )
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    goal_text = document["goalText"]
     parsed = parse_run_request(
         manifest.value,
         plan.value.encode("utf-8"),
+        goal_text.encode("utf-8"),
         RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
     )
     if isinstance(parsed, Failure):
@@ -2979,42 +2984,60 @@ def repair_start_locked(
             "the repair manifest belongs to the run " + repair.runId,
             created_at,
         )
-    if dispatch_mode(repair.step.dispatch) != "tdd":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-start",
-            "TICKET_INVALID",
-            "the repair dispatch is not a tdd dispatch: " + repair.step.dispatch,
-            created_at,
+    sealed = document["request"].get("steps")
+    if not isinstance(sealed, list) or not all(_is_record(step) for step in sealed):
+        return refuse("STORE_INCONSISTENT", "the sealed request carries no steps")
+    for repaired in repair.steps:
+        if dispatch_mode(repaired.dispatch) != "tdd":
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                "TICKET_INVALID",
+                "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
+                created_at,
+            )
+        destination = next(
+            (step for step in sealed if step.get("number") == repaired.number), None
         )
-    approved = approved_check(document)
-    if isinstance(approved, Failure):
-        return refuse(approved.code, approved.detail)
-    step = sealed_step(document)
-    if isinstance(step, Failure):
-        return refuse(step.code, step.detail)
-    area = repository_paths(step.value["ticket"].get("allowedPaths"))
-    contained = contain_step(
-        area,
-        repair.step.ticket.allowedPaths,
-        repair.step.ticket.check,
-        approved.value,
-    )
-    if not contained.ok:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-start",
-            contained.code or "TICKET_OUTSIDE_GOAL",
-            "the repair plan widens the approved step: " + str(contained.reason),
-            created_at,
-            paths=contained.paths,
+        if destination is None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                "TICKET_INVALID",
+                "the repair manifest repairs the step "
+                + str(repaired.number)
+                + ", which the sealed plan does not carry",
+                created_at,
+            )
+        ticket = destination.get("ticket")
+        contained = contain_step(
+            repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
+            (),
+            repaired.ticket.allowedPaths,
+            repaired.ticket.check,
+            goal.value.check,
         )
+        if not contained.ok:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                contained.code or "TICKET_OUTSIDE_GOAL",
+                "the repair plan widens the approved step "
+                + str(repaired.number)
+                + ": "
+                + str(contained.reason),
+                created_at,
+                paths=contained.paths,
+            )
     review = document["review"]
     left = review.get("findings") if _is_record(review) else None
     unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
@@ -3052,9 +3075,12 @@ def repair_start_locked(
         "repair",
         document["attempts"]["repair"],
         head,
-        repair.step.dispatch,
-        repair.step.seam,
-        [{"number": repair.step.number, "ticket": ticket_document(repair.step.ticket)}],
+        repair.steps[0].dispatch,
+        repair.steps[0].seam,
+        [
+            {"number": step.number, "ticket": ticket_document(step.ticket)}
+            for step in repair.steps
+        ],
         created_at,
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest.value),
@@ -3070,7 +3096,7 @@ def repair_start_locked(
         None,
         None,
         "the contained repair plan was sealed before its step is dispatched",
-        repair.step.ticket.allowedPaths,
+        tuple(path for step in repair.steps for path in step.ticket.allowedPaths),
         created_at,
         updates={"attempt": attempt},
         attempt_ref={"kind": "repair", "attempt": attempt["number"]},
