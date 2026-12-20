@@ -2694,3 +2694,95 @@ def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
     assert document_of(ctx["run"])["state"] == "guarded", (
         "T200: the allowed guard left " + repr(document_of(ctx["run"])["state"])
     )
+
+
+def test_a_two_step_plan_with_its_own_paths_verifies_over_the_whole_plan_scope(run, tmp_path):
+    """atelier workflow T201: a two-step plan with its own paths verifies over the whole plan scope"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T201: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # Each step writes the one path its own ticket allows and commits it.
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            "T201: step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            "T201: the report of step "
+            + str(step)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            "T201: the guard of step "
+            + str(step)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+
+    # The one review round of the whole plan is clean.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T201: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T201: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "review-clean", (
+        "T201: the clean review left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # The verification measures the whole committed range against the whole sealed plan.
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 0, (
+        "T201: the verification exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    verified = json.loads(output)
+    assert verified["outcome"] == "advanced" and verified["code"] is None, (
+        "T201: the verification receipt is " + repr(verified)
+    )
+    assert verified["paths"] == ["src/one.py", "src/two.py"], (
+        "T201: the verification measured " + repr(verified["paths"])
+    )
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    assert entries["path-policy"]["status"] == "passed", (
+        "T201: the path policy entry is " + repr(entries["path-policy"])
+    )
+    assert entries["path-policy"]["detail"].startswith("2 committed file(s)"), (
+        "T201: the path policy entry is " + repr(entries["path-policy"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", "T201: the verification left " + repr(document["state"])
+    assert document["verdict"] == "verified", (
+        "T201: the verification left the verdict " + repr(document["verdict"])
+    )

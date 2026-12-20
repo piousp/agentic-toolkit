@@ -1500,6 +1500,25 @@ def sealed_steps(
     return Pass(tuple(rows))
 
 
+@dataclass(frozen=True)
+class PlanScope:
+    """What the whole sealed plan may change: the paths every one of its steps declares."""
+
+    allowedPaths: Tuple[str, ...]
+    contextPaths: Tuple[str, ...]
+
+
+def plan_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
+    """Return the union of the paths every sealed step of the plan declares."""
+    allowed = sealed_ticket_paths(document, "allowedPaths")
+    if isinstance(allowed, Failure):
+        return allowed
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
+    return Pass(PlanScope(allowed.value, context.value))
+
+
 def sealed_step(
     document: Mapping[str, Any], number: Optional[int] = None
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
@@ -7835,20 +7854,37 @@ def verify_locked(
             changed.detail,
             created_at,
         )
-    ticket = step_ticket(document)
-    if isinstance(ticket, Failure):
+    scope = plan_scope(document)
+    if isinstance(scope, Failure):
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
             "verify",
-            ticket.code,
-            ticket.detail,
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            goal.code,
+            goal.detail,
             created_at,
         )
     policy = evaluate_path_policy(
-        PathPolicyInput(ticket.value.allowedPaths, ticket.value.contextPaths, changed.value)
+        PathPolicyInput(
+            scope.value.allowedPaths,
+            scope.value.contextPaths,
+            changed.value,
+            forbiddenPaths=goal.value.forbiddenPaths,
+        )
     )
     if not policy.ok:
         error = policy.error[0]
