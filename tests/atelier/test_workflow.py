@@ -2209,6 +2209,31 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: the changed repair left " + repr(document_of(run_dir)["state"])
     )
 
+    # A repair contained by the goal and by the goal check, but leaving its sealed step.
+    widened_manifest = repair_manifest("widened.json", area + "/other.py", check)
+    status, output, error = change(
+        run,
+        run_dir,
+        "repair-start",
+        "--plan",
+        repair_plan,
+        "--manifest",
+        widened_manifest,
+        request_id="Q-3",
+    )
+    assert status == 1, (
+        "T186: the widened repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T186: the widened repair carries " + repr(printed_code(output))
+    )
+    assert "the repair plan widens the approved step 1" in json.loads(output)["reason"], (
+        "T186: the widened repair reasons " + repr(json.loads(output)["reason"])
+    )
+    assert document_of(run_dir)["state"] == "repair-open", (
+        "T186: the widened repair left " + repr(document_of(run_dir)["state"])
+    )
+
 
 def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_path):
     """atelier workflow T187: a plan of three steps dispatches three implementers in order"""
