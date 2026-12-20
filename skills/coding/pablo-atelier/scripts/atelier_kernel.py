@@ -495,10 +495,20 @@ def _read_approved_steps(value: Any) -> Union[Tuple[ApprovedStep, ...], Failure]
     if value == []:
         return Failure("TICKET_INVALID", "steps must not be empty")
     steps: List[ApprovedStep] = []
-    for row in value:
+    for position, row in enumerate(value, start=1):
         step = _read_approved_step(row)
         if isinstance(step, Failure):
             return step
+        if step.number != position:
+            return Failure(
+                "TICKET_INVALID",
+                "the steps are numbered 1.."
+                + str(len(value))
+                + " in order, and step "
+                + str(position)
+                + " carries number "
+                + str(step.number),
+            )
         steps.append(step)
     return tuple(steps)
 

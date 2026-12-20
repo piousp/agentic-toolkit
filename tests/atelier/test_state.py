@@ -109,7 +109,7 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
         },
         "steps": [
             {
-                "number": 5,
+                "number": 1,
                 "ticket": {
                     "id": "T-5",
                     "title": "run document",

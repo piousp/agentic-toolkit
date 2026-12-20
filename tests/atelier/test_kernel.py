@@ -511,3 +511,31 @@ def test_a_request_carrying_schema_one_or_an_approval_is_refused():
             "T171: " + name + " gave " + repr(refused)
         )
         assert reason in refused.detail, "T171: " + name + " reported " + repr(refused.detail)
+
+
+def test_the_sealed_steps_are_numbered_one_to_n_in_order():
+    """atelier kernel T198: the steps a request seals are numbered 1..N in order"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    assert isinstance(accepted, kernel.Pass), "T198: the unchanged request gave " + repr(accepted)
+    for name, index, number in (
+        ("a first step that is numbered three", 0, 3),
+        ("a second step that is numbered one", 1, 1),
+    ):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["steps"][index]["number"] = number
+        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+            "T198: " + name + " gave " + repr(refused)
+        )
+        assert refused.detail == (
+            "the steps are numbered 1..2 in order, and step "
+            + str(index + 1)
+            + " carries number "
+            + str(number)
+        ), "T198: " + name + " reported " + repr(refused.detail)
+        assert "numbered 1.." in refused.detail, (
+            "T198: " + name + " reported " + repr(refused.detail)
+        )
