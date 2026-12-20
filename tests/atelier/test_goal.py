@@ -227,6 +227,62 @@ def test_the_dispatch_refuses_a_goal_that_is_not_projected(run):
     )
 
 
+def test_the_dispatch_of_a_missing_goal_path_prints_the_error_document(run, tmp_path):
+    """atelier goal T196: the dispatch of a missing goal path prints the error document"""
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(tmp_path / "missing.md"),
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T196: the missing goal exited " + str(result.code) + ": " + str(
+        result
+    )
+    assert result.out.strip() != "", "T196: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T196: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "GOAL_INVALID", (
+        "T196: the refusal code is " + repr(error.get("code"))
+    )
+    assert error.get("detail", "").startswith("the goal cannot be read: "), (
+        "T196: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
+def test_the_dispatch_of_a_goal_that_is_not_utf8_prints_the_error_document(run, tmp_path):
+    """atelier goal T197: the dispatch of a goal that is not UTF-8 prints the error document"""
+    goal_path = tmp_path / "not-utf8.md"
+    goal_path.write_bytes(b"the goal is \xff not utf8\n")
+    result = run(
+        [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(goal_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T197: the not UTF-8 goal exited " + str(result.code) + ": " + str(
+        result
+    )
+    assert result.out.strip() != "", "T197: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T197: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "GOAL_INVALID", (
+        "T197: the refusal code is " + repr(error.get("code"))
+    )
+    assert error.get("detail") == "the goal is not UTF-8", (
+        "T197: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
 def test_the_coverage_question_lists_every_criterion_and_judges_no_prose(run, tmp_path, monkeypatch):
     """atelier goal T176: the coverage question lists every criterion and judges no prose"""
     clear_decision_environment(monkeypatch)

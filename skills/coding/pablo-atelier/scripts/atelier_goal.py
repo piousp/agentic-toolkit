@@ -11,21 +11,33 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from atelier_decision import canonical_json  # noqa: E402
-from atelier_kernel import Failure, build_planner_dispatch, parse_goal  # noqa: E402
+from atelier_kernel import Failure, Pass, build_planner_dispatch, parse_goal  # noqa: E402
+
+
+def read_goal(goal_path: str) -> Union[Pass[str], Failure]:
+    """Return the text of the goal document, or the defect that kept it from being read."""
+    try:
+        return Pass(Path(goal_path).read_bytes().decode("utf-8"))
+    except OSError as error:
+        return Failure("GOAL_INVALID", "the goal cannot be read: " + str(error))
+    except UnicodeDecodeError:
+        return Failure("GOAL_INVALID", "the goal is not UTF-8")
 
 
 def command_plan_dispatch(goal_path: str) -> Tuple[int, Dict[str, Any]]:
     """Return the exit code and the document of the offline dispatch of one goal."""
-    text = Path(goal_path).read_bytes().decode("utf-8")
-    parsed = parse_goal(text)
+    loaded = read_goal(goal_path)
+    if isinstance(loaded, Failure):
+        return 1, {"error": {"code": loaded.code, "detail": loaded.detail}}
+    parsed = parse_goal(loaded.value)
     if isinstance(parsed, Failure):
         return 1, {"error": {"code": parsed.code, "detail": parsed.detail}}
-    dispatch = build_planner_dispatch(text, parsed.value)
+    dispatch = build_planner_dispatch(loaded.value, parsed.value)
     return 0, {"agent": dispatch.agent, "goalSha256": dispatch.goalSha256, "task": dispatch.task}
 
 
