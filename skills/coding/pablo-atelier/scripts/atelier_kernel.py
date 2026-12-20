@@ -75,6 +75,10 @@ TICKET_MAX_BYTES: int = 64 * 1024
 
 GOAL_MAX_BYTES: int = 128 * 1024
 
+GOAL_BLOCK_INFO: str = "atelier-goal"
+
+GOAL_SC_ID = re.compile(r"^SC-([1-9][0-9]*)$")
+
 DIFF_MAX_BYTES: int = 256 * 1024
 
 CHECK_STREAM_MAX_BYTES: int = 1024 * 1024
@@ -87,14 +91,14 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
     "schemaVersion",
     "runId",
     "approvedPlan",
-    "step",
+    "steps",
     "workspace",
     "planQuestions",
     "operations",
     "resolvedFindings",
 )
 RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
-APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "approval", "approvedAt", "areaScope", "check")
+APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
 STEP_KEYS: Tuple[str, ...] = ("number", "ticket", "dispatch", "seam")
 TICKET_KEYS: Tuple[str, ...] = (
     "id",
@@ -106,6 +110,8 @@ TICKET_KEYS: Tuple[str, ...] = (
     "check",
 )
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
+GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "successCriteria")
+GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 
 
 def is_safe_repository_path(path: str) -> bool:
@@ -212,13 +218,10 @@ class Ticket:
 
 @dataclass(frozen=True)
 class ApprovedPlan:
-    """The plan a human approved: its hash, its approval and the area it owns."""
+    """The plan a run is approved on, bound to the goal it was written for."""
 
     sha256: str
-    approval: str
-    approvedAt: str
-    areaScope: Tuple[str, ...]
-    check: TicketCheck
+    goalSha256: str
 
 
 @dataclass(frozen=True)
@@ -268,7 +271,7 @@ class RunRequest:
     schemaVersion: int
     runId: str
     approvedPlan: ApprovedPlan
-    step: ApprovedStep
+    steps: Tuple[ApprovedStep, ...]
     workspace: Workspace
     planQuestions: Tuple[str, ...]
     operations: Tuple[Mapping[str, Any], ...]
@@ -308,24 +311,141 @@ def _read_paths(
     return paths
 
 
-def _read_approved_plan(value: Any, approved_plan_bytes: bytes) -> Union[ApprovedPlan, Failure]:
-    """Return the approved plan a request names, bound to the bytes handed over."""
+@dataclass(frozen=True)
+class GoalSuccessCriterion:
+    """One success criterion of the goal: the id a plan covers and the observation it takes."""
+
+    id: str
+    observation: str
+
+
+@dataclass(frozen=True)
+class GoalProjection:
+    """The goal document as closed types: the area it grants, what it forbids and its criteria."""
+
+    areaScope: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...]
+    check: TicketCheck
+    successCriteria: Tuple[GoalSuccessCriterion, ...]
+
+
+def _goal_fences(raw: str) -> Optional[Tuple[Tuple[Tuple[str, str], ...], str]]:
+    """Return the fenced blocks of a goal document and the prose outside them.
+
+    None is the document whose last fence is never closed.
+    """
+    blocks: List[Tuple[str, str]] = []
+    prose: List[str] = []
+    info: Optional[str] = None
+    body: List[str] = []
+    for line in raw.splitlines():
+        if line.strip().startswith("```"):
+            if info is None:
+                info = line.strip()[3:].strip()
+            else:
+                blocks.append((info, "\n".join(body)))
+                info = None
+            body = []
+            continue
+        if info is None:
+            prose.append(line)
+        else:
+            body.append(line)
+    if info is not None:
+        return None
+    return tuple(blocks), "\n".join(prose)
+
+
+def _goal_block(raw: str) -> Union[Mapping[str, Any], Failure]:
+    """Return the object one goal document declares in its atelier-goal block."""
+    ceiling = enforce_evidence_ceiling(raw, GOAL_MAX_BYTES)
+    if isinstance(ceiling, Failure):
+        return Failure("GOAL_INVALID", "the goal is over GOAL_MAX_BYTES: " + ceiling.detail)
+    fences = _goal_fences(raw)
+    if fences is None:
+        return Failure("GOAL_INVALID", "the goal carries an unterminated fenced block")
+    blocks, prose = fences
+    goal_blocks = tuple(body for info, body in blocks if info == GOAL_BLOCK_INFO)
+    if goal_blocks == ():
+        return Failure("GOAL_INVALID", "the goal carries no atelier-goal fenced block")
+    if len(goal_blocks) > 1:
+        return Failure("GOAL_INVALID", "the goal carries more than one atelier-goal fenced block")
+    if prose.strip() == "":
+        return Failure("GOAL_INVALID", "the goal carries no prose outside the atelier-goal block")
+    try:
+        parsed = json.loads(goal_blocks[0])
+    except json.JSONDecodeError:
+        return Failure("GOAL_INVALID", "the atelier-goal block is not valid JSON")
+    if not _is_record(parsed):
+        return Failure("GOAL_INVALID", "the atelier-goal block must be a JSON object")
+    return parsed
+
+
+def _read_goal_criteria(value: Any, details: List[str]) -> Tuple[GoalSuccessCriterion, ...]:
+    """Return the success criteria a goal declares, recording every defect it found."""
+    if not isinstance(value, list):
+        details.append("the goal.successCriteria must be an array of JSON objects")
+        return ()
+    if value == []:
+        details.append("the goal.successCriteria must not be empty")
+        return ()
+    criteria: List[GoalSuccessCriterion] = []
+    for index, row in enumerate(value, start=1):
+        label = "the goal.successCriteria[" + str(index) + "]"
+        if not _is_record(row):
+            details.append(label + " must be a JSON object")
+            continue
+        for key in _unknown_fields(row, GOAL_CRITERION_KEYS):
+            details.append(label + " carries the unknown field: " + key)
+        identifier = _read_non_empty_string(row, "id", label, details)
+        observation = _read_non_empty_string(row, "observation", label, details)
+        if identifier is None or observation is None:
+            continue
+        match = GOAL_SC_ID.match(identifier)
+        if match is None or int(match.group(1)) != index:
+            details.append(label + ".id must be SC-" + str(index) + ", got " + identifier)
+            continue
+        criteria.append(GoalSuccessCriterion(identifier, observation))
+    return tuple(criteria)
+
+
+def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
+    """Return the projection a goal document declares, or the rejection that refuses it."""
+    block = _goal_block(raw)
+    if isinstance(block, Failure):
+        return block
+    details: List[str] = []
+    for key in _unknown_fields(block, GOAL_KEYS):
+        details.append("the atelier-goal block carries the unknown field: " + key)
+    area_scope = _read_paths(block, "areaScope", "the goal", details, allow_empty=False)
+    forbidden_paths = _read_paths(block, "forbiddenPaths", "the goal", details, allow_empty=True)
+    check = _read_check(block.get("check"), "the goal.check", details)
+    criteria = _read_goal_criteria(block.get("successCriteria"), details)
+    if details:
+        return Failure("GOAL_INVALID", "; ".join(details))
+    return Pass(GoalProjection(area_scope, forbidden_paths, check, criteria))
+
+
+def _read_approved_plan(
+    value: Any, approved_plan_bytes: bytes, goal_bytes: bytes
+) -> Union[ApprovedPlan, Failure]:
+    """Return the approved plan a request names, bound to the two artifacts handed over."""
     if not _is_record(value):
         return Failure("GOAL_INVALID", "approvedPlan must be a JSON object")
     details: List[str] = []
     for key in _unknown_fields(value, APPROVED_PLAN_KEYS):
         details.append("approvedPlan carries the unknown field: " + key)
     declared = _read_non_empty_string(value, "sha256", "approvedPlan", details)
-    approval = _read_non_empty_string(value, "approval", "approvedPlan", details)
-    approved_at = _read_non_empty_string(value, "approvedAt", "approvedPlan", details)
-    area_scope = _read_paths(value, "areaScope", "approvedPlan", details, allow_empty=False)
-    check = _read_check(value.get("check"), "approvedPlan.check", details)
+    declared_goal = _read_non_empty_string(value, "goalSha256", "approvedPlan", details)
     approved = hashlib.sha256(approved_plan_bytes).hexdigest()
     if declared is not None and approved != declared:
         details.append("approvedPlan.sha256 does not match the sha256 of the approved plan")
+    goal = hashlib.sha256(goal_bytes).hexdigest()
+    if declared_goal is not None and goal != declared_goal:
+        details.append("approvedPlan.goalSha256 does not match the sha256 of the goal")
     if details:
         return Failure("GOAL_INVALID", "; ".join(details))
-    return ApprovedPlan(declared, approval, approved_at, area_scope, check)
+    return ApprovedPlan(declared, declared_goal)
 
 
 def _read_ticket(value: Any) -> Union[Ticket, Failure]:
@@ -366,6 +486,31 @@ def _read_approved_step(value: Any) -> Union[ApprovedStep, Failure]:
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
     return ApprovedStep(number, ticket, dispatch, seam)
+
+
+def _read_approved_steps(value: Any) -> Union[Tuple[ApprovedStep, ...], Failure]:
+    """Return the steps a request seals, in the order the plan names them."""
+    if not isinstance(value, list):
+        return Failure("TICKET_INVALID", "steps must be an array of JSON objects")
+    if value == []:
+        return Failure("TICKET_INVALID", "steps must not be empty")
+    steps: List[ApprovedStep] = []
+    for position, row in enumerate(value, start=1):
+        step = _read_approved_step(row)
+        if isinstance(step, Failure):
+            return step
+        if step.number != position:
+            return Failure(
+                "TICKET_INVALID",
+                "the steps are numbered 1.."
+                + str(len(value))
+                + " in order, and step "
+                + str(position)
+                + " carries number "
+                + str(step.number),
+            )
+        steps.append(step)
+    return tuple(steps)
 
 
 def _read_workspace(value: Any, identity: RepoIdentity) -> Union[Workspace, Failure]:
@@ -438,8 +583,44 @@ def _read_operations(value: Any) -> Union[Tuple[Mapping[str, Any], ...], Failure
     return tuple(value)
 
 
+def _goal_of(goal_bytes: bytes) -> Union[GoalProjection, Failure]:
+    """Return the goal a run request is sealed against, or the rejection that refuses it."""
+    try:
+        raw = goal_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return Failure("GOAL_INVALID", "the goal is not UTF-8")
+    parsed = parse_goal(raw)
+    return parsed.value if isinstance(parsed, Pass) else parsed
+
+
+def _contain_sealed_steps(
+    steps: Tuple[ApprovedStep, ...], goal: GoalProjection
+) -> Optional[Failure]:
+    """Return the rejection of the first step the goal does not contain, or None."""
+    for step in steps:
+        contained = contain_step(
+            goal.areaScope,
+            goal.forbiddenPaths,
+            step.ticket.allowedPaths,
+            step.ticket.check,
+            goal.check,
+        )
+        if contained.ok:
+            continue
+        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
+        return Failure(
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            "step "
+            + str(step.number)
+            + " is not contained by the goal: "
+            + str(contained.reason)
+            + blamed,
+        )
+    return None
+
+
 def parse_run_request(
-    raw: str, approved_plan_bytes: bytes, identity: RepoIdentity
+    raw: str, approved_plan_bytes: bytes, goal_bytes: bytes, identity: RepoIdentity
 ) -> Pass[RunRequest] | Failure:
     """Return the run request an artifact declares, or the rejection that refuses it."""
     try:
@@ -448,10 +629,10 @@ def parse_run_request(
         return Failure("TICKET_INVALID", "the run request is not valid JSON")
     if not _is_record(parsed):
         return Failure("TICKET_INVALID", "the run request is not a JSON object")
-    if parsed.get("schemaVersion") != 1:
+    if parsed.get("schemaVersion") != 2:
         return Failure(
             "SCHEMA_UNSUPPORTED",
-            "schemaVersion must be exactly 1, got " + repr(parsed.get("schemaVersion")),
+            "schemaVersion must be exactly 2, got " + repr(parsed.get("schemaVersion")),
         )
     details: List[str] = []
     for key in _unknown_fields(parsed, RUN_REQUEST_KEYS):
@@ -459,12 +640,12 @@ def parse_run_request(
     run_id = _read_non_empty_string(parsed, "runId", "the run request", details)
     if run_id is None or details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes)
+    plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes, goal_bytes)
     if isinstance(plan, Failure):
         return plan
-    step = _read_approved_step(parsed.get("step"))
-    if isinstance(step, Failure):
-        return step
+    steps = _read_approved_steps(parsed.get("steps"))
+    if isinstance(steps, Failure):
+        return steps
     workspace = _read_workspace(parsed.get("workspace"), identity)
     if isinstance(workspace, Failure):
         return workspace
@@ -480,7 +661,13 @@ def parse_run_request(
             return resolved
     else:
         resolved = ()
-    return Pass(RunRequest(1, run_id, plan, step, workspace, questions, operations, resolved))
+    goal = _goal_of(goal_bytes)
+    if isinstance(goal, Failure):
+        return goal
+    outside = _contain_sealed_steps(steps, goal)
+    if outside is not None:
+        return outside
+    return Pass(RunRequest(2, run_id, plan, steps, workspace, questions, operations, resolved))
 
 
 @dataclass(frozen=True)
@@ -498,22 +685,33 @@ def _is_contained(path: str, area_scope: Tuple[str, ...]) -> bool:
     return any(path == area or path.startswith(area + "/") for area in area_scope)
 
 
+def _crosses_forbidden(path: str, forbidden_paths: Tuple[str, ...]) -> bool:
+    """Return whether a path is a forbidden path, sits under one, or contains one."""
+    return _is_contained(path, forbidden_paths) or any(
+        forbidden.startswith(path + "/") for forbidden in forbidden_paths
+    )
+
+
 def _same_check(left: TicketCheck, right: TicketCheck) -> bool:
-    """Return whether two checks run the same command with the same limit."""
-    return left.argv == right.argv and left.timeoutMs == right.timeoutMs
+    """Return whether two checks run the same command from the same root with the same limit."""
+    return left.argv == right.argv and left.cwd == right.cwd and left.timeoutMs == right.timeoutMs
 
 
 def contain_step(
     area_scope: Tuple[str, ...],
+    forbidden_paths: Tuple[str, ...],
     step_paths: Tuple[str, ...],
     step_check: TicketCheck,
-    approved_check: TicketCheck,
+    goal_check: TicketCheck,
 ) -> ContainmentResult:
-    """Return whether a step's paths stay in the approved area and its check is the approved one."""
+    """Return whether a step's paths stay in the goal area and its check is the goal one."""
     outside = tuple(path for path in step_paths if not _is_contained(path, area_scope))
     if outside:
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathOutsideGoal", outside)
-    if not _same_check(step_check, approved_check):
+    forbidden = tuple(path for path in step_paths if _crosses_forbidden(path, forbidden_paths))
+    if forbidden:
+        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathForbidden", forbidden)
+    if not _same_check(step_check, goal_check):
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "checkMismatch", ())
     return ContainmentResult(True, None, None, ())
 
@@ -537,6 +735,50 @@ def enforce_evidence_ceiling(text: str, limit: int) -> Union[Pass[int], Failure]
             "the evidence is " + str(size) + " bytes, the limit is " + str(limit),
         )
     return Pass(size)
+
+
+@dataclass(frozen=True)
+class PlannerDispatch:
+    """The offline dispatch a coordinator hands to code-planner, before any run exists."""
+
+    agent: str
+    goalSha256: str
+    task: str
+
+
+def build_planner_dispatch(goal_text: str, goal: GoalProjection) -> PlannerDispatch:
+    """Return the offline dispatch that asks code-planner to plan one projected goal."""
+    goal_sha256 = sha256_hex(goal_text)
+    criteria = "\n".join(
+        "- " + criterion.id + ": " + criterion.observation
+        for criterion in goal.successCriteria
+    )
+    task = "\n".join(
+        (
+            "Plan the goal this dispatch declares, and answer with a code-planner plan.",
+            "",
+            "goalSha256: " + goal_sha256,
+            "areaScope: " + ", ".join(goal.areaScope),
+            "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
+            "check: "
+            + " ".join(goal.check.argv)
+            + " (cwd "
+            + goal.check.cwd
+            + ", timeoutMs "
+            + str(goal.check.timeoutMs)
+            + ")",
+            "",
+            "Success criteria:",
+            criteria,
+            "",
+            "Cover every criterion with at least one step, keep every step's paths inside the"
+            " goal area and out of its forbidden paths, and give every step the exact goal check.",
+            "",
+            "The goal document:",
+            goal_text,
+        )
+    )
+    return PlannerDispatch("code-planner", goal_sha256, task)
 
 
 @dataclass(frozen=True)
@@ -1088,6 +1330,7 @@ class PathPolicyInput:
     allowedPaths: Tuple[str, ...]
     contextPaths: Tuple[str, ...]
     changedFiles: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...] = ()
 
 
 def evaluate_path_policy(input: PathPolicyInput) -> GuardResult[Tuple[str, ...]]:
@@ -1095,12 +1338,21 @@ def evaluate_path_policy(input: PathPolicyInput) -> GuardResult[Tuple[str, ...]]
 
     A path is inside a declared path when it is that path or sits under it as a
     directory: two names that only share a prefix are different paths. A path the
-    ticket names as context is never a path the attempt may change, so context
-    wins over the allowed list.
+    goal forbids is never a path the attempt may change, and a path the ticket names
+    as context is never one either, so the forbidden list wins over the context and
+    the context over the allowed list.
     """
     errors: List[GuardError] = []
     for path in input.changedFiles:
-        if _is_contained(path, input.contextPaths):
+        if _crosses_forbidden(path, input.forbiddenPaths):
+            errors.append(
+                GuardError(
+                    "DIFF_OUTSIDE_PATHS",
+                    "change is on a path the goal forbids: " + path,
+                    (path,),
+                )
+            )
+        elif _is_contained(path, input.contextPaths):
             errors.append(
                 GuardError(
                     "DIFF_OUTSIDE_PATHS",
@@ -1193,6 +1445,7 @@ class ImplementationInput:
     recorded: WorkspaceRecord
     baseRef: str
     baseline: BaselineEvidence
+    forbiddenPaths: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1247,6 +1500,7 @@ def evaluate_implementation(input: ImplementationInput) -> ImplementationOutcome
             allowedPaths=input.ticket.allowedPaths,
             contextPaths=input.ticket.contextPaths,
             changedFiles=files,
+            forbiddenPaths=input.forbiddenPaths,
         )
     )
     if not policy.ok:

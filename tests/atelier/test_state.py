@@ -10,6 +10,7 @@ from atelier.helpers import FIXTURES, SCRIPTS, git, script
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
 decision = script("atelier_decision")
+SCHEMA_TWO = 2
 
 
 def machine_run(run, run_dir, *args):
@@ -60,34 +61,68 @@ def approved_plan(base):
     return plan_path, plan_bytes
 
 
-def manifest_for(plan_bytes, head, check=None):
-    """The run request the cases seal: one approved plan, one step and one workspace."""
+DEFAULT_CHECK = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+
+
+def goal_document(check=None):
+    """The goal document a state case admits its run against: one area, one check, one criterion."""
     if check is None:
-        check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+        check = DEFAULT_CHECK
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier"],
+        "forbiddenPaths": ["CHANGELOG.md"],
+        "check": check,
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the run document seals the goal it was admitted against"}
+        ],
+    }
+    return (
+        "# Goal: the run document of a state case\n"
+        "\n"
+        "A state case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+
+
+def approved_goal(base, check=None):
+    """Write the goal document of a state case beside its plan and return its path and its bytes."""
+    goal_bytes = goal_document(check).encode("utf-8")
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    return goal_path, goal_bytes
+
+
+def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
+    """The run request the cases seal: one approved plan bound to one goal, one step and one workspace."""
+    if check is None:
+        check = DEFAULT_CHECK
+    if goal_bytes is None:
+        goal_bytes = goal_document(check).encode("utf-8")
     return {
-        "schemaVersion": 1,
+        "schemaVersion": SCHEMA_TWO,
         "runId": "run-fixture",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": ["skills/coding/pablo-atelier"],
-            "check": check,
+            "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
         },
-        "step": {
-            "number": 5,
-            "ticket": {
-                "id": "T-5",
-                "title": "run document",
-                "objective": "close the run document",
-                "testIntent": "a corrupt document is refused",
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                "contextPaths": [],
-                "check": check,
-            },
-            "dispatch": "mode: tdd",
-            "seam": "S5 run-document",
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": "T-5",
+                    "title": "run document",
+                    "objective": "close the run document",
+                    "testIntent": "a corrupt document is refused",
+                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                    "contextPaths": [],
+                    "check": check,
+                },
+                "dispatch": "mode: tdd",
+                "seam": "S5 run-document",
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": [],
         "operations": [],
@@ -99,7 +134,8 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
-    manifest = manifest_for(plan_bytes, head)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -115,6 +151,8 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -134,7 +172,9 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "requestSha256",
         "approvedPlanText",
         "approvedPlanSha256",
-        "approval",
+        "goalText",
+        "goalSha256",
+        "coverageDecision",
         "workspace",
         "state",
         "revision",
@@ -149,7 +189,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     assert sorted(document) == sorted(document_keys), (
         "T25: the document carries " + repr(sorted(document))
     )
-    assert document["schemaVersion"] == 1, (
+    assert document["schemaVersion"] == SCHEMA_TWO, (
         "T25: schemaVersion is " + repr(document["schemaVersion"])
     )
     assert document["runId"] == "run-fixture", "T25: runId is " + repr(document["runId"])
@@ -166,10 +206,19 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     assert document["approvedPlanSha256"] == hashlib.sha256(plan_bytes).hexdigest(), (
         "T25: approvedPlanSha256 is " + repr(document["approvedPlanSha256"])
     )
-    assert document["approval"] == {
-        "approval": "approved",
-        "approvedAt": "2026-01-01T00:00:00Z",
-    }, "T25: approval is " + repr(document["approval"])
+    assert document["goalText"] == goal_bytes.decode("utf-8"), (
+        "T25: the sealed goal text differs from the goal"
+    )
+    assert document["goalSha256"] == hashlib.sha256(goal_bytes).hexdigest(), (
+        "T25: goalSha256 is " + repr(document["goalSha256"])
+    )
+    coverage = document["coverageDecision"]
+    assert coverage["questionId"] == "goal-coverage" and coverage["status"] == "pending", (
+        "T25: the coverage decision is " + repr(coverage)
+    )
+    assert coverage["receiptRef"] is None and coverage["escalation"]["stage"] == "pass-1", (
+        "T25: the coverage decision opens at " + repr(coverage)
+    )
     assert document["workspace"] == {
         "repo": "repo",
         "branch": "run-branch",
@@ -248,7 +297,8 @@ def test_an_identical_replay_is_idempotent_byte_for_byte(run, tmp_path):
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
-    manifest = manifest_for(plan_bytes, head)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -261,6 +311,8 @@ def test_an_identical_replay_is_idempotent_byte_for_byte(run, tmp_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -332,14 +384,15 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, approved_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
     other_bytes = b"# Another approved plan\n\nA second plan that was approved later.\n"
     other_plan = os.path.join(base, "plan-other.txt")
     with open(other_plan, "wb") as handle:
         handle.write(other_bytes)
     approved_request = os.path.join(base, "request.json")
     other_request = os.path.join(base, "request-other.json")
-    write_json(approved_request, manifest_for(approved_bytes, head))
-    write_json(other_request, manifest_for(other_bytes, head))
+    write_json(approved_request, manifest_for(approved_bytes, head, goal_bytes=goal_bytes))
+    write_json(other_request, manifest_for(other_bytes, head, goal_bytes=goal_bytes))
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
     document_path = os.path.join(run_dir, "run.json")
@@ -354,6 +407,8 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         approved_request,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -381,6 +436,8 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         other_request,
         "--plan",
         other_plan,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -411,6 +468,8 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         approved_request,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-2",
         "--expected-revision",
@@ -440,7 +499,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         and len(json.loads(after_stale.decode("utf-8"))["receipts"]) == 1
     ), "T27: the refused requests moved the revision"
     declaring_request = os.path.join(base, "request-declaring.json")
-    declaring = manifest_for(approved_bytes, head)
+    declaring = manifest_for(approved_bytes, head, goal_bytes=goal_bytes)
     declaring["resolvedFindings"] = [{"round": 1, "id": "H1"}]
     write_json(declaring_request, declaring)
     declaring_status, declaring_output, declaring_error = machine_run(
@@ -453,6 +512,8 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         declaring_request,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-3",
         "--expected-revision",
@@ -473,7 +534,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         after_declaring = handle.read()
     assert after_declaring == committed_bytes, "T27: the repair declaration mutated the document"
     empty_request = os.path.join(base, "request-empty.json")
-    empty = manifest_for(approved_bytes, head)
+    empty = manifest_for(approved_bytes, head, goal_bytes=goal_bytes)
     empty["resolvedFindings"] = []
     write_json(empty_request, empty)
     empty_run = os.path.join(base, "run-empty")
@@ -488,6 +549,8 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         empty_request,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-4",
         "--expected-revision",
@@ -514,7 +577,8 @@ def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
-    manifest = manifest_for(plan_bytes, head)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -527,6 +591,8 @@ def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -581,7 +647,8 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
-    manifest = manifest_for(plan_bytes, head)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -598,6 +665,8 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -688,7 +757,8 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
     red_check = {"argv": ["python3", "-c", "raise SystemExit(1)"], "cwd": ".", "timeoutMs": 30000}
-    manifest = manifest_for(plan_bytes, head, red_check)
+    goal_path, goal_bytes = approved_goal(base, red_check)
+    manifest = manifest_for(plan_bytes, head, red_check, goal_bytes)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -705,6 +775,8 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -720,7 +792,28 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
     )
 
     baseline_status, baseline_output, baseline_error = machine_run(
-        run, run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "1"
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        "1",
+    )
+    assert baseline_status == 0, (
+        "T30: the coverage of the run exited "
+        + str(baseline_status)
+        + " printing "
+        + repr(baseline_output)
+        + " and "
+        + repr(baseline_error)
+    )
+    baseline_status, baseline_output, baseline_error = machine_run(
+        run, run_dir, "baseline", "--request-id", "B-1", "--expected-revision", "2"
     )
     assert baseline_status == 1, (
         "T30: the red baseline exited "
@@ -743,13 +836,13 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
 
     with open(document_path, "rb") as handle:
         document = json.loads(handle.read().decode("utf-8"))
-    assert document["revision"] == 2, (
+    assert document["revision"] == 3, (
         "T30: the rejection left revision " + repr(document["revision"])
     )
     assert document["state"] == "initialized", (
         "T30: the rejection left state " + repr(document["state"])
     )
-    assert len(document["receipts"]) == 2, (
+    assert len(document["receipts"]) == 3, (
         "T30: the document holds " + repr(len(document["receipts"])) + " receipts"
     )
     assert document["receipts"][-1] == receipt, (
@@ -765,7 +858,7 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
         "implementation": 0,
         "repair": 0,
         "review": 0,
-        "decision": 0,
+        "decision": 1,
     }, "T30: the rejection moved the counters to " + repr(document["attempts"])
     assert document["verdict"] is None, (
         "T30: the rejection set the verdict " + repr(document["verdict"])
@@ -817,30 +910,30 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
     base = str(tmp_path)
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
     manifest = {
-        "schemaVersion": 1,
+        "schemaVersion": SCHEMA_TWO,
         "runId": "run-thresholds",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": ["skills/coding/pablo-atelier"],
-            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
         },
-        "step": {
-            "number": 1,
-            "ticket": {
-                "id": "T-159",
-                "title": "thresholds per family",
-                "objective": "freeze one threshold per family at init",
-                "testIntent": "the seven defaults are frozen and a bad value is refused",
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                "contextPaths": [],
-                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
-            },
-            "dispatch": "mode: tdd",
-            "seam": "S5 configuration",
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": "T-159",
+                    "title": "thresholds per family",
+                    "objective": "freeze one threshold per family at init",
+                    "testIntent": "the seven defaults are frozen and a bad value is refused",
+                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                    "contextPaths": [],
+                    "check": DEFAULT_CHECK,
+                },
+                "dispatch": "mode: tdd",
+                "seam": "S5 configuration",
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": ["Q-1"],
         "operations": [],
@@ -867,6 +960,8 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
             request_path,
             "--plan",
             plan_path,
+            "--goal",
+            goal_path,
             "--request-id",
             "R-1",
             "--expected-revision",
@@ -1142,3 +1237,272 @@ def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_
         assert refused.code == "STORE_INCONSISTENT", (
             "T161: " + name + " carries " + repr(refused.code)
         )
+
+
+def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decision(
+    run, tmp_path
+):
+    """atelier state T173: an invalid goal or a step outside it creates no run and spends no decision"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    check = {
+        "argv": ["python3", "-m", "pytest", "tests/atelier", "-q"],
+        "cwd": ".",
+        "timeoutMs": 300000,
+    }
+    refused = (
+        ("an invalid goal", "goal-no-prose.md", "skills/coding/pablo-atelier/scripts", "GOAL_INVALID"),
+        ("a step outside the goal", "goal-valid.md", "scripts/check_repo.py", "TICKET_OUTSIDE_GOAL"),
+    )
+    for position, (label, goal_fixture, allowed, code) in enumerate(refused):
+        goal_bytes = (FIXTURES / goal_fixture).read_bytes()
+        goal_path = os.path.join(base, "goal-" + str(position) + ".md")
+        with open(goal_path, "wb") as handle:
+            handle.write(goal_bytes)
+        manifest = {
+            "schemaVersion": 2,
+            "runId": "run-goal-guard",
+            "approvedPlan": {
+                "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+                "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
+            },
+            "steps": [
+                {
+                    "number": 1,
+                    "ticket": {
+                        "id": "T-173",
+                        "title": "run admission",
+                        "objective": "admit no run whose goal or step is out of line",
+                        "testIntent": "an invalid goal or a step outside it creates no run",
+                        "allowedPaths": [allowed],
+                        "contextPaths": [],
+                        "check": check,
+                    },
+                    "dispatch": "mode: tdd",
+                    "seam": "S4 run-admission",
+                }
+            ],
+            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "planQuestions": [],
+            "operations": [],
+        }
+        request_path = os.path.join(base, "request-" + str(position) + ".json")
+        write_json(request_path, manifest)
+        run_dir = os.path.join(base, "run-" + str(position))
+        os.makedirs(run_dir)
+
+        status, output, error = machine_run(
+            run,
+            run_dir,
+            "init",
+            "--repo",
+            repo,
+            "--request",
+            request_path,
+            "--plan",
+            plan_path,
+            "--goal",
+            goal_path,
+            "--request-id",
+            "R-1",
+            "--expected-revision",
+            "0",
+        )
+        assert status == 2, (
+            "T173: "
+            + label
+            + " exited "
+            + str(status)
+            + " printing "
+            + repr(output)
+            + " and "
+            + repr(error)
+        )
+        assert refusal_code(output) == code, (
+            "T173: " + label + " reported " + repr(output)
+        )
+        for written in ("run.json", "config.json"):
+            assert not os.path.exists(os.path.join(run_dir, written)), (
+                "T173: " + label + " wrote " + written
+            )
+        assert sorted(os.listdir(run_dir)) == [], (
+            "T173: " + label + " left " + repr(sorted(os.listdir(run_dir)))
+        )
+
+
+def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
+    """atelier state T172: init seals the goal and its hash and no approval"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_bytes = (FIXTURES / "goal-valid.md").read_bytes()
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
+    manifest["workspace"] = {"repo": "repo", "branch": "run-branch", "baseCommit": head}
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T172: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    document_keys = (
+        "schemaVersion",
+        "runId",
+        "repo",
+        "request",
+        "requestSha256",
+        "approvedPlanText",
+        "approvedPlanSha256",
+        "goalText",
+        "goalSha256",
+        "coverageDecision",
+        "workspace",
+        "state",
+        "revision",
+        "receipts",
+        "attempts",
+        "planDecision",
+        "attempt",
+        "review",
+        "pendingOperation",
+        "verdict",
+    )
+    assert sorted(document) == sorted(document_keys), (
+        "T172: the document carries " + repr(sorted(document))
+    )
+    assert document["schemaVersion"] == SCHEMA_TWO, (
+        "T172: schemaVersion is " + repr(document["schemaVersion"])
+    )
+    assert "approval" not in document and "approvedAt" not in document, (
+        "T172: the document still carries an approval"
+    )
+    assert document["goalText"] == goal_bytes.decode("utf-8"), (
+        "T172: the sealed goal text differs from the goal"
+    )
+    assert document["goalSha256"] == hashlib.sha256(goal_bytes).hexdigest(), (
+        "T172: goalSha256 is " + repr(document["goalSha256"])
+    )
+    assert document["coverageDecision"] == {
+        "questionId": "goal-coverage",
+        "status": "pending",
+        "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
+        "planSha256": hashlib.sha256(plan_bytes).hexdigest(),
+        "receiptRef": None,
+        "escalation": {
+            "stage": "pass-1",
+            "projections": [],
+            "analyst": None,
+            "human": None,
+            "needsHuman": None,
+        },
+    }, "T172: the coverage decision is " + repr(document["coverageDecision"])
+    assert machine.validate_document(document) == [], (
+        "T172: validate_document raised " + repr(machine.validate_document(document))
+    )
+
+
+def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is_a_corrupt_store(
+    run, tmp_path
+):
+    """atelier state T209: a coverage record that names another question, status, goal or receipt is a corrupt store"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_bytes = (FIXTURES / "goal-valid.md").read_bytes()
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
+    manifest["workspace"] = {"repo": "repo", "branch": "run-branch", "baseCommit": head}
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T209: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    document_path = os.path.join(run_dir, "run.json")
+    with open(document_path, "rb") as handle:
+        valid_text = handle.read().decode("utf-8")
+    valid = json.loads(valid_text)
+
+    def damaged(label, mutate):
+        document = json.loads(valid_text)
+        mutate(document["coverageDecision"])
+        text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with open(document_path, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        status, output, error = machine_run(run, run_dir, "status", "--json")
+        assert status == 2, (
+            "T209: " + label + " exited " + str(status) + " printing " + repr(output)
+        )
+        assert refusal_code(output) == "STORE_INCONSISTENT", (
+            "T209: " + label + " reported " + repr(refusal_code(output))
+        )
+        with open(document_path, "rb") as handle:
+            unchanged = handle.read().decode("utf-8")
+        assert unchanged == text, "T209: " + label + " rewrote the damaged document"
+        with open(document_path, "wb") as handle:
+            handle.write(valid_text.encode("utf-8"))
+
+    damaged("another questionId", lambda record: record.update({"questionId": "other"}))
+    damaged("an unknown status", lambda record: record.update({"status": "authorized"}))
+    damaged(
+        "another goalSha256",
+        lambda record: record.update(
+            {"goalSha256": hashlib.sha256(b"another goal").hexdigest()}
+        ),
+    )
+    damaged(
+        "a receiptRef without requestId",
+        lambda record: record.update({"receiptRef": {"revision": 1}}),
+    )
+    damaged(
+        "an escalation without needsHuman",
+        lambda record: record["escalation"].pop("needsHuman"),
+    )
+    assert valid["coverageDecision"]["status"] == "pending", (
+        "T209: the valid document carries " + repr(valid["coverageDecision"]["status"])
+    )

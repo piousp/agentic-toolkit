@@ -9,6 +9,7 @@ from atelier.test_operation import (
     allowing,
     answer,
     code_of,
+    commit,
     decide,
     execute,
     open_commit,
@@ -21,10 +22,12 @@ from atelier.test_workflow import (
     baseline_of,
     call,
     change,
-    commit,
+    coverage_of,
     document_of,
+    goal_bytes,
+    intent_step,
+    plan_request,
     read_bytes,
-    request_document,
     write_json,
 )
 
@@ -46,9 +49,12 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     with open(plan_path, "wb") as handle:
         handle.write(plan)
     plan_sha256 = hashlib.sha256(plan).hexdigest()
-    manifest = request_document(
-        plan_sha256, head, check_argv, allowed, area, (), "mode: tdd", "S9 offline-run", run_id
-    )
+    goal = goal_bytes(area, check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    sealed = [intent_step(1, allowed, check_argv, seam="S9 offline-run")]
+    manifest = plan_request(plan_sha256, hashlib.sha256(goal).hexdigest(), head, sealed, (), run_id)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -63,6 +69,8 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -71,24 +79,30 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     assert status == 0, (
         "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
     )
-    return {
+    ctx = {
         "base": base,
         "repo": repo,
         "run": run_dir,
         "head": head,
         "planSha256": plan_sha256,
-        "dispatch": manifest["step"]["dispatch"],
+        "dispatch": sealed[0]["dispatch"],
     }
+    coverage_of(run, ctx, "CV-1")
+    return ctx
 
 
 def dispatched(run, ctx):
     """Open the approved step and seal its closed report, without any production change."""
-    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
     assert status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(
         run,
         ctx["run"],
         "implement-record",
+        "--step",
+        "1",
         "--report",
         str(FIXTURES / "workflow-report-done.md"),
         request_id="I-2",
@@ -170,6 +184,7 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
     requested = [receipt["requested"] for receipt in document["receipts"]]
     assert requested == [
         "init",
+        "coverage-decide",
         "baseline",
         "implement-start",
         "implement-record",
@@ -189,21 +204,21 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
     assert document["approvedPlanSha256"] == ctx["planSha256"], (
         "T53: the run bound the plan " + repr(document["approvedPlanSha256"])
     )
-    executed = document["receipts"][7]
+    executed = document["receipts"][8]
     assert executed["operation"]["kind"] == "commit", (
         "T53: the commit receipt is " + repr(executed["operation"])
     )
     assert executed["operation"]["status"] == "executed", (
         "T53: the commit status is " + repr(executed["operation"]["status"])
     )
-    assert document["receipts"][6]["decision"]["labels"] == {"C-1": "allow"}, (
-        "T53: the commit label is " + repr(document["receipts"][6]["decision"]["labels"])
+    assert document["receipts"][7]["decision"]["labels"] == {"C-1": "allow"}, (
+        "T53: the commit label is " + repr(document["receipts"][7]["decision"]["labels"])
     )
     assert executed["paths"] == ["src/example.py"], "T53: the committed paths are " + repr(executed["paths"])
     assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
         "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s"))
     )
-    gate = document["receipts"][9]["guard"]
+    gate = document["receipts"][10]["guard"]
     assert gate["name"] == "review-gate" and gate["status"] == "passed", (
         "T53: the review gate is " + repr(gate)
     )
@@ -326,6 +341,8 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
         run,
         ctx["run"],
         "implement-start",
+        "--step",
+        "1",
         "--request-id",
         "I-1",
         "--expected-revision",
@@ -341,6 +358,8 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
         run,
         ctx["run"],
         "implement-record",
+        "--step",
+        "1",
         "--report",
         str(FIXTURES / "workflow-report-done.md"),
         "--request-id",

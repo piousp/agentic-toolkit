@@ -100,6 +100,25 @@ def text_of(path):
         return handle.read()
 
 
+def runbook_documents():
+    """The two published documents of the skill, keyed by name, with their whitespace collapsed."""
+    return {
+        name: flat(text_of(os.path.join(str(SKILL), name))) for name in ("SKILL.md", "README.md")
+    }
+
+
+def plan_unit_problems(name, text):
+    """One line per way the document at `name` fails to state that a run is one approved plan."""
+    problems = []
+    if "one approved step" in text:
+        problems.append(name + " still states that a run is one approved step")
+    if "one approved plan" not in text:
+        problems.append(name + " does not state that a run is one approved plan")
+    if ONE_RUN_CHAIN not in text:
+        problems.append(name + " does not spell the chain " + ONE_RUN_CHAIN)
+    return problems
+
+
 def read_bytes(path):
     """The bytes the file at `path` holds."""
     with open(path, "rb") as handle:
@@ -262,35 +281,60 @@ def compare(documented, accepted):
     return problems
 
 
+ONE_RUN_CHAIN = "task → `goal.md` → `plan-dispatch` → coverage → run → draft PR"
+
+CONFIGURATION_CHECK = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+
+GOAL_NAME = "goal.md"
+
+
+def configuration_goal():
+    """The goal document a configuration case admits its run against."""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier"],
+        "forbiddenPaths": [],
+        "check": CONFIGURATION_CHECK,
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the run freezes one configuration at init"}
+        ],
+    }
+    return (
+        "# Goal: the configuration a run freezes\n"
+        "\n"
+        "A configuration case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+
+
 def configuration_manifest(
     plan_bytes, head, *, run_id, ticket_id, title, objective, intent, seam, operations=()
 ):
-    """The run request a configuration case seals: one approved plan, one step and one workspace."""
-    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+    """The run request a configuration case seals: one approved plan bound to one goal, one step and one workspace."""
+    goal_bytes = configuration_goal().encode("utf-8")
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "runId": run_id,
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": ["skills/coding/pablo-atelier"],
-            "check": check,
+            "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
         },
-        "step": {
-            "number": 1,
-            "ticket": {
-                "id": ticket_id,
-                "title": title,
-                "objective": objective,
-                "testIntent": intent,
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                "contextPaths": [],
-                "check": check,
-            },
-            "dispatch": "mode: tdd",
-            "seam": seam,
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": ticket_id,
+                    "title": title,
+                    "objective": objective,
+                    "testIntent": intent,
+                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                    "contextPaths": [],
+                    "check": CONFIGURATION_CHECK,
+                },
+                "dispatch": "mode: tdd",
+                "seam": seam,
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": ["Q-1"],
         "operations": list(operations),
@@ -309,6 +353,8 @@ def machine_init(run, run_dir, repo, request_path, plan_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        os.path.join(os.path.dirname(request_path), GOAL_NAME),
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -331,9 +377,11 @@ def sealed_config(run_dir):
 
 
 def configuration_run(base, plan_bytes, head, **fields):
-    """Write the request of a configuration case, make its run directory and return both paths."""
+    """Write the request and the goal of a configuration case, make its run directory and return both paths."""
     request_path = os.path.join(base, "request.json")
     write_json(request_path, configuration_manifest(plan_bytes, head, **fields))
+    with open(os.path.join(base, GOAL_NAME), "w", encoding="utf-8") as handle:
+        handle.write(configuration_goal())
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
     return request_path, run_dir
@@ -454,6 +502,7 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "README.md",
         "SKILL.md",
         "scripts/atelier_decision.py",
+        "scripts/atelier_goal.py",
         "scripts/atelier_kernel.py",
         "scripts/atelier_machine.py",
         "scripts/atelier_pr_body.py",
@@ -488,6 +537,89 @@ def test_the_generated_catalog_and_the_dated_changelog_describe_the_artifact():
     if not catalog_problems(index_text, without_block(changelog_text, DATED)):
         problems.append("T58: the case stays green without the dated block")
     assert not problems, "\n".join(problems)
+
+
+def test_the_runbook_states_one_run_is_one_approved_plan_and_the_goal_gate():
+    """atelier artifact T193: the runbook states one run is one approved plan and the goal gate"""
+    problems = []
+    for name, text in runbook_documents().items():
+        problems += plan_unit_problems(name, text)
+    assert not problems, "\n".join("T193: " + problem for problem in problems)
+
+    mutants = (
+        ("the replaced unit kept", "A run executes one approved step. " + ONE_RUN_CHAIN),
+        ("the unit missing", "A run executes the plan. " + ONE_RUN_CHAIN),
+        ("the chain missing", "A run is one approved plan, from the task to the draft PR."),
+    )
+    for label, mutant in mutants:
+        assert plan_unit_problems("a-mutant", mutant), "T193: the check stays green with " + label
+
+
+def test_the_runbook_consumes_the_planner_options_as_given():
+    """atelier artifact T194: the runbook consumes the planner options as given"""
+    problems = []
+    for name, text in runbook_documents().items():
+        if "O<n>" not in text:
+            problems.append(name + " does not name the O<n> options a plan carries")
+        if "asks nothing about" not in text:
+            problems.append(name + " does not state that the run asks nothing about them")
+    planner = flat(
+        text_of(os.path.join(str(ROOT), "agents", "coding", "code-planner", "README.md"))
+    )
+    if "a second step is a second dispatch" not in planner:
+        problems.append("the code-planner guide does not say a second step is a second dispatch")
+    if "a second step is a second run" in planner:
+        problems.append("the code-planner guide still says a second step is a second run")
+    assert not problems, "\n".join("T194: " + problem for problem in problems)
+
+
+def command_cells(text):
+    """The command column of every table row of a document, whitespace collapsed."""
+    cells = []
+    for line in text.split("\n"):
+        columns = re.split(r"(?<!\\)\|", line)
+        if line.startswith("|") and len(columns) > 2:
+            cells.append(flat(columns[1]))
+    return cells
+
+
+def contract_problems(name, text):
+    """One line per way the document at `name` fails to describe the sealed contract."""
+    problems = []
+    cells = command_cells(text)
+    documented = (
+        ("an init that reads the goal file", any("init" in c and "--goal FILE" in c for c in cells)),
+        ("the coverage decision", any("coverage-decide" in c for c in cells)),
+        (
+            "the coverage scope of the analyst",
+            any("decision-analyst" in c and "coverage" in c for c in cells),
+        ),
+        ("the coverage scope a person signs", any("decision-human" in c and "coverage" in c for c in cells)),
+        ("the goal file", "goal.md" in flat(text)),
+        ("the sealed goal hash", "goalSha256" in flat(text).replace("`", "")),
+    )
+    for what, present in documented:
+        if not present:
+            problems.append(name + " does not document " + what)
+    replaced = ("approval mark", "approval field", "schemaVersion` exactly `1")
+    for gone in replaced:
+        if gone in flat(text):
+            problems.append(name + " still describes " + repr(gone))
+    return problems
+
+
+def test_the_published_artifacts_describe_only_the_new_contract():
+    """atelier artifact T195: the published artifacts describe only the new contract"""
+    problems = []
+    for name in ("SKILL.md", "README.md"):
+        problems += contract_problems(name, text_of(os.path.join(str(SKILL), name)))
+    assert not problems, "\n".join("T195: " + problem for problem in problems)
+
+    mutant = (
+        "One run is one approved plan. It reads `goal.md`, and the manifest carries "
+        "`schemaVersion` exactly `1` with an approval mark beside the plan hash."
+    )
+    assert contract_problems("a-mutant", mutant), "T195: the check stays green on the replaced contract"
 
 
 def test_the_runbook_pairs_the_widening_refusal_with_ticket_outside_goal_and_both_rows_name_resolved_findings():
@@ -771,7 +903,28 @@ def test_a_run_whose_configuration_was_frozen_at_init_reaches_its_baseline(run, 
         "T112: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        "1",
+    )
+    assert status == 0, (
+        "T112: the coverage of the run exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T112: the baseline exited " + str(status) + " printing " + repr(output) + " and " + repr(error)

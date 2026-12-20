@@ -2,6 +2,28 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-20
+
+### Added
+
+- `tests/fixtures/pablo-atelier/coverage-analyst-unreadable.json`, `tests/fixtures/pablo-atelier/goal-unterminated-fence.md`, `tests/fixtures/pablo-atelier/goal-not-json.md`, `tests/fixtures/pablo-atelier/goal-array-block.md`, `tests/fixtures/pablo-atelier/goal-criteria-object.md`, `tests/fixtures/pablo-atelier/goal-no-criteria.md`, `tests/fixtures/pablo-atelier/goal-criterion-not-object.md`, `tests/fixtures/pablo-atelier/goal-criterion-unknown-key.md`: the fixtures of the goal-block defect cases and of the unreadable analyst recommendation.
+
+### Changed
+
+- `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/atelier/test_goal.py`, `tests/atelier/test_kernel.py`, `tests/atelier/test_pr_body.py`, `tests/atelier/test_state.py`, `tests/atelier/test_workflow.py`: the review-round findings of the goal-driven atelier are closed, so `verify` measures the committed range against every sealed step and the goal forbidden paths, a forbidden path that is an ancestor of a step path and a change to one at guard time are refused, the sealed steps must be numbered 1..N, the coverage question is decided again at `baselined` after a plan replacement and its second pass asks over the omitted evidence, `plan-dispatch` prints `GOAL_INVALID` for an unreadable goal, and the cases T196-T212 and the extended T174, T186, T204, T205 and T209 pin those rules.
+
+## 2026-12-19
+
+### Added
+
+- `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_goal.py`, `tests/atelier/test_kernel.py`, `tests/fixtures/pablo-atelier/goal-valid.md`, `tests/fixtures/pablo-atelier/goal-missing-block.md`, `tests/fixtures/pablo-atelier/goal-two-blocks.md`, `tests/fixtures/pablo-atelier/goal-no-prose.md`, `tests/fixtures/pablo-atelier/goal-bad-sc.md`, `tests/fixtures/pablo-atelier/goal-unsafe-path.md`, `tests/fixtures/pablo-atelier/goal-unknown-key.md`, `tests/fixtures/pablo-atelier/goal-over-size.md`: `goal.md` becomes the authority of a run, with `parse_goal` reading its closed `atelier-goal` projection into typed criteria and `plan-dispatch --goal FILE` printing the offline dispatch `code-planner` receives, so a defect is `GOAL_INVALID` and a step that leaves the goal area, its forbidden paths or its check is `TICKET_OUTSIDE_GOAL`, with T166, T167, T168, T169, T174 and T175 covering it.
+
+### Changed
+
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `tests/atelier/test_state.py`, `tests/atelier/test_configuration.py`, `tests/atelier/test_escalation.py`, `tests/atelier/test_operation.py`, `tests/atelier/test_run.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_pr_body.py`, `tests/fixtures/pablo-atelier/request-valid.json`, `tests/fixtures/pablo-atelier/request-schema-1.json`, `tests/fixtures/pablo-atelier/request-schema-2.json`, `tests/fixtures/pablo-atelier/request-hash-mismatch.json`, `tests/fixtures/pablo-atelier/request-duplicate-paths.json`, `tests/fixtures/pablo-atelier/request-empty-paths.json`, `tests/fixtures/pablo-atelier/request-unknown-key.json`, `tests/fixtures/pablo-atelier/coverage-response-allow.json`, `tests/fixtures/pablo-atelier/coverage-response-deny.json`, `tests/fixtures/pablo-atelier/coverage-response-uncertain.json`, `tests/fixtures/pablo-atelier/coverage-analyst-allow-verified.json`, `tests/fixtures/pablo-atelier/coverage-analyst-allow-unverified.json`, `tests/fixtures/pablo-atelier/coverage-analyst-deny.json`, `tests/fixtures/pablo-atelier/pr-body/ledger.json`, `tests/fixtures/pablo-atelier/pr-body/body.md`, `tests/fixtures/pablo-atelier/pr-body/config.json`: the request is schema 2 only, with `approvedPlan` bound by `sha256` and `goalSha256` and a `steps` list, so schema 1 is `SCHEMA_UNSUPPORTED`, the run document drops `approval` for the goal text and a `coverageDecision`, the seat decides the coverage of the plan by the goal with a terminal close and a human escape at `--scope coverage`, one run drives every sealed step with `implement-start --step N` and one review round over the committed range, a repair manifest declares the steps it seals, and the pr-body plan section names every step, with T170 to T192 covering it.
+- `agents/coding/code-planner/AGENT.md`, `agents/coding/code-planner/README.md`, `agents/general/planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the planners emit closed `O<n>` options with a recommendation that the plan advances on instead of open `Q<n>` questions, the caller may replace an option before dispatching, and the implementer consumes the option as given.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `skills/README.md`, `agents/coding/code-planner/README.md`, `docs/atelier-handoff.md`, `tests/atelier/test_artifact.py`: the published contract states one run is one approved plan along the chain task → `goal.md` → `plan-dispatch` → coverage → run → draft PR, the command table carries `init --goal`, `coverage-decide`, `implement-start --step N` and the coverage scopes, the options of a plan are consumed as given, the planner guide says a second step is a second dispatch, and T193, T194 and T195 pin the runbook against the parser.
+
 ## 2026-12-18
 
 ### Changed

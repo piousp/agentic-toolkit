@@ -1,0 +1,1120 @@
+"""Cases for the goal stage of pablo-atelier."""
+
+import hashlib
+import json
+import os
+import sys
+
+from atelier.helpers import FIXTURES, SCRIPTS, fixture, script
+from atelier.test_state import approved_plan, base_repo, machine_run, manifest_for, write_json
+
+GOAL = SCRIPTS / "atelier_goal.py"
+GOAL_ENVIRONMENT = {"PYTHONPATH": str(SCRIPTS)}
+DOCUMENT = "run.json"
+GOAL_CHECK = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+DECISION_VARIABLES = (
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
+    "ATELIER_DECISION_THRESHOLD",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+
+
+def clear_decision_environment(monkeypatch):
+    """Remove every decision name from the environment the case runs the machine in."""
+    for name in DECISION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def coverage_goal():
+    """The goal document a case of the coverage seam admits its run against."""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier"],
+        "forbiddenPaths": ["CHANGELOG.md"],
+        "check": GOAL_CHECK,
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the coverage question lists every criterion of the goal"},
+            {"id": "SC-2", "observation": "the allow of the coverage opens the execution of the run"},
+            {"id": "SC-3", "observation": "the deny of the coverage closes the run before any check"},
+        ],
+    }
+    return (
+        "# Goal: the coverage decision of one run\n"
+        "\n"
+        "A case of the coverage seam admits its run against the goal declared below.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+
+
+def coverage_run(run, base, plan_questions=()):
+    """Init one run against the coverage goal and return its run directory and its base commit."""
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_bytes = coverage_goal().encode("utf-8")
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    request_path = os.path.join(base, "request.json")
+    manifest = manifest_for(plan_bytes, head, GOAL_CHECK, goal_bytes)
+    manifest["planQuestions"] = list(plan_questions)
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the run does not open: init exited " + str(status) + " printing " + output + " and " + error
+    )
+    return run_dir, head
+
+
+def run_document(run_dir):
+    """Return the run document one run directory holds."""
+    with open(os.path.join(run_dir, DOCUMENT), "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def printed_code(output):
+    """Return the code a command printed: a committed receipt carries it, and so does a refusal."""
+    try:
+        printed = json.loads(output)
+    except ValueError:
+        return "no document in " + repr(output)
+    code = printed.get("code")
+    if isinstance(code, str):
+        return code
+    error = printed.get("error")
+    if isinstance(error, dict):
+        return error.get("code")
+    return "no code in " + repr(output)
+
+
+def coverage_arguments(response_name, request_id, expected_revision, pass_number=1):
+    """The arguments one case drives a coverage pass with."""
+    return (
+        "coverage-decide",
+        "--pass",
+        str(pass_number),
+        "--response-file",
+        str(FIXTURES / response_name),
+        "--request-id",
+        request_id,
+        "--expected-revision",
+        str(expected_revision),
+    )
+
+
+def refused_by_the_seal(run, run_dir, label, code):
+    """Assert that baseline and implement-start are both refused with `code` and open no attempt."""
+    for position, (command, extra) in enumerate(
+        (("baseline", ()), ("implement-start", ("--step", "1")))
+    ):
+        revision = run_document(run_dir)["revision"]
+        status, output, error = machine_run(
+            run,
+            run_dir,
+            command,
+            *extra,
+            "--request-id",
+            "R-9" + str(position),
+            "--expected-revision",
+            str(revision),
+        )
+        assert status != 0, label + ": " + command + " was accepted printing " + output
+        assert printed_code(output) == code, (
+            label
+            + ": "
+            + command
+            + " printed "
+            + repr(printed_code(output))
+            + " with "
+            + output
+            + " and "
+            + error
+        )
+        assert run_document(run_dir)["attempts"]["implementation"] == 0, (
+            label + ": " + command + " opened an implementation attempt"
+        )
+
+
+def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tmp_path):
+    """atelier goal T174: the dispatch without a plan is a deterministic contract offline"""
+    goal_text = fixture("goal-valid.md")
+    argv = [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(FIXTURES / "goal-valid.md")]
+    first = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
+    assert first.code == 0, "T174: plan-dispatch exited " + str(first.code) + ": " + str(first)
+    second = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
+    assert second.code == 0, "T174: the repeat exited " + str(second.code) + ": " + str(second)
+    assert first.out == second.out, (
+        "T174: the two dispatches differ: " + first.out.strip() + " and " + second.out.strip()
+    )
+    dispatch = json.loads(first.out)
+    assert set(dispatch) == {"agent", "goalSha256", "task"}, (
+        "T174: the dispatch carries the keys " + repr(sorted(dispatch))
+    )
+    assert dispatch["agent"] == "code-planner", "T174: the agent is " + repr(dispatch["agent"])
+    assert dispatch["goalSha256"] == hashlib.sha256(goal_text.encode("utf-8")).hexdigest(), (
+        "T174: the dispatch binds the goal hash " + repr(dispatch["goalSha256"])
+    )
+    canonical = json.dumps(dispatch, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert first.out.strip() == canonical, (
+        "T174: the dispatch is not canonical JSON: " + first.out.strip()
+    )
+    task = dispatch["task"]
+    criteria = (
+        ("SC-1", "a goal document projects into the closed types of the kernel"),
+        ("SC-2", "a goal document with any defect is refused with GOAL_INVALID"),
+        ("SC-3", "every path of every step stays inside the goal area"),
+    )
+    for identifier, observation in criteria:
+        assert identifier in task, "T174: the task names no " + identifier
+        assert observation in task, "T174: the task drops the observation of " + identifier
+    for line in (
+        "areaScope: skills/coding/pablo-atelier, tests/atelier",
+        "forbiddenPaths: CHANGELOG.md, skills/coding/pablo-atelier/SKILL.md",
+        "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)",
+    ):
+        assert line in task, "T174: the task drops the line " + repr(line)
+    assert list(tmp_path.iterdir()) == [], (
+        "T174: the dispatch created " + repr([path.name for path in tmp_path.iterdir()])
+    )
+
+
+def test_the_dispatch_refuses_a_goal_that_is_not_projected(run):
+    """atelier goal T175: the dispatch refuses a goal that is not projected"""
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-no-prose.md"),
+        ],
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T175: the refusal exited " + str(result.code) + ": " + str(result)
+    assert result.out.strip() != "", "T175: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T175: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "GOAL_INVALID", (
+        "T175: the refusal code is " + repr(error.get("code"))
+    )
+    assert "prose" in error.get("detail", ""), (
+        "T175: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
+def test_the_dispatch_of_a_missing_goal_path_prints_the_error_document(run, tmp_path):
+    """atelier goal T196: the dispatch of a missing goal path prints the error document"""
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(tmp_path / "missing.md"),
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T196: the missing goal exited " + str(result.code) + ": " + str(
+        result
+    )
+    assert result.out.strip() != "", "T196: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T196: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "GOAL_INVALID", (
+        "T196: the refusal code is " + repr(error.get("code"))
+    )
+    assert error.get("detail", "").startswith("the goal cannot be read: "), (
+        "T196: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
+def test_the_dispatch_of_a_goal_that_is_not_utf8_prints_the_error_document(run, tmp_path):
+    """atelier goal T197: the dispatch of a goal that is not UTF-8 prints the error document"""
+    goal_path = tmp_path / "not-utf8.md"
+    goal_path.write_bytes(b"the goal is \xff not utf8\n")
+    result = run(
+        [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(goal_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T197: the not UTF-8 goal exited " + str(result.code) + ": " + str(
+        result
+    )
+    assert result.out.strip() != "", "T197: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T197: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "GOAL_INVALID", (
+        "T197: the refusal code is " + repr(error.get("code"))
+    )
+    assert error.get("detail") == "the goal is not UTF-8", (
+        "T197: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
+def test_the_coverage_question_lists_every_criterion_and_judges_no_prose(run, tmp_path, monkeypatch):
+    """atelier goal T176: the coverage question lists every criterion and judges no prose"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T176: the uncertain coverage pass exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    document = run_document(run_dir)
+    projections = document["coverageDecision"]["escalation"]["projections"]
+    assert len(projections) == 1, (
+        "T176: the coverage record holds " + str(len(projections)) + " projections"
+    )
+    asked = projections[0]["questions"]
+    assert sorted(asked) == ["goal-coverage"], (
+        "T176: the coverage pass asked " + repr(sorted(asked))
+    )
+    question = asked["goal-coverage"]
+    criteria = (
+        ("SC-1", "the coverage question lists every criterion of the goal"),
+        ("SC-2", "the allow of the coverage opens the execution of the run"),
+        ("SC-3", "the deny of the coverage closes the run before any check"),
+    )
+    for identifier, observation in criteria:
+        named = identifier + ": " + observation
+        assert named in question["instructions"], (
+            "T176: the instructions of the coverage question drop " + repr(named)
+        )
+    assert sorted(question["criteria"]) == ["allow", "deny"], (
+        "T176: the coverage question carries the criteria " + repr(sorted(question["criteria"]))
+    )
+    for label, text in question["criteria"].items():
+        assert text.strip() != "", "T176: the criterion of " + label + " is empty"
+        for word in ("prose", "execut"):
+            assert word not in text.lower(), (
+                "T176: the criterion of " + label + " judges " + repr(word) + ": " + text
+            )
+
+
+def test_the_coverage_allow_opens_the_execution_without_changing_the_frozen_evidence(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T177: the coverage allow opens the execution without changing the frozen evidence"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    machine = script("atelier_machine")
+    frozen = run_document(run_dir)
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-2", 1)
+    )
+    assert status == 0, (
+        "T177: coverage-decide exited " + str(status) + " printing " + output + " and " + error
+    )
+    document = run_document(run_dir)
+    record = document["coverageDecision"]
+    assert record["status"] == "allowed", (
+        "T177: the coverage record is " + repr(record["status"]) + " after the allow"
+    )
+    assert record["receiptRef"] == {"requestId": "R-2", "revision": 2}, (
+        "T177: the coverage record references " + repr(record["receiptRef"])
+    )
+    assert document["state"] == "initialized", (
+        "T177: the allow moved the run to " + document["state"]
+    )
+    for key in ("approvedPlanText", "approvedPlanSha256", "goalText", "goalSha256"):
+        assert document[key] == frozen[key], "T177: the allow changed " + key
+    sealed = machine.coverage_receipt(document)
+    assert isinstance(sealed, machine.Pass), (
+        "T177: the coverage record references no authorized receipt: " + str(sealed)
+    )
+    assert sealed.value["requestId"] == "R-2", (
+        "T177: the receipt the seal reads is " + repr(sealed.value["requestId"])
+    )
+    labels = sealed.value["decision"]["labels"]
+    assert labels[machine.COVERAGE_QUESTION_ID] == "allow", (
+        "T177: the coverage receipt carries the labels " + repr(labels)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"
+    )
+    assert status == 0, (
+        "T177: baseline after the coverage allow exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert run_document(run_dir)["state"] == "baselined", (
+        "T177: the baseline left the run in " + repr(run_document(run_dir)["state"])
+    )
+
+
+def test_the_coverage_decision_is_idempotent_and_a_conflicting_payload_mutates_nothing(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T179: the coverage decision is idempotent and a conflicting payload mutates nothing"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    arguments = coverage_arguments("coverage-response-allow.json", "R-2", 1)
+    status, output, error = machine_run(run, run_dir, *arguments)
+    assert status == 0, (
+        "T179: the first pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    decided = run_document(run_dir)
+    status, output, error = machine_run(run, run_dir, *arguments)
+    assert status == 0, (
+        "T179: the replay exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert json.loads(output) == decided["receipts"][-1], (
+        "T179: the replay returned the receipt " + output
+    )
+    assert run_document(run_dir) == decided, (
+        "T179: the replay committed a second transition, the run is at revision "
+        + str(run_document(run_dir)["revision"])
+    )
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-deny.json", "R-2", 1)
+    )
+    assert status == 2, (
+        "T179: the conflicting payload exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "REQUEST_ID_CONFLICT", (
+        "T179: the conflicting payload refused with " + repr(printed_code(output))
+    )
+    assert run_document(run_dir) == decided, (
+        "T179: the conflicting payload mutated the document, the run is at revision "
+        + str(run_document(run_dir)["revision"])
+    )
+
+
+def test_the_coverage_deny_closes_the_run_before_any_check(run, tmp_path, monkeypatch):
+    """atelier goal T178: the coverage deny closes the run before any check"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-deny.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T178: the deny exited " + str(status) + " printing " + output + " and " + error
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "CONFIRMATION_DENIED", (
+        "T178: the denial receipt carries the code " + repr(receipt["code"])
+    )
+    document = run_document(run_dir)
+    assert document["state"] == "failed", (
+        "T178: the deny left the run in " + repr(document["state"])
+    )
+    assert document["verdict"] == "failed", (
+        "T178: the deny left the verdict " + repr(document["verdict"])
+    )
+    assert document["coverageDecision"]["status"] == "denied", (
+        "T178: the coverage record is " + repr(document["coverageDecision"]["status"])
+    )
+    guarded = [entry for entry in document["receipts"] if entry["guard"] is not None]
+    assert guarded == [], "T178: the deny ran the checks " + repr(guarded)
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"
+    )
+    assert status == 1, (
+        "T178: baseline after the deny exited " + str(status) + " printing " + output
+    )
+    assert printed_code(output) == "CONFIRMATION_DENIED", (
+        "T178: baseline after the deny refused with " + repr(printed_code(output))
+    )
+    assert run_document(run_dir)["state"] == "failed", (
+        "T178: the refused baseline moved the run to " + run_document(run_dir)["state"]
+    )
+
+
+def test_baseline_and_implement_start_each_require_the_current_coverage_seal(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T180: baseline and implement-start each require the current coverage seal"""
+    clear_decision_environment(monkeypatch)
+    base = str(tmp_path)
+
+    fresh = os.path.join(base, "fresh")
+    os.makedirs(fresh)
+    run_dir, _ = coverage_run(run, fresh)
+    refused_by_the_seal(run, run_dir, "T180: no coverage decision yet", "DECISION_PENDING")
+
+    pending = os.path.join(base, "pending")
+    os.makedirs(pending)
+    pending_dir, _ = coverage_run(run, pending)
+    status, output, error = machine_run(
+        run, pending_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T180: the uncertain pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T180: the uncertain pass printed " + repr(printed_code(output))
+    )
+    assert run_document(pending_dir)["coverageDecision"]["status"] == "pending", (
+        "T180: the uncertain pass closed the coverage as "
+        + repr(run_document(pending_dir)["coverageDecision"]["status"])
+    )
+    refused_by_the_seal(run, pending_dir, "T180: a pending coverage decision", "DECISION_PENDING")
+
+    another = os.path.join(base, "another-plan")
+    os.makedirs(another)
+    other_dir, _ = coverage_run(run, another)
+    stale = run_document(other_dir)
+    stale["coverageDecision"]["planSha256"] = hashlib.sha256(b"another approved plan").hexdigest()
+    write_json(os.path.join(other_dir, DOCUMENT), stale)
+    refused_by_the_seal(
+        run, other_dir, "T180: a coverage record naming another plan", "STORE_INCONSISTENT"
+    )
+
+
+def test_the_second_coverage_pass_needs_strictly_more_evidence(run, tmp_path, monkeypatch):
+    """atelier goal T181: the second coverage pass needs strictly more evidence"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T181: the uncertain first pass exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T181: the uncertain first pass printed " + repr(printed_code(output))
+    )
+    first = run_document(run_dir)
+    assert first["attempts"]["decision"] == 1, (
+        "T181: the first pass spent " + str(first["attempts"]["decision"]) + " decision attempts"
+    )
+    assert first["coverageDecision"]["escalation"]["stage"] == "pass-2", (
+        "T181: the open coverage question is at "
+        + repr(first["coverageDecision"]["escalation"]["stage"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-uncertain.json", "R-3", first["revision"], 2),
+    )
+    assert status == 1, (
+        "T181: the second pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T181: a second pass over the same evidence printed " + repr(printed_code(output))
+    )
+    second = run_document(run_dir)
+    assert second["attempts"]["decision"] == 1, (
+        "T181: the refused second pass spent a decision attempt, the run counted "
+        + str(second["attempts"]["decision"])
+    )
+    escalation = second["coverageDecision"]["escalation"]
+    assert len(escalation["projections"]) == 1, (
+        "T181: the refused second pass recorded "
+        + str(len(escalation["projections"]))
+        + " projections"
+    )
+    assert escalation["stage"] == "analyst", (
+        "T181: the escalation after the refused second pass is at " + repr(escalation["stage"])
+    )
+
+
+def coverage_at_the_analyst(run, run_dir):
+    """The first pass left the coverage uncertain and the second one added no evidence."""
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "the uncertain first pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments(
+            "coverage-response-uncertain.json", "R-3", run_document(run_dir)["revision"], 2
+        ),
+    )
+    assert status == 1, (
+        "the second pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    stage = run_document(run_dir)["coverageDecision"]["escalation"]["stage"]
+    assert stage == "analyst", "the coverage question is at " + repr(stage)
+
+
+def coverage_analyst(run, run_dir, recommendation_name, request_id):
+    """Record the recommendation of the analyst over the coverage question."""
+    return machine_run(
+        run,
+        run_dir,
+        "decision-analyst",
+        "--scope",
+        "coverage",
+        "--recommendation",
+        str(FIXTURES / recommendation_name),
+        "--request-id",
+        request_id,
+        "--expected-revision",
+        str(run_document(run_dir)["revision"]),
+    )
+
+
+def test_the_analyst_verified_allow_seals_the_same_goal_and_plan(run, tmp_path, monkeypatch):
+    """atelier goal T182: the analyst verified allow seals the same goal and plan"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    coverage_at_the_analyst(run, run_dir)
+    frozen = run_document(run_dir)
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-allow-verified.json", "R-4"
+    )
+    assert status == 0, (
+        "T182: the analyst allow exited " + str(status) + " printing " + output + " and " + error
+    )
+    document = run_document(run_dir)
+    record = document["coverageDecision"]
+    assert record["status"] == "allowed", (
+        "T182: the coverage record is " + repr(record["status"]) + " after the analyst allow"
+    )
+    assert record["receiptRef"] == {"requestId": "R-4", "revision": document["revision"]}, (
+        "T182: the coverage record references " + repr(record["receiptRef"])
+    )
+    for key in ("goalText", "goalSha256", "approvedPlanText", "approvedPlanSha256"):
+        assert document[key] == frozen[key], "T182: the analyst allow changed " + key
+    machine = script("atelier_machine")
+    sealed = machine.coverage_receipt(document)
+    assert isinstance(sealed, machine.Pass), (
+        "T182: the coverage record references no authorized receipt: " + str(sealed)
+    )
+    assert sealed.value["requestId"] == "R-4", (
+        "T182: the receipt the seal reads is " + repr(sealed.value["requestId"])
+    )
+    assert sealed.value["decision"]["source"] == "analyst", (
+        "T182: the receipt the seal reads came from " + repr(sealed.value["decision"]["source"])
+    )
+    assert sealed.value["decision"]["labels"][machine.COVERAGE_QUESTION_ID] == "allow", (
+        "T182: the analyst receipt carries the labels " + repr(sealed.value["decision"]["labels"])
+    )
+
+
+def test_the_analyst_verified_deny_closes_the_coverage(run, tmp_path, monkeypatch):
+    """atelier goal T183: the analyst verified deny closes the coverage"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    coverage_at_the_analyst(run, run_dir)
+    status, output, error = coverage_analyst(run, run_dir, "coverage-analyst-deny.json", "R-4")
+    assert status == 1, (
+        "T183: the analyst deny exited " + str(status) + " printing " + output + " and " + error
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "CONFIRMATION_DENIED", (
+        "T183: the denial receipt carries the code " + repr(receipt["code"])
+    )
+    document = run_document(run_dir)
+    assert document["state"] == "failed", (
+        "T183: the analyst deny left the run in " + repr(document["state"])
+    )
+    assert document["verdict"] == "failed", (
+        "T183: the analyst deny left the verdict " + repr(document["verdict"])
+    )
+    assert document["coverageDecision"]["status"] == "denied", (
+        "T183: the coverage record is " + repr(document["coverageDecision"]["status"])
+    )
+
+
+def test_an_unverified_analyst_row_closes_the_coverage_and_refuses_any_later_decision(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T184: an unverified analyst row closes the coverage and refuses any later decision"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    coverage_at_the_analyst(run, run_dir)
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-allow-unverified.json", "R-4"
+    )
+    assert status == 1, (
+        "T184: the unverified analyst row exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T184: the unverified analyst row printed " + repr(printed_code(output))
+    )
+    document = run_document(run_dir)
+    record = document["coverageDecision"]
+    assert record["status"] == "pending", (
+        "T184: the closed coverage record is " + repr(record["status"])
+    )
+    escalation = record["escalation"]
+    assert escalation["stage"] == "human", (
+        "T184: the closed coverage sits at " + repr(escalation["stage"])
+    )
+    needs_human = escalation["needsHuman"]
+    assert needs_human["state"] == "NEEDS_HUMAN", (
+        "T184: the terminal coverage records " + repr(needs_human["state"])
+    )
+    assert needs_human["scope"] == "coverage", (
+        "T184: the terminal coverage covers " + repr(needs_human["scope"])
+    )
+    assert needs_human["questions"] == ["goal-coverage"], (
+        "T184: the terminal coverage names " + repr(needs_human["questions"])
+    )
+    assert "decision-human --scope coverage" in needs_human["resumeCommand"], (
+        "T184: the terminal coverage names no resume command: " + repr(needs_human)
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-allow.json", "R-5", document["revision"]),
+    )
+    assert status == 1, (
+        "T184: the coverage decision after the terminal close exited "
+        + str(status)
+        + " printing "
+        + output
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T184: a later coverage decision printed " + repr(printed_code(output))
+    )
+    refused_by_the_seal(
+        run, run_dir, "T184: a coverage the analyst left open", "DECISION_PENDING"
+    )
+
+
+def test_new_plan_bytes_return_the_coverage_to_pending(run, tmp_path, monkeypatch):
+    """atelier goal T185: new plan bytes return the coverage to pending"""
+    clear_decision_environment(monkeypatch)
+    base = str(tmp_path)
+    run_dir, _ = coverage_run(run, base, plan_questions=["Q-1"])
+    document = run_document(run_dir)
+    machine = script("atelier_machine")
+    needs_human = machine.needs_human_block(
+        "plan",
+        ["Q-1"],
+        "A-1",
+        document["approvedPlanSha256"],
+        None,
+        "2026-01-01T00:00:00Z",
+    )
+    document["planDecision"] = {
+        "closed": False,
+        "ids": ["Q-1"],
+        "labels": {},
+        "escalation": {
+            "stage": "human",
+            "projections": [],
+            "analyst": None,
+            "human": None,
+            "needsHuman": needs_human,
+        },
+    }
+    write_json(os.path.join(run_dir, DOCUMENT), document)
+    wider = "a wider plan the run did not seal\n"
+    plan_path = os.path.join(base, "wider-plan.txt")
+    with open(plan_path, "w", encoding="utf-8") as handle:
+        handle.write(wider)
+    approval_path = os.path.join(base, "approval.json")
+    write_json(
+        approval_path,
+        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "decision-human",
+        "--scope",
+        "plan",
+        "--approval",
+        approval_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "H-1",
+        "--expected-revision",
+        str(document["revision"]),
+    )
+    assert status == 0, (
+        "T185: the plan replacement exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    replaced = run_document(run_dir)
+    record = replaced["coverageDecision"]
+    assert record["status"] == "pending", (
+        "T185: the coverage record after the new plan bytes is " + repr(record["status"])
+    )
+    assert record["planSha256"] == hashlib.sha256(wider.encode("utf-8")).hexdigest(), (
+        "T185: the coverage record names the plan " + repr(record["planSha256"])
+    )
+    assert record["goalSha256"] == replaced["goalSha256"], (
+        "T185: the coverage record names the goal " + repr(record["goalSha256"])
+    )
+    assert record["receiptRef"] is None and record["escalation"]["stage"] == "pass-1", (
+        "T185: the coverage record after the new plan bytes is " + repr(record)
+    )
+    assert replaced["approvedPlanText"] == wider, (
+        "T185: the run sealed the plan " + repr(replaced["approvedPlanText"])
+    )
+    refused_by_the_seal(run, run_dir, "T185: after the new plan bytes", "DECISION_PENDING")
+
+
+def test_the_coverage_of_a_replaced_plan_is_decided_at_the_baselined_state(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T202: the coverage of a replaced plan is decided at the baselined state"""
+    clear_decision_environment(monkeypatch)
+    base = str(tmp_path)
+    run_dir, _ = coverage_run(run, base, plan_questions=["Q-1"])
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-2", 1)
+    )
+    assert status == 0, (
+        "T202: the coverage allow before the baseline exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"
+    )
+    assert status == 0, (
+        "T202: baseline exited " + str(status) + " printing " + output + " and " + error
+    )
+    document = run_document(run_dir)
+    assert document["state"] == "baselined", (
+        "T202: the baseline left the run in " + repr(document["state"])
+    )
+    machine = script("atelier_machine")
+    needs_human = machine.needs_human_block(
+        "plan",
+        ["Q-1"],
+        "A-1",
+        document["approvedPlanSha256"],
+        None,
+        "2026-01-01T00:00:00Z",
+    )
+    document["planDecision"] = {
+        "closed": False,
+        "ids": ["Q-1"],
+        "labels": {},
+        "escalation": {
+            "stage": "human",
+            "projections": [],
+            "analyst": None,
+            "human": None,
+            "needsHuman": needs_human,
+        },
+    }
+    write_json(os.path.join(run_dir, DOCUMENT), document)
+    wider = "a wider plan the run did not seal\n"
+    plan_path = os.path.join(base, "wider-plan.txt")
+    with open(plan_path, "w", encoding="utf-8") as handle:
+        handle.write(wider)
+    approval_path = os.path.join(base, "approval.json")
+    write_json(
+        approval_path,
+        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "decision-human",
+        "--scope",
+        "plan",
+        "--approval",
+        approval_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "H-1",
+        "--expected-revision",
+        str(document["revision"]),
+    )
+    assert status == 0, (
+        "T202: the plan replacement exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    replaced = run_document(run_dir)
+    assert replaced["coverageDecision"]["status"] == "pending", (
+        "T202: the coverage record after the new plan bytes is "
+        + repr(replaced["coverageDecision"]["status"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-allow.json", "R-4", replaced["revision"]),
+    )
+    assert status == 0, (
+        "T202: the coverage of the replaced plan at "
+        + repr(replaced["state"])
+        + " exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    decided = run_document(run_dir)
+    record = decided["coverageDecision"]
+    assert record["status"] == "allowed", (
+        "T202: the coverage record of the replaced plan is " + repr(record["status"])
+    )
+    assert record["planSha256"] == hashlib.sha256(wider.encode("utf-8")).hexdigest(), (
+        "T202: the coverage record names the plan " + repr(record["planSha256"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "implement-start",
+        "--step",
+        "1",
+        "--request-id",
+        "R-5",
+        "--expected-revision",
+        str(decided["revision"]),
+    )
+    assert status == 0, (
+        "T202: implement-start after the coverage of the replaced plan exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+
+
+def test_the_second_coverage_pass_asks_the_question_over_the_evidence_it_left_out(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T203: the second coverage pass asks the question over the evidence it left out"""
+    clear_decision_environment(monkeypatch)
+    monkeypatch.setenv("ATELIER_DECISION_STATE_BYTES", "600")
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
+    )
+    assert status == 1, (
+        "T203: the uncertain first pass exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T203: the uncertain first pass printed " + repr(printed_code(output))
+    )
+    first = run_document(run_dir)
+    record = first["coverageDecision"]["escalation"]["projections"][0]
+    assert record["omittedFiles"] == ["approved-plan.md", "goal.md"], (
+        "T203: the first pass omitted " + repr(record["omittedFiles"])
+    )
+    assert record["includedFiles"] == [], (
+        "T203: the first pass included " + repr(record["includedFiles"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-uncertain.json", "R-3", first["revision"], 2),
+    )
+    assert status == 1, (
+        "T203: the second pass exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T203: the second pass printed " + repr(printed_code(output))
+    )
+    second = run_document(run_dir)
+    projections = second["coverageDecision"]["escalation"]["projections"]
+    assert len(projections) == 2, (
+        "T203: the coverage record holds " + str(len(projections)) + " projections"
+    )
+    instructions = projections[1]["questions"]["goal-coverage"]["instructions"]
+    assert "Second pass of the same question" in instructions, (
+        "T203: the instructions of the second pass are " + repr(instructions)
+    )
+    assert "approved-plan.md: # Approved plan" in instructions, (
+        "T203: the second question carries no approved plan: " + repr(instructions)
+    )
+    assert "goal.md: # Goal: " in instructions, (
+        "T203: the second question carries no goal: " + repr(instructions)
+    )
+
+
+def test_the_coverage_decision_refuses_a_pass_out_of_range_and_a_decision_after_the_baseline(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T204: the coverage decision refuses a pass out of range and a decision after the baseline"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    before = run_document(run_dir)
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments(
+            "coverage-response-allow.json", "R-2", before["revision"], 3
+        ),
+    )
+    assert status == 2, (
+        "T204: --pass 3 exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert "--pass takes 1 or 2" in output, (
+        "T204: --pass 3 printed " + repr(output)
+    )
+    assert run_document(run_dir) == before, (
+        "T204: --pass 3 changed the run document"
+    )
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-3", before["revision"])
+    )
+    assert status == 0, (
+        "T204: the coverage allow exited " + str(status) + " printing " + output + " and " + error
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "baseline",
+        "--request-id",
+        "R-4",
+        "--expected-revision",
+        str(run_document(run_dir)["revision"]),
+    )
+    assert status == 0, (
+        "T204: the baseline exited " + str(status) + " printing " + output + " and " + error
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments(
+            "coverage-response-allow.json",
+            "R-5",
+            run_document(run_dir)["revision"],
+        ),
+    )
+    assert status == 1, (
+        "T204: a coverage decision after the baseline exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T204: a coverage decision after the baseline printed " + repr(printed_code(output))
+    )
+
+
+def test_the_analyst_refuses_the_coverage_outside_its_stage_and_an_unreadable_recommendation(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T205: the analyst refuses the coverage outside its stage and an unreadable recommendation"""
+    clear_decision_environment(monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    run_dir, _ = coverage_run(run, str(outside))
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-allow-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T205: an analyst coverage at pass-1 exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T205: an analyst coverage at pass-1 printed " + repr(printed_code(output))
+    )
+    unreadable = tmp_path / "unreadable"
+    unreadable.mkdir()
+    other_dir, _ = coverage_run(run, str(unreadable))
+    coverage_at_the_analyst(run, other_dir)
+    before = run_document(other_dir)
+    status, output, error = coverage_analyst(
+        run, other_dir, "coverage-analyst-unreadable.json", "A-2"
+    )
+    assert status == 1, (
+        "T205: an unreadable recommendation exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "MODEL_OUTPUT_INVALID", (
+        "T205: an unreadable recommendation printed " + repr(printed_code(output))
+    )
+    after = run_document(other_dir)
+    assert after["attempts"]["decision"] == before["attempts"]["decision"] + 1, (
+        "T205: the unreadable recommendation counted "
+        + str(after["attempts"]["decision"])
+        + " decision attempts over "
+        + str(before["attempts"]["decision"])
+    )
+    assert after["coverageDecision"]["status"] == "pending", (
+        "T205: the coverage record is "
+        + repr(after["coverageDecision"]["status"])
+        + " after an unreadable recommendation"
+    )
+    assert after["coverageDecision"]["escalation"]["stage"] == "analyst", (
+        "T205: the coverage escalation is at "
+        + repr(after["coverageDecision"]["escalation"]["stage"])
+    )

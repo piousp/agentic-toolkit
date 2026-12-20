@@ -5,11 +5,12 @@ import os
 import re
 import sys
 
-from atelier.helpers import SCRIPTS
+from atelier.helpers import FIXTURES, SCRIPTS
 from atelier.test_state import (
     MACHINE,
     approved_plan,
     base_repo,
+    goal_document,
     machine_run,
     manifest_for,
     refusal_code,
@@ -49,15 +50,18 @@ def configured_run(run, run_dir, name, value, *args):
 
 
 def prepared_request(base, check=None):
-    """Create the base repository, the approved plan and the request of one case."""
+    """Create the base repository, the approved plan, the goal and the request of one case."""
     repo, head = base_repo(base)
     plan_path, plan_bytes = approved_plan(base)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "w", encoding="utf-8") as handle:
+        handle.write(goal_document(check))
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest_for(plan_bytes, head, check))
-    return repo, plan_path, request_path
+    return repo, plan_path, request_path, goal_path
 
 
-def init_arguments(repo, request_path, plan_path):
+def init_arguments(repo, request_path, plan_path, goal_path):
     """The arguments one case initials its run with."""
     return (
         "init",
@@ -67,10 +71,37 @@ def init_arguments(repo, request_path, plan_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
         "0",
+    )
+
+
+def coverage_of(run, run_dir, expected_revision):
+    """Answer the coverage question of an initialized run with the allow the seat signed."""
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        str(expected_revision),
+    )
+    assert status == 0, (
+        "the coverage of the run exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
     )
 
 
@@ -97,8 +128,8 @@ def ticket_check_entries(document):
 def test_a_non_finite_decision_value_refuses_init_with_decision_invalid(run, tmp_path):
     """atelier state T114: a non-finite decision value refuses init with DECISION_INVALID"""
     base = str(tmp_path)
-    repo, plan_path, request_path = prepared_request(base)
-    arguments = init_arguments(repo, request_path, plan_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    arguments = init_arguments(repo, request_path, plan_path, goal_path)
 
     for position, (name, value) in enumerate(
         (name, value) for name in NUMERIC for value in ("nan", "inf")
@@ -135,8 +166,8 @@ def carried(detail):
 def test_the_refusal_of_an_unreadable_decision_value_names_exactly_that_name(run, tmp_path):
     """atelier state T115: the refusal of an unreadable decision value names exactly that name"""
     base = str(tmp_path)
-    repo, plan_path, request_path = prepared_request(base)
-    arguments = init_arguments(repo, request_path, plan_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    arguments = init_arguments(repo, request_path, plan_path, goal_path)
 
     for position, (name, value) in enumerate(
         (name, value) for name in NUMERIC for value in ("abc", "")
@@ -165,20 +196,21 @@ def test_a_passing_check_records_its_exit_code_and_the_tail_of_its_output(run, t
     tail_line = "atelier check tail T116"
     printed = ("atelier early line", "second line", "third line", "fourth line", tail_line)
     check = ["python3", "-c", "; ".join("print(" + repr(line) + ")" for line in printed)]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T116: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T116: the baseline exited "
@@ -215,20 +247,21 @@ def test_a_failing_check_records_its_exit_code_and_the_failing_output(run, tmp_p
         + repr(tail_line)
         + ", file=sys.stderr); sys.exit(3)",
     ]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T117: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 1, (
         "T117: the baseline exited "
@@ -273,20 +306,21 @@ def test_the_recorded_tail_keeps_the_last_three_lines_of_each_stream_and_the_las
             + ["print(" + repr(long_line) + ", file=sys.stderr)"]
         ),
     ]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T118: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T118: the baseline exited "
@@ -328,20 +362,21 @@ def test_a_verdict_printed_on_stdout_after_the_progress_lines_on_stderr_survives
             + ["print(" + repr(verdict) + ")", "raise SystemExit(3)"]
         ),
     ]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T119: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 1, (
         "T119: the baseline exited "
@@ -378,20 +413,21 @@ def test_a_blank_line_a_check_prints_leaves_no_empty_line_in_the_guard_detail(ru
     base = str(tmp_path)
     printed = ("alpha", "", "beta")
     check = ["python3", "-c", "; ".join("print(" + repr(line) + ")" for line in printed)]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T120: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T120: the baseline exited "
@@ -420,20 +456,21 @@ def test_a_check_that_prints_nothing_leaves_the_bare_finished_detail_with_no_tra
     """atelier state T121: a check that prints nothing leaves the bare finished detail with no trailing newline"""
     base = str(tmp_path)
     check = ["python3", "-c", "raise SystemExit(0)"]
-    repo, plan_path, request_path = prepared_request(
+    repo, plan_path, request_path, goal_path = prepared_request(
         base, {"argv": check, "cwd": ".", "timeoutMs": 30000}
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
     )
     assert status == 0, (
         "T121: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
+    coverage_of(run, run_dir, 1)
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T121: the baseline exited "

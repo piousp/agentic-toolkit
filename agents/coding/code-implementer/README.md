@@ -174,7 +174,7 @@ them.
 
 ## What it never does
 
-- Reopen the plan. A `Q<n>` or an `[ASSUMED]` line arrives as given, and a contradiction between
+- Reopen the plan. An `O<n>` or an `[ASSUMED]` line arrives as given, and a contradiction between
   the plan and the code goes to Flags instead of being resolved silently.
 - Delete or loosen a test to reach green. Assertions stay, `skip`, `only`, `@Disabled` and a
   snapshot update stay out, an expected literal is never rewritten to match what the run printed,

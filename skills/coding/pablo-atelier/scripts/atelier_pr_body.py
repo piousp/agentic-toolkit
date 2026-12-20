@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
-from atelier_kernel import Failure, Pass, byte_size, sha256_hex
+from atelier_kernel import Failure, GoalProjection, Pass, byte_size, parse_goal, sha256_hex
 
 PR_BODY_MAX_BYTES = 49152
 
@@ -349,30 +349,51 @@ def _check_entries(receipt: Mapping[str, Any], name: str) -> Tuple[Mapping[str, 
     return tuple(entry for entry in _checks_of(guard) if entry.get("name") == name)
 
 
-def _header(document: Mapping[str, Any]) -> Section:
-    """Return the section that names the run, the approved plan and the sealed step."""
-    request = document["request"]
-    plan = request.get("approvedPlan") if _is_record(request.get("approvedPlan")) else {}
-    step = request.get("step") if _is_record(request.get("step")) else {}
+def _goal_of(document: Mapping[str, Any]) -> Optional[GoalProjection]:
+    """Return the projection of the goal the run sealed, or None when it carries none."""
+    raw = document.get("goalText")
+    if not isinstance(raw, str):
+        return None
+    parsed = parse_goal(raw)
+    return parsed.value if isinstance(parsed, Pass) else None
+
+
+def _sealed_steps(document: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
+    """Return the steps the sealed request carries, in the order its plan names them."""
+    steps = document["request"].get("steps")
+    if not isinstance(steps, list):
+        return ()
+    return tuple(step for step in steps if _is_record(step))
+
+
+def _step_item(step: Mapping[str, Any]) -> str:
+    """Return one sealed step as one item: its number and its seam, then its ticket."""
     ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
-    approval = document.get("approval") if _is_record(document.get("approval")) else {}
-    area = plan.get("areaScope")
-    allowed = ticket.get("allowedPaths")
-    context = ticket.get("contextPaths")
+    return "\n".join(
+        (
+            "step " + _text(step.get("number")) + ": seam " + inline(step.get("seam")),
+            "  ticket: " + inline(ticket.get("id")),
+            "  ticket title: " + inline(ticket.get("title")),
+            "  ticket objective: " + inline(ticket.get("objective")),
+        )
+    )
+
+
+def _header(document: Mapping[str, Any]) -> Section:
+    """Return the section that names the run, its goal and every sealed step of its plan."""
+    goal = _goal_of(document)
+    coverage = document.get("coverageDecision")
+    status = coverage.get("status") if _is_record(coverage) else None
+    steps = _sealed_steps(document)
     items = [
-        "plan approval: " + inline(approval.get("approval")),
-        "plan approved at: " + inline(approval.get("approvedAt")),
         "plan sha256: " + inline(document.get("approvedPlanSha256")),
-        "plan area scope: " + inline(", ".join(area) if isinstance(area, list) else "none"),
-        "step: " + inline(step.get("number")),
-        "ticket: " + inline(ticket.get("id")),
-        "ticket title: " + inline(ticket.get("title")),
-        "ticket objective: " + inline(ticket.get("objective")),
-        "ticket allowed paths: " + inline(", ".join(allowed) if isinstance(allowed, list) else "none"),
-        "ticket context paths: "
-        + inline(", ".join(context) if isinstance(context, list) and context else "none"),
-        "seam: " + inline(step.get("seam")),
+        "goal sha256: " + inline(document.get("goalSha256")),
+        "goal coverage: " + inline(status),
+        "plan area scope: "
+        + inline(", ".join(goal.areaScope) if goal is not None else "none"),
+        "sealed steps: " + _text(len(steps)),
     ]
+    items.extend(_step_item(step) for step in steps)
     return Section(
         "header",
         "# atelier run " + inline(document["runId"]),
@@ -446,15 +467,12 @@ def _guards_section(document: Mapping[str, Any]) -> Section:
 
 def _check_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the objective check: its command, its limit, its outcome and streams."""
-    request = document["request"]
-    step = request.get("step") if _is_record(request.get("step")) else {}
-    ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
-    check = ticket.get("check") if _is_record(ticket.get("check")) else {}
-    argv = check.get("argv") if isinstance(check.get("argv"), list) else []
+    goal = _goal_of(document)
+    check = goal.check if goal is not None else None
     items = [
-        "argv: " + inline(" ".join(str(entry) for entry in argv)),
-        "cwd: " + inline(check.get("cwd")),
-        "timeoutMs: " + inline(check.get("timeoutMs")),
+        "argv: " + inline(" ".join(check.argv) if check is not None else ""),
+        "cwd: " + inline(check.cwd if check is not None else None),
+        "timeoutMs: " + inline(check.timeoutMs if check is not None else None),
     ]
     guard = _effective_receipt(document, "guard")
     entries = _check_entries(guard, "ticket-check") if guard is not None else ()

@@ -104,25 +104,26 @@ def test_the_check_names_argv_the_root_and_a_positive_integer_timeout():
 def test_the_run_request_refuses_an_unsupported_or_unknown_shape():
     """atelier kernel T4: the run request refuses an unsupported or unknown shape"""
     plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
     refused = (
         ("request-unknown-key.json", "TICKET_INVALID"),
-        ("request-schema-2.json", "SCHEMA_UNSUPPORTED"),
+        ("request-schema-1.json", "SCHEMA_UNSUPPORTED"),
         ("request-duplicate-paths.json", "TICKET_INVALID"),
         ("request-empty-paths.json", "TICKET_INVALID"),
         ("request-hash-mismatch.json", "GOAL_INVALID"),
     )
     for name, code in refused:
-        result = kernel.parse_run_request(fixture(name), plan, identity)
+        result = kernel.parse_run_request(fixture(name), plan, goal, identity)
         assert isinstance(result, kernel.Failure) and result.code == code, (
             "T4: " + name + " gave " + repr(result)
         )
-    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, identity)
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
     assert isinstance(accepted, kernel.Pass), "T4: the valid request gave " + repr(accepted)
     assert accepted.value.runId == "run-fixture", "T4: runId is " + repr(accepted.value.runId)
-    assert accepted.value.step.ticket.allowedPaths == ("skills/coding/pablo-atelier/scripts",), (
-        "T4: allowedPaths is " + repr(accepted.value.step.ticket.allowedPaths)
-    )
+    assert accepted.value.steps[0].ticket.allowedPaths == (
+        "skills/coding/pablo-atelier/scripts",
+    ), "T4: allowedPaths is " + repr(accepted.value.steps[0].ticket.allowedPaths)
 
 
 def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
@@ -135,16 +136,18 @@ def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
     approved = check_of(("python3", "-V"), 1000)
     inside = kernel.contain_step(
         area,
+        (),
         ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
         approved,
         approved,
     )
     assert inside.ok is True, "T5: a contained step is " + repr(inside)
     assert inside.code is None, "T5: a contained step carries " + repr(inside.code)
-    at_area = kernel.contain_step(area, ("skills/coding/pablo-atelier",), approved, approved)
+    at_area = kernel.contain_step(area, (), ("skills/coding/pablo-atelier",), approved, approved)
     assert at_area.ok is True, "T5: the area path itself is " + repr(at_area)
     outside = kernel.contain_step(
         area,
+        (),
         (
             "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
             "skills/coding/pablo-atelier-evil/step.py",
@@ -160,6 +163,7 @@ def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
     for argv, timeout in ((("python3", "-W"), 1000), (("python3", "-V"), 2000)):
         changed = kernel.contain_step(
             area,
+            (),
             ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
             check_of(argv, timeout),
             approved,
@@ -213,13 +217,14 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
         return json.dumps(manifest)
 
     plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, identity)
+    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, goal, identity)
     assert isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted)
     assert accepted.value.resolvedFindings == (kernel.FindingIdentity(1, "H1"),), (
         "T128: the declared findings are " + repr(accepted.value.resolvedFindings)
     )
-    absent = kernel.parse_run_request(fixture("request-valid.json"), plan, identity)
+    absent = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
     assert isinstance(absent, kernel.Pass), "T128: the absent declaration gave " + repr(absent)
     assert absent.value.resolvedFindings == (), (
         "T128: the absent declaration is " + repr(absent.value.resolvedFindings)
@@ -238,7 +243,7 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
         ("an id without a round", [{"id": "H1"}]),
     )
     for name, rows in refused:
-        result = kernel.parse_run_request(request(rows), plan, identity)
+        result = kernel.parse_run_request(request(rows), plan, goal, identity)
         assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
             "T128: " + name + " gave " + repr(result)
         )
@@ -263,12 +268,342 @@ def test_the_finding_identity_is_spelled_by_one_helper():
         "T133: the declared identities are " + repr(machine.declared_identities(declared))
     )
     plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
     manifest = json.loads(fixture("request-valid.json"))
     manifest["resolvedFindings"] = [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]
-    repeated = kernel.parse_run_request(json.dumps(manifest), plan, identity)
+    repeated = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
     assert (
         isinstance(repeated, kernel.Failure)
         and repeated.code == "TICKET_INVALID"
         and repeated.detail == "resolvedFindings repeats the finding r1:H1"
     ), "T133: the repeated declaration gave " + repr(repeated)
+
+
+def test_the_goal_projection_reads_the_declared_authority_exactly():
+    """atelier kernel T166: the goal projection reads the declared authority exactly"""
+    parse_goal = getattr(kernel, "parse_goal", None)
+    assert callable(parse_goal), "T166: the kernel exposes no parse_goal parser: " + repr(parse_goal)
+    assert kernel.GOAL_BLOCK_INFO == "atelier-goal", (
+        "T166: the goal block info string is " + repr(kernel.GOAL_BLOCK_INFO)
+    )
+    accepted = parse_goal(fixture("goal-valid.md"))
+    assert isinstance(accepted, kernel.Pass), "T166: the valid goal gave " + repr(accepted)
+    goal = accepted.value
+    assert goal.areaScope == ("skills/coding/pablo-atelier", "tests/atelier"), (
+        "T166: areaScope is " + repr(goal.areaScope)
+    )
+    assert goal.forbiddenPaths == ("CHANGELOG.md", "skills/coding/pablo-atelier/SKILL.md"), (
+        "T166: forbiddenPaths is " + repr(goal.forbiddenPaths)
+    )
+    assert goal.check == kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
+    ), "T166: check is " + repr(goal.check)
+    assert goal.successCriteria == (
+        kernel.GoalSuccessCriterion(
+            "SC-1", "a goal document projects into the closed types of the kernel"
+        ),
+        kernel.GoalSuccessCriterion(
+            "SC-2", "a goal document with any defect is refused with GOAL_INVALID"
+        ),
+        kernel.GoalSuccessCriterion("SC-3", "every path of every step stays inside the goal area"),
+    ), "T166: successCriteria is " + repr(goal.successCriteria)
+
+
+def test_a_goal_without_a_closed_complete_projection_is_goal_invalid():
+    """atelier kernel T167: a goal without a closed complete projection is GOAL_INVALID"""
+    refused = (
+        ("goal-missing-block.md", "atelier-goal"),
+        ("goal-two-blocks.md", "more than one"),
+        ("goal-no-prose.md", "prose"),
+        ("goal-bad-sc.md", "SC-2"),
+        ("goal-unsafe-path.md", "escapes the repository"),
+        ("goal-unknown-key.md", "unknown field"),
+        ("goal-over-size.md", "131072"),
+    )
+    for name, defect in refused:
+        result = kernel.parse_goal(fixture(name))
+        assert isinstance(result, kernel.Failure) and result.code == "GOAL_INVALID", (
+            "T167: " + name + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T167: " + name + " reported " + repr(result.detail)
+
+
+def test_a_step_stays_out_of_the_goal_forbidden_paths_and_off_its_check():
+    """atelier kernel T168: a step stays out of the goal forbidden paths and off its check"""
+
+    def check_of(argv, cwd, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=cwd, timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier", "tests/atelier")
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    goal_check = check_of(("python3", "-V"), ".", 1000)
+    contained = (
+        "skills/coding/pablo-atelier/scripts",
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+        "tests/atelier/test_kernel.py",
+    )
+    for path in contained:
+        accepted = kernel.contain_step(area, forbidden, (path,), goal_check, goal_check)
+        assert accepted.ok is True, "T168: the contained path " + path + " gave " + repr(accepted)
+        assert accepted.reason is None, (
+            "T168: the contained path " + path + " carries " + repr(accepted.reason)
+        )
+    refused = (
+        ("the sibling prefix", "skills/coding/pablo-atelier-evil/step.py", "pathOutsideGoal"),
+        ("a path outside the area", "scripts/check_repo.py", "pathOutsideGoal"),
+        ("the ancestor of a forbidden path", "skills/coding/pablo-atelier", "pathForbidden"),
+        ("the forbidden path", "skills/coding/pablo-atelier/references", "pathForbidden"),
+        (
+            "the descendant of a forbidden path",
+            "skills/coding/pablo-atelier/references/tests.md",
+            "pathForbidden",
+        ),
+    )
+    for name, path, reason in refused:
+        rejected = kernel.contain_step(area, forbidden, (path,), goal_check, goal_check)
+        assert rejected.ok is False, "T168: " + name + " gave " + repr(rejected)
+        assert rejected.code == "TICKET_OUTSIDE_GOAL", (
+            "T168: " + name + " carries " + repr(rejected.code)
+        )
+        assert rejected.reason == reason, "T168: " + name + " carries " + repr(rejected.reason)
+        assert rejected.paths == (path,), "T168: " + name + " blames " + repr(rejected.paths)
+    for name, step_check in (
+        ("argv", check_of(("python3", "-W"), ".", 1000)),
+        ("cwd", check_of(("python3", "-V"), "scripts", 1000)),
+        ("timeoutMs", check_of(("python3", "-V"), ".", 2000)),
+    ):
+        changed = kernel.contain_step(
+            area,
+            forbidden,
+            ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+            step_check,
+            goal_check,
+        )
+        assert changed.ok is False, "T168: the " + name + " change gave " + repr(changed)
+        assert changed.code == "TICKET_OUTSIDE_GOAL", (
+            "T168: the " + name + " change carries " + repr(changed.code)
+        )
+        assert changed.reason == "checkMismatch", (
+            "T168: the " + name + " change carries " + repr(changed.reason)
+        )
+        assert changed.paths == (), "T168: the " + name + " change blames " + repr(changed.paths)
+
+
+def test_the_containment_reason_names_the_boundary_the_step_crossed():
+    """atelier kernel T169: the containment reason names the boundary the step crossed"""
+
+    def check_of(argv, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier",)
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    check = check_of(("python3", "-V"), 1000)
+    crossed = kernel.contain_step(
+        area,
+        forbidden,
+        ("CHANGELOG.md", "skills/coding/pablo-atelier/references/tests.md"),
+        check,
+        check,
+    )
+    assert crossed.ok is False, "T169: the crossed step gave " + repr(crossed)
+    assert crossed.code == "TICKET_OUTSIDE_GOAL", (
+        "T169: the crossed step carries " + repr(crossed.code)
+    )
+    assert crossed.reason == "pathOutsideGoal", (
+        "T169: the crossed step carries " + repr(crossed.reason)
+    )
+    assert crossed.paths == ("CHANGELOG.md",), (
+        "T169: the crossed step blames " + repr(crossed.paths)
+    )
+    reordered = kernel.contain_step(
+        area,
+        forbidden,
+        ("skills/coding/pablo-atelier/references/tests.md", "CHANGELOG.md"),
+        check,
+        check,
+    )
+    assert reordered.ok is False and reordered.reason == "pathOutsideGoal", (
+        "T169: the reordered step gave " + repr(reordered)
+    )
+    assert reordered.paths == ("CHANGELOG.md",), (
+        "T169: the reordered step blames " + repr(reordered.paths)
+    )
+
+
+def test_a_step_whose_path_contains_a_forbidden_path_is_outside_the_goal():
+    """atelier kernel T199: a step whose path contains a forbidden path is outside the goal"""
+
+    def check_of(argv, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier", "tests/atelier")
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    goal_check = check_of(("python3", "-V"), 1000)
+    ancestor = kernel.contain_step(
+        area, forbidden, ("skills/coding/pablo-atelier",), goal_check, goal_check
+    )
+    assert ancestor.ok is False, "T199: the ancestor path gave " + repr(ancestor)
+    assert ancestor.code == "TICKET_OUTSIDE_GOAL", (
+        "T199: the ancestor path carries " + repr(ancestor.code)
+    )
+    assert ancestor.reason == "pathForbidden", (
+        "T199: the ancestor path carries " + repr(ancestor.reason)
+    )
+    assert ancestor.paths == ("skills/coding/pablo-atelier",), (
+        "T199: the ancestor path blames " + repr(ancestor.paths)
+    )
+
+
+def test_the_run_request_at_schema_two_binds_the_plan_to_the_goal():
+    """atelier kernel T170: the run request at schema two binds the plan to the goal"""
+    assert tuple(kernel.APPROVED_PLAN_KEYS) == ("sha256", "goalSha256"), (
+        "T170: the approved plan keys are " + repr(tuple(kernel.APPROVED_PLAN_KEYS))
+    )
+    assert "steps" in kernel.RUN_REQUEST_KEYS, (
+        "T170: the request keys are " + repr(tuple(kernel.RUN_REQUEST_KEYS))
+    )
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    assert isinstance(accepted, kernel.Pass), "T170: the valid request gave " + repr(accepted)
+    request = accepted.value
+    assert request.schemaVersion == 2, "T170: schemaVersion is " + repr(request.schemaVersion)
+    assert request.approvedPlan == kernel.ApprovedPlan(
+        sha256=hashlib.sha256(plan).hexdigest(),
+        goalSha256=hashlib.sha256(goal).hexdigest(),
+    ), "T170: approvedPlan is " + repr(request.approvedPlan)
+    numbers = tuple(step.number for step in request.steps)
+    assert numbers == (1, 2), "T170: the sealed steps are " + repr(numbers)
+    assert request.steps[1].seam == "S3 run-request", (
+        "T170: the second step seam is " + repr(request.steps[1].seam)
+    )
+    # The goal hash is the half of the seal the plan bytes cannot prove on their own.
+    wrong = json.loads(fixture("request-valid.json"))
+    wrong["approvedPlan"]["goalSha256"] = "0" * 64
+    refused = kernel.parse_run_request(json.dumps(wrong), plan, goal, identity)
+    assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+        "T170: a wrong goalSha256 gave " + repr(refused)
+    )
+
+
+def test_a_request_carrying_schema_one_or_an_approval_is_refused():
+    """atelier kernel T171: a request carrying schema one or an approval is refused"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    schema_one = kernel.parse_run_request(fixture("request-schema-1.json"), plan, goal, identity)
+    assert isinstance(schema_one, kernel.Failure) and schema_one.code == "SCHEMA_UNSUPPORTED", (
+        "T171: a schema-1 request gave " + repr(schema_one)
+    )
+    approval = kernel.parse_run_request(fixture("request-schema-2.json"), plan, goal, identity)
+    assert isinstance(approval, kernel.Failure) and approval.code == "GOAL_INVALID", (
+        "T171: a request carrying an approval gave " + repr(approval)
+    )
+    assert "approval" in approval.detail, (
+        "T171: the approval refusal is " + repr(approval.detail)
+    )
+    # Every step is measured against the goal area, its forbidden paths and its check.
+    for name, index, field, value, reason in (
+        (
+            "a step outside the goal area",
+            0,
+            "allowedPaths",
+            ["scripts/check_repo.py"],
+            "pathOutsideGoal",
+        ),
+        (
+            "a step inside a forbidden path",
+            0,
+            "allowedPaths",
+            ["skills/coding/pablo-atelier/SKILL.md"],
+            "pathForbidden",
+        ),
+        (
+            "a step with another check",
+            1,
+            "check",
+            {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+            "checkMismatch",
+        ),
+    ):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["steps"][index]["ticket"][field] = value
+        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_OUTSIDE_GOAL", (
+            "T171: " + name + " gave " + repr(refused)
+        )
+        assert reason in refused.detail, "T171: " + name + " reported " + repr(refused.detail)
+
+
+def test_the_sealed_steps_are_numbered_one_to_n_in_order():
+    """atelier kernel T198: the steps a request seals are numbered 1..N in order"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    assert isinstance(accepted, kernel.Pass), "T198: the unchanged request gave " + repr(accepted)
+    for name, index, number in (
+        ("a first step that is numbered three", 0, 3),
+        ("a second step that is numbered one", 1, 1),
+    ):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["steps"][index]["number"] = number
+        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+            "T198: " + name + " gave " + repr(refused)
+        )
+        assert refused.detail == (
+            "the steps are numbered 1..2 in order, and step "
+            + str(index + 1)
+            + " carries number "
+            + str(number)
+        ), "T198: " + name + " reported " + repr(refused.detail)
+        assert "numbered 1.." in refused.detail, (
+            "T198: " + name + " reported " + repr(refused.detail)
+        )
+
+
+def test_every_defect_of_the_goal_block_is_goal_invalid():
+    """atelier kernel T206: every defect of the goal block is GOAL_INVALID"""
+    refused = (
+        ("goal-unterminated-fence.md", "unterminated fenced block"),
+        ("goal-not-json.md", "not valid JSON"),
+        ("goal-array-block.md", "must be a JSON object"),
+        ("goal-criteria-object.md", "must be an array of JSON objects"),
+        ("goal-no-criteria.md", "must not be empty"),
+        ("goal-criterion-not-object.md", "the goal.successCriteria[1] must be a JSON object"),
+        (
+            "goal-criterion-unknown-key.md",
+            "the goal.successCriteria[1] carries the unknown field: evidence",
+        ),
+    )
+    for name, defect in refused:
+        result = kernel.parse_goal(fixture(name))
+        assert isinstance(result, kernel.Failure) and result.code == "GOAL_INVALID", (
+            "T206: " + name + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T206: " + name + " reported " + repr(result.detail)
+
+
+def test_the_steps_of_a_request_are_a_non_empty_array():
+    """atelier kernel T207: the steps of a request are a non-empty array"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    valid = json.loads(fixture("request-valid.json"))
+    for label, mutate in (
+        ("an empty steps list", lambda request: request.update({"steps": []})),
+        ("a steps object", lambda request: request.update({"steps": {}})),
+        (
+            "a renamed step key",
+            lambda request: request.update({"step": request.pop("steps")}),
+        ),
+    ):
+        request = json.loads(json.dumps(valid))
+        mutate(request)
+        refused = kernel.parse_run_request(json.dumps(request), plan, goal, identity)
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+            "T207: " + label + " gave " + repr(refused)
+        )

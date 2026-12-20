@@ -42,6 +42,7 @@ from atelier_decision import (
     TIMEOUT_VARIABLE,
     VOTE_LABELS,
     DiffFile,
+    DecisionConfig,
     DecisionQuestion,
     EndpointTransport,
     ProjectionInput,
@@ -68,6 +69,7 @@ from atelier_kernel import (
     Failure,
     FindingIdentity,
     GitRunner,
+    GoalProjection,
     GuardCheckEntry,
     GuardReceipt,
     ImplementationInput,
@@ -86,6 +88,7 @@ from atelier_kernel import (
     contain_step,
     finding_identity,
     is_safe_repository_path,
+    parse_goal,
     parse_run_request,
     recheck_objective,
     parse_ticket_check,
@@ -120,7 +123,7 @@ LOCK_FILE = "run.lock"
 
 STORE_FILES: Tuple[str, ...] = (DOCUMENT_FILE, CONFIG_FILE, LOCK_FILE)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "schemaVersion",
@@ -130,7 +133,9 @@ RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "requestSha256",
     "approvedPlanText",
     "approvedPlanSha256",
-    "approval",
+    "goalText",
+    "goalSha256",
+    "coverageDecision",
     "workspace",
     "state",
     "revision",
@@ -165,7 +170,28 @@ REPO_KEYS: Tuple[str, ...] = ("name", "dir", "branch", "head")
 
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
 
-APPROVAL_KEYS: Tuple[str, ...] = ("approval", "approvedAt")
+COVERAGE_QUESTION_ID = "goal-coverage"
+
+COVERAGE_DECISION_KEYS: Tuple[str, ...] = (
+    "questionId",
+    "status",
+    "goalSha256",
+    "planSha256",
+    "receiptRef",
+    "escalation",
+)
+
+COVERAGE_DECISION_STATUSES: Tuple[str, ...] = ("pending", "allowed", "denied")
+
+COVERAGE_RECEIPT_REF_KEYS: Tuple[str, ...] = ("requestId", "revision")
+
+COVERAGE_ESCALATION_KEYS: Tuple[str, ...] = (
+    "stage",
+    "projections",
+    "analyst",
+    "human",
+    "needsHuman",
+)
 
 GUARD_KEYS: Tuple[str, ...] = ("name", "status", "checks")
 
@@ -191,6 +217,11 @@ NEEDS_HUMAN_STATE = "NEEDS_HUMAN"
 PLAN_CRITERIA: Mapping[str, str] = {
     "allow": "allow when the answer the plan needs stays inside the approved area and uses its approved check",
     "deny": "deny when the answer needs a path, a check or a scope the run did not approve",
+}
+
+COVERAGE_CRITERIA: Mapping[str, str] = {
+    "allow": "allow when the steps of the approved plan cover every success criterion of the goal",
+    "deny": "deny when a success criterion of the goal has no step of the approved plan covering it",
 }
 
 RUN_STATES: Tuple[str, ...] = (
@@ -375,9 +406,12 @@ def initial_document(
     request: RunRequest,
     manifest: Mapping[str, Any],
     plan_text: str,
+    goal_text: str,
     measured: MeasuredRepository,
 ) -> Dict[str, Any]:
     """Return revision 1 of the run document, sealed from the approved artifacts."""
+    plan_sha256 = sha256_hex(plan_text)
+    goal_sha256 = sha256_hex(goal_text)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "runId": request.runId,
@@ -390,11 +424,10 @@ def initial_document(
         "request": manifest,
         "requestSha256": request_sha256(manifest),
         "approvedPlanText": plan_text,
-        "approvedPlanSha256": sha256_hex(plan_text),
-        "approval": {
-            "approval": request.approvedPlan.approval,
-            "approvedAt": request.approvedPlan.approvedAt,
-        },
+        "approvedPlanSha256": plan_sha256,
+        "goalText": goal_text,
+        "goalSha256": goal_sha256,
+        "coverageDecision": initial_coverage_decision(goal_sha256, plan_sha256),
         "workspace": {
             "repo": request.workspace.repo,
             "branch": request.workspace.branch,
@@ -709,6 +742,37 @@ def decision_environment(
     return Pass(environ)
 
 
+@dataclass(frozen=True)
+class DecisionPass:
+    """What one pass of a question is admitted with: its config, its budget and its threshold."""
+
+    config: DecisionConfig
+    budget: int
+    threshold: Threshold
+
+
+def decision_pass(
+    run_dir: str,
+    document: Mapping[str, Any],
+    pass_number: int,
+    response_file: Optional[str],
+) -> Union[Pass[DecisionPass], Failure]:
+    """Return the admission of one pass: the environment, the budget, the config and the threshold."""
+    environment = decision_environment(run_dir, document)
+    if isinstance(environment, Failure):
+        return environment
+    budget = state_budget(environment.value, pass_number)
+    if isinstance(budget, Failure):
+        return budget
+    config = config_from_environment(environment.value, response_file is not None)
+    if isinstance(config, Failure):
+        return config
+    threshold = threshold_for(config.value, PLAN_KIND)
+    if isinstance(threshold, Failure):
+        return threshold
+    return Pass(DecisionPass(config.value, budget.value, threshold.value))
+
+
 class LockHeld(Exception):
     """The run lock is taken by another writer."""
 
@@ -840,6 +904,71 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         details.append(label + ".operation must be a JSON object or null")
 
 
+def _validate_escalation(value: Any, label: str, details: List[str]) -> None:
+    """Record every defect of the escalation record one question carries."""
+    if not _is_record(value):
+        details.append(label + " must be a JSON object")
+        return
+    for key in _unknown_fields(value, COVERAGE_ESCALATION_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    for key in COVERAGE_ESCALATION_KEYS:
+        if key not in value:
+            details.append(label + " is missing the field: " + key)
+    if not isinstance(value.get("stage"), str) or value.get("stage") == "":
+        details.append(label + ".stage must be a non-empty string")
+    if not isinstance(value.get("projections"), list):
+        details.append(label + ".projections must be an array")
+    for key in ("analyst", "human", "needsHuman"):
+        if value.get(key) is not None and not _is_record(value.get(key)):
+            details.append(label + "." + key + " must be a JSON object or null")
+
+
+def _validate_receipt_ref(value: Any, label: str, details: List[str]) -> None:
+    """Record every defect of the reference to the coverage receipt, when there is one."""
+    if value is None:
+        return
+    if not _is_record(value):
+        details.append(label + " must be a JSON object or null")
+        return
+    for key in _unknown_fields(value, COVERAGE_RECEIPT_REF_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    if not isinstance(value.get("requestId"), str) or value.get("requestId") == "":
+        details.append(label + ".requestId must be a non-empty string")
+    if not _is_integer(value.get("revision")) or value.get("revision") < 1:
+        details.append(label + ".revision must be a positive integer")
+
+
+def _validate_coverage_decision(
+    value: Any, goal_sha256: Any, plan_sha256: Any, details: List[str]
+) -> None:
+    """Record every defect of the coverage record that opens or closes the run."""
+    label = "coverageDecision"
+    if not _is_record(value):
+        details.append(label + " must be a JSON object")
+        return
+    for key in _unknown_fields(value, COVERAGE_DECISION_KEYS):
+        details.append(label + " carries the unknown field: " + key)
+    for key in COVERAGE_DECISION_KEYS:
+        if key not in value:
+            details.append(label + " is missing the field: " + key)
+    if value.get("questionId") != COVERAGE_QUESTION_ID:
+        details.append(label + ".questionId must be " + COVERAGE_QUESTION_ID)
+    if value.get("status") not in COVERAGE_DECISION_STATUSES:
+        details.append(
+            label + ".status must be one of " + ", ".join(COVERAGE_DECISION_STATUSES)
+        )
+    if not _is_sha256(value.get("goalSha256")):
+        details.append(label + ".goalSha256 must be a sha256 in lowercase hex")
+    elif value.get("goalSha256") != goal_sha256:
+        details.append(label + ".goalSha256 does not match the sha256 of the sealed goal")
+    if not _is_sha256(value.get("planSha256")):
+        details.append(label + ".planSha256 must be a sha256 in lowercase hex")
+    elif value.get("planSha256") != plan_sha256:
+        details.append(label + ".planSha256 does not match the sha256 of the approved plan")
+    _validate_receipt_ref(value.get("receiptRef"), label + ".receiptRef", details)
+    _validate_escalation(value.get("escalation"), label + ".escalation", details)
+
+
 def validate_document(value: Any) -> List[str]:
     """Return every defect the run document carries, empty when the document is closed.
 
@@ -875,7 +1004,17 @@ def validate_document(value: Any) -> List[str]:
         details.append("approvedPlanText must be a string")
     elif value.get("approvedPlanSha256") != sha256_hex(plan_text):
         details.append("approvedPlanSha256 does not match the sha256 of the approved plan")
-    _validate_record(value.get("approval"), "approval", APPROVAL_KEYS, details)
+    goal_text = value.get("goalText")
+    if not isinstance(goal_text, str):
+        details.append("goalText must be a string")
+    elif value.get("goalSha256") != sha256_hex(goal_text):
+        details.append("goalSha256 does not match the sha256 of the sealed goal")
+    _validate_coverage_decision(
+        value.get("coverageDecision"),
+        value.get("goalSha256"),
+        value.get("approvedPlanSha256"),
+        details,
+    )
     _validate_record(value.get("workspace"), "workspace", WORKSPACE_KEYS, details)
     if value.get("state") not in RUN_STATES:
         details.append("state is not a state of the workflow: " + repr(value.get("state")))
@@ -1000,6 +1139,7 @@ def command_init(
     repo: str,
     request_path: str,
     plan_path: str,
+    goal_path: str,
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -1015,13 +1155,21 @@ def command_init(
     plan_text = read_text(plan_path, "the approved plan")
     if isinstance(plan_text, Refusal):
         return refuse(plan_text.code, plan_text.detail)
+    goal = read_bytes(goal_path)
+    if isinstance(goal, Refusal):
+        return refuse(goal.code, goal.detail)
+    goal_text = read_text(goal_path, "the goal")
+    if isinstance(goal_text, Refusal):
+        return refuse(goal_text.code, goal_text.detail)
     request_text = read_text(request_path, "the run request")
     if isinstance(request_text, Refusal):
         return refuse(request_text.code, request_text.detail)
     measured = measure_repository(repo, SubprocessGitRunner(repo))
     if isinstance(measured, Refusal):
         return refuse(measured.code, measured.detail)
-    parsed = parse_run_request(request_text.value, plan.value, measured.value.identity())
+    parsed = parse_run_request(
+        request_text.value, plan.value, goal.value, measured.value.identity()
+    )
     if isinstance(parsed, Failure):
         return refuse(parsed.code, parsed.detail)
     manifest = json.loads(request_text.value)
@@ -1029,7 +1177,9 @@ def command_init(
         return refuse(
             "TICKET_INVALID", "the run request that opens a run declares no resolvedFindings"
         )
-    document = initial_document(parsed.value, manifest, plan_text.value, measured.value)
+    document = initial_document(
+        parsed.value, manifest, plan_text.value, goal_text.value, measured.value
+    )
     resolved_config = frozen_configuration(os.environ)
     if isinstance(resolved_config, Failure):
         return refuse(resolved_config.code, resolved_config.detail)
@@ -1128,17 +1278,23 @@ def baseline_payload(
     }
 
 
+def goal_projection(document: Mapping[str, Any]) -> Union[Pass[GoalProjection], Failure]:
+    """Return the goal the run sealed, read from the one goal text the document carries."""
+    goal_text = document.get("goalText")
+    if not isinstance(goal_text, str):
+        return Failure("STORE_INCONSISTENT", "the run document carries no goal text")
+    parsed = parse_goal(goal_text)
+    if isinstance(parsed, Failure):
+        return Failure("STORE_INCONSISTENT", "the sealed goal does not parse: " + parsed.detail)
+    return parsed
+
+
 def approved_check(document: Mapping[str, Any]) -> Union[Pass[TicketCheck], Failure]:
-    """Return the check the approved plan of a run names, as the kernel reads it."""
-    approved = document["request"].get("approvedPlan")
-    if not _is_record(approved) or not _is_record(approved.get("check")):
-        return Failure("STORE_INCONSISTENT", "the sealed request carries no approved check")
-    check = parse_ticket_check(canonical_json(approved["check"]))
-    if isinstance(check, Failure):
-        return Failure(
-            "STORE_INCONSISTENT", "the approved check does not parse: " + check.detail
-        )
-    return check
+    """Return the check the goal of a run names, through the goal projection."""
+    projection = goal_projection(document)
+    if isinstance(projection, Failure):
+        return projection
+    return Pass(projection.value.check)
 
 
 def check_guard(entry: GuardCheckEntry) -> Mapping[str, Any]:
@@ -1201,6 +1357,18 @@ def baseline_locked(
         return refuse(resolved.code, resolved.detail)
     if resolved.value is not None:
         return Outcome(0, resolved.value)
+    blocked = coverage_seal_refusal(document)
+    if blocked is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "baseline",
+            blocked.code,
+            blocked.detail,
+            created_at,
+        )
     if document["state"] != "initialized":
         receipt = build_receipt(
             request_id,
@@ -1292,16 +1460,80 @@ def repository_paths(value: Any) -> Tuple[str, ...]:
     return tuple(path for path in value if isinstance(path, str) and is_safe_repository_path(path))
 
 
-def sealed_step(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Return the step the sealed request carries, with the dispatch and the seam it was approved with."""
+def sealed_plan_length(document: Mapping[str, Any]) -> int:
+    """Return how many steps the sealed plan declares."""
     request = document.get("request")
-    step = request.get("step") if _is_record(request) else None
-    if not _is_record(step):
+    steps = request.get("steps") if _is_record(request) else None
+    return len(steps) if isinstance(steps, list) else 0
+
+
+def current_step_number(document: Mapping[str, Any]) -> Optional[int]:
+    """Return the number of the step the run is on: the one the open attempt sealed."""
+    attempt = document.get("attempt")
+    steps = attempt.get("steps") if _is_record(attempt) else None
+    if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
+        return None
+    number = steps[0].get("number")
+    if isinstance(number, bool) or not isinstance(number, int):
+        return None
+    return number
+
+
+def sealed_steps(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return every sealed step of the plan, in the order the sealed request declares them."""
+    request = document.get("request")
+    steps = request.get("steps") if _is_record(request) else None
+    if not isinstance(steps, list) or not steps:
         return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
-    for key in ("number", "ticket", "dispatch", "seam"):
-        if key not in step:
-            return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
-    return Pass(step)
+    rows: List[Mapping[str, Any]] = []
+    for row in steps:
+        if not _is_record(row):
+            return Failure(
+                "STORE_INCONSISTENT", "the sealed request carries a step that is not a record"
+            )
+        for key in ("number", "ticket", "dispatch", "seam"):
+            if key not in row:
+                return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
+        rows.append(row)
+    return Pass(tuple(rows))
+
+
+@dataclass(frozen=True)
+class PlanScope:
+    """What the whole sealed plan may change: the paths every one of its steps declares."""
+
+    allowedPaths: Tuple[str, ...]
+    contextPaths: Tuple[str, ...]
+
+
+def plan_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
+    """Return the union of the paths every sealed step of the plan declares."""
+    allowed = sealed_ticket_paths(document, "allowedPaths")
+    if isinstance(allowed, Failure):
+        return allowed
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
+    return Pass(PlanScope(allowed.value, context.value))
+
+
+def sealed_step(
+    document: Mapping[str, Any], number: Optional[int] = None
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return one sealed step of the plan by its number, or the step the run is on."""
+    steps = sealed_steps(document)
+    if isinstance(steps, Failure):
+        return steps
+    wanted = current_step_number(document) if number is None else number
+    for row in steps.value:
+        if wanted is not None and row.get("number") != wanted:
+            continue
+        return Pass(row)
+    if wanted is None:
+        return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
+    return Failure("STORE_INCONSISTENT", "the sealed request carries no step " + str(wanted))
 
 
 def plan_questions_pending(document: Mapping[str, Any]) -> bool:
@@ -1493,67 +1725,101 @@ def attempt_document(
 
 
 def command_implement_start(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Open the approved step, seal its dispatch and print the bytes the skill dispatches."""
+    """Open one sealed step, seal its dispatch and print the bytes the skill dispatches."""
     return with_lock(
         run_dir,
-        lambda directory: implement_start_locked(directory, request_id, expected_revision, created_at),
+        lambda directory: implement_start_locked(
+            directory, step_number, request_id, expected_revision, created_at
+        ),
     )
 
 
 def implement_start_locked(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Seal the dispatch of the approved step under the lock, or return what stopped it."""
+    """Seal the dispatch of the named step under the lock, or return what stopped it."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    sealed = sealed_step(document)
-    if isinstance(sealed, Failure):
-        return refuse(sealed.code, sealed.detail)
-    step = sealed.value
-    dispatch = step["dispatch"]
-    payload_sha256 = request_payload(
-        "implement-start",
-        {"dispatchSha256": sha256_hex(dispatch), "seam": step["seam"]},
-    )
+    blocked = coverage_seal_refusal(document)
+    if blocked is not None:
+        payload_sha256 = request_payload(
+            "implement-start", {"step": step_number, "coverage": blocked.code}
+        )
+        planned = plan_mutation(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            expected_revision,
+            "implement-start",
+            created_at,
+        )
+        if isinstance(planned, Outcome):
+            return planned
+        if planned.value is not None:
+            return Outcome(0, planned.value)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-start",
+            blocked.code,
+            blocked.detail,
+            created_at,
+        )
+    payload_sha256 = request_payload("implement-start", {"step": step_number})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "implement-start", created_at
     )
     if isinstance(planned, Outcome):
         return planned
-    if planned.value is not None:
+    replay = planned.value is not None
+    if not replay:
+        stopped = step_opening_refusal(document, step_number)
+        if stopped is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "implement-start",
+                "INVALID_TRANSITION",
+                stopped,
+                created_at,
+            )
+        if plan_questions_pending(document):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "implement-start",
+                "DECISION_PENDING",
+                "the single batch of plan questions is still open",
+                created_at,
+            )
+    sealed = sealed_step(document, step_number)
+    if isinstance(sealed, Failure):
+        return refuse(sealed.code, sealed.detail)
+    step = sealed.value
+    dispatch = step["dispatch"]
+    if replay:
         return Outcome(0, dispatch)
-    if document["state"] != "baselined":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "implement-start",
-            "INVALID_TRANSITION",
-            "the implementation opens from baselined, the run is " + document["state"],
-            created_at,
-        )
-    if plan_questions_pending(document):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "implement-start",
-            "DECISION_PENDING",
-            "the single batch of plan questions is still open",
-            created_at,
-        )
     repo_dir = document["repo"]["dir"]
     measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
     if isinstance(measured, Refusal):
         return refuse(measured.code, measured.detail)
-    base_commit = document["workspace"]["baseCommit"]
-    if measured.value.head != base_commit:
+    expected_head = (
+        document["workspace"]["baseCommit"]
+        if step_number == 1
+        else str(document["repo"]["head"])
+    )
+    if measured.value.head != expected_head:
         return reject_transition(
             run_dir,
             document,
@@ -1561,15 +1827,16 @@ def implement_start_locked(
             payload_sha256,
             "implement-start",
             "WORKSPACE_MISMATCH",
-            "HEAD is " + measured.value.head + ", the run was approved on " + base_commit,
+            "HEAD is " + measured.value.head + ", step " + str(step_number) + " opens on " + expected_head,
             created_at,
         )
     attempts = dict(document["attempts"])
     attempts["implementation"] += 1
+    number = attempts["implementation"]
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
     attempt = attempt_document(
         "implementation",
-        1,
+        number,
         measured.value.head,
         dispatch,
         step["seam"],
@@ -1586,36 +1853,81 @@ def implement_start_locked(
         "advanced",
         None,
         None,
-        "the approved step was opened and its dispatch sealed",
+        "step " + str(step["number"]) + " was opened and its dispatch sealed",
         repository_paths(ticket.get("allowedPaths")),
         created_at,
         updates={"attempts": attempts, "attempt": attempt},
-        attempt_ref={"kind": "implementation", "attempt": 1},
+        attempt_ref={"kind": "implementation", "attempt": number},
     )
     return Outcome(0, dispatch)
 
 
+def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[str]:
+    """Return why the named step may not open now, or None when the loop edge admits it."""
+    if document["state"] not in ("baselined", "guarded"):
+        return (
+            "the implementation opens from baselined or guarded, the run is " + document["state"]
+        )
+    expected = document["attempts"]["implementation"] + 1
+    if step_number != expected:
+        return (
+            "the sealed plan opens its steps in order: step "
+            + str(expected)
+            + " is the next one and the request names step "
+            + str(step_number)
+        )
+    if step_number > sealed_plan_length(document):
+        return (
+            "the sealed plan holds "
+            + str(sealed_plan_length(document))
+            + " steps and the request names step "
+            + str(step_number)
+        )
+    previous = document.get("attempt")
+    if step_number > 1 and not (_is_record(previous) and previous.get("commitReceipt")):
+        return (
+            "step "
+            + str(step_number)
+            + " opens after the commit receipt of step "
+            + str(step_number - 1)
+            + ", and the last attempt carries none"
+        )
+    return None
+
+
 def command_implement_record(
-    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: int,
+    report_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
     """Seal a closed S7 report for the open step, without running the implementer again."""
     return with_lock(
         run_dir,
         lambda directory: implement_record_locked(
-            directory, report_path, request_id, expected_revision, created_at
+            directory, step_number, report_path, request_id, expected_revision, created_at
         ),
     )
 
 
 def implement_record_locked(
-    run_dir: str, report_path: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: int,
+    report_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
     """Seal the report of the open attempt under the lock, or return what stopped it."""
     report = read_text(report_path, "the implementation report")
     if isinstance(report, Refusal):
         return refuse(report.code, report.detail)
     report_sha256 = sha256_hex(report.value)
-    payload_sha256 = request_payload("implement-record", {"reportSha256": report_sha256})
+    payload_sha256 = request_payload(
+        "implement-record", {"step": step_number, "reportSha256": report_sha256}
+    )
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
@@ -1641,6 +1953,21 @@ def implement_record_locked(
     attempt = document["attempt"]
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the open run carries no attempt")
+    if current_step_number(document) != step_number:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "implement-record",
+            "INVALID_TRANSITION",
+            "the open attempt seals step "
+            + str(current_step_number(document))
+            + " and the report names step "
+            + str(step_number),
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
     defects = report_defects(report.value)
     if defects:
         return reject_transition(
@@ -1783,6 +2110,9 @@ def guard_locked(
     ticket = attempt_ticket(attempt)
     if isinstance(ticket, Failure):
         return refuse(ticket.code, ticket.detail)
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
     repo_dir = document["repo"]["dir"]
     outcome = evaluate_implementation(
         ImplementationInput(
@@ -1792,6 +2122,7 @@ def guard_locked(
             recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+            forbiddenPaths=goal.value.forbiddenPaths,
         )
     )
     guard = guard_evidence("attempt", outcome.evidence.guard)
@@ -1884,6 +2215,35 @@ def review_start_locked(
         )
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
+    sealed_steps = sealed_plan_length(document)
+    if document["attempts"]["implementation"] < sealed_steps:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens after every sealed step was committed: "
+            + str(document["attempts"]["implementation"])
+            + " of "
+            + str(sealed_steps)
+            + " steps were opened",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not attempt.get("commitReceipt"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
     repo_dir = document["repo"]["dir"]
     git = SubprocessGitRunner(repo_dir)
     status = git.run(("status", "--porcelain", "--untracked-files=all"))
@@ -2788,9 +3148,14 @@ def repair_start_locked(
             "the repair plan is sealed from repair-open, the run is " + document["state"],
             created_at,
         )
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    goal_text = document["goalText"]
     parsed = parse_run_request(
         manifest.value,
         plan.value.encode("utf-8"),
+        goal_text.encode("utf-8"),
         RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
     )
     if isinstance(parsed, Failure):
@@ -2816,42 +3181,60 @@ def repair_start_locked(
             "the repair manifest belongs to the run " + repair.runId,
             created_at,
         )
-    if dispatch_mode(repair.step.dispatch) != "tdd":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-start",
-            "TICKET_INVALID",
-            "the repair dispatch is not a tdd dispatch: " + repair.step.dispatch,
-            created_at,
+    sealed = document["request"].get("steps")
+    if not isinstance(sealed, list) or not all(_is_record(step) for step in sealed):
+        return refuse("STORE_INCONSISTENT", "the sealed request carries no steps")
+    for repaired in repair.steps:
+        if dispatch_mode(repaired.dispatch) != "tdd":
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                "TICKET_INVALID",
+                "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
+                created_at,
+            )
+        destination = next(
+            (step for step in sealed if step.get("number") == repaired.number), None
         )
-    approved = approved_check(document)
-    if isinstance(approved, Failure):
-        return refuse(approved.code, approved.detail)
-    step = sealed_step(document)
-    if isinstance(step, Failure):
-        return refuse(step.code, step.detail)
-    area = repository_paths(step.value["ticket"].get("allowedPaths"))
-    contained = contain_step(
-        area,
-        repair.step.ticket.allowedPaths,
-        repair.step.ticket.check,
-        approved.value,
-    )
-    if not contained.ok:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-start",
-            contained.code or "TICKET_OUTSIDE_GOAL",
-            "the repair plan widens the approved step: " + str(contained.reason),
-            created_at,
-            paths=contained.paths,
+        if destination is None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                "TICKET_INVALID",
+                "the repair manifest repairs the step "
+                + str(repaired.number)
+                + ", which the sealed plan does not carry",
+                created_at,
+            )
+        ticket = destination.get("ticket")
+        contained = contain_step(
+            repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
+            (),
+            repaired.ticket.allowedPaths,
+            repaired.ticket.check,
+            goal.value.check,
         )
+        if not contained.ok:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                contained.code or "TICKET_OUTSIDE_GOAL",
+                "the repair plan widens the approved step "
+                + str(repaired.number)
+                + ": "
+                + str(contained.reason),
+                created_at,
+                paths=contained.paths,
+            )
     review = document["review"]
     left = review.get("findings") if _is_record(review) else None
     unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
@@ -2889,9 +3272,12 @@ def repair_start_locked(
         "repair",
         document["attempts"]["repair"],
         head,
-        repair.step.dispatch,
-        repair.step.seam,
-        [{"number": repair.step.number, "ticket": ticket_document(repair.step.ticket)}],
+        repair.steps[0].dispatch,
+        repair.steps[0].seam,
+        [
+            {"number": step.number, "ticket": ticket_document(step.ticket)}
+            for step in repair.steps
+        ],
         created_at,
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest.value),
@@ -2907,7 +3293,7 @@ def repair_start_locked(
         None,
         None,
         "the contained repair plan was sealed before its step is dispatched",
-        repair.step.ticket.allowedPaths,
+        tuple(path for step in repair.steps for path in step.ticket.allowedPaths),
         created_at,
         updates={"attempt": attempt},
         attempt_ref={"kind": "repair", "attempt": attempt["number"]},
@@ -3370,6 +3756,9 @@ def implementation_evidence(
     ticket = attempt_ticket(attempt)
     if isinstance(ticket, Failure):
         return Failure(ticket.code, ticket.detail)
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return goal
     measured = evaluate_implementation(
         ImplementationInput(
             ticket=ticket.value,
@@ -3378,6 +3767,7 @@ def implementation_evidence(
             recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+            forbiddenPaths=goal.value.forbiddenPaths,
         )
     )
     entries = [
@@ -4539,6 +4929,18 @@ def escalation_record() -> Dict[str, Any]:
     }
 
 
+def initial_coverage_decision(goal_sha256: str, plan_sha256: str) -> Dict[str, Any]:
+    """Return the coverage record a run starts with: pending for the two sealed hashes."""
+    return {
+        "questionId": COVERAGE_QUESTION_ID,
+        "status": "pending",
+        "goalSha256": goal_sha256,
+        "planSha256": plan_sha256,
+        "receiptRef": None,
+        "escalation": escalation_record(),
+    }
+
+
 def projection_grew(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
     """Return whether a second projection carries strictly more evidence than the first."""
     if current["includedDiffBytes"] > previous["includedDiffBytes"]:
@@ -4568,6 +4970,148 @@ def second_pass_question(
         + "."
     )
     return DecisionQuestion(instructions, criteria)
+
+
+def pass_questions(
+    first: Mapping[str, DecisionQuestion],
+    previous: Mapping[str, Any],
+    files: Tuple[DiffFile, ...],
+    pass_number: int,
+) -> Dict[str, DecisionQuestion]:
+    """Return the questions of one pass: the first pass as asked, the second over the files it left out."""
+    if pass_number == 1:
+        return dict(first)
+    omitted, patches = omission_patches(previous, files)
+    return {
+        question_id: second_pass_question(question, omitted, patches)
+        for question_id, question in first.items()
+    }
+
+
+def coverage_question(goal: GoalProjection) -> DecisionQuestion:
+    """Return the coverage question: every criterion of the goal, and the two votes of the seat."""
+    listed = "; ".join(
+        criterion.id + ": " + criterion.observation for criterion in goal.successCriteria
+    )
+    return DecisionQuestion(
+        COVERAGE_QUESTION_ID
+        + ": decide whether the steps of the approved plan cover every success criterion of the goal. criteria: "
+        + listed
+        + ".",
+        dict(COVERAGE_CRITERIA),
+    )
+
+
+def coverage_files(document: Mapping[str, Any]) -> Union[Pass[Tuple[DiffFile, ...]], Failure]:
+    """Return the two files the coverage question reads: the goal and the approved plan."""
+    goal_text = document.get("goalText")
+    plan_text = document.get("approvedPlanText")
+    if not isinstance(goal_text, str) or not isinstance(plan_text, str):
+        return Failure(
+            "STORE_INCONSISTENT", "the run document carries no goal text or no approved plan text"
+        )
+    return Pass((DiffFile("goal.md", goal_text), DiffFile("approved-plan.md", plan_text)))
+
+
+def coverage_metadata(document: Mapping[str, Any], pass_number: int) -> Mapping[str, Any]:
+    """Return the metadata of one coverage projection, written by code before any byte of evidence."""
+    return {
+        "runId": document["runId"],
+        "state": document["state"],
+        "pass": pass_number,
+        "scope": "coverage",
+        "goal": {"sha256": document["goalSha256"]},
+        "plan": {"sha256": document["approvedPlanSha256"]},
+        "evidence": {
+            "branch": str(document["repo"]["branch"]),
+            "head": str(document["repo"]["head"]),
+            "base": str(document["workspace"]["baseCommit"]),
+        },
+    }
+
+
+def coverage_state(
+    document: Mapping[str, Any],
+    files: Tuple[DiffFile, ...],
+    questions: Mapping[str, DecisionQuestion],
+    pass_number: int,
+    budget: int,
+) -> Union[Pass[Any], Failure]:
+    """Return the state one pass of the coverage question sends, under the budget the run froze."""
+    return project_state(
+        ProjectionInput(coverage_metadata(document, pass_number), questions, files),
+        budget,
+    )
+
+
+def coverage_decision_pending(document: Mapping[str, Any]) -> bool:
+    """Return whether the run still owes the seat the coverage of its plan over its goal."""
+    record = document.get("coverageDecision")
+    if not _is_record(record):
+        return True
+    return record.get("status") == "pending"
+
+
+def coverage_receipt(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the receipt the coverage record references, when it allowed the sealed goal and plan."""
+    record = document.get("coverageDecision")
+    if not _is_record(record):
+        return Failure("STORE_INCONSISTENT", "the run document carries no coverage decision")
+    reference = record.get("receiptRef")
+    if not _is_record(reference):
+        return Failure(
+            "DECISION_PENDING", "the coverage record references no receipt of the decision seat"
+        )
+    for receipt in document.get("receipts") or ():
+        if not _is_record(receipt):
+            continue
+        same_revision = receipt.get("revision") == reference.get("revision")
+        if not same_revision or receipt.get("requestId") != reference.get("requestId"):
+            continue
+        decision = receipt.get("decision")
+        labels = decision.get("labels") if _is_record(decision) else None
+        if not (_is_record(labels) and labels.get(COVERAGE_QUESTION_ID) == "allow"):
+            return Failure(
+                "CONFIRMATION_DENIED",
+                "the coverage receipt "
+                + str(reference.get("requestId"))
+                + " did not allow "
+                + COVERAGE_QUESTION_ID,
+            )
+        return Pass(receipt)
+    return Failure(
+        "STORE_INCONSISTENT",
+        "the coverage record references no receipt at request "
+        + str(reference.get("requestId"))
+        + " revision "
+        + str(reference.get("revision")),
+    )
+
+
+def coverage_seal_refusal(document: Mapping[str, Any]) -> Optional[Refusal]:
+    """Return what stops an execution command when the coverage seal does not hold, or None."""
+    if coverage_decision_pending(document):
+        return Refusal(
+            "DECISION_PENDING",
+            "the coverage question of the run is still open, so no execution starts",
+        )
+    record = document.get("coverageDecision")
+    if not _is_record(record) or record.get("status") != "allowed":
+        return Refusal(
+            "CONFIRMATION_DENIED",
+            "the coverage of the approved plan by the goal was denied, so the run executes nothing",
+        )
+    same_goal = record.get("goalSha256") == document.get("goalSha256")
+    same_plan = record.get("planSha256") == document.get("approvedPlanSha256")
+    if not (same_goal and same_plan):
+        return Refusal(
+            "CONFIRMATION_DENIED",
+            "the coverage decision authorized another goal or another approved plan",
+        )
+    receipt = coverage_receipt(document)
+    if isinstance(receipt, Failure):
+        return Refusal(receipt.code, receipt.detail)
+    return None
 
 
 def operation_intent(
@@ -5334,34 +5878,56 @@ def contained_in(path: str, roots: Sequence[str]) -> bool:
     )
 
 
-def plan_extension_paths(document: Mapping[str, Any]) -> Tuple[str, ...]:
-    """Return the paths a plan answer may choose: the approved area, never a context path."""
-    request = document["request"]
-    area = repository_paths(request["approvedPlan"]["areaScope"])
-    context = repository_paths(request["step"]["ticket"]["contextPaths"])
-    return tuple(path for path in area if not contained_in(path, context))
+def sealed_ticket_paths(
+    document: Mapping[str, Any], key: str
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return one ticket path list of every sealed step, in the order the steps declare them."""
+    steps = sealed_steps(document)
+    if isinstance(steps, Failure):
+        return steps
+    paths: List[str] = []
+    for row in steps.value:
+        ticket = row.get("ticket")
+        for path in repository_paths(ticket.get(key) if _is_record(ticket) else None):
+            if path not in paths:
+                paths.append(path)
+    return Pass(tuple(paths))
+
+
+def plan_extension_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the paths a plan answer may choose: the goal area, never a sealed context path."""
+    projection = goal_projection(document)
+    if isinstance(projection, Failure):
+        return projection
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
+    area = repository_paths(list(projection.value.areaScope))
+    return Pass(tuple(path for path in area if not contained_in(path, context.value)))
 
 
 def plan_batch_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
     """Return the paths the single batch of plan questions may approve."""
     extension = plan_extension_paths(document)
-    sealed = sealed_step(document)
-    if isinstance(sealed, Failure):
-        return sealed
-    ticket = sealed.value.get("ticket")
-    declared = repository_paths(ticket.get("allowedPaths") if _is_record(ticket) else None)
-    context = repository_paths(document["request"]["step"]["ticket"]["contextPaths"])
+    if isinstance(extension, Failure):
+        return extension
+    declared = sealed_ticket_paths(document, "allowedPaths")
+    if isinstance(declared, Failure):
+        return declared
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
     outside = tuple(
         path
-        for path in declared
-        if not contained_in(path, extension) or contained_in(path, context)
+        for path in declared.value
+        if not contained_in(path, extension.value) or contained_in(path, context.value)
     )
     if outside:
         return Failure(
             "TICKET_OUTSIDE_GOAL",
-            "the approved step declares " + ", ".join(outside) + ", which a plan answer can never choose",
+            "the approved plan declares " + ", ".join(outside) + ", which a plan answer can never choose",
         )
-    return Pass(extension)
+    return extension
 
 
 def plan_number(document: Mapping[str, Any]) -> Any:
@@ -5436,18 +6002,14 @@ def plan_diff(
 def plan_state(
     document: Mapping[str, Any],
     extension: Sequence[str],
-    git: GitRunner,
+    files: Tuple[DiffFile, ...],
     budget: int,
     questions: Mapping[str, DecisionQuestion],
     pass_number: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the plan batch sends, under the budget the run froze."""
     return project_state(
-        ProjectionInput(
-            plan_metadata(document, extension, pass_number),
-            questions,
-            plan_diff(document, extension, git),
-        ),
+        ProjectionInput(plan_metadata(document, extension, pass_number), questions, files),
         budget,
     )
 
@@ -5487,6 +6049,256 @@ def plan_decision_document(
 ) -> Dict[str, Any]:
     """Return the batch of plan questions as the run records it after one pass."""
     return {"closed": closed, "ids": list(ids), "labels": dict(settled), "escalation": dict(escalation)}
+
+
+def command_coverage_decide(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record one decision pass over the coverage of the approved plan by the sealed goal."""
+    if pass_number not in (1, 2):
+        return refuse(None, "--pass takes 1 or 2, got " + repr(pass_number))
+    return with_lock(
+        run_dir,
+        lambda directory: coverage_decide_locked(
+            directory, pass_number, response_file, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def coverage_decision_refusal(
+    document: Mapping[str, Any], escalation: Mapping[str, Any], pass_number: int
+) -> Optional[Refusal]:
+    """Return what stops one pass of the coverage question before any call, or None when it may run."""
+    if document["state"] not in ("initialized", "baselined"):
+        return Refusal(
+            "INVALID_TRANSITION",
+            "the coverage question is answered before the first step opens, and the run is "
+            + document["state"],
+        )
+    expected = "pass-1" if pass_number == 1 else "pass-2"
+    if escalation.get("stage") != expected:
+        return Refusal(
+            "INVALID_TRANSITION",
+            "pass "
+            + str(pass_number)
+            + " of the coverage question is not open: it is at "
+            + str(escalation.get("stage")),
+        )
+    return None
+
+
+def coverage_decide_locked(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Decide one pass of the coverage question under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    response_sha256 = ""
+    if response_file is not None:
+        raw = read_bytes(response_file)
+        if not isinstance(raw, Refusal):
+            response_sha256 = sha256_hex(raw.value.decode("utf-8", "replace"))
+    payload_sha256 = request_payload(
+        "coverage-decide", {"pass": pass_number, "responseSha256": response_sha256}
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "coverage-decide", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    record = document["coverageDecision"]
+    escalation = (
+        record["escalation"] if _is_record(record.get("escalation")) else escalation_record()
+    )
+    refusal = coverage_decision_refusal(document, escalation, pass_number)
+    if refusal is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            refusal.code,
+            refusal.detail,
+            created_at,
+        )
+    admitted = decision_pass(run_dir, document, pass_number, response_file)
+    if isinstance(admitted, Failure):
+        return refuse(admitted.code, admitted.detail)
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    files = coverage_files(document)
+    if isinstance(files, Failure):
+        return refuse(files.code, files.detail)
+    previous: Mapping[str, Any] = {}
+    if pass_number == 2:
+        previous = escalation["projections"][0] if escalation.get("projections") else {}
+        if not _is_record(previous):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "coverage-decide",
+                "INVALID_TRANSITION",
+                "the second pass needs the state of the first one",
+                created_at,
+            )
+    questions = pass_questions(
+        {COVERAGE_QUESTION_ID: coverage_question(goal.value)}, previous, files.value, pass_number
+    )
+    projected = coverage_state(document, files.value, questions, pass_number, admitted.value.budget)
+    if isinstance(projected, Failure) and pass_number != 2:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            projected.code,
+            projected.detail,
+            created_at,
+        )
+    if pass_number == 2:
+        grown = second_pass_projection(previous, projected)
+        if isinstance(grown, SecondPassRefused):
+            stage = pass_two_stage(pass_number)
+            held = dict(record)
+            held["escalation"] = escalation_stage(escalation, stage, escalation["projections"])
+            return commit_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "coverage-decide",
+                document["state"],
+                "rejected",
+                grown.code,
+                None,
+                second_pass_refused_reason(grown, stage),
+                (),
+                created_at,
+                updates={"coverageDecision": held},
+                status=1,
+            )
+        projection = grown.value
+    else:
+        projection = projection_document(projected.value)
+    built = build_request(
+        admitted.value.config.source,
+        admitted.value.config.model,
+        str(projection["state"]),
+        questions,
+        pass_number,
+    )
+    if isinstance(built, Failure):
+        return refuse(built.code, built.detail)
+    decided = decide(
+        built.value, admitted.value.threshold, decision_transport(response_file, admitted.value.config)
+    )
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    projections = list(escalation["projections"]) + [projection]
+    stage = pass_two_stage(pass_number)
+    updated = dict(record)
+    updated["escalation"] = escalation_stage(escalation, stage, projections)
+    if isinstance(decided, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            document["state"],
+            "rejected",
+            decided.code,
+            None,
+            "the output of pass "
+            + str(pass_number)
+            + " of the coverage question was not readable: "
+            + decided.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts, "coverageDecision": updated},
+            status=1,
+        )
+    if decided.value.labels[COVERAGE_QUESTION_ID] == "allow":
+        allowed = dict(updated)
+        allowed["status"] = "allowed"
+        allowed["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
+        allowed["escalation"] = escalation_stage(escalation, "authorized", projections)
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            document["state"],
+            "advanced",
+            None,
+            None,
+            "the seat allowed the coverage of the approved plan by the goal, so the run executes",
+            (),
+            created_at,
+            updates={"attempts": attempts, "coverageDecision": allowed},
+            decision=decided.value.as_document(),
+        )
+    if decided.value.labels[COVERAGE_QUESTION_ID] == "deny":
+        denied = dict(updated)
+        denied["status"] = "denied"
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "coverage-decide",
+            "failed",
+            "rejected",
+            "CONFIRMATION_DENIED",
+            None,
+            "the seat denied the coverage of the approved plan by the goal, so the run closes before any check",
+            (),
+            created_at,
+            updates={"attempts": attempts, "coverageDecision": denied, "verdict": "failed"},
+            status=1,
+            decision=decided.value.as_document(),
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "coverage-decide",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        None,
+        "pass "
+        + str(pass_number)
+        + " of the coverage question left the seat's answer to "
+        + stage
+        + ", and the run executes nothing yet",
+        (),
+        created_at,
+        updates={"attempts": attempts, "coverageDecision": updated},
+        status=1,
+        decision=decided.value.as_document(),
+    )
 
 
 def command_plan_decide(
@@ -5574,19 +6386,10 @@ def plan_decide_locked(
         return reject_transition(
             run_dir, document, request_id, payload_sha256, "plan-decide", paths.code, paths.detail, created_at
         )
-    environment = decision_environment(run_dir, document)
-    if isinstance(environment, Failure):
-        return refuse(environment.code, environment.detail)
-    budget = state_budget(environment.value, pass_number)
-    if isinstance(budget, Failure):
-        return refuse(budget.code, budget.detail)
-    config = config_from_environment(environment.value, response_file is not None)
-    if isinstance(config, Failure):
-        return refuse(config.code, config.detail)
-    threshold = threshold_for(config.value, PLAN_KIND)
-    if isinstance(threshold, Failure):
-        return refuse(threshold.code, threshold.detail)
     open_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    admitted = decision_pass(run_dir, document, pass_number, response_file)
+    if isinstance(admitted, Failure):
+        return refuse(admitted.code, admitted.detail)
     git = SubprocessGitRunner(document["repo"]["dir"])
     previous: Mapping[str, Any] = {}
     if pass_number == 2:
@@ -5602,16 +6405,13 @@ def plan_decide_locked(
                 "the second pass needs the state of the first one",
                 created_at,
             )
-        omitted, patches = omission_patches(previous, plan_diff(document, paths.value, git))
-        questions = {
-            question_id: second_pass_question(
-                plan_question(question_id, document, paths.value), omitted, patches
-            )
-            for question_id in open_ids
-        }
-    else:
-        questions = plan_questions(open_ids, document, paths.value)
-    projected = plan_state(document, paths.value, git, budget.value, questions, pass_number)
+    files = plan_diff(document, paths.value, git)
+    questions = pass_questions(
+        plan_questions(open_ids, document, paths.value), previous, files, pass_number
+    )
+    projected = plan_state(
+        document, paths.value, files, admitted.value.budget, questions, pass_number
+    )
     if isinstance(projected, Failure) and pass_number != 2:
         return reject_transition(
             run_dir, document, request_id, payload_sha256, "plan-decide", projected.code, projected.detail, created_at
@@ -5644,11 +6444,17 @@ def plan_decide_locked(
     else:
         projection = projection_document(projected.value)
     built = build_request(
-        config.value.source, config.value.model, str(projection["state"]), questions, pass_number
+        admitted.value.config.source,
+        admitted.value.config.model,
+        str(projection["state"]),
+        questions,
+        pass_number,
     )
     if isinstance(built, Failure):
         return refuse(built.code, built.detail)
-    decided = decide(built.value, threshold.value, decision_transport(response_file, config.value))
+    decided = decide(
+        built.value, admitted.value.threshold, decision_transport(response_file, admitted.value.config)
+    )
     attempts = dict(document["attempts"])
     attempts["decision"] += 1
     projections = list(escalation["projections"]) + [projection]
@@ -5747,8 +6553,8 @@ def command_decision_analyst(
     created_at: str,
 ) -> Outcome:
     """Record the recommendation of the analyst over the questions a scope holds open."""
-    if scope not in ("plan", "operation"):
-        return refuse(None, "--scope takes plan or operation, got " + repr(scope))
+    if scope not in ("plan", "operation", "coverage"):
+        return refuse(None, "--scope takes plan, operation or coverage, got " + repr(scope))
     return with_lock(
         run_dir,
         lambda directory: analyst_locked(
@@ -5776,6 +6582,8 @@ def analyst_locked(
     document = opened.value
     if scope == "operation":
         return analyst_operation(document, run_dir, recommendation, request_id, expected_revision, created_at)
+    if scope == "coverage":
+        return analyst_coverage(document, run_dir, recommendation, request_id, expected_revision, created_at)
     return analyst_plan(document, run_dir, recommendation, request_id, expected_revision, created_at)
 
 
@@ -5952,6 +6760,145 @@ def analyst_operation(
     )
 
 
+def analyst_coverage(
+    document: Mapping[str, Any],
+    run_dir: str,
+    recommendation: Pass[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the analyst rows of the coverage question the first two passes left open."""
+    record = document.get("coverageDecision") if _is_record(document.get("coverageDecision")) else None
+    escalation = (
+        record["escalation"]
+        if record is not None and _is_record(record.get("escalation"))
+        else escalation_record()
+    )
+    recommendation_sha256 = sha256_hex(recommendation.value)
+    payload_sha256 = request_payload(
+        "decision-analyst",
+        {
+            "scope": "coverage",
+            "goalSha256": document["goalSha256"],
+            "planSha256": document["approvedPlanSha256"],
+            "recommendationSha256": recommendation_sha256,
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-analyst", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if record is None or escalation.get("stage") != "analyst":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "INVALID_TRANSITION",
+            "the coverage question is not open for an analyst: it is at "
+            + str(escalation.get("stage")),
+            created_at,
+        )
+    rows = read_recommendation(recommendation.value, (COVERAGE_QUESTION_ID,))
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    if isinstance(rows, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "rejected",
+            rows.code,
+            None,
+            "the analyst recommendation is not readable: " + rows.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts},
+            status=1,
+        )
+    labels = analyst_labels(rows.value)
+    analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
+    answered = dict(escalation)
+    answered["analyst"] = analyst_doc
+    held = dict(record)
+    if settled_label(labels) == "allow":
+        held["status"] = "allowed"
+        held["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
+        held["escalation"] = escalation_stage(
+            answered, "authorized", escalation["projections"]
+        )
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "advanced",
+            None,
+            None,
+            "the analyst allowed the coverage of the approved plan by the goal with verified evidence, so the run executes",
+            (),
+            created_at,
+            updates={"attempts": attempts, "coverageDecision": held},
+            decision=analyst_doc,
+        )
+    held["escalation"] = answered
+    if settled_label(labels) == "deny":
+        held["status"] = "denied"
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "failed",
+            "rejected",
+            "CONFIRMATION_DENIED",
+            None,
+            "the analyst denied the coverage of the approved plan by the goal, so the run closes before any check",
+            (),
+            created_at,
+            updates={"attempts": attempts, "coverageDecision": held, "verdict": "failed"},
+            status=1,
+            decision=analyst_doc,
+        )
+    answered["needsHuman"] = needs_human_block(
+        "coverage",
+        (COVERAGE_QUESTION_ID,),
+        request_id,
+        str(document["approvedPlanSha256"]),
+        analyst_doc,
+        created_at,
+    )
+    held["escalation"] = escalation_stage(answered, "human", escalation["projections"])
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-analyst",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        None,
+        "the analyst did not settle the coverage of the approved plan by the goal, so the coverage closes and the run waits for a person",
+        (),
+        created_at,
+        updates={"attempts": attempts, "coverageDecision": held},
+        status=1,
+        decision=analyst_doc,
+    )
+
+
 def analyst_plan(
     document: Mapping[str, Any],
     run_dir: str,
@@ -6067,8 +7014,8 @@ def command_decision_human(
     created_at: str,
 ) -> Outcome:
     """Record the escape a person signs after the run stopped for one."""
-    if scope not in ("plan", "operation"):
-        return refuse(None, "--scope takes plan or operation, got " + repr(scope))
+    if scope not in ("plan", "operation", "coverage"):
+        return refuse(None, "--scope takes plan, operation or coverage, got " + repr(scope))
     return with_lock(
         run_dir,
         lambda directory: human_locked(
@@ -6092,6 +7039,8 @@ def human_locked(
         return refuse(approval.code, approval.detail)
     if scope == "operation":
         return human_operation(run_dir, approval, request_id, expected_revision, created_at)
+    if scope == "coverage":
+        return human_coverage(run_dir, approval, plan_path, request_id, expected_revision, created_at)
     return human_plan(run_dir, approval, plan_path, request_id, expected_revision, created_at)
 
 
@@ -6190,6 +7139,135 @@ def human_operation(
     )
 
 
+def human_coverage(
+    run_dir: str,
+    approval: Pass[str],
+    plan_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the person who closed the coverage question the analyst did not settle."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    record = document.get("coverageDecision") if _is_record(document.get("coverageDecision")) else None
+    escalation = (
+        record["escalation"]
+        if record is not None and _is_record(record.get("escalation"))
+        else escalation_record()
+    )
+    new_plan: Optional[str] = None
+    if plan_path is not None:
+        plan = read_text(plan_path, "the approved plan")
+        if isinstance(plan, Refusal):
+            return refuse(plan.code, plan.detail)
+        new_plan = plan.value
+    payload_sha256 = request_payload(
+        "decision-human",
+        {
+            "scope": "coverage",
+            "goalSha256": document["goalSha256"],
+            "planSha256": None if new_plan is None else sha256_hex(new_plan),
+            "approvalSha256": sha256_hex(approval.value),
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    needs_human = escalation.get("needsHuman")
+    if record is None or escalation.get("stage") != "human" or not _is_record(needs_human):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            "INVALID_TRANSITION",
+            "the coverage does not wait for a person: it is at " + str(escalation.get("stage")),
+            created_at,
+        )
+    named = read_approval(approval.value, needs_human)
+    if isinstance(named, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            named.code,
+            named.detail,
+            created_at,
+        )
+    updated = dict(record)
+    updates: Dict[str, Any] = {}
+    if new_plan is not None:
+        new_sha256 = sha256_hex(new_plan)
+        if new_sha256 == document["approvedPlanSha256"]:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "decision-human",
+                "INVALID_TRANSITION",
+                "a wider plan needs an approved plan whose hash is not the one the run already sealed",
+                created_at,
+            )
+        updates["approvedPlanText"] = new_plan
+        updates["approvedPlanSha256"] = new_sha256
+        updates["coverageDecision"] = initial_coverage_decision(
+            document["goalSha256"], new_sha256
+        )
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            document["state"],
+            "advanced",
+            None,
+            None,
+            "a person replaced the approved plan and the coverage of the new plan returns to pending",
+            (),
+            created_at,
+            updates=updates,
+        )
+    approval_doc = {
+        "source": "human",
+        "labels": {COVERAGE_QUESTION_ID: "allow"},
+        "approvalSha256": sha256_hex(approval.value),
+        "recordedAt": created_at,
+    }
+    answered = escalation_stage(escalation, "authorized", escalation["projections"])
+    answered["human"] = approval_doc
+    updated["status"] = "allowed"
+    updated["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
+    updated["escalation"] = answered
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-human",
+        document["state"],
+        "advanced",
+        None,
+        None,
+        "a person allowed the coverage of the approved plan by the goal, so the run executes",
+        (),
+        created_at,
+        updates={"coverageDecision": updated},
+        decision=approval_doc,
+    )
+
+
 def human_plan(
     run_dir: str,
     approval: Pass[str],
@@ -6274,10 +7352,9 @@ def human_plan(
             )
         updates["approvedPlanText"] = new_plan
         updates["approvedPlanSha256"] = new_sha256
-        updates["approval"] = {
-            "approval": document["approval"]["approval"],
-            "approvedAt": created_at,
-        }
+        updates["coverageDecision"] = initial_coverage_decision(
+            document["goalSha256"], new_sha256
+        )
     approval_doc = {
         "source": "human",
         "labels": {question_id: "allow" for question_id in pending_ids},
@@ -6299,7 +7376,12 @@ def human_plan(
         "advanced",
         None,
         None,
-        "a person closed the batch of plan questions",
+        "a person closed the batch of plan questions"
+        + (
+            " and the coverage of the new approved plan returns to pending"
+            if new_plan is not None
+            else ""
+        ),
         (),
         created_at,
         updates=updates,
@@ -6772,20 +7854,37 @@ def verify_locked(
             changed.detail,
             created_at,
         )
-    ticket = step_ticket(document)
-    if isinstance(ticket, Failure):
+    scope = plan_scope(document)
+    if isinstance(scope, Failure):
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
             "verify",
-            ticket.code,
-            ticket.detail,
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "verify",
+            goal.code,
+            goal.detail,
             created_at,
         )
     policy = evaluate_path_policy(
-        PathPolicyInput(ticket.value.allowedPaths, ticket.value.contextPaths, changed.value)
+        PathPolicyInput(
+            scope.value.allowedPaths,
+            scope.value.contextPaths,
+            changed.value,
+            forbiddenPaths=goal.value.forbiddenPaths,
+        )
     )
     if not policy.ok:
         error = policy.error[0]
@@ -7031,13 +8130,16 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--repo", required=True, dest="repo")
     init.add_argument("--request", required=True, dest="request")
     init.add_argument("--plan", required=True, dest="plan")
+    init.add_argument("--goal", required=True, dest="goal")
     baseline = commands.add_parser("baseline", help="run the approved check on the clean base")
     implement_start = commands.add_parser(
         "implement-start", help="open the approved step and seal its dispatch"
     )
+    implement_start.add_argument("--step", required=True, type=int, dest="step_number")
     implement_record = commands.add_parser(
         "implement-record", help="seal a closed S7 report for the open step"
     )
+    implement_record.add_argument("--step", required=True, type=int, dest="step_number")
     implement_record.add_argument("--report", required=True, dest="report")
     guard = commands.add_parser("guard", help="measure the current attempt against its guards")
     guard.add_argument("--scope", required=True, dest="scope")
@@ -7067,6 +8169,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
     plan_decide.add_argument("--response-file", required=False, dest="response_file")
+    coverage_decide = commands.add_parser(
+        "coverage-decide", help="record one decision pass over the coverage of the approved plan"
+    )
+    coverage_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
+    coverage_decide.add_argument("--response-file", required=False, dest="response_file")
     decision_analyst = commands.add_parser(
         "decision-analyst", help="record the recommendation of the analyst"
     )
@@ -7101,6 +8208,7 @@ def build_parser() -> argparse.ArgumentParser:
         operation_decide,
         operation_execute,
         plan_decide,
+        coverage_decide,
         decision_analyst,
         decision_human,
     ):
@@ -7124,6 +8232,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.repo,
                 arguments.request,
                 arguments.plan,
+                arguments.goal,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -7138,6 +8247,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "implement-start":
             outcome = command_implement_start(
                 arguments.run_dir,
+                arguments.step_number,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -7145,6 +8255,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "implement-record":
             outcome = command_implement_record(
                 arguments.run_dir,
+                arguments.step_number,
                 arguments.report,
                 arguments.request_id,
                 arguments.expected_revision,
@@ -7240,6 +8351,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         elif arguments.command == "plan-decide":
             outcome = command_plan_decide(
+                arguments.run_dir,
+                arguments.pass_number,
+                arguments.response_file,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "coverage-decide":
+            outcome = command_coverage_decide(
                 arguments.run_dir,
                 arguments.pass_number,
                 arguments.response_file,

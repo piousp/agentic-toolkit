@@ -1,37 +1,39 @@
 # atelier run PR-1
 
-plan approval: approved
-plan approved at: 2026-01-01T00:00:00Z
 plan sha256: 2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4
+goal sha256: 6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4
+goal coverage: allowed
 plan area scope: skills/coding/pablo-atelier, tests/fixtures/pablo-atelier/pr-body
-step: 2
-ticket: PR-1
-ticket title: the verified ledger becomes a bounded body
-ticket objective: project a verified ledger into the pull request body behind a white list
-ticket allowed paths: skills/coding/pablo-atelier/scripts/atelier\_pr\_body.py, skills/coding/pablo-atelier/scripts/atelier\_machine.py
-ticket context paths: skills/coding/pablo-atelier/scripts/atelier\_kernel.py
-seam: S12 pr-body-contract
+sealed steps: 2
+step 1: seam S12 pr-body-contract
+  ticket: PR-1
+  ticket title: the verified ledger becomes a bounded body
+  ticket objective: project a verified ledger into the pull request body behind a white list
+step 2: seam S10 single-review
+  ticket: PR-2
+  ticket title: one review round covers the whole plan
+  ticket objective: review the whole plan once and repair it inside the same round
 
 ## baseline
 
 base commit: 1111111111111111111111111111111111111111
-baseline receipt: 2, outcome: advanced, code: none
+baseline receipt: 3, outcome: advanced, code: none
 baseline guard: passed (baseline)
 - baseline/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
 
 ## guards
 
-receipt 5: guard attempt passed, outcome advanced, code none
+receipt 6: guard attempt passed, outcome advanced, code none
 - workspace/passed: branch atelier/workflow at 2222222222222222222222222222222222222222, 1 file(s) against 1111111111111111111111111111111111111111
 - path-policy/passed: 1 file(s) inside the ticket scope
 - ticket-check/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
-receipt 10: review-record review-gate failed, outcome advanced, code none
+receipt 11: review-record review-gate failed, outcome advanced, code none
 - block-count/passed: 0 BLOCK item(s)
 - high-count/failed: 1 HIGH item(s)
 - medium-count/passed: 0 MEDIUM item(s)
 - verdict/failed: the review closed NEEDS WORK
 - agent-verdicts/passed: gating agents: none
-receipt 14: guard attempt passed, outcome advanced, code none
+receipt 15: guard attempt passed, outcome advanced, code none
 - workspace/passed: branch atelier/workflow at 3333333333333333333333333333333333333333, 2 file(s) against 2222222222222222222222222222222222222222
 - path-policy/passed: 2 file(s) inside the ticket scope
 - ticket-check/passed:
@@ -43,7 +45,7 @@ ok   atelier pr body T62: the same ledger produces the same body with no network
 stderr:
 none
 ```
-receipt 19: review-record review-gate passed, outcome advanced, code none
+receipt 20: review-record review-gate passed, outcome advanced, code none
 - block-count/passed: 0 BLOCK item(s)
 - high-count/passed: 0 HIGH item(s)
 - medium-count/passed: 0 MEDIUM item(s)
@@ -80,9 +82,9 @@ counts: BLOCK=0, HIGH=0, MEDIUM=0, LOW=1, NIT=2, GAP=0, QUESTION=1, FYI=0
 
 ## repairs
 
-repair 1 opened: revision 11
-repair 1 started: revision 12
-repair 1 recorded: revision 13
+repair 1 opened: revision 12
+repair 1 started: revision 13
+repair 1 recorded: revision 14
 repair 1 plan sha256: b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8
 repair 1 manifest sha256: 8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08
 repair 1 reports: 68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489
@@ -91,7 +93,7 @@ repair 2: none (0)
 
 ## decisions
 
-decision 1 (operation-decide, revision 7):
+decision 1 (operation-decide, revision 8):
   source: response-file
   model: not recorded (response-file)
   pass: 1
@@ -99,7 +101,7 @@ decision 1 (operation-decide, revision 7):
   question C-1: label allow, probabilities allow=0.9 deny=0.05
   requestSha256: b6c623bb33fa00148a5a5b689b2c9e46fa91e0212b2591aec16c23b0e42532aa
   responseSha256: 027800ba078e626b4010f881f577f7d331f4ef7d483a11b6168610517c2303e1
-decision 2 (operation-decide, revision 16):
+decision 2 (operation-decide, revision 17):
   source: response-file
   model: not recorded (response-file)
   pass: 1
@@ -107,7 +109,7 @@ decision 2 (operation-decide, revision 16):
   question C-2: label allow, probabilities allow=0.85 deny=0.1
   requestSha256: 94fde1a17d46a7f8f01a8affe9d7259ef82671e378bec61a37e2c062b131c0ab
   responseSha256: 52f3d96a9221bff176bbaa8abcfc6bdf522280f6379ce9b753bdcc32116d9e14
-decision 3 (operation-decide, revision 22):
+decision 3 (operation-decide, revision 23):
   source: response-file
   model: not recorded (response-file)
   pass: 1
@@ -118,7 +120,7 @@ decision 3 (operation-decide, revision 22):
 
 ## final verification
 
-verification receipt: 20, outcome: advanced, code: none
+verification receipt: 21, outcome: advanced, code: none
 verification guard: passed (verification)
 - path-policy/passed: 2 committed file(s) inside the approved paths
 - ticket-check/passed: python3 -m pytest tests/atelier/test\_pr\_body.py -q finished with exit 0
@@ -130,4 +132,4 @@ state: verified
 
 ## binding
 
-evidenceSha256: 130ec97646a06e188e714abd130a426c0c565a251226dfa918478e1762584795
+evidenceSha256: db224c1b73e17f76fc66e432a5578665ed9b7e3bca2f39168a4d17d6f541e7b2
