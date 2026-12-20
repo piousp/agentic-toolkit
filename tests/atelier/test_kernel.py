@@ -585,3 +585,25 @@ def test_every_defect_of_the_goal_block_is_goal_invalid():
             "T206: " + name + " gave " + repr(result)
         )
         assert defect in result.detail, "T206: " + name + " reported " + repr(result.detail)
+
+
+def test_the_steps_of_a_request_are_a_non_empty_array():
+    """atelier kernel T207: the steps of a request are a non-empty array"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    valid = json.loads(fixture("request-valid.json"))
+    for label, mutate in (
+        ("an empty steps list", lambda request: request.update({"steps": []})),
+        ("a steps object", lambda request: request.update({"steps": {}})),
+        (
+            "a renamed step key",
+            lambda request: request.update({"step": request.pop("steps")}),
+        ),
+    ):
+        request = json.loads(json.dumps(valid))
+        mutate(request)
+        refused = kernel.parse_run_request(json.dumps(request), plan, goal, identity)
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+            "T207: " + label + " gave " + repr(refused)
+        )
