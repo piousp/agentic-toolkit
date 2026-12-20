@@ -135,16 +135,18 @@ def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
     approved = check_of(("python3", "-V"), 1000)
     inside = kernel.contain_step(
         area,
+        (),
         ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
         approved,
         approved,
     )
     assert inside.ok is True, "T5: a contained step is " + repr(inside)
     assert inside.code is None, "T5: a contained step carries " + repr(inside.code)
-    at_area = kernel.contain_step(area, ("skills/coding/pablo-atelier",), approved, approved)
+    at_area = kernel.contain_step(area, (), ("skills/coding/pablo-atelier",), approved, approved)
     assert at_area.ok is True, "T5: the area path itself is " + repr(at_area)
     outside = kernel.contain_step(
         area,
+        (),
         (
             "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
             "skills/coding/pablo-atelier-evil/step.py",
@@ -160,6 +162,7 @@ def test_a_step_stays_inside_the_approved_area_and_uses_its_check():
     for argv, timeout in ((("python3", "-W"), 1000), (("python3", "-V"), 2000)):
         changed = kernel.contain_step(
             area,
+            (),
             ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
             check_of(argv, timeout),
             approved,
@@ -321,3 +324,105 @@ def test_a_goal_without_a_closed_complete_projection_is_goal_invalid():
             "T167: " + name + " gave " + repr(result)
         )
         assert defect in result.detail, "T167: " + name + " reported " + repr(result.detail)
+
+
+def test_a_step_stays_out_of_the_goal_forbidden_paths_and_off_its_check():
+    """atelier kernel T168: a step stays out of the goal forbidden paths and off its check"""
+
+    def check_of(argv, cwd, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=cwd, timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier", "tests/atelier")
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    goal_check = check_of(("python3", "-V"), ".", 1000)
+    contained = (
+        "skills/coding/pablo-atelier",
+        "skills/coding/pablo-atelier/scripts",
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+        "tests/atelier/test_kernel.py",
+    )
+    for path in contained:
+        accepted = kernel.contain_step(area, forbidden, (path,), goal_check, goal_check)
+        assert accepted.ok is True, "T168: the contained path " + path + " gave " + repr(accepted)
+        assert accepted.reason is None, (
+            "T168: the contained path " + path + " carries " + repr(accepted.reason)
+        )
+    refused = (
+        ("the sibling prefix", "skills/coding/pablo-atelier-evil/step.py", "pathOutsideGoal"),
+        ("a path outside the area", "scripts/check_repo.py", "pathOutsideGoal"),
+        ("the forbidden path", "skills/coding/pablo-atelier/references", "pathForbidden"),
+        (
+            "the descendant of a forbidden path",
+            "skills/coding/pablo-atelier/references/tests.md",
+            "pathForbidden",
+        ),
+    )
+    for name, path, reason in refused:
+        rejected = kernel.contain_step(area, forbidden, (path,), goal_check, goal_check)
+        assert rejected.ok is False, "T168: " + name + " gave " + repr(rejected)
+        assert rejected.code == "TICKET_OUTSIDE_GOAL", (
+            "T168: " + name + " carries " + repr(rejected.code)
+        )
+        assert rejected.reason == reason, "T168: " + name + " carries " + repr(rejected.reason)
+        assert rejected.paths == (path,), "T168: " + name + " blames " + repr(rejected.paths)
+    for name, step_check in (
+        ("argv", check_of(("python3", "-W"), ".", 1000)),
+        ("cwd", check_of(("python3", "-V"), "scripts", 1000)),
+        ("timeoutMs", check_of(("python3", "-V"), ".", 2000)),
+    ):
+        changed = kernel.contain_step(
+            area,
+            forbidden,
+            ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+            step_check,
+            goal_check,
+        )
+        assert changed.ok is False, "T168: the " + name + " change gave " + repr(changed)
+        assert changed.code == "TICKET_OUTSIDE_GOAL", (
+            "T168: the " + name + " change carries " + repr(changed.code)
+        )
+        assert changed.reason == "checkMismatch", (
+            "T168: the " + name + " change carries " + repr(changed.reason)
+        )
+        assert changed.paths == (), "T168: the " + name + " change blames " + repr(changed.paths)
+
+
+def test_the_containment_reason_names_the_boundary_the_step_crossed():
+    """atelier kernel T169: the containment reason names the boundary the step crossed"""
+
+    def check_of(argv, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier",)
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    check = check_of(("python3", "-V"), 1000)
+    crossed = kernel.contain_step(
+        area,
+        forbidden,
+        ("CHANGELOG.md", "skills/coding/pablo-atelier/references/tests.md"),
+        check,
+        check,
+    )
+    assert crossed.ok is False, "T169: the crossed step gave " + repr(crossed)
+    assert crossed.code == "TICKET_OUTSIDE_GOAL", (
+        "T169: the crossed step carries " + repr(crossed.code)
+    )
+    assert crossed.reason == "pathOutsideGoal", (
+        "T169: the crossed step carries " + repr(crossed.reason)
+    )
+    assert crossed.paths == ("CHANGELOG.md",), (
+        "T169: the crossed step blames " + repr(crossed.paths)
+    )
+    reordered = kernel.contain_step(
+        area,
+        forbidden,
+        ("skills/coding/pablo-atelier/references/tests.md", "CHANGELOG.md"),
+        check,
+        check,
+    )
+    assert reordered.ok is False and reordered.reason == "pathOutsideGoal", (
+        "T169: the reordered step gave " + repr(reordered)
+    )
+    assert reordered.paths == ("CHANGELOG.md",), (
+        "T169: the reordered step blames " + repr(reordered.paths)
+    )

@@ -620,21 +620,25 @@ def _is_contained(path: str, area_scope: Tuple[str, ...]) -> bool:
 
 
 def _same_check(left: TicketCheck, right: TicketCheck) -> bool:
-    """Return whether two checks run the same command with the same limit."""
-    return left.argv == right.argv and left.timeoutMs == right.timeoutMs
+    """Return whether two checks run the same command from the same root with the same limit."""
+    return left.argv == right.argv and left.cwd == right.cwd and left.timeoutMs == right.timeoutMs
 
 
 def contain_step(
     area_scope: Tuple[str, ...],
+    forbidden_paths: Tuple[str, ...],
     step_paths: Tuple[str, ...],
     step_check: TicketCheck,
-    approved_check: TicketCheck,
+    goal_check: TicketCheck,
 ) -> ContainmentResult:
-    """Return whether a step's paths stay in the approved area and its check is the approved one."""
+    """Return whether a step's paths stay in the goal area and its check is the goal one."""
     outside = tuple(path for path in step_paths if not _is_contained(path, area_scope))
     if outside:
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathOutsideGoal", outside)
-    if not _same_check(step_check, approved_check):
+    forbidden = tuple(path for path in step_paths if _is_contained(path, forbidden_paths))
+    if forbidden:
+        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathForbidden", forbidden)
+    if not _same_check(step_check, goal_check):
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "checkMismatch", ())
     return ContainmentResult(True, None, None, ())
 
