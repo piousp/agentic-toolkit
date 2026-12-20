@@ -195,6 +195,12 @@ def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tm
     for identifier, observation in criteria:
         assert identifier in task, "T174: the task names no " + identifier
         assert observation in task, "T174: the task drops the observation of " + identifier
+    for line in (
+        "areaScope: skills/coding/pablo-atelier, tests/atelier",
+        "forbiddenPaths: CHANGELOG.md, skills/coding/pablo-atelier/SKILL.md",
+        "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)",
+    ):
+        assert line in task, "T174: the task drops the line " + repr(line)
     assert list(tmp_path.iterdir()) == [], (
         "T174: the dispatch created " + repr([path.name for path in tmp_path.iterdir()])
     )
