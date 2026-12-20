@@ -2811,3 +2811,134 @@ def test_a_two_step_plan_with_its_own_paths_verifies_over_the_whole_plan_scope(r
     assert document["verdict"] == "verified", (
         "T201: the verification left the verdict " + repr(document["verdict"])
     )
+
+
+def test_implement_record_refuses_a_report_for_a_step_the_open_attempt_does_not_seal(run, tmp_path):
+    """atelier workflow T210: implement-record refuses a report for a step the open attempt does not seal"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T210: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, "T210: the step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "2",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2",
+    )
+    assert status == 1, (
+        "T210: the mismatched report exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "INVALID_TRANSITION", (
+        "T210: the mismatched report carries " + repr(receipt["code"])
+    )
+    assert "step 1" in receipt["reason"] and "step 2" in receipt["reason"], (
+        "T210: the mismatched report reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["attempt"]["reportSha256s"] == [], (
+        "T210: the mismatched report sealed " + repr(document["attempt"]["reportSha256s"])
+    )
+    assert document["state"] == "implementation-open", (
+        "T210: the mismatched report left " + repr(document["state"])
+    )
+
+
+def test_review_start_refuses_a_guarded_attempt_with_no_commit_receipt(run, tmp_path):
+    """atelier workflow T211: review-start refuses a guarded attempt with no commit receipt"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T211: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, "T211: the step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2",
+    )
+    assert status == 0, "T211: the report exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(
+        run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1"
+    )
+    assert status == 0, "T211: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T211: the passing guard left " + repr(document["state"])
+    )
+    assert not document["attempt"].get("commitReceipt"), (
+        "T211: the attempt already carries a commit receipt: " + repr(document["attempt"])
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 1, (
+        "T211: review-start without a commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "INVALID_TRANSITION", (
+        "T211: review-start without a commit carries " + repr(receipt["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["review"] is None, "T211: review-start without a commit sealed " + repr(document["review"])
+    assert document["attempts"]["review"] == 0, (
+        "T211: review-start without a commit counted " + repr(document["attempts"]["review"])
+    )
+
+
+def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_carry(
+    run, tmp_path
+):
+    """atelier workflow T212: repair-start refuses a manifest naming a step the sealed plan does not carry"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T212: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    for step in (1, 2):
+        implementation(run, ctx, step=step)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T212: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T212: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T212: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    manifest = repair_manifest(run, ctx, os.path.join(base, "three-steps.json"), numbers=(1, 2, 3))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T212: the three-step repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_INVALID", (
+        "T212: the three-step repair carries " + repr(receipt["code"])
+    )
+    assert "step 3" in receipt["reason"], (
+        "T212: the three-step repair reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T212: the three-step repair left " + repr(document["state"])
+    )
