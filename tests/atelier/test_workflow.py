@@ -384,6 +384,7 @@ def repair_manifest(
     dispatch="mode: tdd",
     number=1,
     resolved=None,
+    numbers=None,
 ):
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     plan = read_bytes(str(FIXTURES / plan_fixture))
@@ -391,7 +392,10 @@ def repair_manifest(
         hashlib.sha256(plan).hexdigest(),
         ctx["goalSha256"],
         git(ctx["repo"], "rev-parse", "HEAD"),
-        [intent_step(number, allowed, check_argv, dispatch=dispatch)],
+        [
+            intent_step(sealed, allowed, check_argv, dispatch=dispatch)
+            for sealed in (numbers or (number,))
+        ],
         (),
         "run-workflow",
     )
@@ -2541,3 +2545,83 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
             )
 
     assert len(commits) == 4, "T190: the two steps and the two repairs made " + repr(len(commits)) + " commits"
+
+
+def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
+    """atelier workflow T191: the repair manifest declares the steps it seals"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T191: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    for step in (1, 2):
+        implementation(run, ctx, step=step)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T191: the review of the whole plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T191: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T191: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    # The manifest names both steps of the plan and repair-start seals both of them.
+    manifest = repair_manifest(run, ctx, os.path.join(base, "two-steps.json"), numbers=(1, 2))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, "T191: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", (
+        "T191: the declared repair left " + repr(document["state"])
+    )
+    sealed = document["attempt"]["steps"]
+    assert [step["number"] for step in sealed] == [1, 2], (
+        "T191: the repair sealed " + repr(sealed)
+    )
+
+    # One report for two sealed steps is refused and seals nothing.
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 1), request_id="X-1"
+    )
+    assert status == 1, "T191: the one-report repair exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_INVALID", (
+        "T191: the one-report repair carries " + repr(receipt["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", (
+        "T191: the one-report repair left " + repr(document["state"])
+    )
+    assert document["attempt"]["reportSha256s"] == [], (
+        "T191: the one-report repair sealed " + repr(document["attempt"]["reportSha256s"])
+    )
+
+    # One report per sealed step is accepted.
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-2"
+    )
+    assert status == 0, (
+        "T191: the two-report repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-recorded", (
+        "T191: the two-report repair left " + repr(document["state"])
+    )
+    assert len(document["attempt"]["reportSha256s"]) == 2, (
+        "T191: the two-report repair sealed " + repr(document["attempt"]["reportSha256s"])
+    )
