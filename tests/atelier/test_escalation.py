@@ -59,32 +59,50 @@ def body(marker):
     return "\n".join(lines) + "\n"
 
 
-def request_document(plan_sha256, head, allowed, area, context, questions, run_id):
-    """The run request the escalation cases seal: one approved plan, one step and one workspace."""
+def goal_bytes(area, check_argv=("python3", "-V"), forbidden=()):
+    """The bytes of the goal document an escalation case admits its run against."""
+    block = {
+        "areaScope": list(area),
+        "forbiddenPaths": list(forbidden),
+        "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the escalation of one question closes without executing"}
+        ],
+    }
+    return (
+        "# Goal: the decision escalation of one run\n"
+        "\n"
+        "An escalation case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    ).encode("utf-8")
+
+
+def request_document(plan_sha256, head, allowed, area, context, questions, run_id, goal):
+    """The run request the escalation cases seal: one approved plan bound to one goal, one step and one workspace."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": list(area),
-            "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            "goalSha256": hashlib.sha256(goal).hexdigest(),
         },
-        "step": {
-            "number": 1,
-            "ticket": {
-                "id": "T-1",
-                "title": "decision escalation",
-                "objective": "close the escalation of one question",
-                "testIntent": "an unverified row never authorizes",
-                "allowedPaths": list(allowed),
-                "contextPaths": list(context),
-                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
-            },
-            "dispatch": "mode: tdd",
-            "seam": "S8 decision-escalation",
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": "T-1",
+                    "title": "decision escalation",
+                    "objective": "close the escalation of one question",
+                    "testIntent": "an unverified row never authorizes",
+                    "allowedPaths": list(allowed),
+                    "contextPaths": list(context),
+                    "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+                },
+                "dispatch": "mode: tdd",
+                "seam": "S8 decision-escalation",
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": list(questions),
         "operations": [],
@@ -130,11 +148,15 @@ def open_run(
     plan_path = os.path.join(directory, "approved-plan.md")
     with open(plan_path, "wb") as handle:
         handle.write(plan)
+    goal = goal_bytes(area)
+    goal_path = os.path.join(directory, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
     request_path = os.path.join(directory, "request.json")
     write_json(
         request_path,
         request_document(
-            hashlib.sha256(plan).hexdigest(), head, allowed, area, context, questions, "run-escalation"
+            hashlib.sha256(plan).hexdigest(), head, allowed, area, context, questions, "run-escalation", goal
         ),
     )
     run_dir = os.path.join(directory, "run")
@@ -149,6 +171,8 @@ def open_run(
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -157,7 +181,32 @@ def open_run(
     assert status == 0, (
         "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
     )
-    return {"base": directory, "repo": repo, "run": run_dir, "head": head, "plan": plan_path}
+    ctx = {"base": directory, "repo": repo, "run": run_dir, "head": head, "plan": plan_path}
+    coverage_of(run, ctx)
+    return ctx
+
+
+def coverage_of(run, ctx, request_id="C-0"):
+    """Answer the coverage question of the run with the allow the seat signed, so execution may open."""
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("coverage-response-allow.json"),
+        request_id=request_id,
+    )
+    assert status == 0, (
+        "the coverage of the run does not open: coverage-decide exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    return json.loads(output)
 
 
 def escalated_run(
@@ -169,7 +218,9 @@ def escalated_run(
     ctx = open_run(run, monkeypatch, base, name, first_bytes, second_bytes, files=files)
     status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
     assert status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
     assert status == 0, (
         "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -177,6 +228,8 @@ def escalated_run(
         run,
         ctx["run"],
         "implement-record",
+        "--step",
+        "1",
         "--report",
         fixture("workflow-report-done.md"),
         request_id="I-2",
@@ -414,7 +467,7 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_carries_m
         "T47: the allowed labels are " + repr(receipt["decision"]["labels"])
     )
     document = document_of(allowed["run"])
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T47: the allowed first pass spent " + repr(document["attempts"]["decision"])
     )
     assert escalation_of(document)["stage"] == "authorized", (
@@ -432,7 +485,7 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_carries_m
     assert code_of(output) == "INVALID_TRANSITION", (
         "T47: the second pass after an allow carries " + repr(code_of(output))
     )
-    assert document_of(allowed["run"])["attempts"]["decision"] == 1, (
+    assert document_of(allowed["run"])["attempts"]["decision"] == 2, (
         "T47: the refused second pass spent a call"
     )
 
@@ -444,7 +497,7 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_carries_m
     assert code_of(output) == "CONFIRMATION_DENIED", (
         "T47: the denied first pass carries " + repr(code_of(output))
     )
-    assert document_of(denied["run"])["attempts"]["decision"] == 1, (
+    assert document_of(denied["run"])["attempts"]["decision"] == 2, (
         "T47: the denial spent a second call"
     )
 
@@ -508,7 +561,7 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_carries_m
     assert len(patches) > len(first["includedFiles"]), (
         "T47: the second state carries " + repr(sorted(patches))
     )
-    assert document["attempts"]["decision"] == 2, (
+    assert document["attempts"]["decision"] == 3, (
         "T47: the two passes spent " + repr(document["attempts"]["decision"])
     )
     assert escalation["stage"] == "authorized", (
@@ -746,7 +799,7 @@ def test_a_malformed_output_is_auditable_through_the_escalation(run, tmp_path, m
     assert len(escalation_of(document)["projections"]) == 2, (
         "T50: the two malformed passes collected " + repr(escalation_of(document)["projections"])
     )
-    assert document["attempts"]["decision"] == 2, (
+    assert document["attempts"]["decision"] == 3, (
         "T50: the two malformed passes spent " + repr(document["attempts"]["decision"])
     )
     assert document["pendingOperation"]["intent"] is None, (
@@ -769,7 +822,9 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
     assert status == 0, (
         "T51: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-0")
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-0"
+    )
     assert status == 1, (
         "T51: implement-start before the batch exited " + str(status) + ": " + repr(output)
     )
@@ -795,7 +850,7 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
         "T51: the first batch pass carries " + repr(code_of(output))
     )
     document = document_of(ctx["run"])
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T51: the first batch spent " + repr(document["attempts"]["decision"])
     )
     decision = document["planDecision"]
@@ -827,7 +882,7 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
         "T51: the second batch pass exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     document = document_of(ctx["run"])
-    assert document["attempts"]["decision"] == 2, (
+    assert document["attempts"]["decision"] == 3, (
         "T51: the second batch spent " + repr(document["attempts"]["decision"])
     )
     decision = document["planDecision"]
@@ -859,10 +914,12 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
     assert code_of(output) == "INVALID_TRANSITION", (
         "T51: the second batch carries " + repr(code_of(output))
     )
-    assert document_of(ctx["run"])["attempts"]["decision"] == 2, (
+    assert document_of(ctx["run"])["attempts"]["decision"] == 3, (
         "T51: the second batch spent a call"
     )
-    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
     assert status == 0, (
         "T51: implement-start after the batch exited "
         + str(status)
@@ -885,7 +942,7 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
     assert code_of(output) == "INVALID_TRANSITION", (
         "T51: the later batch carries " + repr(code_of(output))
     )
-    assert document_of(ctx["run"])["attempts"]["decision"] == 2, (
+    assert document_of(ctx["run"])["attempts"]["decision"] == 3, (
         "T51: the later batch spent a call"
     )
 
@@ -923,7 +980,7 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
     assert code_of(output) == "TICKET_OUTSIDE_GOAL", (
         "T51: the context path batch carries " + repr(code_of(output))
     )
-    assert document_of(outside["run"])["attempts"]["decision"] == 0, (
+    assert document_of(outside["run"])["attempts"]["decision"] == 1, (
         "T51: the context path batch spent a call"
     )
 
@@ -1005,14 +1062,25 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_a_wider_plan_
     assert document["approvedPlanText"] == widened_plan.decode("utf-8"), (
         "T51: the approved plan text is " + repr(document["approvedPlanText"][:40])
     )
-    status, output, error = change(run, widened["run"], "implement-start", request_id="I-1")
-    assert status == 0, (
+    assert document["coverageDecision"]["status"] == "pending", (
+        "T51: the new plan bytes left the coverage " + repr(document["coverageDecision"]["status"])
+    )
+    status, output, error = change(
+        run, widened["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 1, (
         "T51: implement-start after the human plan exited "
         + str(status)
         + ": "
         + repr(output)
         + " "
         + repr(error)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T51: implement-start after the human plan carries " + repr(code_of(output))
+    )
+    assert document_of(widened["run"])["attempts"]["implementation"] == 0, (
+        "T51: implement-start after the human plan opened an attempt"
     )
 
 
@@ -1037,7 +1105,7 @@ def test_a_second_pass_that_adds_no_evidence_is_refused_without_spending_the_cal
     assert escalation_of(document)["stage"] == "pass-2", (
         "T52: the escalation is " + repr(escalation_of(document)["stage"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T52: the first pass spent " + repr(document["attempts"]["decision"])
     )
     revision = document["revision"]
@@ -1063,7 +1131,7 @@ def test_a_second_pass_that_adds_no_evidence_is_refused_without_spending_the_cal
     assert document["state"] == "guarded", (
         "T52: the rejection left the run in " + repr(document["state"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T52: the refused second pass spent " + repr(document["attempts"]["decision"])
     )
     assert len(document["pendingOperation"]["decisions"]) == 1, (
@@ -1125,7 +1193,7 @@ def test_a_second_pass_that_cannot_grow_hands_the_operation_to_the_analyst_witho
         "T122: the refused second pass leaves the escalation at "
         + repr(escalation_of(document)["stage"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T122: the refused second pass spent " + repr(document["attempts"]["decision"])
     )
     assert len(escalation_of(document)["projections"]) == 1, (
@@ -1247,7 +1315,7 @@ def test_a_plan_question_no_second_pass_can_enlarge_is_answered_by_the_analyst(
     assert decision["labels"] == {"Q-2": "allow"}, (
         "T123: the refusal changed the settled labels to " + repr(decision["labels"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T123: the refused batch spent " + repr(document["attempts"]["decision"])
     )
     assert len(decision["escalation"]["projections"]) == 1, (
@@ -1440,7 +1508,7 @@ def test_a_second_pass_whose_projection_exceeds_the_frozen_budget_hands_the_oper
     assert escalation_of(document)["stage"] == "pass-2", (
         "T125: the escalation is " + repr(escalation_of(document)["stage"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T125: the first pass spent " + repr(document["attempts"]["decision"])
     )
     revision = document["revision"]
@@ -1466,7 +1534,7 @@ def test_a_second_pass_whose_projection_exceeds_the_frozen_budget_hands_the_oper
     assert document["state"] == "guarded", (
         "T125: the refusal left the run in " + repr(document["state"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T125: the refused second pass spent " + repr(document["attempts"]["decision"])
     )
     assert len(escalation_of(document)["projections"]) == 1, (
@@ -1587,7 +1655,7 @@ def test_a_plan_question_whose_second_pass_cannot_be_projected_is_answered_by_th
     assert decision["labels"] == {"Q-2": "allow"}, (
         "T126: the refusal changed the settled labels to " + repr(decision["labels"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T126: the refused batch spent " + repr(document["attempts"]["decision"])
     )
     assert len(decision["escalation"]["projections"]) == 1, (
@@ -1634,9 +1702,10 @@ def test_a_first_plan_pass_the_frozen_budget_cannot_hold_is_refused_with_the_cod
     """atelier escalation T127: a first plan pass the frozen budget cannot hold is refused with the code the projection carries and pays no call"""
     escalation_environment(monkeypatch)
     base = str(tmp_path)
-    # The first budget is frozen at one byte, below what the metadata and the questions weigh
-    # together, so pass 1 can never be projected and no byte of evidence enters it.
-    ctx = open_run(run, monkeypatch, base, "first-budget", first_bytes=1, questions=("Q-1", "Q-2"))
+    # The first budget holds the metadata and the single coverage question, and stays below
+    # what the metadata and the two plan questions weigh together, so the plan batch pass 1
+    # can never be projected and no byte of evidence enters it.
+    ctx = open_run(run, monkeypatch, base, "first-budget", first_bytes=600, questions=("Q-1", "Q-2"))
     status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
     assert status == 0, (
         "T127: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -1676,7 +1745,7 @@ def test_a_first_plan_pass_the_frozen_budget_cannot_hold_is_refused_with_the_cod
     assert document["planDecision"] is None, (
         "T127: the refusal recorded a batch decision: " + repr(document["planDecision"])
     )
-    assert document["attempts"]["decision"] == 0, (
+    assert document["attempts"]["decision"] == 1, (
         "T127: the refused first pass spent " + repr(document["attempts"]["decision"])
     )
 
@@ -1689,7 +1758,7 @@ def test_the_plan_question_carries_the_area_the_branch_the_base_and_the_step_and
         "runId": "run-t158",
         "state": "baselined",
         "approvedPlanSha256": "d" * 64,
-        "request": {"step": {"number": 3, "ticket": {}, "dispatch": "mode: tdd", "seam": "S8"}},
+        "request": {"steps": [{"number": 3, "ticket": {}, "dispatch": "mode: tdd", "seam": "S8"}]},
         "repo": {"branch": "run-branch", "head": "1" * 40},
         "workspace": {"baseCommit": BASE},
     }
@@ -1806,7 +1875,7 @@ def test_the_plan_batch_decides_at_the_plan_family_threshold(run, tmp_path, monk
     assert batch["escalation"]["stage"] == "pass-2", (
         "T163: the uncertain batch is at " + repr(batch["escalation"]["stage"])
     )
-    assert document["attempts"]["decision"] == 1, (
+    assert document["attempts"]["decision"] == 2, (
         "T163: the batch pass spent " + repr(document["attempts"]["decision"])
     )
 

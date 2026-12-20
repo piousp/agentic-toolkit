@@ -1448,23 +1448,38 @@ def current_step_number(document: Mapping[str, Any]) -> Optional[int]:
     return number
 
 
-def sealed_step(
-    document: Mapping[str, Any], number: Optional[int] = None
-) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Return one sealed step of the plan by its number, or the step the run is on."""
+def sealed_steps(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return every sealed step of the plan, in the order the sealed request declares them."""
     request = document.get("request")
     steps = request.get("steps") if _is_record(request) else None
     if not isinstance(steps, list) or not steps:
         return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
-    wanted = current_step_number(document) if number is None else number
+    rows: List[Mapping[str, Any]] = []
     for row in steps:
         if not _is_record(row):
-            continue
-        if wanted is not None and row.get("number") != wanted:
-            continue
+            return Failure(
+                "STORE_INCONSISTENT", "the sealed request carries a step that is not a record"
+            )
         for key in ("number", "ticket", "dispatch", "seam"):
             if key not in row:
                 return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
+        rows.append(row)
+    return Pass(tuple(rows))
+
+
+def sealed_step(
+    document: Mapping[str, Any], number: Optional[int] = None
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return one sealed step of the plan by its number, or the step the run is on."""
+    steps = sealed_steps(document)
+    if isinstance(steps, Failure):
+        return steps
+    wanted = current_step_number(document) if number is None else number
+    for row in steps.value:
+        if wanted is not None and row.get("number") != wanted:
+            continue
         return Pass(row)
     if wanted is None:
         return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
@@ -5795,14 +5810,32 @@ def contained_in(path: str, roots: Sequence[str]) -> bool:
     )
 
 
+def sealed_ticket_paths(
+    document: Mapping[str, Any], key: str
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return one ticket path list of every sealed step, in the order the steps declare them."""
+    steps = sealed_steps(document)
+    if isinstance(steps, Failure):
+        return steps
+    paths: List[str] = []
+    for row in steps.value:
+        ticket = row.get("ticket")
+        for path in repository_paths(ticket.get(key) if _is_record(ticket) else None):
+            if path not in paths:
+                paths.append(path)
+    return Pass(tuple(paths))
+
+
 def plan_extension_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
-    """Return the paths a plan answer may choose: the goal area, never a context path."""
+    """Return the paths a plan answer may choose: the goal area, never a sealed context path."""
     projection = goal_projection(document)
     if isinstance(projection, Failure):
         return projection
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
     area = repository_paths(list(projection.value.areaScope))
-    context = repository_paths(document["request"]["step"]["ticket"]["contextPaths"])
-    return Pass(tuple(path for path in area if not contained_in(path, context)))
+    return Pass(tuple(path for path in area if not contained_in(path, context.value)))
 
 
 def plan_batch_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
@@ -5810,21 +5843,21 @@ def plan_batch_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]]
     extension = plan_extension_paths(document)
     if isinstance(extension, Failure):
         return extension
-    sealed = sealed_step(document)
-    if isinstance(sealed, Failure):
-        return sealed
-    ticket = sealed.value.get("ticket")
-    declared = repository_paths(ticket.get("allowedPaths") if _is_record(ticket) else None)
-    context = repository_paths(document["request"]["step"]["ticket"]["contextPaths"])
+    declared = sealed_ticket_paths(document, "allowedPaths")
+    if isinstance(declared, Failure):
+        return declared
+    context = sealed_ticket_paths(document, "contextPaths")
+    if isinstance(context, Failure):
+        return context
     outside = tuple(
         path
-        for path in declared
-        if not contained_in(path, extension.value) or contained_in(path, context)
+        for path in declared.value
+        if not contained_in(path, extension.value) or contained_in(path, context.value)
     )
     if outside:
         return Failure(
             "TICKET_OUTSIDE_GOAL",
-            "the approved step declares " + ", ".join(outside) + ", which a plan answer can never choose",
+            "the approved plan declares " + ", ".join(outside) + ", which a plan answer can never choose",
         )
     return extension
 

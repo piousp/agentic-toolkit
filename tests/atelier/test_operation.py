@@ -135,34 +135,64 @@ def review_work(ctx, round_number=1, items="workflow-items-clean.json"):
     return work
 
 
+def goal_bytes(area, check_argv, forbidden=()):
+    """The bytes of the goal document an operation case admits its run against."""
+    block = {
+        "areaScope": list(area),
+        "forbiddenPaths": list(forbidden),
+        "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "a guarded operation runs only after its guard and decision"}
+        ],
+    }
+    return (
+        "# Goal: the guarded operations of one plan\n"
+        "\n"
+        "An operation case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    ).encode("utf-8")
+
+
 def request_document(
-    plan_sha256, head, check_argv, allowed, area, dispatch, seam, run_id, operations=(), context=()
+    plan_sha256,
+    head,
+    check_argv,
+    allowed,
+    area,
+    dispatch,
+    seam,
+    run_id,
+    operations=(),
+    context=(),
+    goal=None,
 ):
-    """The run request the operation cases seal: one approved plan, one step and one workspace."""
+    """The run request the operation cases seal: one approved plan bound to one goal, one step and one workspace."""
+    if goal is None:
+        goal = goal_bytes(area, check_argv)
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": list(area),
-            "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+            "goalSha256": hashlib.sha256(goal).hexdigest(),
         },
-        "step": {
-            "number": 1,
-            "ticket": {
-                "id": "T-1",
-                "title": "guarded operations",
-                "objective": "close the guarded operations",
-                "testIntent": "a red guard stops the operation",
-                "allowedPaths": list(allowed),
-                "contextPaths": list(context),
-                "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
-            },
-            "dispatch": dispatch,
-            "seam": seam,
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": "T-1",
+                    "title": "guarded operations",
+                    "objective": "close the guarded operations",
+                    "testIntent": "a red guard stops the operation",
+                    "allowedPaths": list(allowed),
+                    "contextPaths": list(context),
+                    "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
+                },
+                "dispatch": dispatch,
+                "seam": seam,
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": [],
         "operations": [dict(operation) for operation in operations],
@@ -201,6 +231,10 @@ def open_run(
     plan_path = os.path.join(base, "approved-plan.md")
     with open(plan_path, "wb") as handle:
         handle.write(plan)
+    goal = goal_bytes(tuple(dict.fromkeys(tuple(area) + tuple(allowed))), check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
     manifest = request_document(
         hashlib.sha256(plan).hexdigest(),
         head,
@@ -212,6 +246,7 @@ def open_run(
         "run-operation",
         operations,
         context,
+        goal,
     )
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
@@ -227,6 +262,8 @@ def open_run(
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        goal_path,
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -235,7 +272,32 @@ def open_run(
     assert status == 0, (
         "the fixture run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
     )
-    return {"base": base, "repo": repo, "run": run_dir, "head": head, "request": manifest, "plan": plan_path}
+    ctx = {"base": base, "repo": repo, "run": run_dir, "head": head, "request": manifest, "plan": plan_path}
+    coverage_of(run, ctx)
+    return ctx
+
+
+def coverage_of(run, ctx):
+    """Answer the coverage question of the run with the allow the seat signed, so execution may open."""
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        request_id="C-0",
+    )
+    assert status == 0, (
+        "the coverage of the run does not open: coverage-decide exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    return json.loads(output)
 
 
 def response_file(base, name, probabilities):
@@ -266,7 +328,9 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
     assert status == 0, (
         "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = change(run, ctx["run"], "implement-start", request_id="I-1")
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
     assert status == 0, (
         "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -274,6 +338,8 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
         run,
         ctx["run"],
         "implement-record",
+        "--step",
+        "1",
         "--report",
         str(FIXTURES / "workflow-report-done.md"),
         request_id="I-2",
@@ -1914,7 +1980,6 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
             "S7 guarded-operations",
             "run-operation",
         )
-        document["step"]["number"] = 1
         document["resolvedFindings"] = resolved
         return document
 

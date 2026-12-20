@@ -212,7 +212,7 @@ def open_plan(run, base, check_argv, area, questions, steps):
     return ctx
 
 
-def coverage_of(run, ctx):
+def coverage_of(run, ctx, request_id="C-1"):
     """Answer the coverage question of a run with the allow the seat signed, so execution may open."""
     status, output, error = change(
         run,
@@ -222,7 +222,7 @@ def coverage_of(run, ctx):
         "1",
         "--response-file",
         str(FIXTURES / "coverage-response-allow.json"),
-        request_id="C-1",
+        request_id=request_id,
     )
     assert status == 0, (
         "the coverage of the run does not open: coverage-decide exited "

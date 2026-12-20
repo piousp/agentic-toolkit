@@ -799,7 +799,28 @@ def test_a_run_whose_configuration_was_frozen_at_init_reaches_its_baseline(run, 
         "T112: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
     status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "1"
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        "1",
+    )
+    assert status == 0, (
+        "T112: the coverage of the run exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-2", "--expected-revision", "2"
     )
     assert status == 0, (
         "T112: the baseline exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
