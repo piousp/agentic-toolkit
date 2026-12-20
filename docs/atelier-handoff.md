@@ -6,10 +6,10 @@ plans) lives in the session worklog outside this repository; this file is the po
 
 ## What this branch adds over main
 
-- `skills/coding/pablo-atelier/`: the skill and its four scripts (kernel, decision seat, machine,
-  pr-body projection). A run drives one approved plan step through a closed document: init,
-  baseline, plan questions, implementation, objective guards (area, context, check), a commit
-  decided by the decision seat, a review round through `pablo-code-review`, up to two repair
+- `skills/coding/pablo-atelier/`: the skill and its five scripts (kernel, goal stage, decision seat,
+  machine, pr-body projection). A run drives one approved plan through a closed document: init from
+  the goal and the plan, the coverage of the plan by the goal, baseline, plan questions, each sealed
+  step guarded and committed on its own, one review round over the committed range, up to two repair
   cycles, verify and complete, plus the closed operations commit, delete, push, rebase,
   global-install and open-pr.
 - `skills/coding/pablo-code-review/`, the three review agents and the decision-seat rules the
@@ -63,6 +63,35 @@ plans) lives in the session worklog outside this repository; this file is the po
 | AC-17 | completed/verified | closes B1 (`84c05cf`) in place; suite at 1314 cases |
 | AC-18 | completed/verified, one repair | D32 steps 2 to 4 in one step (`1b28152`, `37aa30f`); round 1 left 2 HIGH + 6 MEDIUM and one repair cleared them |
 
+## B, the authority in the goal
+
+Implemented on the branch `atelier/plan-b`, in eleven steps from the plan kept beside the session
+worklog. The contract it publishes:
+
+- `goal.md` is the authority: one `atelier-goal` fenced block closed to `areaScope`, `forbiddenPaths`,
+  `check` and the contiguous `SC-<n>`, read by `parse_goal`, with `GOAL_INVALID` for any defect and the
+  human goal gate outside the run.
+- Schema 2 is the only request shape: `approvedPlan` is `{sha256, goalSha256}` and carries `steps`,
+  schema 1 is refused with `SCHEMA_UNSUPPORTED`, and the free `approval` field is gone from the
+  request and from the run document, which now seals `goalText`, `goalSha256` and `coverageDecision`.
+- Every step is contained by the goal as well as by its ticket: paths inside `areaScope`, out of
+  `forbiddenPaths`, and the goal check in `argv`, `cwd` and `timeoutMs`, or `TICKET_OUTSIDE_GOAL` with
+  the reason before any run artifact exists. Repairs pass the same two containments.
+- The coverage of the plan by the goal is one question, `goal-coverage` in the `plan` family, decided
+  over `goal.md` and `approved-plan.md`: `allow` seals the execution, `deny` fails the run with
+  `CONFIRMATION_DENIED`, `uncertain` escalates to pass 2, to the analyst and to a terminal close with
+  `needsHuman` and the resume command `decision-human --scope coverage`, and a plan replaced by new
+  bytes returns the coverage to `pending`.
+- One run is one approved plan: `implement-start --step N` and `implement-record --step N` open the
+  sealed steps in order, each with its own guard and commit, and one review round reads
+  `<baseCommit>..<head>` with the two-repair budget applied to that round.
+- `scripts/atelier_goal.py` adds the read-only `plan-dispatch --goal FILE`, the offline dispatch the
+  coordinator hands to `code-planner`; the planners' `O<n>` options are consumed as given.
+
+The cases that pin it run from T166 to T195 under `tests/atelier/`, over the goal fixtures
+`goal-*.md` and the coverage fixtures `coverage-*.json`. The suite and the seven offline checks of
+`scripts/pre_push.sh` are green on that branch.
+
 ## What is still open
 
 1. **Plan 2 steps 5 to 9, `pablo-retro`**: the ledger count with the three-run repetition rule,
@@ -74,11 +103,7 @@ plans) lives in the session worklog outside this repository; this file is the po
    `evidenceSha256` is not recorded in the operation guard or receipt, and the T68 to T70 labels
    do not exist as such (the behavior is covered under other labels).
 3. **L3**: `check_changelog.py --base` exists and no hook or CI job calls it.
-4. **B, the authority in the goal**: plan only. Plan approval is still a prose field in the run
-   request. The plan adds a closed projection in `goal.md`, coverage of success criteria decided
-   by the seat, per-goal containment of paths and check, and the retirement of the free
-   `approval` field.
-5. **The review round cost** (diagnosed by the operator, for a later session): a single `MEDIUM`
+4. **The review round cost** (diagnosed by the operator, for a later session): a single `MEDIUM`
    from one of the three reviewers blocks the gate, and each repair round re-reads the whole
    range until now, so a test-coverage gap costs a full round and a repair cycle (AC-9, AC-11,
    AC-13). D31's delta rounds and resolution confirmations replace the re-read; whether `MEDIUM`

@@ -63,6 +63,6 @@ proposal.
 ## Mistakes worth avoiding
 
 - Reading a proposed seam as confirmed. The executor returns `STOP-1` until the caller states it.
-- Dispatching two steps at once. One dispatch carries one step; a second step is a second run.
+- Dispatching two steps at once. One dispatch carries one step; a second step is a second dispatch.
 - Sending the plan and the code in the same request. The planner is read-only by contract.
 - Treating an `O<n>` as settled for every caller because the plan completed on its recommendation.

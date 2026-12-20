@@ -1,28 +1,35 @@
 # pablo-atelier
 
-The driver of one approved plan step, from inside a regular pi session. It reads the plan a person
-approved and the manifest that describes the step, seals what it is about to do, dispatches the
-existing agents, and closes the step only when the objective guards and the final check agree. It is
-a skill plus four scripts and a state document: no runtime, no package, no second harness.
+The driver of one approved plan, from inside a regular pi session. One run is one approved plan:
+it reads the goal a person approved and the plan sealed against it, decides the coverage of the plan
+by the goal, seals what it is about to do, dispatches the existing agents step by step, and closes the
+plan only when the objective guards and the final check agree. It is a skill plus five scripts and a
+state document: no runtime, no package, no second harness.
 
-The work is done by agents this repository already publishes: `code-implementer` for the step,
-`code-planner` for a repair plan, `pablo-code-review` for the review, `analyst` for the last
-decision rung. This skill holds the run together, measures the guards itself, and refuses to move
-past a transition that was not recorded. The [`SKILL.md`](./SKILL.md) is what an agent loads; this
-file is the guide for a person.
+The work is done by agents this repository already publishes: `code-planner` for the plan and for a
+repair plan, `code-implementer` for each sealed step, `pablo-code-review` for the review, `analyst`
+for the last decision rung. This skill holds the run together, measures the guards itself, and refuses
+to move past a transition that was not recorded. The [`SKILL.md`](./SKILL.md) is what an agent loads;
+this file is the guide for a person.
 
 ## When to use it
 
-Ask for this skill when a plan is already approved and the question is to execute one of its steps:
+Ask for this skill when a plan is already approved against a goal and the question is to execute the
+whole plan:
 
-- "run step 3 of the approved plan";
-- "execute this plan step in this branch, with these paths and this check";
-- any ask where the plan, the branch, the allowed paths and the check can be named before the work
-  starts.
+- "run the approved plan in this branch, with these paths and this check";
+- "execute step 3 of the approved plan";
+- any ask where the goal, the plan, the branch, the allowed paths and the check can be named before
+  the work starts.
 
-It does not belong where the plan does not exist yet. Deriving a ticket, choosing a phase, opening a
-chain of rounds or widening the scope on its own are outside the skill; those belong to a person and
-to the planning passes. A refactor as an objective of its own belongs to
+A run walks one chain: task → `goal.md` → `plan-dispatch` → coverage → run → draft PR. The task is a
+person's; `goal.md` carries the closed projection a person approved; `plan-dispatch` hands
+`code-planner` a task written by code; the coverage decision seals the plan over the goal; the run
+executes the sealed steps; the draft pull request publishes the committed range.
+
+It does not belong where the goal or the plan does not exist yet. Deriving a ticket, choosing a
+phase, opening a chain of rounds or widening the scope on its own are outside the skill; those
+belong to a person and to the planning passes. A refactor as an objective of its own belongs to
 [`pablo-refactor`](../pablo-refactor/README.md).
 
 ## What it needs before the first command
@@ -32,14 +39,19 @@ to the planning passes. A refactor as an objective of its own belongs to
   `allowedPaths`, and leaves the irreversible operations to the run's decision seat under its
   guards. The exemption lives in `harness/PROMPT.md` and `harness/PROMPT.es.md`; when those lines are
   missing the run stops with `HUMAN_APPROVAL_REQUIRED` before editing anything.
-- A fresh branch for the run, the skills and agents installed, and the approved raw plan plus its
-  manifest.
+- A fresh branch for the run, the skills and agents installed, the approved goal document, the raw
+  approved plan and the manifest that binds the one to the other.
 - A decision seat configured by environment, or a saved response file. No base URL, key or model
   identity is ever written to a file of this repository.
 
+The plan a planner returns carries closed `O<n>` options, each already resolved on its
+recommendation. The run consumes them as given: it asks nothing about them and seals the plan whole,
+so a caller that wants another option replaces it before the plan is handed over and the new bytes
+are a plan the coverage question decides again.
+
 ## The run
 
-One run is one approved step. The document is created once, at `init`, and every later command reads
+One run is one approved plan. The document is created once, at `init`, and every later command reads
 it whole, checks it, decides, and writes it back atomically under a lock. A command that mutates
 carries a `--request-id` and an `--expected-revision`; repeating an identical request returns the
 original receipt without touching the document, and a different payload under the same id is a
@@ -47,17 +59,20 @@ conflict.
 
 ```mermaid
 flowchart LR
-    I([init]) --> B[baseline]
+    G([goal.md, approved by a person]) --> I([init])
+    I --> CV{coverage of the plan}
+    CV -->|deny| X
+    CV -->|allow| B[baseline]
     B --> Q{plan questions?}
     Q -->|yes| P[plan-decide]
-    Q -->|no| IM[implementation]
+    Q -->|no| IM[implementation, step by step]
     P --> IM
-    IM --> G[guards]
-    G -->|red| X[fail closed]
-    G -->|green| C[commit, decided]
-    C --> R[review]
+    IM --> G2[guards]
+    G2 -->|red| X[fail closed]
+    G2 -->|green| C[commit, decided]
+    C --> R[review, one round over the plan]
     R -->|blocking| RP[repair, at most two]
-    RP --> G
+    RP --> G2
     R -->|clean| V[verify]
     V -->|green| D([complete])
     D -->|approved| O[push and draft PR]
@@ -71,13 +86,33 @@ not there with `INVALID_TRANSITION` and a receipt that records the refusal. No t
 agent: the skill makes the pi call between the command that opens the step and the one that records
 its result.
 
+## Coverage and the goal
+
+`goal.md` is the authority of the run: one `atelier-goal` fenced block closed to `areaScope`,
+`forbiddenPaths`, `check` and the contiguous `SC-<n>` success criteria, with non-empty prose outside
+it. A person approves it, and the run transcribes what that approval recorded. The manifest binds the
+plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run document seals the goal
+text beside `goalSha256`.
+
+Before any execution, the seat decides whether the steps of the plan cover every success criterion of
+the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
+files `goal.md` and `approved-plan.md`. `allow` seals the execution and is bound to the two hashes,
+`deny` fails the run with `CONFIRMATION_DENIED` before any baseline, and `uncertain` escalates like
+every other question, with a terminal close: once the analyst leaves the coverage open, `needsHuman`
+holds the resume command `decision-human --scope coverage --approval FILE [--plan FILE]`, any later
+`coverage-decide` is refused with `INVALID_TRANSITION`, and `baseline` and `implement-start` refuse
+the run. A plan replaced by new bytes returns the coverage to `pending` for the new `planSha256`.
+
+Every sealed step of the plan is then opened, guarded and committed on its own, in the sealed order;
+the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed.
+
 ## The run directory
 
 `<artifacts-dir>/atelier/<runId>/` holds:
 
 | File | What it is |
 |---|---|
-| `run.json` | The run document: eighteen top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. |
+| `run.json` | The run document: twenty top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256` and the `coverageDecision` instead of a prose approval. |
 | `config.json` | The frozen decision configuration, sibling of `run.json`: one threshold per question family, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. A file frozen before the families carries one `threshold` and still reads, as that one number for the seven families. |
 | `review/` | The output directory the review writes into, sealed before the review starts. |
 
@@ -92,13 +127,14 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | Command | What it does |
 |---|---|
 | `M status [--json]` | Reads and validates the document. It never writes. |
-| `M init --repo DIR --request FILE --plan FILE` | Validates the approved plan, the manifest (refusing one that declares `resolvedFindings` with `TICKET_INVALID`) and the measured repository identity, freezes the decision configuration, and writes revision 1. |
-| `M baseline` | Runs the approved check on the clean base. A red baseline stops the run before any implementation. |
+| `M init --repo DIR --request FILE --plan FILE --goal FILE` | Validates the approved plan, the goal, the manifest at schema 2 (refusing a schema-1 request with `SCHEMA_UNSUPPORTED` and one that declares `resolvedFindings` with `TICKET_INVALID`), both hashes, the goal containment of every sealed step and the measured repository identity, freezes the decision configuration, and writes revision 1. |
+| `M coverage-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the coverage of the approved plan by the goal. |
+| `M baseline` | Runs the approved check on the clean base, once the coverage seal holds. A red baseline stops the run before any implementation. |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes the single batch of plan questions, in the pass it is asked for. |
-| `M implement-start` | Seals the approved dispatch and prints its bytes. It refuses to open before its opening transition is recorded. |
-| `M implement-record --report FILE` | Seals a closed S7 report without running the agent again. |
-| `M guard --scope attempt` | Measures the attempt: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
-| `M review-start` | Seals the objective, the head, the round and the review output directory. |
+| `M implement-start --step N` | Seals the N-th approved dispatch and prints its bytes. It refuses a step out of order, a step already opened, or an opening transition that was not recorded. |
+| `M implement-record --step N --report FILE` | Seals a closed S7 report for the open step N without running the agent again. |
+| `M guard --scope attempt` | Measures the attempt of the open step against its own ticket and its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
+| `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |
 | `M repair-start --plan FILE --manifest FILE` | Seals a contained TDD repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed review left, and refuses one that does not before any step of it is dispatched. |
@@ -107,8 +143,8 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M complete` | Closes the run on its own branch, only from `verified` and with a clean tree. |
 | `M operation-open (--kind commit \| --operation FILE)` | Validates the operation and its guard, and freezes what the decision seat will see. |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the frozen operation. |
-| `M decision-analyst --scope plan\|operation --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. |
-| `M decision-human --scope plan\|operation --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash. |
+| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. |
+| `M decision-human --scope plan\|operation\|coverage --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash, and returns the coverage to `pending` when it replaces the plan. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
 | `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. |
 
@@ -167,7 +203,9 @@ The escalation has two rungs and no more:
    its verification is not empty, `deny` closes with `CONFIRMATION_DENIED`, and `uncertain` does not
    execute and does not wait: the run records the pending operation, its evidence and the resume
    command, and a person decides whether to continue. The atelier never blocks the session on that
-   person.
+   person. The same three rungs answer the batch of plan questions and the coverage of the plan by the
+   goal; the coverage closes terminal, and its resume command is
+   `decision-human --scope coverage --approval FILE [--plan FILE]`.
 
 Every decision leaves in its receipt the source, the model when there is a real one, the pass, the
 hash of the request and the response, every probability, the threshold, the family of that threshold
@@ -202,7 +240,10 @@ instead of executing a second time.
 ## What it never does
 
 It does not derive the plan or the first ticket, choose a phase, open a chain of rounds, rewrite a
-verdict, or create a worker or a reviewer. It does not dispatch before registering the transition
+verdict, or create a worker or a reviewer. It does not ask a person for a per-step, per-file,
+per-option or per-operation confirmation: the approved plan authorizes its edits and the seat
+authorizes the irreversible effects, and the `O<n>` options a planner returns are consumed as given. It
+does not dispatch before registering the transition
 that opens the step, does not invoke a subagent with overrides of model, tools, timeout, thinking,
 skills or turns, does not run a loop of subagents inside the script, and does not edit the
 artifacts it wrote, the validated drafts or the saved reports. It does not add instructions to a
@@ -219,13 +260,14 @@ skills/coding/pablo-atelier/
   SKILL.md                 the instructions an agent loads
   README.md                this guide
   scripts/
-    atelier_kernel.py      codes, shapes, parsers, hashes, limits, objective guards
+    atelier_kernel.py      codes, shapes, parsers of the goal, the request and the ticket, hashes, limits, objective guards
+    atelier_goal.py        the goal stage before a run exists: the projection of goal.md and the offline dispatch of code-planner
     atelier_decision.py    decision contract, projection and truncation, label by probability
     atelier_machine.py     run document, transitions, operations, escalation, closure
     atelier_pr_body.py     white-listed projection of the verified ledger, budgets, elision, sanitization
 ```
 
-The four scripts are siblings and import each other as siblings: the skill is portable as one
+The five scripts are siblings and import each other as siblings: the skill is portable as one
 directory, with no package and no third dependency. The tests live under `tests/atelier/` and run
 with the repository's pytest suite, selected by path or `-k`; their fixtures are under
 `tests/fixtures/pablo-atelier/`. Nothing in them reaches the network: the endpoint is
