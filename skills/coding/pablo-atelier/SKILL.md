@@ -165,16 +165,19 @@ at most 128 KiB carrying non-empty prose outside exactly one fenced block whose 
 `successCriteria`, the criteria are contiguous from `SC-1` and each one carries its observation. Any
 missing, duplicated, unknown or malformed element is `GOAL_INVALID` before a run exists. The offline
 dispatch that starts from the goal is `G plan-dispatch --goal FILE`, which prints the task
-`code-planner` receives and writes nothing.
+`code-planner` receives and writes nothing; a goal file that cannot be read or is not UTF-8 is
+refused with `GOAL_INVALID` in the error document.
 
 The manifest is the request the run was approved with, at `schemaVersion` exactly `2`: the `runId`,
 the `approvedPlan` with the SHA-256 of the plan and `goalSha256`, the `steps` the plan sealed — each
-one with its `number`, `ticket`, `dispatch` and `seam` — the `workspace` repository, branch and base
+one with its `number`, `ticket`, `dispatch` and `seam`, numbered `1..N` in order, any other
+numbering being `TICKET_INVALID` — the `workspace` repository, branch and base
 commit, the predeclared `planQuestions` and the approved `operations`. Schema 1 is refused with
 `SCHEMA_UNSUPPORTED` and no stored document is migrated: the run document carries no `approval` and
 no `approvedAt`, it seals the goal text beside `goalSha256`, and the seat authorizes the goal through
 the coverage decision. A step's `allowedPaths` must stay inside the goal `areaScope` and out of its
-`forbiddenPaths`, and its `check` must equal the goal `check` in `argv`, `cwd` and `timeoutMs`; a step
+`forbiddenPaths`: a path that sits under a forbidden path or contains one crosses it as well, and its
+`check` must equal the goal `check` in `argv`, `cwd` and `timeoutMs`; a step
 that leaves that containment is `TICKET_OUTSIDE_GOAL` with the reason, before any run artifact
 exists. The plan file handed to `init` must hash to the SHA-256 the manifest declares, the goal file
 must hash to its `goalSha256`, and the branch must be the one the repository is on. Never derive the
@@ -208,8 +211,8 @@ criterion of the goal: `M coverage-decide --pass 1`, with `--response-file FILE`
 answer. The question is written by code: its id is `goal-coverage`, its threshold family is `plan`, it
 lists every `SC-<n>: <observation>`, and its two votes are `allow` and `deny`, neither of which judges
 the prose of the plan or its execution. The projection carries two files, `goal.md` and
-`approved-plan.md`, so pass 2 is admitted only with strictly more evidence, exactly as the batch of
-plan questions below.
+`approved-plan.md`, so pass 2 is admitted only with strictly more evidence and writes its question
+over the files pass 1 left out, exactly as the batch of plan questions below.
 
 `allow` records the coverage allowed, with the receipt it references, and the run keeps its state;
 the seal is that receipt, committed with `goal-coverage` allowed, bound to the sealed `goalSha256` and
@@ -221,7 +224,9 @@ records `needsHuman` with `state: NEEDS_HUMAN` and the resume command
 `M decision-human --scope coverage --approval FILE [--plan FILE]`, any later `coverage-decide` is
 refused with `INVALID_TRANSITION`, and neither the baseline nor the first step opens. A person who
 replaces the plan with new bytes returns the coverage to `pending` for the new `planSha256`: the
-authorization of one plan never carries over to another.
+authorization of one plan never carries over to another. The coverage question is decided at the
+state the run is in, `initialized` or `baselined`, so a replaced plan is covered again before the
+first step opens; once the first step opens it is refused with `INVALID_TRANSITION`.
 
 `baseline` and `implement-start` each require that seal. `M baseline` runs the approved check on the
 sealed base. A red baseline stops the run before any implementation: report the code, correct the
@@ -262,7 +267,8 @@ the state it reached, `- Reached: DONE`. The script seals the report and never r
 `M guard --scope attempt` measures the attempt: the diff, the paths it touches and the approved check.
 Every sealed step is guarded on its own: the attempt is measured against the open step's ticket and
 its own base head, so a plan of N steps takes N guards and N commits, and a change outside the open
-step's `allowedPaths` is `DIFF_OUTSIDE_PATHS`. An empty attempt, a binary or damaged diff, a path
+step's `allowedPaths` is `DIFF_OUTSIDE_PATHS`. A change to a path the goal forbids is
+`DIFF_OUTSIDE_PATHS` whatever directory the step allows. An empty attempt, a binary or damaged diff, a path
 outside `allowedPaths`, a touched `contextPaths` entry, a moved workspace identity or a failed check
 stops the run there. Ask no model to overturn it. Correct the tree and take the guard again.
 
@@ -346,7 +352,9 @@ open a third cycle, a second plan or a refactor lane.
 ### 10. Verify and close
 
 `M verify` repeats the containment of the complete committed range and the objective check, and
-produces the `verified` verdict. `M complete` then closes the run on its branch, from `verified` with
+produces the `verified` verdict. The committed range is measured against the union of the
+`allowedPaths` and `contextPaths` of every sealed step, never against one step's ticket, and a
+committed path the goal forbids is `DIFF_OUTSIDE_PATHS`. `M complete` then closes the run on its branch, from `verified` with
 a clean tree, with `code: null`. A run that publishes nothing ends here.
 
 ### 11. Publication

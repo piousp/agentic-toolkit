@@ -92,19 +92,28 @@ its result.
 `forbiddenPaths`, `check` and the contiguous `SC-<n>` success criteria, with non-empty prose outside
 it. A person approves it, and the run transcribes what that approval recorded. The manifest binds the
 plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run document seals the goal
-text beside `goalSha256`.
+text beside `goalSha256`. The sealed steps are numbered `1..N` in order, any other numbering being
+`TICKET_INVALID`, and a path that sits under a goal forbidden path or contains one is refused like
+the forbidden path itself. `plan-dispatch` prints `GOAL_INVALID` when the goal file cannot be read or
+is not UTF-8.
 
 Before any execution, the seat decides whether the steps of the plan cover every success criterion of
 the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
-files `goal.md` and `approved-plan.md`. `allow` seals the execution and is bound to the two hashes,
+files `goal.md` and `approved-plan.md`, so pass 2 asks its question over the files pass 1 left out.
+`allow` seals the execution and is bound to the two hashes,
 `deny` fails the run with `CONFIRMATION_DENIED` before any baseline, and `uncertain` escalates like
 every other question, with a terminal close: once the analyst leaves the coverage open, `needsHuman`
 holds the resume command `decision-human --scope coverage --approval FILE [--plan FILE]`, any later
 `coverage-decide` is refused with `INVALID_TRANSITION`, and `baseline` and `implement-start` refuse
-the run. A plan replaced by new bytes returns the coverage to `pending` for the new `planSha256`.
+the run. A plan replaced by new bytes returns the coverage to `pending` for the new `planSha256`, and
+the question is decided at the state the run is in, `initialized` or `baselined`, before the first
+step opens.
 
 Every sealed step of the plan is then opened, guarded and committed on its own, in the sealed order;
-the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed.
+the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed. A
+guard refuses a change to a goal forbidden path with `DIFF_OUTSIDE_PATHS` whatever directory the step
+allows, and the final verification measures the committed range against the union of every sealed
+step's `allowedPaths` and `contextPaths`, never against one step's ticket.
 
 ## The run directory
 

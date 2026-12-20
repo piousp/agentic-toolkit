@@ -2,6 +2,16 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-20
+
+### Added
+
+- `tests/fixtures/pablo-atelier/coverage-analyst-unreadable.json`, `tests/fixtures/pablo-atelier/goal-unterminated-fence.md`, `tests/fixtures/pablo-atelier/goal-not-json.md`, `tests/fixtures/pablo-atelier/goal-array-block.md`, `tests/fixtures/pablo-atelier/goal-criteria-object.md`, `tests/fixtures/pablo-atelier/goal-no-criteria.md`, `tests/fixtures/pablo-atelier/goal-criterion-not-object.md`, `tests/fixtures/pablo-atelier/goal-criterion-unknown-key.md`: the fixtures of the goal-block defect cases and of the unreadable analyst recommendation.
+
+### Changed
+
+- `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/atelier/test_goal.py`, `tests/atelier/test_kernel.py`, `tests/atelier/test_pr_body.py`, `tests/atelier/test_state.py`, `tests/atelier/test_workflow.py`: the review-round findings of the goal-driven atelier are closed, so `verify` measures the committed range against every sealed step and the goal forbidden paths, a forbidden path that is an ancestor of a step path and a change to one at guard time are refused, the sealed steps must be numbered 1..N, the coverage question is decided again at `baselined` after a plan replacement and its second pass asks over the omitted evidence, `plan-dispatch` prints `GOAL_INVALID` for an unreadable goal, and the cases T196-T212 and the extended T174, T186, T204, T205 and T209 pin those rules.
+
 ## 2026-12-19
 
 ### Added
