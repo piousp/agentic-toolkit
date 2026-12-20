@@ -685,6 +685,13 @@ def _is_contained(path: str, area_scope: Tuple[str, ...]) -> bool:
     return any(path == area or path.startswith(area + "/") for area in area_scope)
 
 
+def _crosses_forbidden(path: str, forbidden_paths: Tuple[str, ...]) -> bool:
+    """Return whether a path is a forbidden path, sits under one, or contains one."""
+    return _is_contained(path, forbidden_paths) or any(
+        forbidden.startswith(path + "/") for forbidden in forbidden_paths
+    )
+
+
 def _same_check(left: TicketCheck, right: TicketCheck) -> bool:
     """Return whether two checks run the same command from the same root with the same limit."""
     return left.argv == right.argv and left.cwd == right.cwd and left.timeoutMs == right.timeoutMs
@@ -701,7 +708,7 @@ def contain_step(
     outside = tuple(path for path in step_paths if not _is_contained(path, area_scope))
     if outside:
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathOutsideGoal", outside)
-    forbidden = tuple(path for path in step_paths if _is_contained(path, forbidden_paths))
+    forbidden = tuple(path for path in step_paths if _crosses_forbidden(path, forbidden_paths))
     if forbidden:
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathForbidden", forbidden)
     if not _same_check(step_check, goal_check):

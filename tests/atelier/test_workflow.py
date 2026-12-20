@@ -2034,7 +2034,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
     area = "skills/coding/pablo-atelier/scripts"
     step_area = area + "/handlers"
-    forbidden = step_area + "/atelier_machine.py"
+    forbidden = area + "/atelier_machine.py"
     goal_text = (
         "# Goal: the repair of a workflow case\n"
         "\n"
@@ -2155,7 +2155,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         )
         return path
 
-    # A repair inside the sealed step area that writes a goal forbidden path.
+    # A repair inside the goal area that writes a goal forbidden path.
     forbidden_manifest = repair_manifest("forbidden.json", forbidden, check)
     status, output, error = change(
         run,

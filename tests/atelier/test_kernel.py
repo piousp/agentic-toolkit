@@ -339,7 +339,6 @@ def test_a_step_stays_out_of_the_goal_forbidden_paths_and_off_its_check():
     forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
     goal_check = check_of(("python3", "-V"), ".", 1000)
     contained = (
-        "skills/coding/pablo-atelier",
         "skills/coding/pablo-atelier/scripts",
         "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
         "tests/atelier/test_kernel.py",
@@ -353,6 +352,7 @@ def test_a_step_stays_out_of_the_goal_forbidden_paths_and_off_its_check():
     refused = (
         ("the sibling prefix", "skills/coding/pablo-atelier-evil/step.py", "pathOutsideGoal"),
         ("a path outside the area", "scripts/check_repo.py", "pathOutsideGoal"),
+        ("the ancestor of a forbidden path", "skills/coding/pablo-atelier", "pathForbidden"),
         ("the forbidden path", "skills/coding/pablo-atelier/references", "pathForbidden"),
         (
             "the descendant of a forbidden path",
@@ -428,6 +428,30 @@ def test_the_containment_reason_names_the_boundary_the_step_crossed():
     )
     assert reordered.paths == ("CHANGELOG.md",), (
         "T169: the reordered step blames " + repr(reordered.paths)
+    )
+
+
+def test_a_step_whose_path_contains_a_forbidden_path_is_outside_the_goal():
+    """atelier kernel T199: a step whose path contains a forbidden path is outside the goal"""
+
+    def check_of(argv, timeout):
+        return kernel.TicketCheck(argv=argv, cwd=".", timeoutMs=timeout)
+
+    area = ("skills/coding/pablo-atelier", "tests/atelier")
+    forbidden = ("CHANGELOG.md", "skills/coding/pablo-atelier/references")
+    goal_check = check_of(("python3", "-V"), 1000)
+    ancestor = kernel.contain_step(
+        area, forbidden, ("skills/coding/pablo-atelier",), goal_check, goal_check
+    )
+    assert ancestor.ok is False, "T199: the ancestor path gave " + repr(ancestor)
+    assert ancestor.code == "TICKET_OUTSIDE_GOAL", (
+        "T199: the ancestor path carries " + repr(ancestor.code)
+    )
+    assert ancestor.reason == "pathForbidden", (
+        "T199: the ancestor path carries " + repr(ancestor.reason)
+    )
+    assert ancestor.paths == ("skills/coding/pablo-atelier",), (
+        "T199: the ancestor path blames " + repr(ancestor.paths)
     )
 
 
