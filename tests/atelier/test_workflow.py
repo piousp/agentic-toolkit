@@ -90,11 +90,11 @@ def change(run, run_dir, command, *args, request_id):
     )
 
 
-def goal_bytes(area, check_argv):
+def goal_bytes(area, check_argv, forbidden=()):
     """The bytes of the goal document a workflow case admits its run against."""
     block = {
         "areaScope": list(area),
-        "forbiddenPaths": [],
+        "forbiddenPaths": list(forbidden),
         "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
         "successCriteria": [
             {
@@ -2624,4 +2624,73 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     )
     assert len(document["attempt"]["reportSha256s"]) == 2, (
         "T191: the two-report repair sealed " + repr(document["attempt"]["reportSha256s"])
+    )
+
+
+def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
+    """atelier workflow T200: the guard refuses a change to a goal forbidden path"""
+    base = str(tmp_path)
+    ctx = open_run(run, base, allowed=("src/one.py",), area=("src",))
+
+    # The pair the guard has to measure is a step whose directory holds a goal forbidden
+    # path, and init refuses that pair, so the case writes it into the run document.
+    document = document_of(ctx["run"])
+    goal = goal_bytes(("src",), ("python3", "-V"), forbidden=("src/forbidden.py",))
+    document["goalText"] = goal.decode("utf-8")
+    document["goalSha256"] = hashlib.sha256(goal).hexdigest()
+    document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    document["request"]["steps"][0]["ticket"]["allowedPaths"] = ["src"]
+    document["requestSha256"] = machine.request_sha256(document["request"])
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T200: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, "T200: the step exited " + str(status) + ": " + repr(output)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2",
+    )
+    assert status == 0, "T200: the report of the step exited " + str(status) + ": " + repr(output)
+
+    # A change to the path the goal forbids is refused, whatever directory the step allows.
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "forbidden.py"), "w", encoding="utf-8") as handle:
+        handle.write("def forbidden():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 1, (
+        "T200: the forbidden guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T200: the forbidden guard carries " + repr(receipt["code"])
+    )
+    assert "the goal forbids" in receipt["reason"], (
+        "T200: the forbidden guard reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["src/forbidden.py"], (
+        "T200: the forbidden guard blames " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "implementation-recorded", (
+        "T200: the forbidden guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # The same step accepts a change to a path of its directory the goal does not forbid.
+    os.unlink(os.path.join(ctx["repo"], "src", "forbidden.py"))
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    assert status == 0, (
+        "T200: the allowed guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "guarded", (
+        "T200: the allowed guard left " + repr(document_of(ctx["run"])["state"])
     )

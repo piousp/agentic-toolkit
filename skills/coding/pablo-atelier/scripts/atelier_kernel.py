@@ -1330,6 +1330,7 @@ class PathPolicyInput:
     allowedPaths: Tuple[str, ...]
     contextPaths: Tuple[str, ...]
     changedFiles: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...] = ()
 
 
 def evaluate_path_policy(input: PathPolicyInput) -> GuardResult[Tuple[str, ...]]:
@@ -1337,12 +1338,21 @@ def evaluate_path_policy(input: PathPolicyInput) -> GuardResult[Tuple[str, ...]]
 
     A path is inside a declared path when it is that path or sits under it as a
     directory: two names that only share a prefix are different paths. A path the
-    ticket names as context is never a path the attempt may change, so context
-    wins over the allowed list.
+    goal forbids is never a path the attempt may change, and a path the ticket names
+    as context is never one either, so the forbidden list wins over the context and
+    the context over the allowed list.
     """
     errors: List[GuardError] = []
     for path in input.changedFiles:
-        if _is_contained(path, input.contextPaths):
+        if _crosses_forbidden(path, input.forbiddenPaths):
+            errors.append(
+                GuardError(
+                    "DIFF_OUTSIDE_PATHS",
+                    "change is on a path the goal forbids: " + path,
+                    (path,),
+                )
+            )
+        elif _is_contained(path, input.contextPaths):
             errors.append(
                 GuardError(
                     "DIFF_OUTSIDE_PATHS",
@@ -1435,6 +1445,7 @@ class ImplementationInput:
     recorded: WorkspaceRecord
     baseRef: str
     baseline: BaselineEvidence
+    forbiddenPaths: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1489,6 +1500,7 @@ def evaluate_implementation(input: ImplementationInput) -> ImplementationOutcome
             allowedPaths=input.ticket.allowedPaths,
             contextPaths=input.ticket.contextPaths,
             changedFiles=files,
+            forbiddenPaths=input.forbiddenPaths,
         )
     )
     if not policy.ok:

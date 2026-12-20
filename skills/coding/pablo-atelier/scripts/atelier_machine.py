@@ -2060,6 +2060,9 @@ def guard_locked(
     ticket = attempt_ticket(attempt)
     if isinstance(ticket, Failure):
         return refuse(ticket.code, ticket.detail)
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
     repo_dir = document["repo"]["dir"]
     outcome = evaluate_implementation(
         ImplementationInput(
@@ -2069,6 +2072,7 @@ def guard_locked(
             recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+            forbiddenPaths=goal.value.forbiddenPaths,
         )
     )
     guard = guard_evidence("attempt", outcome.evidence.guard)
@@ -3702,6 +3706,9 @@ def implementation_evidence(
     ticket = attempt_ticket(attempt)
     if isinstance(ticket, Failure):
         return Failure(ticket.code, ticket.detail)
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return goal
     measured = evaluate_implementation(
         ImplementationInput(
             ticket=ticket.value,
@@ -3710,6 +3717,7 @@ def implementation_evidence(
             recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+            forbiddenPaths=goal.value.forbiddenPaths,
         )
     )
     entries = [
