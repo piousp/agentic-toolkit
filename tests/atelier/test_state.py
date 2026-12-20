@@ -1424,3 +1424,85 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     assert machine.validate_document(document) == [], (
         "T172: validate_document raised " + repr(machine.validate_document(document))
     )
+
+
+def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is_a_corrupt_store(
+    run, tmp_path
+):
+    """atelier state T209: a coverage record that names another question, status, goal or receipt is a corrupt store"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_bytes = (FIXTURES / "goal-valid.md").read_bytes()
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal_bytes)
+    manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
+    manifest["workspace"] = {"repo": "repo", "branch": "run-branch", "baseCommit": head}
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T209: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    document_path = os.path.join(run_dir, "run.json")
+    with open(document_path, "rb") as handle:
+        valid_text = handle.read().decode("utf-8")
+    valid = json.loads(valid_text)
+
+    def damaged(label, mutate):
+        document = json.loads(valid_text)
+        mutate(document["coverageDecision"])
+        text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with open(document_path, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        status, output, error = machine_run(run, run_dir, "status", "--json")
+        assert status == 2, (
+            "T209: " + label + " exited " + str(status) + " printing " + repr(output)
+        )
+        assert refusal_code(output) == "STORE_INCONSISTENT", (
+            "T209: " + label + " reported " + repr(refusal_code(output))
+        )
+        with open(document_path, "rb") as handle:
+            unchanged = handle.read().decode("utf-8")
+        assert unchanged == text, "T209: " + label + " rewrote the damaged document"
+        with open(document_path, "wb") as handle:
+            handle.write(valid_text.encode("utf-8"))
+
+    damaged("another questionId", lambda record: record.update({"questionId": "other"}))
+    damaged("an unknown status", lambda record: record.update({"status": "authorized"}))
+    damaged(
+        "another goalSha256",
+        lambda record: record.update(
+            {"goalSha256": hashlib.sha256(b"another goal").hexdigest()}
+        ),
+    )
+    damaged(
+        "a receiptRef without requestId",
+        lambda record: record.update({"receiptRef": {"revision": 1}}),
+    )
+    damaged(
+        "an escalation without needsHuman",
+        lambda record: record["escalation"].pop("needsHuman"),
+    )
+    assert valid["coverageDecision"]["status"] == "pending", (
+        "T209: the valid document carries " + repr(valid["coverageDecision"]["status"])
+    )
