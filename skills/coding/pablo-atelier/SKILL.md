@@ -113,6 +113,7 @@ the document.
 
 | Command | What it asks for |
 |---|---|
+| `G plan-dispatch --goal FILE` | print the offline dispatch the coordinator hands to code-planner; never writes |
 | `M status [--json]` | read the state or the whole document; never writes |
 | `M init --repo DIR --request FILE --plan FILE` | create revision 1 from the approved plan and the run manifest |
 | `M baseline` | run the approved check on the clean base and record its receipt |

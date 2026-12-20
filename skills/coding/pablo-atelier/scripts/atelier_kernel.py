@@ -721,6 +721,50 @@ def enforce_evidence_ceiling(text: str, limit: int) -> Union[Pass[int], Failure]
 
 
 @dataclass(frozen=True)
+class PlannerDispatch:
+    """The offline dispatch a coordinator hands to code-planner, before any run exists."""
+
+    agent: str
+    goalSha256: str
+    task: str
+
+
+def build_planner_dispatch(goal_text: str, goal: GoalProjection) -> PlannerDispatch:
+    """Return the offline dispatch that asks code-planner to plan one projected goal."""
+    goal_sha256 = sha256_hex(goal_text)
+    criteria = "\n".join(
+        "- " + criterion.id + ": " + criterion.observation
+        for criterion in goal.successCriteria
+    )
+    task = "\n".join(
+        (
+            "Plan the goal this dispatch declares, and answer with a code-planner plan.",
+            "",
+            "goalSha256: " + goal_sha256,
+            "areaScope: " + ", ".join(goal.areaScope),
+            "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
+            "check: "
+            + " ".join(goal.check.argv)
+            + " (cwd "
+            + goal.check.cwd
+            + ", timeoutMs "
+            + str(goal.check.timeoutMs)
+            + ")",
+            "",
+            "Success criteria:",
+            criteria,
+            "",
+            "Cover every criterion with at least one step, keep every step's paths inside the"
+            " goal area and out of its forbidden paths, and give every step the exact goal check.",
+            "",
+            "The goal document:",
+            goal_text,
+        )
+    )
+    return PlannerDispatch("code-planner", goal_sha256, task)
+
+
+@dataclass(frozen=True)
 class Exit:
     """A command that ran to completion, with the code it exited."""
 

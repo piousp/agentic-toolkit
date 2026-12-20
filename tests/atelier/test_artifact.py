@@ -481,6 +481,7 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "README.md",
         "SKILL.md",
         "scripts/atelier_decision.py",
+        "scripts/atelier_goal.py",
         "scripts/atelier_kernel.py",
         "scripts/atelier_machine.py",
         "scripts/atelier_pr_body.py",
