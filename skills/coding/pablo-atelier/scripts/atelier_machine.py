@@ -6018,10 +6018,10 @@ def coverage_decision_refusal(
     document: Mapping[str, Any], escalation: Mapping[str, Any], pass_number: int
 ) -> Optional[Refusal]:
     """Return what stops one pass of the coverage question before any call, or None when it may run."""
-    if document["state"] != "initialized":
+    if document["state"] not in ("initialized", "baselined"):
         return Refusal(
             "INVALID_TRANSITION",
-            "the coverage question is answered before the baseline, and the run is "
+            "the coverage question is answered before the first step opens, and the run is "
             + document["state"],
         )
     expected = "pass-1" if pass_number == 1 else "pass-2"

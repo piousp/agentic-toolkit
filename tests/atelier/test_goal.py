@@ -802,3 +802,134 @@ def test_new_plan_bytes_return_the_coverage_to_pending(run, tmp_path, monkeypatc
         "T185: the run sealed the plan " + repr(replaced["approvedPlanText"])
     )
     refused_by_the_seal(run, run_dir, "T185: after the new plan bytes", "DECISION_PENDING")
+
+
+def test_the_coverage_of_a_replaced_plan_is_decided_at_the_baselined_state(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T202: the coverage of a replaced plan is decided at the baselined state"""
+    clear_decision_environment(monkeypatch)
+    base = str(tmp_path)
+    run_dir, _ = coverage_run(run, base, plan_questions=["Q-1"])
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-2", 1)
+    )
+    assert status == 0, (
+        "T202: the coverage allow before the baseline exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    status, output, error = machine_run(
+        run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"
+    )
+    assert status == 0, (
+        "T202: baseline exited " + str(status) + " printing " + output + " and " + error
+    )
+    document = run_document(run_dir)
+    assert document["state"] == "baselined", (
+        "T202: the baseline left the run in " + repr(document["state"])
+    )
+    machine = script("atelier_machine")
+    needs_human = machine.needs_human_block(
+        "plan",
+        ["Q-1"],
+        "A-1",
+        document["approvedPlanSha256"],
+        None,
+        "2026-01-01T00:00:00Z",
+    )
+    document["planDecision"] = {
+        "closed": False,
+        "ids": ["Q-1"],
+        "labels": {},
+        "escalation": {
+            "stage": "human",
+            "projections": [],
+            "analyst": None,
+            "human": None,
+            "needsHuman": needs_human,
+        },
+    }
+    write_json(os.path.join(run_dir, DOCUMENT), document)
+    wider = "a wider plan the run did not seal\n"
+    plan_path = os.path.join(base, "wider-plan.txt")
+    with open(plan_path, "w", encoding="utf-8") as handle:
+        handle.write(wider)
+    approval_path = os.path.join(base, "approval.json")
+    write_json(
+        approval_path,
+        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "decision-human",
+        "--scope",
+        "plan",
+        "--approval",
+        approval_path,
+        "--plan",
+        plan_path,
+        "--request-id",
+        "H-1",
+        "--expected-revision",
+        str(document["revision"]),
+    )
+    assert status == 0, (
+        "T202: the plan replacement exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    replaced = run_document(run_dir)
+    assert replaced["coverageDecision"]["status"] == "pending", (
+        "T202: the coverage record after the new plan bytes is "
+        + repr(replaced["coverageDecision"]["status"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments("coverage-response-allow.json", "R-4", replaced["revision"]),
+    )
+    assert status == 0, (
+        "T202: the coverage of the replaced plan at "
+        + repr(replaced["state"])
+        + " exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    decided = run_document(run_dir)
+    record = decided["coverageDecision"]
+    assert record["status"] == "allowed", (
+        "T202: the coverage record of the replaced plan is " + repr(record["status"])
+    )
+    assert record["planSha256"] == hashlib.sha256(wider.encode("utf-8")).hexdigest(), (
+        "T202: the coverage record names the plan " + repr(record["planSha256"])
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "implement-start",
+        "--step",
+        "1",
+        "--request-id",
+        "R-5",
+        "--expected-revision",
+        str(decided["revision"]),
+    )
+    assert status == 0, (
+        "T202: implement-start after the coverage of the replaced plan exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
