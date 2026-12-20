@@ -148,6 +148,8 @@ def open_plan(run, base, check_argv, area, questions, steps):
     repo = os.path.join(base, "repo")
     os.makedirs(repo)
     git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
     git(repo, "checkout", "-q", "-b", "run-branch")
     with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
         handle.write("the base of the run\n")
