@@ -91,14 +91,14 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
     "schemaVersion",
     "runId",
     "approvedPlan",
-    "step",
+    "steps",
     "workspace",
     "planQuestions",
     "operations",
     "resolvedFindings",
 )
 RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
-APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "approval", "approvedAt", "areaScope", "check")
+APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
 STEP_KEYS: Tuple[str, ...] = ("number", "ticket", "dispatch", "seam")
 TICKET_KEYS: Tuple[str, ...] = (
     "id",
@@ -218,13 +218,10 @@ class Ticket:
 
 @dataclass(frozen=True)
 class ApprovedPlan:
-    """The plan a human approved: its hash, its approval and the area it owns."""
+    """The plan a run is approved on, bound to the goal it was written for."""
 
     sha256: str
-    approval: str
-    approvedAt: str
-    areaScope: Tuple[str, ...]
-    check: TicketCheck
+    goalSha256: str
 
 
 @dataclass(frozen=True)
@@ -274,7 +271,7 @@ class RunRequest:
     schemaVersion: int
     runId: str
     approvedPlan: ApprovedPlan
-    step: ApprovedStep
+    steps: Tuple[ApprovedStep, ...]
     workspace: Workspace
     planQuestions: Tuple[str, ...]
     operations: Tuple[Mapping[str, Any], ...]
@@ -429,24 +426,26 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
     return Pass(GoalProjection(area_scope, forbidden_paths, check, criteria))
 
 
-def _read_approved_plan(value: Any, approved_plan_bytes: bytes) -> Union[ApprovedPlan, Failure]:
-    """Return the approved plan a request names, bound to the bytes handed over."""
+def _read_approved_plan(
+    value: Any, approved_plan_bytes: bytes, goal_bytes: bytes
+) -> Union[ApprovedPlan, Failure]:
+    """Return the approved plan a request names, bound to the two artifacts handed over."""
     if not _is_record(value):
         return Failure("GOAL_INVALID", "approvedPlan must be a JSON object")
     details: List[str] = []
     for key in _unknown_fields(value, APPROVED_PLAN_KEYS):
         details.append("approvedPlan carries the unknown field: " + key)
     declared = _read_non_empty_string(value, "sha256", "approvedPlan", details)
-    approval = _read_non_empty_string(value, "approval", "approvedPlan", details)
-    approved_at = _read_non_empty_string(value, "approvedAt", "approvedPlan", details)
-    area_scope = _read_paths(value, "areaScope", "approvedPlan", details, allow_empty=False)
-    check = _read_check(value.get("check"), "approvedPlan.check", details)
+    declared_goal = _read_non_empty_string(value, "goalSha256", "approvedPlan", details)
     approved = hashlib.sha256(approved_plan_bytes).hexdigest()
     if declared is not None and approved != declared:
         details.append("approvedPlan.sha256 does not match the sha256 of the approved plan")
+    goal = hashlib.sha256(goal_bytes).hexdigest()
+    if declared_goal is not None and goal != declared_goal:
+        details.append("approvedPlan.goalSha256 does not match the sha256 of the goal")
     if details:
         return Failure("GOAL_INVALID", "; ".join(details))
-    return ApprovedPlan(declared, approval, approved_at, area_scope, check)
+    return ApprovedPlan(declared, declared_goal)
 
 
 def _read_ticket(value: Any) -> Union[Ticket, Failure]:
@@ -487,6 +486,21 @@ def _read_approved_step(value: Any) -> Union[ApprovedStep, Failure]:
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
     return ApprovedStep(number, ticket, dispatch, seam)
+
+
+def _read_approved_steps(value: Any) -> Union[Tuple[ApprovedStep, ...], Failure]:
+    """Return the steps a request seals, in the order the plan names them."""
+    if not isinstance(value, list):
+        return Failure("TICKET_INVALID", "steps must be an array of JSON objects")
+    if value == []:
+        return Failure("TICKET_INVALID", "steps must not be empty")
+    steps: List[ApprovedStep] = []
+    for row in value:
+        step = _read_approved_step(row)
+        if isinstance(step, Failure):
+            return step
+        steps.append(step)
+    return tuple(steps)
 
 
 def _read_workspace(value: Any, identity: RepoIdentity) -> Union[Workspace, Failure]:
@@ -559,8 +573,44 @@ def _read_operations(value: Any) -> Union[Tuple[Mapping[str, Any], ...], Failure
     return tuple(value)
 
 
+def _goal_of(goal_bytes: bytes) -> Union[GoalProjection, Failure]:
+    """Return the goal a run request is sealed against, or the rejection that refuses it."""
+    try:
+        raw = goal_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return Failure("GOAL_INVALID", "the goal is not UTF-8")
+    parsed = parse_goal(raw)
+    return parsed.value if isinstance(parsed, Pass) else parsed
+
+
+def _contain_sealed_steps(
+    steps: Tuple[ApprovedStep, ...], goal: GoalProjection
+) -> Optional[Failure]:
+    """Return the rejection of the first step the goal does not contain, or None."""
+    for step in steps:
+        contained = contain_step(
+            goal.areaScope,
+            goal.forbiddenPaths,
+            step.ticket.allowedPaths,
+            step.ticket.check,
+            goal.check,
+        )
+        if contained.ok:
+            continue
+        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
+        return Failure(
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            "step "
+            + str(step.number)
+            + " is not contained by the goal: "
+            + str(contained.reason)
+            + blamed,
+        )
+    return None
+
+
 def parse_run_request(
-    raw: str, approved_plan_bytes: bytes, identity: RepoIdentity
+    raw: str, approved_plan_bytes: bytes, goal_bytes: bytes, identity: RepoIdentity
 ) -> Pass[RunRequest] | Failure:
     """Return the run request an artifact declares, or the rejection that refuses it."""
     try:
@@ -569,10 +619,10 @@ def parse_run_request(
         return Failure("TICKET_INVALID", "the run request is not valid JSON")
     if not _is_record(parsed):
         return Failure("TICKET_INVALID", "the run request is not a JSON object")
-    if parsed.get("schemaVersion") != 1:
+    if parsed.get("schemaVersion") != 2:
         return Failure(
             "SCHEMA_UNSUPPORTED",
-            "schemaVersion must be exactly 1, got " + repr(parsed.get("schemaVersion")),
+            "schemaVersion must be exactly 2, got " + repr(parsed.get("schemaVersion")),
         )
     details: List[str] = []
     for key in _unknown_fields(parsed, RUN_REQUEST_KEYS):
@@ -580,12 +630,12 @@ def parse_run_request(
     run_id = _read_non_empty_string(parsed, "runId", "the run request", details)
     if run_id is None or details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes)
+    plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes, goal_bytes)
     if isinstance(plan, Failure):
         return plan
-    step = _read_approved_step(parsed.get("step"))
-    if isinstance(step, Failure):
-        return step
+    steps = _read_approved_steps(parsed.get("steps"))
+    if isinstance(steps, Failure):
+        return steps
     workspace = _read_workspace(parsed.get("workspace"), identity)
     if isinstance(workspace, Failure):
         return workspace
@@ -601,7 +651,13 @@ def parse_run_request(
             return resolved
     else:
         resolved = ()
-    return Pass(RunRequest(1, run_id, plan, step, workspace, questions, operations, resolved))
+    goal = _goal_of(goal_bytes)
+    if isinstance(goal, Failure):
+        return goal
+    outside = _contain_sealed_steps(steps, goal)
+    if outside is not None:
+        return outside
+    return Pass(RunRequest(2, run_id, plan, steps, workspace, questions, operations, resolved))
 
 
 @dataclass(frozen=True)
