@@ -996,3 +996,125 @@ def test_the_second_coverage_pass_asks_the_question_over_the_evidence_it_left_ou
     assert "goal.md: # Goal: " in instructions, (
         "T203: the second question carries no goal: " + repr(instructions)
     )
+
+
+def test_the_coverage_decision_refuses_a_pass_out_of_range_and_a_decision_after_the_baseline(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T204: the coverage decision refuses a pass out of range and a decision after the baseline"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    before = run_document(run_dir)
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments(
+            "coverage-response-allow.json", "R-2", before["revision"], 3
+        ),
+    )
+    assert status == 2, (
+        "T204: --pass 3 exited " + str(status) + " printing " + output + " and " + error
+    )
+    assert "--pass takes 1 or 2" in output, (
+        "T204: --pass 3 printed " + repr(output)
+    )
+    assert run_document(run_dir) == before, (
+        "T204: --pass 3 changed the run document"
+    )
+    status, output, error = machine_run(
+        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-3", before["revision"])
+    )
+    assert status == 0, (
+        "T204: the coverage allow exited " + str(status) + " printing " + output + " and " + error
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "baseline",
+        "--request-id",
+        "R-4",
+        "--expected-revision",
+        str(run_document(run_dir)["revision"]),
+    )
+    assert status == 0, (
+        "T204: the baseline exited " + str(status) + " printing " + output + " and " + error
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        *coverage_arguments(
+            "coverage-response-allow.json",
+            "R-5",
+            run_document(run_dir)["revision"],
+        ),
+    )
+    assert status == 1, (
+        "T204: a coverage decision after the baseline exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T204: a coverage decision after the baseline printed " + repr(printed_code(output))
+    )
+
+
+def test_the_analyst_refuses_the_coverage_outside_its_stage_and_an_unreadable_recommendation(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T205: the analyst refuses the coverage outside its stage and an unreadable recommendation"""
+    clear_decision_environment(monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    run_dir, _ = coverage_run(run, str(outside))
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-allow-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T205: an analyst coverage at pass-1 exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T205: an analyst coverage at pass-1 printed " + repr(printed_code(output))
+    )
+    unreadable = tmp_path / "unreadable"
+    unreadable.mkdir()
+    other_dir, _ = coverage_run(run, str(unreadable))
+    coverage_at_the_analyst(run, other_dir)
+    before = run_document(other_dir)
+    status, output, error = coverage_analyst(
+        run, other_dir, "coverage-analyst-unreadable.json", "A-2"
+    )
+    assert status == 1, (
+        "T205: an unreadable recommendation exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "MODEL_OUTPUT_INVALID", (
+        "T205: an unreadable recommendation printed " + repr(printed_code(output))
+    )
+    after = run_document(other_dir)
+    assert after["attempts"]["decision"] == before["attempts"]["decision"] + 1, (
+        "T205: the unreadable recommendation counted "
+        + str(after["attempts"]["decision"])
+        + " decision attempts over "
+        + str(before["attempts"]["decision"])
+    )
+    assert after["coverageDecision"]["status"] == "pending", (
+        "T205: the coverage record is "
+        + repr(after["coverageDecision"]["status"])
+        + " after an unreadable recommendation"
+    )
+    assert after["coverageDecision"]["escalation"]["stage"] == "analyst", (
+        "T205: the coverage escalation is at "
+        + repr(after["coverageDecision"]["escalation"]["stage"])
+    )
