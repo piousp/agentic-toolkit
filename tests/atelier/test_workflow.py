@@ -2444,3 +2444,100 @@ def test_review_start_waits_for_every_sealed_step_to_be_committed(run, tmp_path)
         "T189: the review of the whole plan names " + repr(review["objective"])
     )
     assert review["confirms"] == [], "T189: round 1 confirms " + repr(review["confirms"])
+
+
+def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget(run, tmp_path):
+    """atelier workflow T190: one review round covers the whole plan and two repairs close the budget"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T190: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    commits = [implementation(run, ctx, step=1), implementation(run, ctx, step=2)]
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T190: the single review of the plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # One round, over the whole plan: the range of the two committed steps.
+    document = document_of(ctx["run"])
+    review = document["review"]
+    assert review["round"] == 1, "T190: the review of the plan is round " + repr(review["round"])
+    assert review["base"] == ctx["head"], "T190: the sealed base is " + repr(review["base"])
+    assert review["head"] == commits[-1], "T190: the sealed head is " + repr(review["head"])
+    assert review["objective"] == ctx["head"] + ".." + commits[-1], (
+        "T190: the single round names " + repr(review["objective"])
+    )
+    assert review["confirms"] == [], "T190: the single round confirms " + repr(review["confirms"])
+
+    for cycle in range(3):
+        round_number = cycle + 1
+        document = document_of(ctx["run"])
+        assert document["state"] == "review-open", (
+            "T190: round " + str(round_number) + " opened from " + repr(document["state"])
+        )
+        items_document = confirming(
+            "workflow-items-block.json",
+            [confirmation_row(finding) for finding in document["review"]["confirms"]],
+        )
+        work = review_work(ctx, round_number, items_document, base=document["review"]["rangeBase"])
+        status, output, error = change(
+            run, ctx["run"], "review-record", "--work", work, request_id="W-" + str(round_number)
+        )
+        if cycle < 2:
+            assert status == 0, (
+                "T190: round " + str(round_number) + " exited " + str(status) + ": " + repr(output)
+            )
+            document = document_of(ctx["run"])
+            assert document["state"] == "review-recorded", (
+                "T190: round " + str(round_number) + " left " + repr(document["state"])
+            )
+            assert document["review"]["gate"] == "blocked", (
+                "T190: round " + str(round_number) + " recorded " + repr(document["review"]["gate"])
+            )
+            commits.append(repair_cycle(run, ctx, base, round_number))
+            document = document_of(ctx["run"])
+            assert document["attempts"]["repair"] == round_number, (
+                "T190: the repair counter is " + repr(document["attempts"]["repair"])
+            )
+            status, output, error = change(
+                run, ctx["run"], "review-start", request_id="V-" + str(round_number + 1)
+            )
+            assert status == 0, (
+                "T190: the round after repair "
+                + str(round_number)
+                + " exited "
+                + str(status)
+                + ": "
+                + repr(output)
+            )
+        else:
+            # The third blocking round spends the whole repair budget of the run.
+            assert status == 1, (
+                "T190: the third blocking round exited " + str(status) + ": " + repr(output)
+            )
+            receipt = json.loads(output)
+            assert receipt["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+                "T190: the third blocking round carries " + repr(receipt["code"])
+            )
+            assert receipt["outcome"] == "rejected", (
+                "T190: the third blocking round is " + repr(receipt["outcome"])
+            )
+            document = document_of(ctx["run"])
+            assert document["state"] == "failed", "T190: the budget left the run in " + repr(document["state"])
+            assert document["verdict"] == "failed", "T190: the budget left the verdict " + repr(document["verdict"])
+            assert document["attempts"] == {"implementation": 2, "repair": 2, "review": 3, "decision": 5}, (
+                "T190: the budget left the counters at " + repr(document["attempts"])
+            )
+            status, output, error = change(run, ctx["run"], "repair-open", request_id="P-9")
+            assert status == 1, (
+                "T190: the third repair cycle exited " + str(status) + ": " + repr(output)
+            )
+            assert json.loads(output)["code"] == "RUN_COMPLETED", (
+                "T190: the third repair cycle carries " + repr(json.loads(output)["code"])
+            )
+            assert document_of(ctx["run"])["attempts"]["repair"] == 2, (
+                "T190: the third repair cycle moved the counter to "
+                + repr(document_of(ctx["run"])["attempts"]["repair"])
+            )
+
+    assert len(commits) == 4, "T190: the two steps and the two repairs made " + repr(len(commits)) + " commits"

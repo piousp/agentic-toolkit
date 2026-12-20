@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "runId": "PR-1",
   "repo": {
     "name": "agentic-toolkit",
@@ -8,57 +8,72 @@
     "head": "3333333333333333333333333333333333333333"
   },
   "request": {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "runId": "PR-1",
     "approvedPlan": {
       "sha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
-      "approval": "approved",
-      "approvedAt": "2026-01-01T00:00:00Z",
-      "areaScope": [
-        "skills/coding/pablo-atelier",
-        "tests/fixtures/pablo-atelier/pr-body"
-      ],
-      "check": {
-        "argv": [
-          "python3",
-          "-m",
-          "pytest",
-          "tests/atelier/test_pr_body.py",
-          "-q"
-        ],
-        "cwd": ".",
-        "timeoutMs": 420000
-      }
+      "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4"
     },
-    "step": {
-      "number": 2,
-      "ticket": {
-        "id": "PR-1",
-        "title": "the verified ledger becomes a bounded body",
-        "objective": "project a verified ledger into the pull request body behind a white list",
-        "testIntent": "seven cases pin the projection, its cuts and its refusals",
-        "allowedPaths": [
-          "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-          "skills/coding/pablo-atelier/scripts/atelier_machine.py"
-        ],
-        "contextPaths": [
-          "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
-        ],
-        "check": {
-          "argv": [
-            "python3",
-            "-m",
-            "pytest",
-            "tests/atelier/test_pr_body.py",
-            "-q"
+    "steps": [
+      {
+        "number": 1,
+        "ticket": {
+          "id": "PR-1",
+          "title": "the verified ledger becomes a bounded body",
+          "objective": "project a verified ledger into the pull request body behind a white list",
+          "testIntent": "seven cases pin the projection, its cuts and its refusals",
+          "allowedPaths": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+            "skills/coding/pablo-atelier/scripts/atelier_machine.py"
           ],
-          "cwd": ".",
-          "timeoutMs": 420000
-        }
+          "contextPaths": [
+            "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+          ],
+          "check": {
+            "argv": [
+              "python3",
+              "-m",
+              "pytest",
+              "tests/atelier/test_pr_body.py",
+              "-q"
+            ],
+            "cwd": ".",
+            "timeoutMs": 420000
+          }
+        },
+        "dispatch": "mode: tdd\n\nproject the verified ledger into a bounded body",
+        "seam": "S12 pr-body-contract"
       },
-      "dispatch": "mode: tdd\n\nproject the verified ledger into a bounded body",
-      "seam": "S12 pr-body-contract"
-    },
+      {
+        "number": 2,
+        "ticket": {
+          "id": "PR-2",
+          "title": "one review round covers the whole plan",
+          "objective": "review the whole plan once and repair it inside the same round",
+          "testIntent": "a blocking round spends the two repair cycles of the run",
+          "allowedPaths": [
+            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+            "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+          ],
+          "contextPaths": [
+            "tests/atelier/test_pr_body.py"
+          ],
+          "check": {
+            "argv": [
+              "python3",
+              "-m",
+              "pytest",
+              "tests/atelier/test_pr_body.py",
+              "-q"
+            ],
+            "cwd": ".",
+            "timeoutMs": 420000
+          }
+        },
+        "dispatch": "mode: tdd\n\nreview the whole plan once and repair it inside the same round",
+        "seam": "S10 single-review"
+      }
+    ],
     "workspace": {
       "repo": "agentic-toolkit",
       "branch": "atelier/workflow",
@@ -79,12 +94,50 @@
       }
     ]
   },
-  "requestSha256": "1ab8cb119ef6de885a8fcd8d64827ae17a8591461cceba4dbce8d7b92d890cf9",
+  "requestSha256": "3a43a12d4ff20f7b1bc1820d034c2e4a42003faff62e16c72598f9394f32713f",
   "approvedPlanText": "the approved plan of the pr body\n",
   "approvedPlanSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
-  "approval": {
-    "approval": "approved",
-    "approvedAt": "2026-01-01T00:00:00Z"
+  "goalText": "# Goal: a verified ledger becomes the body of its pull request\n\nThe atelier reads this document before any run exists. It declares the area the\nplan may touch and the check that proves the work of every step.\n\n```atelier-goal\n{\n  \"areaScope\": [\n    \"skills/coding/pablo-atelier\",\n    \"tests/fixtures/pablo-atelier/pr-body\"\n  ],\n  \"forbiddenPaths\": [],\n  \"check\": {\n    \"argv\": [\n      \"python3\",\n      \"-m\",\n      \"pytest\",\n      \"tests/atelier/test_pr_body.py\",\n      \"-q\"\n    ],\n    \"cwd\": \".\",\n    \"timeoutMs\": 420000\n  },\n  \"successCriteria\": [\n    {\n      \"id\": \"SC-1\",\n      \"observation\": \"the verified ledger projects into a bounded pull request body\"\n    },\n    {\n      \"id\": \"SC-2\",\n      \"observation\": \"every section of the body stays inside its byte budget\"\n    }\n  ]\n}\n```\n",
+  "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4",
+  "coverageDecision": {
+    "questionId": "goal-coverage",
+    "status": "allowed",
+    "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4",
+    "planSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+    "receiptRef": {
+      "requestId": "R-C",
+      "revision": 2
+    },
+    "escalation": {
+      "stage": "authorized",
+      "projections": [
+        {
+          "sha256": "983b2843e9ea19f042b540d7d716ff87be41580ef2274c9194506ae512dddec5",
+          "truncated": false,
+          "originalDiffBytes": 820,
+          "includedDiffBytes": 820,
+          "includedFiles": [
+            "approved-plan.md",
+            "goal.md"
+          ],
+          "omittedFiles": [],
+          "state": "{\"diff\":{\"files\":[{\"patch\":\"the approved plan of the pr body\\n\",\"path\":\"approved-plan.md\"},{\"patch\":\"# Goal: a verified ledger becomes the body of its pull request\\n\\nThe atelier reads this document before any run exists. It declares the area the\\nplan may touch and the check that proves the work of every step.\\n\\n```atelier-goal\\n{\\n  \\\"areaScope\\\": [\\n    \\\"skills/coding/pablo-atelier\\\",\\n    \\\"tests/fixtures/pablo-atelier/pr-body\\\"\\n  ],\\n  \\\"forbiddenPaths\\\": [],\\n  \\\"check\\\": {\\n    \\\"argv\\\": [\\n      \\\"python3\\\",\\n      \\\"-m\\\",\\n      \\\"pytest\\\",\\n      \\\"tests/atelier/test_pr_body.py\\\",\\n      \\\"-q\\\"\\n    ],\\n    \\\"cwd\\\": \\\".\\\",\\n    \\\"timeoutMs\\\": 420000\\n  },\\n  \\\"successCriteria\\\": [\\n    {\\n      \\\"id\\\": \\\"SC-1\\\",\\n      \\\"observation\\\": \\\"the verified ledger projects into a bounded pull request body\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"SC-2\\\",\\n      \\\"observation\\\": \\\"every section of the body stays inside its byte budget\\\"\\n    }\\n  ]\\n}\\n```\\n\",\"path\":\"goal.md\"}],\"includedDiffBytes\":820,\"omittedFiles\":[],\"originalDiffBytes\":820,\"truncated\":false},\"metadata\":{\"evidence\":{\"base\":\"1111111111111111111111111111111111111111\",\"branch\":\"atelier/workflow\",\"head\":\"3333333333333333333333333333333333333333\"},\"goal\":{\"sha256\":\"6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4\"},\"pass\":1,\"plan\":{\"sha256\":\"2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4\"},\"runId\":\"PR-1\",\"scope\":\"coverage\",\"state\":\"verified\"}}",
+          "questions": {
+            "goal-coverage": {
+              "type": "choice",
+              "instructions": "goal-coverage: decide whether the steps of the approved plan cover every success criterion of the goal. criteria: SC-1: the verified ledger projects into a bounded pull request body; SC-2: every section of the body stays inside its byte budget.",
+              "criteria": {
+                "allow": "allow when the steps of the approved plan cover every success criterion of the goal",
+                "deny": "deny when a success criterion of the goal has no step of the approved plan covering it"
+              }
+            }
+          }
+        }
+      ],
+      "analyst": null,
+      "human": null,
+      "needsHuman": null
+    }
   },
   "workspace": {
     "repo": "agentic-toolkit",
@@ -92,11 +145,11 @@
     "baseCommit": "1111111111111111111111111111111111111111"
   },
   "state": "verified",
-  "revision": 25,
+  "revision": 26,
   "receipts": [
     {
       "requestId": "R-1",
-      "payloadSha256": "8b3f2855ddfedee692dc69e1097938e1486fe78b51ec5fb838f7f161115ef64e",
+      "payloadSha256": "d7b05ed8bf8d238f3e9294d7d58ba2a10935887bf43788d0a3d150612da35a0b",
       "revision": 1,
       "from": null,
       "requested": "init",
@@ -112,9 +165,72 @@
       "operation": null
     },
     {
+      "requestId": "R-C",
+      "payloadSha256": "27634f91a2e7c7380238cb2a3a2f6b2298d422df6925dab4cfa4dce4acb41e9f",
+      "revision": 2,
+      "from": "initialized",
+      "requested": "coverage-decide",
+      "outcome": "advanced",
+      "code": null,
+      "guard": null,
+      "reason": "the seat allowed the coverage of the approved plan by the goal, so the run executes",
+      "paths": [],
+      "attemptRef": null,
+      "artifactSha256": "8145cd419c11dd8767ca74294cb482f5f6951a8450a6b8c0a3178865faed311f",
+      "createdAt": "2026-01-01T00:00:01Z",
+      "decision": {
+        "source": "response-file",
+        "model": null,
+        "pass": 1,
+        "requestSha256": "437a6b77960618a5d608704ce51b70af46b0aa2b093a535a25a176ae4b64646f",
+        "responseSha256": "572c5f2d894031e703a384c708cc401b707ca68df5a3d57b5395ae2459bab0a8",
+        "probabilities": {
+          "goal-coverage": {
+            "allow": 0.93,
+            "deny": 0.04
+          }
+        },
+        "returnedChoices": {
+          "goal-coverage": "allow"
+        },
+        "threshold": 0.7,
+        "labels": {
+          "goal-coverage": "allow"
+        },
+        "confidence": {
+          "goal-coverage": 0.5
+        },
+        "joint": {
+          "goal-coverage": null
+        },
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1
+        },
+        "cost": {
+          "request_cost_usd": 0.0
+        },
+        "energy": {
+          "energy_joules": 0.0
+        },
+        "projection": {
+          "sha256": "983b2843e9ea19f042b540d7d716ff87be41580ef2274c9194506ae512dddec5",
+          "truncated": false,
+          "originalDiffBytes": 820,
+          "includedDiffBytes": 820,
+          "includedFiles": [
+            "approved-plan.md",
+            "goal.md"
+          ],
+          "omittedFiles": []
+        }
+      },
+      "operation": null
+    },
+    {
       "requestId": "R-2",
       "payloadSha256": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
-      "revision": 2,
+      "revision": 3,
       "from": "verified",
       "requested": "baseline",
       "outcome": "advanced",
@@ -141,7 +257,7 @@
     {
       "requestId": "R-3",
       "payloadSha256": "c97811e4375fda6eb4b46693d20752e6d584a4ec8a7910a25c52f09988c2d4cb",
-      "revision": 3,
+      "revision": 4,
       "from": "verified",
       "requested": "implement-start",
       "outcome": "advanced",
@@ -163,7 +279,7 @@
     {
       "requestId": "R-4",
       "payloadSha256": "85261d40c625814f4e9eae3aac7948691fbcd76d4e19d85a71e30a665add4d3b",
-      "revision": 4,
+      "revision": 5,
       "from": "verified",
       "requested": "implement-record",
       "outcome": "advanced",
@@ -183,7 +299,7 @@
     {
       "requestId": "R-5",
       "payloadSha256": "ed8a2d8e007008d5582cc9fc8f72c361f32b698dc426c70691072aa18e5be1c8",
-      "revision": 5,
+      "revision": 6,
       "from": "verified",
       "requested": "guard",
       "outcome": "advanced",
@@ -225,7 +341,7 @@
     {
       "requestId": "R-6",
       "payloadSha256": "5a0d213bcb76501fe96df9a0a4e4f37b5c30c2b717c9d2eb30974b70af62f41d",
-      "revision": 6,
+      "revision": 7,
       "from": "verified",
       "requested": "operation-open",
       "outcome": "advanced",
@@ -255,7 +371,7 @@
     {
       "requestId": "R-7",
       "payloadSha256": "a2a9cf6047dc46b2eea1fafb92dbb2c9d94e4c37ad9b1a9ce4a1429670d11e36",
-      "revision": 7,
+      "revision": 8,
       "from": "verified",
       "requested": "operation-decide",
       "outcome": "advanced",
@@ -325,7 +441,7 @@
     {
       "requestId": "R-8",
       "payloadSha256": "b4ab322615d461e96fdb253cd1ed95b32c21a779ac74e2e797790ce69fd7e4fc",
-      "revision": 8,
+      "revision": 9,
       "from": "verified",
       "requested": "operation-execute",
       "outcome": "advanced",
@@ -355,7 +471,7 @@
     {
       "requestId": "R-9",
       "payloadSha256": "db76722b603030591995ccce894d8d6864492b58130992613bdaecd746389d50",
-      "revision": 9,
+      "revision": 10,
       "from": "verified",
       "requested": "review-start",
       "outcome": "advanced",
@@ -375,7 +491,7 @@
     {
       "requestId": "R-10",
       "payloadSha256": "9f0254a61db34612c2fe052ceb5f1651c2679d3661e555f9a772de77dead38f1",
-      "revision": 10,
+      "revision": 11,
       "from": "verified",
       "requested": "review-record",
       "outcome": "advanced",
@@ -424,7 +540,7 @@
     {
       "requestId": "R-11",
       "payloadSha256": "4d996ea2a6508b181c69c6bdd2064c3cea79113c9a116b906a35bbb4057cde8a",
-      "revision": 11,
+      "revision": 12,
       "from": "verified",
       "requested": "repair-open",
       "outcome": "advanced",
@@ -441,7 +557,7 @@
     {
       "requestId": "R-12",
       "payloadSha256": "9467e9b86669b9debcae2b9f9cfe12cc4921422b52f137bda8385b1a74d04b2b",
-      "revision": 12,
+      "revision": 13,
       "from": "verified",
       "requested": "repair-start",
       "outcome": "advanced",
@@ -464,7 +580,7 @@
     {
       "requestId": "R-13",
       "payloadSha256": "fcc2daba2511fc61d557d8de0b9583a4c5ca05cd7edc5cd859b3de9a6f71a596",
-      "revision": 13,
+      "revision": 14,
       "from": "verified",
       "requested": "repair-record",
       "outcome": "advanced",
@@ -484,7 +600,7 @@
     {
       "requestId": "R-14",
       "payloadSha256": "a44e72d0fd59f212fe479170c1586c13a88bc53987e124b9b3a106c45dc77070",
-      "revision": 14,
+      "revision": 15,
       "from": "verified",
       "requested": "guard",
       "outcome": "advanced",
@@ -527,7 +643,7 @@
     {
       "requestId": "R-15",
       "payloadSha256": "f2365a9b7740148f624a86e5e8b5caafe1fb9735403ae23bfa6b5e450331a3df",
-      "revision": 15,
+      "revision": 16,
       "from": "verified",
       "requested": "operation-open",
       "outcome": "advanced",
@@ -558,7 +674,7 @@
     {
       "requestId": "R-16",
       "payloadSha256": "0d2ae6809446986a2859f230c62b7dff6eaf2bb448d6f701cc9adc4e17778e20",
-      "revision": 16,
+      "revision": 17,
       "from": "verified",
       "requested": "operation-decide",
       "outcome": "advanced",
@@ -628,7 +744,7 @@
     {
       "requestId": "R-17",
       "payloadSha256": "36c791fa3d36bfbdae5d7585a10c0d702d7b1b167a6aa29f19af3ab0c9b129f8",
-      "revision": 17,
+      "revision": 18,
       "from": "verified",
       "requested": "operation-execute",
       "outcome": "advanced",
@@ -659,7 +775,7 @@
     {
       "requestId": "R-18",
       "payloadSha256": "4e5556cb9139fff04179128b522bf9b62986b4736d55cc7438ad654ec44309f8",
-      "revision": 18,
+      "revision": 19,
       "from": "verified",
       "requested": "review-start",
       "outcome": "advanced",
@@ -679,7 +795,7 @@
     {
       "requestId": "R-19",
       "payloadSha256": "31758dac91560aa876b47ae7436150075a882b866bcf38766836ac5398219ee3",
-      "revision": 19,
+      "revision": 20,
       "from": "verified",
       "requested": "review-record",
       "outcome": "advanced",
@@ -729,7 +845,7 @@
     {
       "requestId": "R-20",
       "payloadSha256": "3824f9e20feacfdb487c693815abc11c730fcee5c4c2a7928e50c14e1d06da64",
-      "revision": 20,
+      "revision": 21,
       "from": "verified",
       "requested": "verify",
       "outcome": "advanced",
@@ -764,7 +880,7 @@
     {
       "requestId": "R-21",
       "payloadSha256": "205e08e2c9d84386f9169dcc261cca453394a877c6f6bfd66dc0a777007627ef",
-      "revision": 21,
+      "revision": 22,
       "from": "verified",
       "requested": "operation-open",
       "outcome": "advanced",
@@ -792,7 +908,7 @@
     {
       "requestId": "R-22",
       "payloadSha256": "72f17cc63475863aa2bd98f7ded8a1af6334948c3766c0885c52879872439461",
-      "revision": 22,
+      "revision": 23,
       "from": "verified",
       "requested": "operation-decide",
       "outcome": "advanced",
@@ -862,7 +978,7 @@
     {
       "requestId": "R-23",
       "payloadSha256": "081d1eeae48d6e419aa726ce65d097f1bef71580876a08c6245e71f624522ae9",
-      "revision": 23,
+      "revision": 24,
       "from": "verified",
       "requested": "operation-execute",
       "outcome": "advanced",
@@ -890,7 +1006,7 @@
     {
       "requestId": "R-24",
       "payloadSha256": "3faf7834fc16daafa73265c7a35100c7a549e8dbc97d692c46d59568a128985d",
-      "revision": 24,
+      "revision": 25,
       "from": "verified",
       "requested": "operation-open",
       "outcome": "advanced",
@@ -963,7 +1079,7 @@
     {
       "requestId": "R-25",
       "payloadSha256": "2dcfb53c2e65c5f6880fd46ead32dad8a4b1ff94306c2bdfcbd6151fa6e0c371",
-      "revision": 25,
+      "revision": 26,
       "from": "verified",
       "requested": "operation-decide",
       "outcome": "advanced",
@@ -1077,10 +1193,10 @@
     }
   ],
   "attempts": {
-    "implementation": 1,
+    "implementation": 2,
     "repair": 1,
     "review": 2,
-    "decision": 4
+    "decision": 5
   },
   "planDecision": null,
   "attempt": {
@@ -1092,7 +1208,7 @@
     "reportSha256s": [
       "68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489"
     ],
-    "commitReceipt": 17,
+    "commitReceipt": 18,
     "diffSha256": "7ea10ca163e619c7118ed03ba6c8f254ddf469174d31d1b2ef62cc67c97981ca",
     "paths": [
       "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
