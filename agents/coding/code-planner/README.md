@@ -49,13 +49,14 @@ proposal.
   seam, `seam confirmed: <seam>`, copying the identifier the step's `seam:` slot holds, and puts it
   in the dispatch of the step that observes it. A step whose slot says `seam: none` is not
   dispatchable and needs no line.
-- The questions. A `Q<n>` is the caller's to answer. An unanswered one stays `[ASSUMED]`, and the
-  plan built on it is not a plan the caller agreed to.
+- The options. An `O<n>` is the caller's to replace; the plan is built on its recommended option,
+  tagged `[ASSUMED]`, and the caller may pick another one before dispatching the implementation.
 
 ## What it never does
 
 - Write, edit or apply anything, or save the plan to a file.
-- Confirm its own seams, answer its own `Q<n>` lines or reopen a decision the caller recorded.
+- Confirm its own seams, drop the recommendation of an `O<n>` or reopen a decision the caller
+  recorded.
 - Plan outside the objective it was handed, or name a path the change does not need.
 - Claim red or green without a real run: the plan is a plan for future runs.
 
@@ -64,4 +65,4 @@ proposal.
 - Reading a proposed seam as confirmed. The executor returns `STOP-1` until the caller states it.
 - Dispatching two steps at once. One dispatch carries one step; a second step is a second run.
 - Sending the plan and the code in the same request. The planner is read-only by contract.
-- Treating a `Q<n>` as answered because the plan completed on its conservative answer.
+- Treating an `O<n>` as settled for every caller because the plan completed on its recommendation.

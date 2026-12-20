@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-19
+
+### Changed
+
+- `agents/coding/code-planner/AGENT.md`, `agents/coding/code-planner/README.md`, `agents/general/planner/AGENT.md`, `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`: the planners emit closed `O<n>` options with a recommendation that the plan advances on instead of open `Q<n>` questions, the caller may replace an option before dispatching, and the implementer consumes the option as given.
+
 ## 2026-12-18
 
 ### Changed

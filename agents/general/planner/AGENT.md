@@ -79,7 +79,7 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, with no preamble and no cl
 **PLAN** — what, in which order, and how each step is verified:
 
 - **Status:** `COMPLETED` or `PARTIAL`, printed and never left for the coordinator to infer. `COMPLETED`: the whole plan is delivered. `PARTIAL`: the budget forced delivery before the plan was complete, and this line then states what is done and what stayed pending, typically a recon job still in flight or evidence not yet verified.
-- **Open questions** — blocking ones only, each with the recommended answer the plan was built on, tagged `[ASSUMED]`. With no blocking question, plan on the most reasonable interpretation and mark it `[ASSUMED]`.
+- **Open options** — every open decision as `O<n>: <what is decided>; options: a) <option>; b) <option>; recommended: <letter>`, two to four closed options with one recommended; the plan is built on the recommendation, tagged `[ASSUMED]`, and no decision holds the plan back. The coordinator may replace an option before dispatching. With none, plan on the most reasonable interpretation and mark it `[ASSUMED]`.
 - **Lens:** `<primary>` (+ `<secondary>`) — one sentence on why.
 - **Assumptions:** the non-blocking ones, `[ASSUMED]`.
 - **Requirements:** the objective restated as R1..Rn.
@@ -96,7 +96,7 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, with no preamble and no cl
 - **Acceptance criteria:** global and observable.
 - **Risks → mitigation.**
 
-Every `verify` states exactly one observable check and its expected result: a reproducible command when the repository offers one, a concrete observation when it does not. A criterion that changes mid-sentence is not a check — what is unsettled becomes a `Q<n>`, an `[ASSUMED]` line or an `[UNVERIFIED]` mark.
+Every `verify` states exactly one observable check and its expected result: a reproducible command when the repository offers one, a concrete observation when it does not. A criterion that changes mid-sentence is not a check — what is unsettled becomes an `O<n>`, an `[ASSUMED]` line or an `[UNVERIFIED]` mark.
 
 **BLOCKED** — when the deliverable creates or changes files in a repository, when the coordinator names a `code` lens, when the objective is missing, or when no interpretation fits in one sentence:
 
