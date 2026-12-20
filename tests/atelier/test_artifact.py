@@ -262,35 +262,58 @@ def compare(documented, accepted):
     return problems
 
 
+CONFIGURATION_CHECK = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+
+GOAL_NAME = "goal.md"
+
+
+def configuration_goal():
+    """The goal document a configuration case admits its run against."""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier"],
+        "forbiddenPaths": [],
+        "check": CONFIGURATION_CHECK,
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the run freezes one configuration at init"}
+        ],
+    }
+    return (
+        "# Goal: the configuration a run freezes\n"
+        "\n"
+        "A configuration case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+
+
 def configuration_manifest(
     plan_bytes, head, *, run_id, ticket_id, title, objective, intent, seam, operations=()
 ):
-    """The run request a configuration case seals: one approved plan, one step and one workspace."""
-    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}
+    """The run request a configuration case seals: one approved plan bound to one goal, one step and one workspace."""
+    goal_bytes = configuration_goal().encode("utf-8")
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "runId": run_id,
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
-            "approval": "approved",
-            "approvedAt": "2026-01-01T00:00:00Z",
-            "areaScope": ["skills/coding/pablo-atelier"],
-            "check": check,
+            "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
         },
-        "step": {
-            "number": 1,
-            "ticket": {
-                "id": ticket_id,
-                "title": title,
-                "objective": objective,
-                "testIntent": intent,
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                "contextPaths": [],
-                "check": check,
-            },
-            "dispatch": "mode: tdd",
-            "seam": seam,
-        },
+        "steps": [
+            {
+                "number": 1,
+                "ticket": {
+                    "id": ticket_id,
+                    "title": title,
+                    "objective": objective,
+                    "testIntent": intent,
+                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                    "contextPaths": [],
+                    "check": CONFIGURATION_CHECK,
+                },
+                "dispatch": "mode: tdd",
+                "seam": seam,
+            }
+        ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
         "planQuestions": ["Q-1"],
         "operations": list(operations),
@@ -309,6 +332,8 @@ def machine_init(run, run_dir, repo, request_path, plan_path):
         request_path,
         "--plan",
         plan_path,
+        "--goal",
+        os.path.join(os.path.dirname(request_path), GOAL_NAME),
         "--request-id",
         "R-1",
         "--expected-revision",
@@ -331,9 +356,11 @@ def sealed_config(run_dir):
 
 
 def configuration_run(base, plan_bytes, head, **fields):
-    """Write the request of a configuration case, make its run directory and return both paths."""
+    """Write the request and the goal of a configuration case, make its run directory and return both paths."""
     request_path = os.path.join(base, "request.json")
     write_json(request_path, configuration_manifest(plan_bytes, head, **fields))
+    with open(os.path.join(base, GOAL_NAME), "w", encoding="utf-8") as handle:
+        handle.write(configuration_goal())
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
     return request_path, run_dir
