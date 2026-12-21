@@ -1,0 +1,22 @@
+{
+  "answers": {
+    "RF-1": {
+      "probabilities": {
+        "allow": 0.05,
+        "deny": 0.9
+      },
+      "choice": "deny",
+      "confidence": 0.9,
+      "joint": 0.9
+    },
+    "RF-2": {
+      "probabilities": {
+        "allow": 0.05,
+        "deny": 0.9
+      },
+      "choice": "deny",
+      "confidence": 0.9,
+      "joint": 0.9
+    }
+  }
+}

@@ -3648,3 +3648,189 @@ def test_the_review_refuses_to_open_before_the_refactor_stage_closed(run, tmp_pa
         + " with "
         + repr(document["review"])
     )
+
+
+def candidate_rows():
+    """The two candidate rows a refactor stage seals over the committed range."""
+    return [
+        {
+            "id": "RF-1",
+            "category": "duplication",
+            "priority": "P1",
+            "evidence": "src/example.py:1 repeats the base of the run",
+        },
+        {
+            "id": "RF-2",
+            "category": "naming",
+            "priority": "P3",
+            "evidence": "src/example.py:2 names nothing the plan reads",
+        },
+    ]
+
+
+def refactor_sealed(run, ctx, rows, request_id="F"):
+    """Open the refactor stage of a guarded run and seal the candidate block a case declares."""
+    status, output, error = change(
+        run, ctx["run"], "refactor-open", request_id=request_id + "-open"
+    )
+    assert status == 0, (
+        "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, request_id + "-candidates.json", rows)
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
+    )
+    assert status == 0, (
+        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return path
+
+
+def selection_file(ctx):
+    """The partition the refactor directory holds, read back from disk."""
+    return read_json(os.path.join(ctx["run"], "refactor", "refactor-selection.json"))
+
+
+def test_the_seat_selects_the_candidate_it_allows_and_leaves_out_the_one_it_denies(run, tmp_path):
+    """atelier workflow T278: the seat selects the candidate it allows and leaves out the one it denies"""
+    ctx = committed_run(run, str(tmp_path))
+    rows = candidate_rows()
+    refactor_sealed(run, ctx, rows)
+    spent = status_document(run, ctx)["attempts"]["decision"]
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id="F-3",
+    )
+    assert status == 0, (
+        "T278: refactor-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    stage = document["refactor"]
+    assert stage["selection"] == {"selected": ["RF-1"], "not_selected": ["RF-2"]}, (
+        "T278: the seat drew the partition " + repr(stage["selection"])
+    )
+    assert stage["decision"]["closed"] is True and stage["decision"]["labels"] == {
+        "RF-1": "allow",
+        "RF-2": "deny",
+    }, "T278: the closed decision reads " + repr(stage["decision"])
+    assert stage["decision"]["ids"] == ["RF-1", "RF-2"], (
+        "T278: the decision names " + repr(stage["decision"]["ids"])
+    )
+    assert stage["status"] == "open" and document["state"] == "refactor-open", (
+        "T278: the selection left the stage in "
+        + repr(stage["status"])
+        + " and the run in "
+        + repr(document["state"])
+    )
+    assert selection_file(ctx) == stage["selection"], (
+        "T278: the refactor directory holds " + repr(selection_file(ctx))
+    )
+    assert document["attempts"]["decision"] == spent + 1, (
+        "T278: the selection spent " + repr(document["attempts"])
+    )
+
+
+def test_the_selection_question_carries_every_sealed_candidate_row_with_its_evidence(run, tmp_path):
+    """atelier workflow T279: the selection question carries every sealed candidate row with its evidence"""
+    ctx = committed_run(run, str(tmp_path))
+    rows = candidate_rows()
+    refactor_sealed(run, ctx, rows)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id="F-3",
+    )
+    assert status == 0, (
+        "T279: refactor-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    escalation = document["refactor"]["decision"]["escalation"]
+    assert escalation["stage"] == "authorized", (
+        "T279: the closed selection sits at " + repr(escalation["stage"])
+    )
+    projection = escalation["projections"][0]
+    asked = projection["questions"]
+    assert sorted(asked) == ["RF-1", "RF-2"], "T279: the seat was asked " + repr(sorted(asked))
+    for row in rows:
+        instructions = asked[row["id"]]["instructions"]
+        for field in ("id", "category", "priority", "evidence"):
+            assert row[field] in instructions, (
+                "T279: the question of "
+                + row["id"]
+                + " does not carry "
+                + field
+                + ": "
+                + repr(instructions)
+            )
+        assert asked[row["id"]]["criteria"] == {
+            "allow": "allow when this candidate is worth planning in this run",
+            "deny": "deny when this candidate stays out of the refactor plan of this run",
+        }, "T279: the criteria of " + row["id"] + " read " + repr(asked[row["id"]]["criteria"])
+    assert projection["includedFiles"] == ["refactor-candidates.json"], (
+        "T279: the projection holds " + repr(projection["includedFiles"])
+    )
+    state = json.loads(projection["state"])
+    carried = state["diff"]["files"]
+    assert [item["path"] for item in carried] == ["refactor-candidates.json"], (
+        "T279: the state carries " + repr(carried)
+    )
+    assert json.loads(carried[0]["patch"]) == rows, (
+        "T279: the state carries the block " + repr(carried[0]["patch"])
+    )
+
+
+def test_a_selection_that_keeps_nothing_closes_the_refactor_stage_and_admits_the_review(
+    run, tmp_path
+):
+    """atelier workflow T282: a selection that keeps nothing closes the refactor stage and admits the review"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_sealed(run, ctx, candidate_rows())
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-both-denied.json"),
+        request_id="F-3",
+    )
+    assert status == 0, (
+        "T282: refactor-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    stage = document["refactor"]
+    assert stage["selection"] == {"selected": [], "not_selected": ["RF-1", "RF-2"]}, (
+        "T282: the seat drew the partition " + repr(stage["selection"])
+    )
+    assert stage["status"] == "empty", (
+        "T282: a selection that keeps nothing left the stage " + repr(stage["status"])
+    )
+    assert document["state"] == "guarded", (
+        "T282: the empty selection left the run in " + repr(document["state"])
+    )
+    assert selection_file(ctx) == {"selected": [], "not_selected": ["RF-1", "RF-2"]}, (
+        "T282: the refactor directory holds " + repr(selection_file(ctx))
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T282: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "review-open" and document["review"]["round"] == 1, (
+        "T282: the review left the run in " + repr(document["state"])
+    )
+    assert document["review"]["objective"] == ctx["head"] + ".." + ctx["commit"], (
+        "T282: the review reads " + repr(document["review"]["objective"])
+    )

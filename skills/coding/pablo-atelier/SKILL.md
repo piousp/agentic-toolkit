@@ -126,6 +126,7 @@ the document.
 | `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
 | `M refactor-open` | open the refactor stage once, between the commit of the last sealed step and the review, sealing its directory and the selector of the committed range |
 | `M refactor-detect --candidates FILE` | seal the candidate block the refactor cycle detected over that selector; an empty block closes the stage and admits the review |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the selection of the sealed candidate block, one question per candidate row under the `refactor` threshold family; the partition the labels spell is written to `<run-dir>/refactor/refactor-selection.json`, and a selection that keeps nothing closes the stage |
 | `M review-start` | seal the round, the head and the objective of the next review, once the refactor stage of the run is closed, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
@@ -135,8 +136,8 @@ the document.
 | `M complete` | close the run on its branch, from `verified` with a clean tree |
 | `M operation-open --kind commit` / `--operation FILE` | validate one approved operation and freeze what the seat will see |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
-| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | record the analyst rows the passes left open |
-| `M decision-human --scope plan\|operation\|coverage --approval FILE [--plan FILE]` | record the escape a person signs |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor --recommendation FILE` | record the analyst rows the passes left open |
+| `M decision-human --scope plan\|operation\|coverage\|refactor --approval FILE [--plan FILE]` | record the escape a person signs |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
 | `M pr-body` | project the verified ledger into the pull request body and write it beside the run |
 
