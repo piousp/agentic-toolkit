@@ -104,3 +104,10 @@ def test_this_repository_skill_scripts_are_accepted(run):
 
     assert result.code == 0, f"T252: the repository's skill scripts were refused\n{result}"
     assert "check_comment_policy: ok (15 scripts)" in output, str(result)
+
+
+def test_the_offline_entry_points_name_the_comment_policy():
+    """checks comment policy T253: the offline entry points name the comment policy"""
+    for entry in ("scripts/pre_push.sh", ".github/workflows/ci.yml", "AGENTS.md"):
+        text = (ROOT / entry).read_text(encoding="utf-8")
+        assert SCRIPT in text, f"T253: {entry} does not name {SCRIPT}"
