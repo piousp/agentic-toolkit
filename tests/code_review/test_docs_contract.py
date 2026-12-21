@@ -676,10 +676,19 @@ def test_check_portability_accepts_the_committed_files(run):
 
 
 def test_the_skill_readme_sends_coverage_to_tests_reviewer():
-    """pablo-code-review contract: the skill README sends coverage to tests-reviewer and bugs to code-qa"""
+    """pablo-code-review contract: the skill README sends coverage to tests-reviewer"""
     flat = " ".join(text_of(SKILL / "README.md").split())
     found = [f"README.md still names '{token}'" for token in ("missing coverage", "tests a diff adds", "adds or modifies") if token in flat]
     if "tests that exercise" not in flat:
         found.append("README.md does not name 'tests that exercise'")
 
     assert not found, " | ".join(found)
+
+
+def test_the_skill_readme_sends_behavior_bugs_to_code_qa():
+    """pablo-code-review contract: the skill README sends behavior bugs to code-qa"""
+    flat = " ".join(text_of(SKILL / "README.md").split())
+
+    assert re.search(r"`code-qa`\]\([^)]*\) hunts behavior bugs against the intent and the domain rules", flat), (
+        "README.md does not send behavior bugs to code-qa"
+    )

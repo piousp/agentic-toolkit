@@ -3,7 +3,9 @@
 import json
 import re
 
-from code_review.helpers import code_review
+import pytest
+
+from code_review.helpers import code_review, output
 from support.agent_docs import QA, TR, bullet, section
 from support.paths import ROOT
 
@@ -212,6 +214,24 @@ def test_code_qa_sends_deploy_environment_and_contract_assumptions_to_notes_or_g
     assert want in flat(QA)
 
 
+def test_the_code_qa_final_pass_routes_a_gating_deploy_environment_or_contract_assumption_to_open_questions():
+    """pablo-code-review agent-docs: the code-qa final pass routes a GATING deploy, environment or contract assumption to Open Questions"""
+    want = (
+        "the routing of every Open Question: intent, the ticket or a domain rule, "
+        "or a `[GATING]` deploy, environment or contract assumption."
+    )
+    assert want in flat(QA)
+
+
+def test_the_code_qa_template_gating_question_admits_a_deploy_environment_or_contract_assumption():
+    """pablo-code-review agent-docs: the code-qa template GATING question admits a deploy, environment or contract assumption"""
+    want = [
+        "- [GATING] <path>:<line or start-end> - <question about intent, the ticket or a domain rule, "
+        "or a deploy, environment or contract assumption, impact first> - <lookup>"
+    ]
+    assert [line for line in template_of(QA) if line.startswith("- [GATING] ")] == want
+
+
 def test_code_qa_leaves_test_coverage_to_tests_reviewer():
     """pablo-code-review agent-docs: code-qa leaves test coverage to tests-reviewer"""
     assert "Test coverage at any level belongs to tests-reviewer." in flat(QA)
@@ -246,6 +266,25 @@ def test_no_code_qa_reference_names_an_integration_coverage_line():
     assert not found, " | ".join(found)
 
 
+TR_JUDGED_FILL = (("<n>", "1"), ("<e>", "0"))
+TR_ROW_FILL = (
+    ("<path>:<line> <test name>", "tests/pay/RetryTest.kt:48 retriesOnceAfterTimeout"),
+    (
+        "<path>:<line or start-end>: <expression> <old> \u2192 <new>",
+        "src/pay/Retry.kt:31: `attempts < 3` \u2192 `attempts < 1`",
+    ),
+    ("<the assertion that fails>", "assertEquals(2, client.calls) fails"),
+    ("<STERILE or SKIPPED>", "SKIPPED"),
+)
+
+
+def substituted(line, pairs):
+    """The line with each placeholder of `pairs` replaced in order and every other byte kept."""
+    for placeholder, value in pairs:
+        line = line.replace(placeholder, value)
+    return line
+
+
 def filled_tr_template(text):
     """The Output format template of the tests-reviewer prompt filled with one finding, one test row, one gap and its notes."""
     lines = template_of(text)
@@ -275,13 +314,9 @@ def filled_tr_template(text):
                 " \u2192 assertEquals(2, attempts) still passes"
             )
         elif line.startswith("Tests judged: "):
-            filled.append("Tests judged: 1 (0 outside the diff)")
+            filled.append(substituted(line, TR_JUDGED_FILL))
         elif re.match(r"^\| 1 \| ", line):
-            filled.append(
-                "| 1 | tests/pay/RetryTest.kt:48 retriesOnceAfterTimeout"
-                " | src/pay/Retry.kt:31: `attempts < 3` \u2192 `attempts < 1`"
-                " | assertEquals(2, client.calls) fails | SKIPPED |"
-            )
+            filled.append(substituted(line, TR_ROW_FILL))
         elif re.match(r"^- \[HIGH\|MEDIUM\] ", line):
             filled.append(
                 "- [MEDIUM] src/pay/Retry.kt:44: a gateway timeout on the last attempt"
@@ -305,6 +340,34 @@ def test_the_tests_reviewer_output_format_template_filled_with_one_finding_parse
     keys = [item["key"] for item in doc["records"]]
     assert keys == ["tr.F1", "tr.G1", "tr.T1", "tr.N1"], f"keys {keys}"
     assert doc["verdict"] == "NEEDS WORK", f"verdict {doc['verdict']!r}"
+
+
+TR_TEMPLATE_BREAKS = (
+    pytest.param(
+        "\nTests judged: <n> (<e> outside the diff)\n",
+        "\nTests judged: <n>\n",
+        "the Tests section opens with `Tests judged: <n> (<e> outside the diff)`",
+        id="judged-line-without-outside-count",
+    ),
+    pytest.param(
+        "| <STERILE or SKIPPED> |",
+        "| MUTABLE |",
+        "a MUTABLE test is counted on the `Tests judged:` line and gets no row",
+        id="mutable-verdict",
+    ),
+)
+
+
+@pytest.mark.parametrize(("old", "new", "rule"), TR_TEMPLATE_BREAKS)
+def test_a_tests_reviewer_template_that_stops_parsing_once_filled_fails_to_parse(run, tmp_path, old, new, rule):
+    """pablo-code-review agent-docs: a tests-reviewer template that stops parsing once filled fails to parse"""
+    assert old in TR, f"the template no longer holds {old!r}"
+    report = tmp_path / "report.md"
+    report.write_text(filled_tr_template(TR.replace(old, new, 1)), encoding="utf-8")
+    result = code_review(run, "parse", "--agent", "tests-reviewer", report)
+
+    assert result.code == 1, str(result)
+    assert rule in output(result), output(result)
 
 
 TR_SUMMARY = "Judges the tests that exercise a diff, at every level; names the mutation that turns each red."

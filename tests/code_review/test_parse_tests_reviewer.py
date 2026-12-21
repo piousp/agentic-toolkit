@@ -406,7 +406,7 @@ def test_a_gaps_only_report_holds_only_the_gap_and_its_note(run):
     assert got == "reviewed NEEDS WORK tr.G1,tr.N1", f"got {got!r}, stderr {result.err.strip()!r}"
 
 
-def test_no_tests_in_the_diff_is_no_tests_line(run, tmp_path):
+def test_the_retired_no_tests_in_the_diff_line_is_rejected(run, tmp_path):
     """pablo-code-review parse tests-reviewer: the retired `No tests in the diff.` line is rejected"""
     report = tmp_path / "retired.md"
     report.write_text(

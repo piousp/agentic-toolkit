@@ -259,8 +259,9 @@ adds a finding.
    branches or states `none` with its clause, and a regression-test `Fix` names its seam and its
    expected-value source.
 3. **Gates re-applied**: scope law, premise rule, severity rubric, prescription gating, one root
-   cause per finding, and the routing of every Open Question: intent, the ticket or a domain rule. A
-   finding that now fails is removed, not repaired.
+   cause per finding, and the routing of every Open Question: intent, the ticket or a domain rule,
+   or a `[GATING]` deploy, environment or contract assumption. A finding that now fails is removed,
+   not repaired.
 4. **Verdict recomputed** from the printed findings and questions: BLOCK with a BLOCK finding,
    NEEDS WORK with a HIGH finding or a `[GATING]` question, PASS otherwise.
 
@@ -389,7 +390,7 @@ diff: <the exact source: `handed-in: <path or range as dispatched>` or
 2. ...
 
 ### Open Questions
-- [GATING] <path>:<line or start-end> - <question about intent, the ticket or a domain rule, impact first> - <lookup>
+- [GATING] <path>:<line or start-end> - <question about intent, the ticket or a domain rule, or a deploy, environment or contract assumption, impact first> - <lookup>
 - (no file) - <question> - <lookup>
 
 ### Verdict: PASS | NEEDS WORK | BLOCK
