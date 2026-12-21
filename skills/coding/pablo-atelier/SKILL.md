@@ -133,6 +133,7 @@ the document.
 | `M repair-open` | open the single repair cycle, after the blocked first pass only |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
 | `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
+| `M fix-start --manifest FILE` | seal the direct fix of a blocked second pass, whose closed manifest names in `resolvedFindings` every blocking finding the sealed round left, declares a `mode: tdd` dispatch and keeps its paths inside the union of the sealed plan and the refactor |
 | `M verify` | take the objective verification again and produce `verified` |
 | `M complete` | close the run on its branch, from `verified` with a clean tree |
 | `M operation-open --kind commit` / `--operation FILE` | validate one approved operation and freeze what the seat will see |
@@ -343,7 +344,17 @@ this order:
 
 After the single repair cycle a gate that still blocks records the round at `review-recorded`, the run
 keeps the rows it sealed at `review.findings`, and the repair cycle is spent: [DO NOT] open a second
-cycle, a second plan or a third review pass.
+cycle, a second plan or a third review pass. A blocked second pass hands over to the direct fix: `M
+fix-start --manifest FILE` seals the closed manifest of `runId`, `resolvedFindings` and one `step` as
+the attempt of kind `fix` number `1`, from `review-recorded` with the blocked second pass only. Its
+`resolvedFindings` names exactly the blocking findings that round left, as `{round, id}` rows, its
+dispatch is a `mode: tdd` dispatch, and its `allowedPaths` stay inside the union of the sealed plan
+and the refactor, inside the goal `areaScope`, off the `forbiddenPaths` and off every sealed
+`contextPaths`, with the goal `check`: a manifest that breaks either is refused with `TICKET_INVALID`
+or `TICKET_OUTSIDE_GOAL` before any step of it is dispatched. Hand the sealed dispatch to
+`code-implementer` once, take `M guard --scope attempt` from `fix-dispatched`, commit through the
+operation contract, and `M verify` then admits the `guarded` run whose direct fix carries its commit
+receipt beside the blocked second pass; `M complete` closes it from `verified`.
 
 ### 10. Verify and close
 

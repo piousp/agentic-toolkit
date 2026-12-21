@@ -78,6 +78,7 @@ from atelier_kernel import (
     evaluate_path_policy,
     RepoIdentity,
     RunRequest,
+    TICKET_KEYS,
     SubprocessCommandRunner,
     SubprocessGitRunner,
     Ticket,
@@ -244,6 +245,7 @@ RUN_STATES: Tuple[str, ...] = (
     "repair-open",
     "repair-dispatched",
     "repair-recorded",
+    "fix-dispatched",
     "verified",
     "completed",
     "failed",
@@ -287,6 +289,14 @@ REFACTOR_CANDIDATE_KEYS: Tuple[str, ...] = ("id", "category", "priority", "evide
 REFACTOR_PRIORITIES: Tuple[str, ...] = ("P1", "P2", "P3")
 
 REFACTOR_CANDIDATE_ID = re.compile(r"RF-\d+\Z")
+
+FIX_KIND: str = "fix"
+
+FIX_MANIFEST_KEYS: Tuple[str, ...] = ("runId", "resolvedFindings", "step")
+
+FIX_STEP_KEYS: Tuple[str, ...] = ("dispatch", "seam", "ticket")
+
+FINDING_IDENTITY_KEYS: Tuple[str, ...] = ("round", "id")
 
 REPORT_SECTIONS: Tuple[str, ...] = (
     "State and evidence",
@@ -2207,6 +2217,7 @@ def guard_locked(
         "implementation-recorded",
         "repair-recorded",
         "refactor-dispatched",
+        "fix-dispatched",
     ):
         return reject_transition(
             run_dir,
@@ -2215,7 +2226,7 @@ def guard_locked(
             payload_sha256,
             "guard",
             "INVALID_TRANSITION",
-            "the attempt is measured from implementation-recorded, repair-recorded or refactor-dispatched, the run is "
+            "the attempt is measured from implementation-recorded, repair-recorded, refactor-dispatched or fix-dispatched, the run is "
             + document["state"],
             created_at,
         )
@@ -3311,7 +3322,7 @@ def declared_identities(resolved: Sequence[FindingIdentity]) -> Tuple[str, ...]:
 
 
 def unresolved_finding(
-    findings: Sequence[Any], resolved: Sequence[FindingIdentity]
+    findings: Sequence[Any], resolved: Sequence[FindingIdentity], declarer: str
 ) -> Optional[str]:
     """Return the prose of the first identity a declaration misses or names without a sealed finding."""
     sealed = finding_identities(findings)
@@ -3319,14 +3330,15 @@ def unresolved_finding(
     for identity in sealed:
         if identity not in declared:
             return (
-                "the repair manifest leaves the blocking finding "
+                declarer
+                + " leaves the blocking finding "
                 + identity
                 + " of the sealed review undeclared"
             )
     for identity in declared:
         if identity not in sealed:
             return (
-                "the repair manifest names " + identity + ", which no sealed review left blocking"
+                declarer + " names " + identity + ", which no sealed review left blocking"
             )
     return None
 
@@ -3956,7 +3968,9 @@ def repair_start_locked(
             )
     review = document["review"]
     left = review.get("findings") if _is_record(review) else None
-    unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
+    unresolved = unresolved_finding(
+        left if isinstance(left, list) else [], repair.resolvedFindings, "the repair manifest"
+    )
     if unresolved is not None:
         return reject_transition(
             run_dir,
@@ -4016,6 +4030,339 @@ def repair_start_locked(
         created_at,
         updates={"attempt": attempt},
         attempt_ref={"kind": "repair", "attempt": attempt["number"]},
+    )
+
+
+def fix_resolved_findings(value: Any) -> Union[Pass[Tuple[FindingIdentity, ...]], Failure]:
+    """Return the findings a fix manifest resolves, or the rejection that refuses its shape."""
+    if not isinstance(value, list):
+        return Failure(
+            "TICKET_INVALID", "the fix manifest resolvedFindings must be an array of JSON objects"
+        )
+    identities: List[FindingIdentity] = []
+    for row in value:
+        if not _is_record(row):
+            return Failure(
+                "TICKET_INVALID", "the fix manifest resolvedFindings row is not a JSON object"
+            )
+        unknown = _unknown_fields(row, FINDING_IDENTITY_KEYS)
+        if unknown:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings carries the unknown field: " + unknown[0]
+            )
+        round_number = row.get("round")
+        if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings.round must be a positive integer"
+            )
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or identifier == "":
+            return Failure("TICKET_INVALID", "resolvedFindings.id must be a non-empty string")
+        identity = FindingIdentity(round_number, identifier)
+        if identity in identities:
+            return Failure(
+                "TICKET_INVALID",
+                "resolvedFindings repeats the finding "
+                + finding_identity(round_number, identifier),
+            )
+        identities.append(identity)
+    return Pass(tuple(identities))
+
+
+def fix_ticket(value: Any) -> Union[Pass[Ticket], Failure]:
+    """Return the ticket the fix step declares, or the rejection that refuses its shape."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "the fix manifest step.ticket is not a JSON object")
+    unknown = _unknown_fields(value, TICKET_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket carries the unknown field: " + unknown[0]
+        )
+    for key in ("id", "title", "objective", "testIntent"):
+        entry = value.get(key)
+        if not isinstance(entry, str) or entry == "":
+            return Failure(
+                "TICKET_INVALID", "the fix manifest step.ticket." + key + " must be a non-empty string"
+            )
+    allowed = repository_paths(value.get("allowedPaths"))
+    if not allowed:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket names no allowed path"
+        )
+    context = repository_paths(value.get("contextPaths"))
+    check = parse_ticket_check(canonical_json(value.get("check")))
+    if isinstance(check, Failure):
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket.check does not parse: " + check.detail
+        )
+    return Pass(
+        Ticket(
+            str(value["id"]),
+            str(value["title"]),
+            str(value["objective"]),
+            str(value["testIntent"]),
+            allowed,
+            context,
+            check.value,
+        )
+    )
+
+
+def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the closed fix manifest a direct fix is sealed with, or the rejection that refuses it."""
+    try:
+        raw = json.loads(text)
+    except ValueError as error:
+        return Failure("TICKET_INVALID", "the fix manifest is not valid JSON: " + str(error))
+    if not _is_record(raw):
+        return Failure("TICKET_INVALID", "the fix manifest is not a JSON object")
+    unknown = _unknown_fields(raw, FIX_MANIFEST_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest carries the unknown field: " + unknown[0]
+        )
+    for key in FIX_MANIFEST_KEYS:
+        if key not in raw:
+            return Failure("TICKET_INVALID", "the fix manifest is missing the field: " + key)
+    run_id = raw["runId"]
+    if not isinstance(run_id, str) or run_id == "":
+        return Failure("TICKET_INVALID", "the fix manifest runId must be a non-empty string")
+    resolved = fix_resolved_findings(raw["resolvedFindings"])
+    if isinstance(resolved, Failure):
+        return resolved
+    step = raw["step"]
+    if not _is_record(step):
+        return Failure("TICKET_INVALID", "the fix manifest step is not a JSON object")
+    unknown = _unknown_fields(step, FIX_STEP_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step carries the unknown field: " + unknown[0]
+        )
+    for key in FIX_STEP_KEYS:
+        if key not in step:
+            return Failure("TICKET_INVALID", "the fix manifest step is missing the field: " + key)
+    dispatch = step["dispatch"]
+    if not isinstance(dispatch, str) or dispatch == "":
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.dispatch must be a non-empty string"
+        )
+    seam = step["seam"]
+    if not isinstance(seam, str) or seam == "":
+        return Failure("TICKET_INVALID", "the fix manifest step.seam must be a non-empty string")
+    ticket = fix_ticket(step["ticket"])
+    if isinstance(ticket, Failure):
+        return ticket
+    return Pass(
+        {
+            "runId": run_id,
+            "resolved": resolved.value,
+            "dispatch": dispatch,
+            "seam": seam,
+            "ticket": ticket.value,
+        }
+    )
+
+
+def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
+    """Return the paths a direct fix may change: the union of the plan's and the refactor's sealed steps."""
+    scope = plan_scope(document)
+    if isinstance(scope, Failure):
+        return scope
+    allowed: List[Tuple[str, ...]] = [scope.value.allowedPaths]
+    context: List[Tuple[str, ...]] = [scope.value.contextPaths]
+    attempt = document.get("attempt")
+    if _is_record(attempt) and attempt.get("kind") == REFACTOR_KIND:
+        ticket = attempt_ticket(attempt)
+        if isinstance(ticket, Failure):
+            return ticket
+        allowed.append(ticket.value.allowedPaths)
+        context.append(ticket.value.contextPaths)
+    return Pass(PlanScope(_union_paths(allowed), _union_paths(context)))
+
+
+def command_fix_start(
+    run_dir: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the direct fix of a blocked second pass before its step is dispatched."""
+    return with_lock(
+        run_dir,
+        lambda directory: fix_start_locked(
+            directory, manifest_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def fix_start_locked(
+    run_dir: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the direct fix under the lock, or return the rejection that refuses it."""
+    manifest = read_text(manifest_path, "the fix manifest")
+    if isinstance(manifest, Refusal):
+        return refuse(manifest.code, manifest.detail)
+    payload_sha256 = request_payload(
+        "fix-start", {"manifestSha256": sha256_hex(manifest.value)}
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "fix-start", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    review = document["review"]
+    round_number = review.get("round") if _is_record(review) else None
+    gate = review.get("gate") if _is_record(review) else None
+    if document["state"] != "review-recorded" or gate != "blocked" or round_number != 2:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "INVALID_TRANSITION",
+            "the direct fix follows the blocked second pass, the run is "
+            + document["state"]
+            + " at round "
+            + str(round_number)
+            + " with the gate "
+            + str(gate),
+            created_at,
+        )
+    parsed = parse_fix_manifest(manifest.value)
+    if isinstance(parsed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            parsed.code,
+            parsed.detail,
+            created_at,
+        )
+    fix = parsed.value
+    if fix["runId"] != document["runId"]:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            "the fix manifest belongs to the run " + fix["runId"],
+            created_at,
+        )
+    if dispatch_mode(fix["dispatch"]) != "tdd":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            "the fix dispatch is not a tdd dispatch: " + fix["dispatch"],
+            created_at,
+        )
+    left = review.get("findings") if _is_record(review) else None
+    unresolved = unresolved_finding(
+        left if isinstance(left, list) else [], fix["resolved"], "the fix manifest"
+    )
+    if unresolved is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            unresolved,
+            created_at,
+        )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    scope = fix_scope(document)
+    if isinstance(scope, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    ticket = fix["ticket"]
+    for label, area, forbidden in (
+        ("goal", goal.value.areaScope, goal.value.forbiddenPaths),
+        ("sealed plan and refactor", scope.value.allowedPaths, scope.value.contextPaths),
+    ):
+        contained = contain_step(
+            area, forbidden, ticket.allowedPaths, ticket.check, goal.value.check
+        )
+        if contained.ok:
+            continue
+        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            "the fix manifest leaves the " + label + ": " + str(contained.reason) + blamed,
+            created_at,
+            paths=contained.paths,
+        )
+    attempt = attempt_document(
+        FIX_KIND,
+        1,
+        head,
+        fix["dispatch"],
+        fix["seam"],
+        [{"number": 1, "ticket": ticket_document(ticket)}],
+        created_at,
+        manifest_sha256=sha256_hex(manifest.value),
+    )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "fix-start",
+        "fix-dispatched",
+        "advanced",
+        None,
+        None,
+        "the direct fix of the blocked second pass was sealed before its step is dispatched",
+        ticket.allowedPaths,
+        created_at,
+        updates={"attempt": attempt},
+        attempt_ref={"kind": FIX_KIND, "attempt": 1},
     )
 
 
@@ -9379,7 +9726,19 @@ def command_verify(
 
 def verify_admitted(document: Mapping[str, Any]) -> bool:
     """Return whether the run admits the final verification from the state it holds."""
-    return document["state"] == "review-clean"
+    if document["state"] == "review-clean":
+        return True
+    attempt = document.get("attempt")
+    review = document.get("review")
+    return (
+        document["state"] == "guarded"
+        and _is_record(attempt)
+        and attempt.get("kind") == FIX_KIND
+        and bool(attempt.get("commitReceipt"))
+        and _is_record(review)
+        and review.get("gate") == "blocked"
+        and review.get("round") == 2
+    )
 
 
 def verify_locked(
@@ -9406,7 +9765,7 @@ def verify_locked(
             payload_sha256,
             "verify",
             "INVALID_TRANSITION",
-            "the final verification follows a clean review, the run is "
+            "the final verification follows a clean review or a committed direct fix, the run is "
             + document["state"],
             created_at,
         )
@@ -9754,6 +10113,10 @@ def build_parser() -> argparse.ArgumentParser:
     repair_start.add_argument("--manifest", required=True, dest="manifest")
     repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
     repair_record.add_argument("--reports", required=True, dest="reports")
+    fix_start = commands.add_parser(
+        "fix-start", help="seal the direct fix of a blocked second pass"
+    )
+    fix_start.add_argument("--manifest", required=True, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
@@ -9808,6 +10171,7 @@ def build_parser() -> argparse.ArgumentParser:
         repair_open,
         repair_start,
         repair_record,
+        fix_start,
         verify,
         complete,
         operation_open,
@@ -9943,6 +10307,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             outcome = command_repair_record(
                 arguments.run_dir,
                 arguments.reports,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "fix-start":
+            outcome = command_fix_start(
+                arguments.run_dir,
+                arguments.manifest,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
