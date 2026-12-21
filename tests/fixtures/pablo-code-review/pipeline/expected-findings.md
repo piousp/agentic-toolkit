@@ -21,7 +21,7 @@ verdict: "BLOCK"
 | L1 | LOW | [order.ts:15](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L15) | code-reviewer | Branch a \| b can be one lookup |
 | L2 | LOW | [pay.ts:31-33](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/pay.ts#L31-L33) | code-qa | the retry count is read from a mutable module variable |
 | N1 | NIT | [new-util.ts:3](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L3) | code-reviewer | Rename tmp to roundedCents |
-| G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |
+| G1 | GAP | [order.ts:10](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/order.ts#L10) | tests-reviewer | checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary) |
 | G2 | GAP | — | code-qa | src/new-util.ts has no test |
 | Q1 | QUESTION | [new-util.ts:5](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/new-util.ts#L5) | code-qa | Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding |
 | Q2 | QUESTION | [other.ts:7](https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567/src/other.ts#L7) | code-reviewer | The exported signature drops a parameter its caller still passes |
@@ -31,7 +31,7 @@ verdict: "BLOCK"
 ### FYI (not counted)
 | ID | Location | Sources | Title |
 |---|---|---|---|
-| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |
+| F1 | — | code-qa | Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read. |
 | F2 | — | code-reviewer | A dependency version moved in the lockfile |
 | F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
 | F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |
@@ -103,11 +103,11 @@ Sources: code-reviewer F4 (NIT)
 - Rule: Naming clarity, vague name
 - Evidence: `const tmp = Math.round(x * 100);` at src/new-util.ts:3, read in this run
 
-### G1 GAP order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not
-Sources: code-qa coverage line 1 (PARTIAL)
+### G1 GAP order.ts:10: checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary)
+Sources: tests-reviewer gap 1 (MEDIUM)
 
-**code-qa coverage line 1**
-- Status: PARTIAL
+**tests-reviewer gap 1**
+- Tier: MEDIUM
 
 ### G2 GAP —: src/new-util.ts has no test
 Sources: code-qa coverage line 3 (NOT COVERED)

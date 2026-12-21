@@ -16,12 +16,9 @@ SCHEMA = "pablo-code-review/parsed/v1"
 
 PATH = r"[^\s|`:]+"
 LINES = r"[1-9]\d*(?:-[1-9]\d*)?"
-LINE_SPECS = f"{LINES}(?:,{LINES})*"
 LOC = f"{PATH}:{LINES}"
 LOCATION = re.compile(rf"(?P<path>{PATH})(?::(?P<start>[1-9]\d*)(?:-(?P<end>[1-9]\d*))?)?")
 
-NO_SUITE = "(no integration suite)"
-OTHER_PATHS = "(other changed paths)"
 NO_FILE = "(no file)"
 NO_LOCATION = "—"
 NO_DEFECTS = "No confirmed defects."
@@ -33,7 +30,6 @@ VERDICTS = ("PASS", "NEEDS WORK", "BLOCK")
 FINDINGS_HEADING = "### Findings"
 QUESTIONS_HEADING = "### Open Questions"
 VERDICT_HEADING = "### Verdict"
-COVERAGE_HEADING = "### Integration Coverage"
 QA_LABELS = ("Failure scenario", "Evidence", "Lens", "Fix")
 LENSES = ("logic", "data", "business-rule", "regression", "concurrency", "oracle", "degradation", "security")
 BLOCKING = ("BLOCK", "HIGH")
@@ -45,10 +41,6 @@ VERDICT = re.compile(rf"{VERDICT_HEADING}: (?P<verdict>{'|'.join(VERDICTS)})")
 QA_TITLE = re.compile(r"## Code QA: .+")
 QA_FIX = re.compile(r"(API change|deterministic check|regression test|none) - .*")
 QA_DIFF_UNAVAILABLE = re.compile(r"DIFF_UNAVAILABLE: \S.*")
-QA_COVERAGE = re.compile(
-    rf"- (?P<where>{PATH}:{LINE_SPECS}|{PATH}|{re.escape(OTHER_PATHS)}|{re.escape(NO_SUITE)}): "
-    r"(?P<status>COVERED|PARTIAL|NOT COVERED) \((?P<detail>.+)\)[.,;:!?]*"
-)
 
 CR_TITLE = re.compile(r"## Review: .+")
 CR_COVERAGE_HEADING = "### Coverage"
@@ -72,11 +64,11 @@ TR_RED = re.compile(r"red: [1-9]\d* tests? failing; (?:attributed: \S.*|unattrib
 TR_TESTS_HEADING = "### Tests"
 TR_GAPS_HEADING = "### Gaps"
 TR_TESTS_HEADER = "| # | Test | Mutation | Assertion | Verdict |"
-NO_TESTS_IN_DIFF = "No tests in the diff."
+TR_JUDGED = re.compile(r"Tests judged: (?P<judged>0|[1-9]\d*) \((?P<outside>0|[1-9]\d*) outside the diff\)")
 TR_NO_GAPS = "- (no gaps)"
 TR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){5}")
 TR_ROW = re.compile(rf"(?P<where>{LOC}) (?P<name>\S.*)")
-TR_TESTS_VERDICTS = ("MUTABLE", "STERILE", "SKIPPED")
+TR_TESTS_VERDICTS = ("STERILE", "SKIPPED")
 TR_LABELS = ("Evidence", "Mutation", "Fix")
 TR_MUTATION_LOCATION = re.compile(rf"{LOC}: ")
 TR_GAP = re.compile(rf"- \[(?P<severity>HIGH|MEDIUM)\] (?P<where>{LOC}): (?P<text>\S.* \((?:branch|boundary)\))")
@@ -196,18 +188,7 @@ class Parsed:
     diff_source: str | None
     detail: str | None
     records: tuple[Record, ...]
-    coverage: tuple["Coverage", ...] = ()
     residual_risk: str | None = None
-
-
-@dataclass(frozen=True)
-class Coverage:
-    """One Integration Coverage line as written: the status and detail the records may drop."""
-
-    line: int
-    where: str
-    status: str
-    detail: str
 
 
 Line = tuple[int, str]
@@ -230,17 +211,6 @@ def locations_of(number: int, where: str) -> tuple[Location, ...]:
         return ()
     try:
         return (parse_location(where),)
-    except ValueError as error:
-        raise ReportError(number, str(error)) from error
-
-
-def coverage_locations(number: int, where: str) -> tuple[Location, ...]:
-    """The locations of one coverage line: a path, or a path and the comma-separated line specs after it, one location each."""
-    path, colon, specs = where.partition(":")
-    if not colon:
-        return locations_of(number, where)
-    try:
-        return tuple(parse_location(f"{path}:{spec}") for spec in specs.split(","))
     except ValueError as error:
         raise ReportError(number, str(error)) from error
 
@@ -282,30 +252,6 @@ def record(source: str, key: str, ref: str, agent_severity: str, severity: Sever
     return Record(key, source, ref, agent_severity, severity.name, title, where, fields, None)
 
 
-def coverage_records(body: list[Line], problems: Problems) -> list[Record]:
-    records: list[Record] = []
-    for index, (number, line) in enumerate(body, start=1):
-        found = QA_COVERAGE.fullmatch(line)
-        if not found:
-            problems.add(number, f"a coverage line is `- <path[:lines]|{OTHER_PATHS}|{NO_SUITE}>: COVERED|PARTIAL|NOT COVERED (<detail>)`")
-            continue
-        where, status, detail = found["where"], found["status"], found["detail"]
-        key, ref = f"qa.C{index}", f"coverage line {index}"
-        if where == NO_SUITE:
-            if status != "NOT COVERED":
-                problems.add(number, f"`{NO_SUITE}` takes only NOT COVERED")
-                continue
-            records.append(record("code-qa", key, ref, status, Severity.FYI, f"No integration suite ({detail})", ()))
-        elif status != "COVERED":
-            try:
-                locations = coverage_locations(number, where)
-            except ReportError as error:
-                problems.add_error(error)
-                continue
-            records.append(record("code-qa", key, ref, status, Severity.GAP, detail, locations, (("Status", status),)))
-    return records
-
-
 def heading_or_none(sections: list[tuple[Line, list[Line]]], index: int, heading: str, last: int, problems: Problems) -> tuple[Line, list[Line]] | None:
     """The heading and body at that index, or the violation recorded and None."""
     try:
@@ -329,10 +275,9 @@ class Finding:
 
 @dataclass(frozen=True)
 class Own:
-    """What a lane adds between Findings and Open Questions: its records, its coverage lines, and whether an entry is HIGH."""
+    """What a lane adds between Findings and Open Questions: its records, and whether an entry is HIGH."""
 
     records: tuple[Record, ...]
-    coverage: tuple[Coverage, ...]
     high: bool
 
 
@@ -563,7 +508,7 @@ def _parse_shared(text: str, lane: Lane, problems: Problems) -> Parsed | None:
     if not problems.items and verdict["verdict"] != expected_verdict((one.severity for one in findings), own.high, gating):
         problems.add(verdict_number, "the verdict is BLOCK with a BLOCK finding, NEEDS WORK with a HIGH finding, a HIGH entry or a [GATING] question, PASS otherwise")
     records = [finding_record(lane, one) for one in findings] + list(own.records) + questions + notes
-    return Parsed(lane.agent, "reviewed", verdict["verdict"], sources[0][1] if len(sources) == 1 else None, None, tuple(records), own.coverage, residual)
+    return Parsed(lane.agent, "reviewed", verdict["verdict"], sources[0][1] if len(sources) == 1 else None, None, tuple(records), residual_risk=residual)
 
 
 def check_qa_findings(findings: list[Finding], problems: Problems) -> None:
@@ -577,20 +522,6 @@ def check_qa_findings(findings: list[Finding], problems: Problems) -> None:
                 problems.add(number, "Fix is `API change|deterministic check|regression test|none - <remedy>`")
 
 
-def read_qa_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
-    """The Integration Coverage section: one GAP or FYI record per line that is not COVERED, and every line as written."""
-    heading, body = sections[0]
-    if not body:
-        problems.add(heading[0], "Integration Coverage holds at least one line")
-        return Own((), (), False)
-    entries = []
-    for number, line in body:
-        one = QA_COVERAGE.fullmatch(line)
-        if one:
-            entries.append(Coverage(number, one["where"], one["status"], one["detail"]))
-    return Own(tuple(coverage_records(body, problems)), tuple(entries), False)
-
-
 QA_LANE = Lane(
     agent="code-qa",
     prefix="qa",
@@ -598,8 +529,8 @@ QA_LANE = Lane(
     labels=QA_LABELS,
     required=lambda severity: QA_LABELS if severity in BLOCKING else QA_LABELS[:3],
     check_findings=check_qa_findings,
-    sections=(COVERAGE_HEADING,),
-    read_own=read_qa_own,
+    sections=(),
+    read_own=lambda sections, problems: Own((), False),
     read_header=lambda header, problems: None,
 )
 
@@ -717,7 +648,7 @@ def read_cr_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> 
     """The Coverage section: its two tables are checked and add no record."""
     heading, body = sections[0]
     coverage_tables(body, problems, heading[0])
-    return Own((), (), False)
+    return Own((), False)
 
 
 CR_LANE = Lane(
@@ -737,14 +668,20 @@ def parse_code_reviewer(text: str) -> Parsed:
     return parse_shared(text, CR_LANE)
 
 
-def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
+def tests_row_records(heading_line: int, body: list[Line], problems: Problems) -> list[Record]:
     """One FYI record per row of the Tests table: the test, its mutation, its assertion and its verdict."""
-    if body and body[0][1] == NO_TESTS_IN_DIFF:
-        if len(body) > 1:
-            problems.add(body[1][0], f"`{NO_TESTS_IN_DIFF}` stands alone under `{TR_TESTS_HEADING}`")
+    total = TR_JUDGED.fullmatch(body[0][1]) if body else None
+    if not total:
+        problems.add(body[0][0] if body else heading_line, "the Tests section opens with `Tests judged: <n> (<e> outside the diff)`")
         return []
-    if not body or body[0][1] != TR_TESTS_HEADER:
-        problems.add(body[0][0] if body else 1, f"the Tests table opens with the row `{TR_TESTS_HEADER}`, or holds the single line `{NO_TESTS_IN_DIFF}`")
+    judged, outside = int(total["judged"]), int(total["outside"])
+    if outside > judged:
+        problems.add(body[0][0], "the tests judged outside the diff are at most the tests judged")
+    body = body[1:]
+    if not body:
+        return []
+    if body[0][1] != TR_TESTS_HEADER:
+        problems.add(body[0][0], f"after the `Tests judged:` line, the Tests table opens with the row `{TR_TESTS_HEADER}`")
         return []
     if len(body) < 2 or not TR_DELIMITER.fullmatch(body[1][1]):
         problems.add(body[1][0] if len(body) > 1 else body[0][0], "the Tests header is followed by its delimiter row")
@@ -760,13 +697,19 @@ def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
         seen += 1
         named = TR_ROW.fullmatch(test)
         broken = False
+        if seen == judged + 1:
+            problems.add(number, f"the Tests table lists at most the {judged} tests judged")
+            broken = True
         if marked != str(seen):
             problems.add(number, f"test rows are numbered 1..n, this one should be {seen}")
             broken = True
         if not named:
             problems.add(number, "the Test cell is `<path>:<line> <test name>`")
             broken = True
-        if verdict not in TR_TESTS_VERDICTS:
+        if verdict == "MUTABLE":
+            problems.add(number, "a MUTABLE test is counted on the `Tests judged:` line and gets no row")
+            broken = True
+        elif verdict not in TR_TESTS_VERDICTS:
             problems.add(number, f"the Verdict cell is exactly one of {', '.join(TR_TESTS_VERDICTS)}")
             broken = True
         if not mutation or not assertion:
@@ -833,10 +776,10 @@ def read_tests_header(header: list[Line], problems: Problems) -> None:
 
 def read_tests_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
     """The Tests and Gaps sections: one GAP record per gap, then one FYI record per test row; a HIGH gap is a HIGH entry."""
-    (_, tests_body), (_, gaps_body) = sections
+    (tests_heading, tests_body), (_, gaps_body) = sections
     gaps = tests_gap_records(gaps_body, problems)
-    rows = tests_row_records(tests_body, problems)
-    return Own(tuple(gaps + rows), (), any(one.agent_severity == "HIGH" for one in gaps))
+    rows = tests_row_records(tests_heading[0], tests_body, problems)
+    return Own(tuple(gaps + rows), any(one.agent_severity == "HIGH" for one in gaps))
 
 
 TR_LANE = Lane(

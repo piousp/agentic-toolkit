@@ -13,7 +13,7 @@ problem / metamorphic testing). Citations at the bottom of this file.*
 - Silently swallowed or broadened exceptions; a domain error path that no longer fires.
 - **Constraint-inversion probe**: assume the opposite of each of the author's implicit assumptions
   (reversed input order, flipped polarity, event-driven instead of polled) and check whether the
-  logic still holds under that inversion. An inversion whose premise breaks the premise rule (AGENT.md Scope law) is an Open Question, not a Finding.
+  logic still holds under that inversion. An inversion whose premise breaks the premise rule (AGENT.md Scope law) is a note, or a `[GATING]` question when it decides the merge, not a Finding.
 
 ### Lens 2: Data-handling bugs
 - **Null / empty / absent**: null vs empty collection vs missing optional field; `Optional.get`
@@ -40,13 +40,11 @@ problem / metamorphic testing). Citations at the bottom of this file.*
   acceptance criterion as written.
 
 ### Lens 4: Regression risk (impact analysis / RTS)
-- Which existing behaviors does this change alter? For each, is there a test asserting the *old*
-  behavior that will now fail?
-- Whether a test can fail at all (weakened assertions, mutation-style adequacy) is test-suite strength, judged by `tests-reviewer`, outside this lane. The missing assertion stays on the Integration Coverage line.
-- Cross-service ripple: changed DTO/contract/payload consumed by another service (trace it). A consumer in another repo stays an Open Question even when a read confirms it; cite that read.
+- Which existing behaviors does this change alter, and which caller or consumer still expects the old one? Name that caller; whether a test covers the change belongs to tests-reviewer.
+- Cross-service ripple: changed DTO/contract/payload consumed by another service (trace it). A consumer in another repo is a note even when a read confirms it, or a `[GATING]` question when the break decides the merge; cite that read.
 
 ### Lens 5: Concurrency & state
-- New shared mutable state, race conditions, non-atomic read-modify-write, ordering assumptions. Name the concurrent caller (diff or 1 hop, read); without one the race is an Open Question.
+- New shared mutable state, race conditions, non-atomic read-modify-write, ordering assumptions. Name the concurrent caller (diff or 1 hop, read); without one the race is a note.
 - Idempotency: does re-delivery / retry / replay now double-apply or corrupt state?
 - Non-determinism (uncontrolled time/random/iteration order) affecting outputs.
 
@@ -54,14 +52,14 @@ problem / metamorphic testing). Citations at the bottom of this file.*
 When there is no obvious expected output, reason with **metamorphic relations**: invariants that
 must hold across related inputs (e.g. reordering inputs must not change the decision; scaling input
 X should relate to output predictably; a filtered subset must not produce more results than the
-whole). Flag a change that violates such an invariant for a named pair of inputs; "could violate" without the pair is an Open Question.
+whole). Flag a change that violates such an invariant for a named pair of inputs; "could violate" without the pair is a note.
 
 ### Lens 7: Failure & degradation paths
 - External dependency timeout / unavailability / partial response (datastore, queue, cache,
   downstream service): does the change degrade gracefully or crash / lose data?
 - Error messages/codes that changed and would mislead operators or break consumers parsing them.
 - **Assumed-dependency probe**: name every dependency the code assumes is present (a lock, a DB, an
-  upstream service, guaranteed ordering); what happens when it is absent or degraded instead? An absent dependency is an Open Question unless the diff removes the guard that handled it.
+  upstream service, guaranteed ordering); what happens when it is absent or degraded instead? An absent dependency is a note unless the diff removes the guard that handled it.
 
 ### Lens 8: Security (attacker lens)
 - Review the changed lines as an attacker would; OWASP Top 10 classes, concretely:
@@ -78,8 +76,7 @@ whole). Flag a change that violates such an invariant for a named pair of inputs
     fed to a deserializer.
 - Only report with the same rigor as every other lens: named input, entry path that
   exists, concrete exploit outcome. "Could be exploited" is a doubt, not a finding.
-- Pre-existing vulnerability outside the diff is not a finding; route it to Open
-  Questions with the exact lookup.
+- Pre-existing vulnerability outside the diff is not a finding; name it in a note with the exact lookup.
 
 ## Sources
 

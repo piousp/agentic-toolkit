@@ -8,6 +8,7 @@ import pytest
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
+    add_history,
     argv,
     code_review,
     document,
@@ -47,9 +48,11 @@ def comments_base(tmp_path_factory):
         text = (WORK / f"{agent}.md").read_text(encoding="utf-8")
         (work / f"{agent}.md").write_text(text.replace("@WORK@", str(work)), encoding="utf-8")
     shutil.copyfile(MERGE, work / "merge.json")
-    for command in ("collect", "finalize"):
-        result = run_script(argv(command, work), cwd=ROOT, tmp=root)
-        assert result.code == 0, str(result)
+    result = run_script(argv("collect", work), cwd=ROOT, tmp=root)
+    assert result.code == 0, str(result)
+    add_history(work)
+    result = run_script(argv("finalize", work), cwd=ROOT, tmp=root)
+    assert result.code == 0, str(result)
     return work
 
 

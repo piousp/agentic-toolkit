@@ -45,19 +45,31 @@ def _swap_evidence_and_fix(text):
 
 def _findings_after_tests(text):
     lines = text.split("\n")
-    lines[5:20] = lines[15:20] + lines[5:15]
+    lines[5:21] = lines[15:21] + lines[5:15]
     return "\n".join(lines)
 
 
 def _drop_open_questions(text):
     lines = text.split("\n")
-    del lines[23:26]
+    del lines[24:27]
     return "\n".join(lines)
 
 
-def _no_tests_not_alone(text):
+def _drop_tests_judged(text):
     lines = text.split("\n")
-    lines[16:19] = ["No tests in the diff.", "one more line"]
+    del lines[16]
+    return "\n".join(lines)
+
+
+def _empty_tests_section(text):
+    lines = text.split("\n")
+    del lines[16:20]
+    return "\n".join(lines)
+
+
+def _only_the_total_line(text):
+    lines = text.split("\n")
+    del lines[17:20]
     return "\n".join(lines)
 
 
@@ -69,15 +81,15 @@ def _no_defects_not_alone(text):
 
 def _no_gaps_not_alone(text):
     lines = text.split("\n")
-    lines[21:22] = ["- (no gaps)", "one more gap"]
+    lines[22:23] = ["- (no gaps)", "one more gap"]
     return "\n".join(lines)
 
 
 def _three_sections_broken(text):
     lines = text.split("\n")
     lines[7], lines[8], lines[9] = lines[9], lines[7], lines[8]
-    lines[18] = lines[18].replace("| MUTABLE |", "| IGNORED |")
-    lines[21] = lines[21].replace(" (branch)", "")
+    lines[19] = lines[19].replace("| SKIPPED |", "| IGNORED |")
+    lines[22] = lines[22].replace(" (branch)", "")
     return "\n".join(lines)
 
 
@@ -109,25 +121,25 @@ REJECTED = [
     ),
     (
         "PASS beside a BLOCK finding is rejected naming the verdict rule",
-        27,
+        28,
         VERDICT_RULE,
         lambda text: text.replace("### Verdict: BLOCK", "### Verdict: PASS"),
     ),
     (
         "BLOCK with no BLOCK finding is rejected naming the verdict rule",
-        27,
+        28,
         VERDICT_RULE,
         lambda text: text.replace("1. [BLOCK]", "1. [MEDIUM]"),
     ),
     (
         "a HIGH gap beside MEDIUM findings and the verdict PASS is rejected",
-        27,
+        28,
         VERDICT_RULE,
         lambda text: text.replace("1. [BLOCK]", "1. [MEDIUM]").replace("### Verdict: BLOCK", "### Verdict: PASS"),
     ),
     (
         "NEEDS WORK with no HIGH finding, no HIGH gap and no [GATING] question is rejected",
-        27,
+        28,
         VERDICT_RULE,
         lambda text: text.replace("1. [BLOCK]", "1. [MEDIUM]")
         .replace("- [HIGH] src/pay/Retry.kt:44", "- [MEDIUM] src/pay/Retry.kt:44")
@@ -135,19 +147,19 @@ REJECTED = [
     ),
     (
         "a NEEDS CLARIFICATION verdict token is rejected",
-        27,
+        28,
         VERDICT_LINE,
         lambda text: text.replace("### Verdict: BLOCK", "### Verdict: NEEDS CLARIFICATION"),
     ),
     (
         "an UNSOUND verdict token is rejected",
-        27,
+        28,
         VERDICT_LINE,
         lambda text: text.replace("### Verdict: BLOCK", "### Verdict: UNSOUND"),
     ),
     (
         "a SOUND verdict token is rejected",
-        27,
+        28,
         VERDICT_LINE,
         lambda text: text.replace("### Verdict: BLOCK", "### Verdict: SOUND"),
     ),
@@ -183,7 +195,7 @@ REJECTED = [
     ),
     (
         "Open Questions is required",
-        24,
+        25,
         "expected the heading `### Open Questions`",
         _drop_open_questions,
     ),
@@ -217,10 +229,40 @@ REJECTED = [
         ),
     ),
     (
-        "a Tests row whose Verdict cell is IGNORED is rejected naming the three tokens",
-        19,
-        "the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED",
-        lambda text: text.replace("| MUTABLE |", "| IGNORED |"),
+        "a Tests row whose Verdict cell is IGNORED is rejected naming the two tokens",
+        20,
+        "the Verdict cell is exactly one of STERILE, SKIPPED",
+        lambda text: text.replace("| SKIPPED |", "| IGNORED |"),
+    ),
+    (
+        "a MUTABLE row is rejected",
+        20,
+        "a MUTABLE test is counted on the `Tests judged:` line and gets no row",
+        lambda text: text.replace("| SKIPPED |", "| MUTABLE |"),
+    ),
+    (
+        "a Tests section without its Tests judged line is rejected",
+        17,
+        "the Tests section opens with `Tests judged: <n> (<e> outside the diff)`",
+        _drop_tests_judged,
+    ),
+    (
+        "an empty Tests section is rejected at its heading",
+        16,
+        "the Tests section opens with `Tests judged: <n> (<e> outside the diff)`",
+        _empty_tests_section,
+    ),
+    (
+        "more rows than tests judged are rejected",
+        20,
+        "the Tests table lists at most the 0 tests judged",
+        lambda text: text.replace("Tests judged: 2 (0 outside the diff)", "Tests judged: 0 (0 outside the diff)"),
+    ),
+    (
+        "more tests outside the diff than tests judged are rejected",
+        17,
+        "the tests judged outside the diff are at most the tests judged",
+        lambda text: text.replace("Tests judged: 2 (0 outside the diff)", "Tests judged: 2 (3 outside the diff)"),
     ),
     (
         "a title that is not the Tests Review heading is rejected",
@@ -230,15 +272,9 @@ REJECTED = [
     ),
     (
         "a section heading other than the Gaps heading is rejected",
-        21,
+        22,
         "expected the heading `### Gaps`",
         lambda text: text.replace("### Gaps", "### Missing Tests"),
-    ),
-    (
-        "No tests in the diff. that does not stand alone is rejected",
-        18,
-        "`No tests in the diff.` stands alone under `### Tests`",
-        _no_tests_not_alone,
     ),
     (
         "No confirmed defects. that does not stand alone is rejected",
@@ -248,25 +284,25 @@ REJECTED = [
     ),
     (
         "- (no gaps) that does not stand alone is rejected",
-        23,
+        24,
         "`- (no gaps)` stands alone under `### Gaps`",
         _no_gaps_not_alone,
     ),
     (
         "an empty Mutation cell is rejected naming the cell rule",
-        19,
+        20,
         "the Mutation and Assertion cells are not empty",
         lambda text: text.replace("src/pay/Retry.kt:31: `attempts < 3` → `attempts < 1`", ""),
     ),
     (
         "an empty Assertion cell is rejected naming the cell rule",
-        19,
+        20,
         "the Mutation and Assertion cells are not empty",
         lambda text: text.replace("assertEquals(2, client.calls) fails", ""),
     ),
     (
         "a Test cell whose location carries no test name is rejected naming the cell rule",
-        19,
+        20,
         "the Test cell is `<path>:<line> <test name>`",
         lambda text: text.replace(" retriesOnceAfterTimeout", ""),
     ),
@@ -274,6 +310,20 @@ REJECTED = [
 
 # label, the record, the record field, the JSON value accepted and the edit of valid.md.
 ACCEPTED = [
+    (
+        "as many rows as tests judged are accepted",
+        "tr.T1",
+        "title",
+        '"retriesOnceAfterTimeout (SKIPPED)"',
+        lambda text: text.replace("Tests judged: 2 (0 outside the diff)", "Tests judged: 1 (0 outside the diff)"),
+    ),
+    (
+        "every test judged outside the diff is accepted",
+        "tr.T1",
+        "title",
+        '"retriesOnceAfterTimeout (SKIPPED)"',
+        lambda text: text.replace("Tests judged: 2 (0 outside the diff)", "Tests judged: 2 (2 outside the diff)"),
+    ),
     (
         "a HIGH gap beside MEDIUM findings and the verdict NEEDS WORK is accepted",
         "tr.F1",
@@ -343,7 +393,7 @@ def test_one_record_per_finding_gap_test_row_and_note(run):
     assert f1_fields == F1_FIELDS_WANT, detail
     assert g1_severity == '"GAP"', detail
     assert g1_tier == '[["Tier", "HIGH"]]', detail
-    assert t1_title == '"retriesOnceAfterTimeout (MUTABLE)"', detail
+    assert t1_title == '"retriesOnceAfterTimeout (SKIPPED)"', detail
 
 
 def test_a_gaps_only_report_holds_only_the_gap_and_its_note(run):
@@ -354,6 +404,35 @@ def test_a_gaps_only_report_holds_only_the_gap_and_its_note(run):
     doc = parsed(result)
     got = f"{doc['status']} {doc['verdict']} {','.join(item['key'] for item in doc['records'])}"
     assert got == "reviewed NEEDS WORK tr.G1,tr.N1", f"got {got!r}, stderr {result.err.strip()!r}"
+
+
+def test_the_retired_no_tests_in_the_diff_line_is_rejected(run, tmp_path):
+    """pablo-code-review parse tests-reviewer: the retired `No tests in the diff.` line is rejected"""
+    report = tmp_path / "retired.md"
+    report.write_text(
+        edited(
+            TR_REPORTS / "valid-gaps-only.md",
+            lambda text: text.replace("Tests judged: 0 (0 outside the diff)", "No tests in the diff."),
+        ),
+        encoding="utf-8",
+    )
+    result = code_review(run, "parse", "--agent", "tests-reviewer", report)
+    out = output(result)
+
+    assert result.code == 1, str(result)
+    assert out.startswith(
+        f"code-review: {report}:9: the Tests section opens with `Tests judged: <n> (<e> outside the diff)`"
+    ), f"output {out!r}"
+
+
+def test_a_tests_judged_line_alone_accepts_a_report_whose_tests_are_all_mutable(run, tmp_path):
+    """pablo-code-review parse tests-reviewer: a Tests judged line alone accepts a report whose tests are all MUTABLE"""
+    report = variant(tmp_path, _only_the_total_line, name="variant-total-only.md")
+    result = code_review(run, "parse", "--agent", "tests-reviewer", report)
+
+    assert result.code == 0, str(result)
+    keys = ",".join(item["key"] for item in parsed(result)["records"])
+    assert keys == "tr.F1,tr.F2,tr.G1,tr.N1", f"keys {keys!r}, stderr {result.err.strip()!r}"
 
 
 def test_medium_findings_and_a_medium_gap_are_pass(run, tmp_path):
@@ -494,15 +573,15 @@ def test_a_tests_row_breaking_two_rules_reports_both_at_its_line(run, tmp_path):
     report = variant(
         tmp_path,
         lambda text: text.replace("| 1 | tests/pay/RetryTest.kt:48", "| 2 | tests/pay/RetryTest.kt:48").replace(
-            "| MUTABLE |", "| MAGNIFICENT |"
+            "| SKIPPED |", "| MAGNIFICENT |"
         ),
         name="variant-row-two-rules.md",
     )
     result = code_review(run, "parse", "--agent", "tests-reviewer", report)
     out = output(result)
     want = (
-        f"code-review: {report}:19: test rows are numbered 1..n, this one should be 1\n"
-        "19: the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED"
+        f"code-review: {report}:20: test rows are numbered 1..n, this one should be 1\n"
+        "20: the Verdict cell is exactly one of STERILE, SKIPPED"
     )
 
     assert result.code == 1, str(result)
@@ -561,9 +640,9 @@ def test_rules_broken_in_three_sections_yield_one_stderr_line_per_violation(run,
     out = output(result)
     want = (
         f"code-review: {report}:9: the labels come once each, in the order Evidence, Mutation, Fix\n"
-        "22: a gap is `- [HIGH|MEDIUM] <path>:<lines>: <input> → <outcome> (<branch|boundary>)`, "
+        "23: a gap is `- [HIGH|MEDIUM] <path>:<lines>: <input> → <outcome> (<branch|boundary>)`, "
         "or `- (no gaps)` alone\n"
-        "19: the Verdict cell is exactly one of MUTABLE, STERILE, SKIPPED"
+        "20: the Verdict cell is exactly one of STERILE, SKIPPED"
     )
 
     assert result.code == 1, str(result)

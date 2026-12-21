@@ -47,11 +47,15 @@ Rules for this discovery:
   is missing.
 - A repository with no manifest at all is the same case, and the searched list names the manifest
   names that were absent.
+- A command that runs only the integration suite is never run, a `suite:` dispatch line included:
+  integration tests are read, never run; the header carries `not run: integration suite, read
+  only`, and an integration suite beside the in-process one is named in a note.
 
 ## The run order
 
 1. Read the diff.
-2. Identify the tests it adds or modifies, and the tests of the changed behavior.
+2. Identify the tests in scope: those it adds or modifies and the existing tests that exercise a
+   changed line, integration tests included.
 3. Name one mutation per test, from the source, without executing anything.
 4. Run the suite, once, with the command the dispatch or the manifest settles.
 5. Read the result: a green run, a red run with its failing tests, or a not-run path with its
@@ -82,7 +86,8 @@ tokens:
   what was read and the patterns used to look for tests.
 - `not run: <reason>`: a suite exists and this run did not execute it. Name the concrete reason: a
   `suite_timeout:` wall that cut it, a runner the machine does not install, a wrapper the manifest
-  names and the tree does not carry, a `validate:` failure that stopped the run before the suite.
+  names and the tree does not carry, a `validate:` failure that stopped the run before the suite, the integration suite, read only by
+  this lane.
 
 A third state is the run itself: `run: <command as run> (exit <code>, <duration>)`, which reports
 the command verbatim, its exit code and the wall time it took.

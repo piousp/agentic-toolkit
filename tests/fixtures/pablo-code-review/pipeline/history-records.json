@@ -1,0 +1,21 @@
+{
+  "records": [
+    {
+      "agent_severity": "NOT COVERED",
+      "demoted_from": null,
+      "fields": [
+        [
+          "Status",
+          "NOT COVERED"
+        ]
+      ],
+      "key": "qa.C3",
+      "locations": [],
+      "ref": "coverage line 3",
+      "severity": "GAP",
+      "source": "code-qa",
+      "title": "src/new-util.ts has no test"
+    }
+  ],
+  "schema": "pablo-code-review/records/v1"
+}

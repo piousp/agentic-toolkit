@@ -102,7 +102,7 @@ When the last step is done, the diff goes to three read-only passes at once.
 `code-qa` hunts behavior bugs, closing every BLOCK or HIGH finding with the
 remedy that prevents it: the API change that makes the error inexpressible, the
 deterministic check that catches it, or a regression test with its seam, and
-`tests-reviewer` judges the tests the diff adds or modifies, naming for each one
+`tests-reviewer` judges the tests that exercise the diff at every level, naming for each one
 the mutation that turns it red and the oracle that keeps it independent of the
 code it exercises. None reads another's report and none modifies the diff, so a
 fix is a new dispatch to `code-implementer` with the finding as the seam it has

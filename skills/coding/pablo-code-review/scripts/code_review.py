@@ -753,11 +753,10 @@ def collect(args: argparse.Namespace) -> int:
     )
     records = [asdict(record) for record in normalized]
     groups = review_model.candidate_groups(normalized)
-    coverage = {agent: [asdict(entry) for entry in parsed[agent].coverage] for agent in demanded}
     residual = {agent: parsed[agent].residual_risk for agent in demanded if parsed[agent].residual_risk}
     write_json(
         work / "records.json",
-        {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records, "coverage": coverage, "residual_risk": residual},
+        {"schema": "pablo-code-review/records/v1", "agents": agents, "records": records, "residual_risk": residual},
     )
     write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
     print(f"{PREFIX}collect ok; records: {len(records)}; groups: {len(groups)}")

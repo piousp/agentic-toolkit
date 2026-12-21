@@ -4,9 +4,9 @@ One pass over one diff, with three agents reading it at the same time and one fi
 The skill holds the pass together: it prepares the diff, dispatches the agents, parses their reports,
 groups the findings whose locations overlap, and writes the round. It does not review the diff
 itself. [`code-reviewer`](../../../agents/coding/code-reviewer/AGENT.md) judges quality and style
-against its checklist, [`code-qa`](../../../agents/coding/code-qa/AGENT.md) hunts behavior bugs and
-missing coverage, and [`tests-reviewer`](../../../agents/coding/tests-reviewer/AGENT.md) judges the
-tests the diff adds or modifies.
+against its checklist, [`code-qa`](../../../agents/coding/code-qa/AGENT.md) hunts behavior bugs against
+the intent and the domain rules, and [`tests-reviewer`](../../../agents/coding/tests-reviewer/AGENT.md) judges the
+tests that exercise the diff, at every level.
 
 The [`SKILL.md`](./SKILL.md) is the contract an agent loads: the fixed step order, the exit codes,
 the two JSON files a person writes, the rules a dispatch obeys. This file is the guide for a person
@@ -195,7 +195,7 @@ verdict in its `items.json`, which `render` refuses the same way. Start such a r
 ## When not to
 
 One lens alone belongs to the agent, not to this skill: `code-reviewer` for quality and style,
-`code-qa` for behavior bugs, `tests-reviewer` for the tests a diff adds. Each of the three refuses a
+`code-qa` for behavior bugs, `tests-reviewer` for the tests that exercise a diff. Each of the three refuses a
 whole-PR review, and the skill never asks for one: the script writes every dispatch, and it carries
 the diff, the `repo:` tree the agent reads, the reviewed-head line when that tree stands elsewhere
 and the `validate:` command of the round. So a question with one lens in it costs one agent, and

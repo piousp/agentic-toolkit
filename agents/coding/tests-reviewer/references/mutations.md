@@ -91,11 +91,8 @@ Judging it:
   `divide(5, 5)` returns 0, and `assertEquals(1, divide(5, 5))` fails. The candidate reddens the
   test.
 
-The verdict is `MUTABLE`, and the row reads:
-
-```
-| 1 | tests/calculator/CalculatorTest.kt:49 divideByEqualOperandsReturnsOne | src/calculator/Calculator.kt:39: if (x == y) return 1 → if (x == y) return 0 | assertEquals(1, divide(5, 5)) fails | MUTABLE |
-```
+The verdict is `MUTABLE`. The report counts the test on its `Tests judged:` line and gives it no
+row; only a STERILE or SKIPPED test gets a row.
 
 The same method covers the remaining order: a test for `divide(10, 0)` is reddened by dropping
 the guard at line 41 and by nothing on line 39, and a test for `divide(5, 6)` is reddened by
@@ -144,7 +141,8 @@ gap instead when the changed behavior has no test of its own.
 
 ## Applying the method across a diff
 
-Work through the tests the diff adds or modifies in the order the diff lists them, and name at
+Work through the tests the diff adds or modifies in the order the diff lists them, then the
+existing tests that exercise a changed line in the order the search finds them, and name at
 least one candidate mutation for each. A test whose candidates all fail gets the sterility
 judgement above. A test the diff marks skipped, disabled or excluded by the runner's configuration
 is `SKIPPED`, and the verdict cell says so rather than inventing a candidate. Every other test in

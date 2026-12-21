@@ -21,7 +21,8 @@ BLOCK or HIGH adds.
    scenario; `admin = false, isInternalIp = true` is.
 5. **Evidence** - every fact the scenario rests on, each with its `file:line` tagged `(diff)`
    or `(1 hop, read)`, plus the quoted rule when the severity rests on one. A premise that
-   fits neither tag makes the item an Open Question (AGENT.md Scope law).
+   fits neither tag makes the item a note under the verdict, or an Open Question when it
+   bears on intent (AGENT.md Scope law).
 6. **Lens** - the hunting category it came from.
 7. **Fix** - the prescription, required on every BLOCK and HIGH: the branch (API change, deterministic
    check, regression test), the one-sentence remedy and where it lives, and the seam when the
@@ -65,8 +66,8 @@ def syncPage(page):
         retry(page)
 ```
 
-While `client` comes from an external library, its 5xx behavior is a premise outside scope,
-so the suspicion is a doubt:
+While `client` comes from an external library, its 5xx behavior is a library-configuration premise
+outside scope, so the suspicion is a note under the verdict, with its lookup:
 ```
 - services/sync/SyncJob.kt:41 - every transient 5xx ends the sync with no retry if fetch() throws instead of returning FAILURE; does it? - read how the HTTP library is configured to report 5xx (exception or status)
 ```
@@ -167,19 +168,16 @@ MEDIUM, not HIGH: the rule is inferred from the pre-change code, not quoted.
 
 ## Lens 4: Regression risk
 
-### 7. Changed line with no integration test: Integration Coverage line, not a Finding
+### 7. Changed line with no test: not this lane's
 
 ```pseudocode
 # changed line: retryDelay = retryDelay * 2   (was: retryDelay * 3)
 ```
 
-Not a Finding: the ticket asks for the new multiplier, and no integration test exercises the
-changed line. It goes on the Integration Coverage line, naming the one missing assertion:
-```
-- services/notifications/Backoff.kt:74: NOT COVERED (retry multiplier 3 → 2; no test reads retryDelay; missing: assert the 2nd retry waits 2× the first)
-```
-Whether a unit test can fail is test-suite strength, judged by `tests-reviewer`, not this lane;
-the missing assertion stays on the Integration Coverage line.
+Not a Finding and not a line of this report: the ticket asks for the new multiplier, so the change
+matches its intent, and whether any test exercises the changed line is test coverage, which belongs
+to tests-reviewer. Regression risk here is a caller that still reads the old schedule: trace the
+callers of retryDelay, and report a finding only when one of them now gets a wrong result.
 
 ### 8. Cross-service ripple: DTO field renamed, consumer binds by name
 
@@ -187,9 +185,10 @@ the missing assertion stays on the Integration Coverage line.
 // before: {"orderId": "..."}   after: {"id": "..."}
 ```
 
-Consumer in another repo: an Open Question, even after a read confirms it:
+Consumer in another repo: a contract premise outside scope, so it is a `[GATING]` question when the
+broken binding decides the merge, as here, even after a read confirms it, and a note otherwise:
 ```
-- services/orders/OrderEvent.kt:33 - invoices lose their orderId after deploy if billing binds OrderEvent by field name; does it? - billing-service repo, InvoiceMapper: cite the "orderId" binding (the item stays a question)
+- [GATING] services/orders/OrderEvent.kt:33 - invoices lose their orderId after deploy if billing binds OrderEvent by field name; does it? - billing-service repo, InvoiceMapper: cite the "orderId" binding (the item stays a `[GATING]` question)
 ```
 
 Consumer in the same repo, read (1 hop): a finding:
@@ -333,19 +332,21 @@ the Evidence line:
 No `Fix`: LOW findings carry none by design, and for an intentional contract change the
 remedy is the owner's decision, not a mechanical fix.
 
-Operator dashboards live outside the repo, so the bigger impact stays a doubt:
+Operator dashboards live outside the repo, so the bigger impact stays a note:
 ```
 - services/ingest/Handler.kt:61 - dropped files vanish from any operator view that filters on 404; does one exist? - read the ingest dashboard and alert queries for status 404
 ```
 
 ## Doubt vs finding
 
-A suspicion without a scenario is a doubt. It belongs in Open Questions, not Findings. It
-becomes a finding the moment a concrete scenario exists and every premise is in scope.
+A suspicion without a scenario is a doubt, never a finding. A doubt about intent, the ticket or a
+domain rule goes under Open Questions; any other doubt is a note under the verdict with the lookup
+that settles it. It becomes a finding the moment a concrete scenario exists and every premise is in
+scope.
 
 Suspicion: "the dedup guard may double-apply when a message is redelivered."
 
-- As a doubt (correct, no scenario yet):
+- As a note (correct, no scenario yet):
   ```
   - services/queue/QueueConsumer.kt:22 - a redelivered message is applied twice if the dedup guard misses it; can redelivery reach this consumer? - read the ack order in QueueConsumer.kt
   ```

@@ -14,9 +14,10 @@ red: 2 tests failing; unattributed: no stale reference found
    Fix: count the calls on the client double and assert that number.
 
 ### Tests
+Tests judged: 2 (0 outside the diff)
 | # | Test | Mutation | Assertion | Verdict |
 |---|---|---|---|---|
-| 1 | tests/pay/RetryTest.kt:48 retriesOnceAfterTimeout | src/pay/Retry.kt:31: `attempts < 3` → `attempts < 1` | assertEquals(2, client.calls) fails | MUTABLE |
+| 1 | tests/pay/RetryTest.kt:48 retriesOnceAfterTimeout | src/pay/Retry.kt:31: `attempts < 3` → `attempts < 1` | assertEquals(2, client.calls) fails | SKIPPED |
 
 ### Gaps
 - [HIGH] src/pay/Retry.kt:44: a gateway timeout on the last attempt → the failure is surfaced, not swallowed (branch)

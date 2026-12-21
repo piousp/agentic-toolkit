@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from code_review.helpers import AGENTS, CODE_REVIEW, FIXTURES, SCRIPTS, code_review, document, output
+from code_review.helpers import AGENTS, CODE_REVIEW, FIXTURES, SCRIPTS, add_history, code_review, document, output
 from support.cli import Result, run_script
 from support.paths import ROOT
 
@@ -56,6 +56,7 @@ def collected(run, work):
     """The work dir `work` collected and then carrying the pipeline merge file."""
     done = code_review(run, "collect", work)
     assert done.code == 0, str(done)
+    add_history(work)
     shutil.copyfile(MERGE, work / "merge.json")
     return work
 

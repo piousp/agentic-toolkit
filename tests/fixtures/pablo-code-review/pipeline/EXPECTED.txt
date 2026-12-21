@@ -4,18 +4,18 @@ collect falls back to the three reviewers. The reports carry the placeholder @WO
 copy the work dir to a temp dir and replace @WORK@ with that dir's real path before running collect.
 
 collect output
-  stdout: code-review: collect ok; records: 17; groups: 1
+  stdout: code-review: collect ok; records: 16; groups: 1
   agents: code-reviewer reviewed / NEEDS WORK
           code-qa reviewed / BLOCK
           tests-reviewer reviewed / BLOCK
-  residual_risk: code-qa "Residual risk: src/new-util.ts is NOT COVERED."
+  residual_risk: code-qa "Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read."
                  tests-reviewer "Residual risk: src/new-util.ts changed with no test that a mutation of it reddens."
 
 records.json order (severity after demotion; location after normalization)
    1 tr.F2     HIGH      src/new-util.ts:2
    2 cr.F4     NIT       src/new-util.ts:3
    3 qa.Q1     QUESTION  src/new-util.ts:5
-   4 qa.C1     GAP       src/order.ts:10
+   4 tr.G1     GAP       src/order.ts:10
    5 qa.F2     LOW       src/order.ts:10-14
    6 cr.F2     MEDIUM    src/order.ts:12          (cited as order.ts:12)
    7 cr.F3     LOW       src/order.ts:15          (adjacent to qa.F2, ungrouped)
@@ -23,12 +23,18 @@ records.json order (severity after demotion; location after normalization)
    9 qa.F1     BLOCK     src/pay.ts:30-32
   10 qa.F3     LOW       src/pay.ts:31-33
   11 tr.F1     QUESTION  tests/checkout.spec.ts:14 (demoted_from BLOCK, outside the diff)
-  12 qa.C3     GAP       (no location)
-  13 qa.Q2     QUESTION  (no location)
-  14 qa.N1     FYI       (no location)   (note under the code-qa verdict)
-  15 cr.N1     FYI       (no location)   (note under the code-reviewer verdict)
-  16 cr.N2     FYI       (no location)   (the `Data:` note under the code-reviewer verdict)
-  17 tr.N1     FYI       (no location)   (note under the tests-reviewer verdict)
+  12 qa.Q2     QUESTION  (no location)
+  13 qa.N1     FYI       (no location)   (note under the code-qa verdict)
+  14 cr.N1     FYI       (no location)   (note under the code-reviewer verdict)
+  15 cr.N2     FYI       (no location)   (the `Data:` note under the code-reviewer verdict)
+  16 tr.N1     FYI       (no location)   (note under the tests-reviewer verdict)
+
+history-records.json
+  code-qa no longer writes an Integration Coverage section, so collect makes no qa.C record and the records.json
+  carries no `coverage` key. The gap of a round collected before that change lives in history-records.json (qa.C3
+  with no location, as that collect wrote it). The test helpers append it to records.json after collect and re-sort
+  with review_model.ordered, so finalize and render see 17 records and the 16 items below. Without the append the
+  same round finalizes to 15 items and one GAP (tr.G1).
 
 groups.json
   g1: qa.F2, cr.F2
@@ -37,7 +43,7 @@ groups.json
 merge.json (one decision per group)
   g1 [[qa.F2, cr.F2]]
 
-items after finalize (ids by severity, then the C10 sort key)
+items after finalize, with history-records.json appended (ids by severity, then the C10 sort key)
   B1  BLOCK     lead qa.F1, sources code-qa   src/pay.ts:30-32
   H1  HIGH      lead tr.F2, sources tests-reviewer   src/new-util.ts:2
   H2  HIGH      lead cr.F2 (title is its Summary), sources code-qa, code-reviewer   primary src/order.ts:12
@@ -45,7 +51,7 @@ items after finalize (ids by severity, then the C10 sort key)
   L1  LOW       cr.F3   src/order.ts:15
   L2  LOW       qa.F3   src/pay.ts:31-33
   N1  NIT       cr.F4   src/new-util.ts:3
-  G1  GAP       qa.C1   src/order.ts:10
+  G1  GAP       tr.G1   src/order.ts:10
   G2  GAP       qa.C3   (no location)
   Q1  QUESTION  qa.Q1   src/new-util.ts:5
   Q2  QUESTION  cr.F1   src/other.ts:7 (demoted_from HIGH)

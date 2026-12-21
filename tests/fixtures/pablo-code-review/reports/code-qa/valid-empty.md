@@ -7,9 +7,6 @@ diff: handed-in: /work/diff.patch
 ### Findings
 No confirmed defects.
 
-### Integration Coverage
-- (no integration suite): NOT COVERED (searched: **/*.test.ts and **/*.spec.ts in this repository)
-
 ### Open Questions
 - (none)
 
