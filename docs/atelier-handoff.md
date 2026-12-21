@@ -60,11 +60,13 @@ mirror).
    the session worklog. It needs the ledger of AC runs as corpus.
 2. **The AC series**: AC-22 is the first completed run; the next runs start from the fixed machine.
 3. **Decided on 2026-12-21, not implemented**: a refactor stage between the last sealed step and the
-   first review, driven by `skill:pablo-refactor` with the decision seat drawing the selection, and a
-   two-pass review without cycles: pass 1 over the whole committed range, one repair plan from
-   `code-planner` when it blocks, pass 2 over the delta, and a direct manifest-bound fix by
-   `code-implementer` when pass 2 blocks, after which the run verifies and closes. The work runs as
-   one atelier run over itself in a worktree.
+   first review, always active and run once, whose selector is the committed range and whose
+   selection the decision seat draws (a new question family, with `skill:pablo-refactor` adjusted so
+   it no longer asks a person); and a two-pass review without cycles: pass 1 over the whole
+   committed range, one repair plan from `code-planner` when it blocks, pass 2 over the delta, and a
+   direct fix bound to a sealed manifest and dispatched to `code-implementer` when pass 2 blocks,
+   after which the run verifies and closes. The work runs as one atelier run over itself in a
+   worktree.
 4. **Deferred** (D38): generalizing the document-versus-code check, and the `SKILL.md` size budget as
    an automated check.
 
@@ -84,5 +86,5 @@ mirror).
 ## Where the evidence lives
 
 Run documents, receipts, review work directories and repair plans live beside the pi session that
-drove each run, outside this repository. The last session worklog holds D38 to D50, the handoff, the
-re-prefix `refactor` plan and the AC-19 to AC-22 artifacts.
+drove each run, outside this repository. The last session worklog holds D38 to D50, its handoff, the
+rebased plan of `pablo-retro` and the AC-19 to AC-22 artifacts.
