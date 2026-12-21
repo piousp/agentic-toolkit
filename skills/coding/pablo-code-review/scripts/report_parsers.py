@@ -86,11 +86,8 @@ SECTIONS = (
     "Config vs Code", "Immutability & FP", "Error Handling & Resources", "Structural Code Smells",
     "Comments & Documentation", "Consistency", "Naming clarity",
 )
-# The severities no gate can produce outside these sections: a BLOCK exists only in Red Flags, and a merge never
-# lowers a cluster to NIT, so a NIT outside the four NIT sections has no origin.
 BLOCK_SECTIONS = ("Red Flags",)
 NIT_SECTIONS = ("Scope Discipline", "Comments & Documentation", "Consistency", "Naming clarity")
-# The tags a section may carry: its own default plus the items that override it inline.
 SECTION_TAGS = {
     "Red Flags": (),
     "Design & Functionality": ("DRY", "SOLID", "YAGNI"),

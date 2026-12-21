@@ -74,6 +74,7 @@ flowchart LR
     R -->|blocking| RP[repair, at most two]
     RP --> G2
     R -->|clean| V[verify]
+    RP -->|budget spent| V
     V -->|green| D([complete])
     D -->|approved| O[push and draft PR]
 ```
@@ -111,9 +112,12 @@ step opens.
 
 Every sealed step of the plan is then opened, guarded and committed on its own, in the sealed order;
 the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed. A
-guard refuses a change to a goal forbidden path with `DIFF_OUTSIDE_PATHS` whatever directory the step
-allows, and the final verification measures the committed range against the union of every sealed
-step's `allowedPaths` and `contextPaths`, never against one step's ticket.
+guard measures the attempt against the union of the paths its sealed steps declare, and its mandatory
+commit measures the same union: one sealed step for an implementation attempt, every step of the
+repair plan for a repair attempt. A change outside that union, a change touching any of those
+`contextPaths` entries and a change to a goal forbidden path are `DIFF_OUTSIDE_PATHS` whatever
+directory the step allows, and the final verification measures the committed range against the union
+of every sealed step's `allowedPaths` and `contextPaths`, never against one step's ticket.
 
 ## The run directory
 
@@ -142,7 +146,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes the single batch of plan questions, in the pass it is asked for. |
 | `M implement-start --step N` | Seals the N-th approved dispatch and prints its bytes. It refuses a step out of order, a step already opened, or an opening transition that was not recorded. |
 | `M implement-record --step N --report FILE` | Seals a closed S7 report for the open step N without running the agent again. |
-| `M guard --scope attempt` | Measures the attempt of the open step against its own ticket and its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
+| `M guard --scope attempt` | Measures the attempt against the union of the paths its sealed steps declare and against its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
 | `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |
@@ -152,10 +156,10 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M complete` | Closes the run on its own branch, only from `verified` and with a clean tree. |
 | `M operation-open (--kind commit \| --operation FILE)` | Validates the operation and its guard, and freezes what the decision seat will see. |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the frozen operation. |
-| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. |
+| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. A recommendation that leaves the case open over settled evidence opens one bounded extra round: the receipt carries `ANALYST_ROUND_PENDING` and the escalation moves to `analyst-round` with no `needsHuman` block, so the next call of that scope answers it, and the park follows that round. |
 | `M decision-human --scope plan\|operation\|coverage --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash, and returns the coverage to `pending` when it replaces the plan. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
-| `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. |
+| `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. A blocked gate adds the pending blocking findings section between the review rounds and the repairs. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read or an exact replay; `1`
 for a domain rejection, which commits a receipt; `2` for an invalid invocation, an unreadable input,
@@ -199,7 +203,7 @@ any other key is ignored. An answer that scores neither vote is refused with
 `kind` of the operation otherwise, and a family the frozen configuration does not carry is
 `DECISION_INVALID` before any call.
 
-The escalation has two rungs and no more:
+The escalation has three rungs and no more:
 
 1. The first pass answers over the normal projection. `allow` and `deny` close the case.
 2. `uncertain`, unavailable transport or a malformed answer opens a second pass of the same seat,
@@ -209,9 +213,15 @@ The escalation has two rungs and no more:
    diff of the files the first pass saw truncated and each label's criterion on its own; the guard of
    the operation travels in the first pass, with the measured facts the code read.
 3. A second `uncertain` opens the `analyst`, read-only, one row per question. `allow` executes when
-   its verification is not empty, `deny` closes with `CONFIRMATION_DENIED`, and `uncertain` does not
-   execute and does not wait: the run records the pending operation, its evidence and the resume
-   command, and a person decides whether to continue. The atelier never blocks the session on that
+   its verification is not empty, `deny` closes with `CONFIRMATION_DENIED`, and `uncertain` over
+   settled evidence opens one bounded extra analyst round instead of parking: the receipt carries
+   `ANALYST_ROUND_PENDING`, the escalation moves to `analyst-round` and no `needsHuman` block exists
+   yet. The call that answers at `analyst-round` is the round itself. It settles the question like
+   any other call, and an answer that leaves the case open parks the run there with
+   `DECISION_PENDING`, the pending operation, its evidence and the resume command, whether it
+   carried new evidence or repeated the evidence the round before sent; no third analyst call is
+   admitted, and a person decides whether to continue. A row whose verification is `Unverified` opens
+   no round and parks at once. The atelier never blocks the session on that
    person. The same three rungs answer the batch of plan questions and the coverage of the plan by the
    goal; the coverage closes terminal, and its resume command is
    `decision-human --scope coverage --approval FILE [--plan FILE]`.

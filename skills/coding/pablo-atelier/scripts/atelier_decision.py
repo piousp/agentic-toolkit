@@ -48,10 +48,6 @@ ENDPOINT_PATH = "/v1/systemone"
 
 DEFAULT_TIMEOUT_SECONDS = 120.0
 
-# The run freezes these at `init`, records them in its own config document and names
-# the family and the number of the threshold it applied in every decision receipt.
-# They carry a default so a fresh clone behaves the same on any machine; the
-# environment overrides them.
 DEFAULT_STATE_BYTES = 65536
 DEFAULT_STATE_BYTES_SECOND = 131072
 

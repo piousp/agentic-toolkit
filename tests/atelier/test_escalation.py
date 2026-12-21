@@ -1906,3 +1906,481 @@ def test_the_machines_operation_question_carries_the_measured_guards_on_both_pas
     assert "guards: none." not in second, (
         "T165: the second question carries no measured guard: " + repr(second)
     )
+
+
+def analyst_row(question_id, evidence, recommendation="uncertain", verification="Verified"):
+    """One analyst row as a case writes it."""
+    return {
+        "questionId": question_id,
+        "recommendation": recommendation,
+        "verification": verification,
+        "evidence": evidence,
+        "rationale": "the measured diff stays inside the approved paths and the approved check",
+        "notCovered": "nothing the operation needs is left out",
+    }
+
+
+def test_a_round_carries_new_evidence_only_when_an_unresolved_row_changes_its_evidence_text():
+    """atelier escalation T244: a round carries new evidence only when an unresolved row changes its evidence text"""
+    previous = {"rows": [analyst_row("O-1", "src/example.py:1")]}
+    assert (
+        machine.analyst_round_adds_evidence(
+            previous, [analyst_row("O-1", "src/example.py:1")], ("O-1",)
+        )
+        is False
+    ), "T244: the same evidence text counted as new evidence"
+    assert (
+        machine.analyst_round_adds_evidence(
+            previous, [analyst_row("O-1", "src/example.py:1-2")], ("O-1",)
+        )
+        is True
+    ), "T244: a changed evidence text counted as the evidence the round before sent"
+    assert (
+        machine.analyst_round_adds_evidence(
+            None, [analyst_row("O-1", "src/example.py:1")], ("O-1",)
+        )
+        is True
+    ), "T244: the first round of a question carried no evidence"
+
+
+def test_the_evidence_a_resolved_question_changes_is_no_new_evidence_for_an_open_one():
+    """atelier escalation T259: the evidence a resolved question changes is no new evidence for an open one"""
+    previous = {
+        "rows": [
+            analyst_row("O-1", "src/example.py:1"),
+            analyst_row("O-2", "src/beta.py:2"),
+        ]
+    }
+    rows = [
+        analyst_row("O-1", "src/example.py:1"),
+        analyst_row("O-2", "src/beta.py:2-3"),
+    ]
+    assert (
+        machine.analyst_round_adds_evidence(previous, rows, ("O-1",)) is False
+    ), "T259: the evidence text a resolved question changed counted as new evidence for the open one"
+
+
+def test_analyst_unsettled_names_the_round_for_a_settled_open_row_and_the_human_after_the_round_or_on_an_unverified_row():
+    """atelier escalation T243: analyst_unsettled names the round for a settled open row and the human after the round or on an Unverified row"""
+    row = analyst_row("O-1", "src/example.py:1")
+    doc = {"rows": [row]}
+
+    def stop(escalation, rows):
+        return machine.analyst_unsettled(
+            "operation", escalation, rows, ("O-1",), "A-1", "f" * 64, doc, "2026-12-21T00:00:00Z"
+        )
+
+    opened = machine.escalation_record()
+    opened["stage"] = "analyst"
+    answer = stop(opened, [row])
+    assert answer.stage == "analyst-round", (
+        "T243: the settled open row leaves the escalation at " + repr(answer.stage)
+    )
+    assert answer.code == "ANALYST_ROUND_PENDING", (
+        "T243: the settled open row carries " + repr(answer.code)
+    )
+    assert answer.needs_human is None, (
+        "T243: the settled open row parks a person with " + repr(answer.needs_human)
+    )
+    assert answer.detail != "", "T243: the round states no reason"
+    spent = dict(opened)
+    spent["stage"] = machine.ANALYST_ROUND_STAGE
+    spent["analyst"] = doc
+    parked = stop(spent, [row])
+    assert parked.stage == "human", (
+        "T243: the round already spent leaves the escalation at " + repr(parked.stage)
+    )
+    assert parked.code == "DECISION_PENDING", (
+        "T243: the round already spent carries " + repr(parked.code)
+    )
+    assert parked.needs_human["state"] == "NEEDS_HUMAN", (
+        "T243: the round already spent records " + repr(parked.needs_human)
+    )
+    assert parked.needs_human["scope"] == "operation", (
+        "T243: the round already spent covers " + repr(parked.needs_human["scope"])
+    )
+    assert parked.needs_human["questions"] == ["O-1"], (
+        "T243: the round already spent names " + repr(parked.needs_human["questions"])
+    )
+    assert parked.needs_human["payloadSha256"] == "f" * 64, (
+        "T243: the round already spent freezes " + repr(parked.needs_human["payloadSha256"])
+    )
+    assert "decision-human --scope operation" in parked.needs_human["resumeCommand"], (
+        "T243: the round already spent names no resume command: " + repr(parked.needs_human)
+    )
+    degraded = stop(
+        opened, [analyst_row("O-1", "src/example.py:1", "allow", "Unverified")]
+    )
+    assert degraded.stage == "human", (
+        "T243: the unverified row leaves the escalation at " + repr(degraded.stage)
+    )
+    assert degraded.needs_human["state"] == "NEEDS_HUMAN", (
+        "T243: the unverified row records " + repr(degraded.needs_human)
+    )
+
+
+def test_an_analyst_row_that_leaves_the_operation_open_opens_one_bounded_extra_round(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T237: an analyst row that leaves the operation open opens one bounded extra round"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "analyst-round")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    state = document_of(ctx["run"])["state"]
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T237: the open analyst row exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert code_of(output) == "ANALYST_ROUND_PENDING", (
+        "T237: the open analyst row carries " + repr(code_of(output))
+    )
+    document = document_of(ctx["run"])
+    escalation = escalation_of(document)
+    assert escalation["stage"] == "analyst-round", (
+        "T237: the open analyst row leaves the escalation at " + repr(escalation["stage"])
+    )
+    assert escalation["needsHuman"] is None, (
+        "T237: the open analyst row parked a person with " + repr(escalation["needsHuman"])
+    )
+    assert escalation["analyst"]["labels"] == {"O-1": "uncertain"}, (
+        "T237: the open analyst row records " + repr(escalation["analyst"])
+    )
+    assert document["state"] == state, (
+        "T237: the extra round left the run in " + repr(document["state"])
+    )
+    assert document["verdict"] is None, (
+        "T237: the extra round left the verdict " + repr(document["verdict"])
+    )
+    assert document["pendingOperation"]["intent"] is None, (
+        "T237: the extra round recorded an intent"
+    )
+    assert document["pendingOperation"]["result"] is None, (
+        "T237: the extra round executed " + repr(document["pendingOperation"]["result"])
+    )
+    assert document["attempts"]["decision"] == 4, (
+        "T237: the coverage, the two passes and the extra round spent "
+        + repr(document["attempts"]["decision"])
+        + " decision attempts"
+    )
+    assert document["receipts"][-1]["code"] == "ANALYST_ROUND_PENDING", (
+        "T237: the receipt reads " + repr(document["receipts"][-1]["code"])
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T237: the extra round moved HEAD"
+
+
+def test_the_open_extra_round_records_the_operation_as_uncertain_and_the_park_as_needing_a_person(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T258: the receipt of the open extra round records the operation as uncertain and the park as needing a person"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "round-operation")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T258: the open extra round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    opened = json.loads(output)["operation"]
+    assert opened["status"] == "uncertain", (
+        "T258: the receipt of the open extra round records the operation as " + repr(opened)
+    )
+    assert opened["detail"] == "the extra analyst round answers the operation", (
+        "T258: the receipt of the open extra round states " + repr(opened["detail"])
+    )
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified-repeat.json", "A-2"
+    )
+    assert status == 1, (
+        "T258: the park of the repeated round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    parked = json.loads(output)["operation"]
+    assert parked["status"] == "needs-human", (
+        "T258: the receipt of the park records the operation as " + repr(parked)
+    )
+    assert parked["detail"] == "the operation needs a person", (
+        "T258: the receipt of the park states " + repr(parked["detail"])
+    )
+
+
+def test_the_extra_round_that_settles_the_question_authorizes_and_never_parks_a_person(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T238: the extra round that settles the question authorizes and never parks a person"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "round-settled")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1"
+    )
+    assert code_of(output) == "ANALYST_ROUND_PENDING", (
+        "T238: the open analyst row carries " + repr(code_of(output))
+    )
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-allow-verified-new.json", "A-2"
+    )
+    assert status == 0, (
+        "T238: the settled extra round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    escalation = escalation_of(document)
+    assert escalation["stage"] == "authorized", (
+        "T238: the settled extra round leaves the escalation at " + repr(escalation["stage"])
+    )
+    assert escalation["needsHuman"] is None, (
+        "T238: the settled extra round parked a person with " + repr(escalation["needsHuman"])
+    )
+    assert escalation["analyst"]["labels"] == {"O-1": "allow"}, (
+        "T238: the settled extra round records " + repr(escalation["analyst"])
+    )
+    assert document["pendingOperation"]["intent"] is not None, (
+        "T238: the settled extra round recorded no intent"
+    )
+    status, output, error = change(run, ctx["run"], "operation-execute", request_id="X-1")
+    assert status == 0, (
+        "T238: the execute after the extra round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T238: the settled extra round made other commits"
+    )
+
+
+def test_the_extra_round_that_leaves_the_question_open_parks_it_for_a_person(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T239: the extra round that leaves the question open parks it for a person"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "round-open")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    recommendation(run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1")
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified-new.json", "A-2"
+    )
+    assert status == 1, (
+        "T239: the open extra round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T239: the open extra round carries " + repr(code_of(output))
+    )
+    assert "extra analyst round" in reason_of(output), (
+        "T239: the park names no spent round: " + repr(reason_of(output))
+    )
+    document = document_of(ctx["run"])
+    escalation = escalation_of(document)
+    assert escalation["stage"] == "human", (
+        "T239: the open extra round leaves the escalation at " + repr(escalation["stage"])
+    )
+    needs = escalation["needsHuman"]
+    assert needs is not None, "T239: the open extra round recorded no human condition"
+    assert needs["state"] == "NEEDS_HUMAN", (
+        "T239: the human condition is " + repr(needs["state"])
+    )
+    assert needs["scope"] == "operation", (
+        "T239: the human condition covers " + repr(needs["scope"])
+    )
+    assert needs["questions"] == ["O-1"], (
+        "T239: the human condition names " + repr(needs["questions"])
+    )
+    assert "decision-human --scope operation" in needs["resumeCommand"], (
+        "T239: the human condition names no resume command: " + repr(needs)
+    )
+    assert document["pendingOperation"]["intent"] is None, (
+        "T239: the open extra round recorded an intent"
+    )
+    approval = approval_file(ctx, "approval.json")
+    status, output, error = human(run, ctx, "operation", approval, request_id="H-1")
+    assert status == 0, (
+        "T239: the person who resumes the park exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert document_of(ctx["run"])["pendingOperation"]["intent"] is not None, (
+        "T239: the person who resumes the park recorded no intent"
+    )
+
+
+def test_an_extra_round_that_repeats_the_evidence_parks_the_run_and_admits_no_third_round(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T240: an extra round that repeats the evidence parks the run and admits no third round"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "round-repeated")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    recommendation(run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1")
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified-repeat.json", "A-2"
+    )
+    assert status == 1, (
+        "T240: the repeated extra round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T240: the repeated extra round carries " + repr(code_of(output))
+    )
+    assert "repeated the evidence" in reason_of(output), (
+        "T240: the park states no repeated evidence: " + repr(reason_of(output))
+    )
+    document = document_of(ctx["run"])
+    escalation = escalation_of(document)
+    assert escalation["stage"] == "human", (
+        "T240: the repeated extra round leaves the escalation at " + repr(escalation["stage"])
+    )
+    assert escalation["needsHuman"]["state"] == "NEEDS_HUMAN", (
+        "T240: the repeated extra round records " + repr(escalation["needsHuman"])
+    )
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified-new.json", "A-3"
+    )
+    assert status == 1, (
+        "T240: the third round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert code_of(output) == "INVALID_TRANSITION", (
+        "T240: the third round carries " + repr(code_of(output))
+    )
+    assert escalation_of(document_of(ctx["run"]))["stage"] == "human", (
+        "T240: the third round moved the escalation"
+    )
+
+
+def test_a_plan_batch_the_analyst_left_open_opens_the_round_and_the_second_round_parks_it(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T242: a plan batch the analyst left open opens the round and the second round parks it"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    capped = {
+        "src/alpha.py": "def alpha():\n    return 1\n",
+        "src/beta.py": "def beta():\n    return 2\n",
+    }
+    ctx = open_run(
+        run, monkeypatch, base, "capped-round", 4096, 200000, files=capped, questions=("Q-1", "Q-2")
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T242: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("escalation-plan-unresolved.json"),
+        request_id="P-1",
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T242: the first batch pass carries " + repr(code_of(output))
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "2",
+        "--response-file",
+        os.path.join(base, "no-such-answer.json"),
+        request_id="P-2",
+    )
+    assert document_of(ctx["run"])["planDecision"]["escalation"]["stage"] == "analyst", (
+        "T242: the refused batch leaves the escalation at "
+        + repr(document_of(ctx["run"])["planDecision"]["escalation"]["stage"])
+    )
+    status, output, error = recommendation(
+        run, ctx, "plan", "escalation-analyst-plan-uncertain-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T242: the open plan row exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "ANALYST_ROUND_PENDING", (
+        "T242: the open plan row carries " + repr(code_of(output))
+    )
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    escalation = decision["escalation"]
+    assert escalation["stage"] == "analyst-round", (
+        "T242: the open plan row leaves the escalation at " + repr(escalation["stage"])
+    )
+    assert escalation["needsHuman"] is None, (
+        "T242: the open plan row parked a person with " + repr(escalation["needsHuman"])
+    )
+    assert decision["closed"] is False, "T242: the open plan row closed the batch"
+    assert decision["labels"] == {"Q-2": "allow"}, (
+        "T242: the open plan row settled " + repr(decision["labels"])
+    )
+    status, output, error = recommendation(
+        run, ctx, "plan", "escalation-analyst-plan-uncertain-verified-new.json", "A-2"
+    )
+    assert status == 1, (
+        "T242: the second plan round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T242: the second plan round carries " + repr(code_of(output))
+    )
+    document = document_of(ctx["run"])
+    decision = document["planDecision"]
+    escalation = decision["escalation"]
+    assert escalation["stage"] == "human", (
+        "T242: the second plan round leaves the escalation at " + repr(escalation["stage"])
+    )
+    needs = escalation["needsHuman"]
+    assert needs is not None, "T242: the second plan round recorded no human condition"
+    assert needs["state"] == "NEEDS_HUMAN", "T242: the plan condition is " + repr(needs["state"])
+    assert needs["scope"] == "plan", "T242: the plan condition covers " + repr(needs["scope"])
+    assert needs["questions"] == ["Q-1"], (
+        "T242: the plan condition covers " + repr(needs["questions"])
+    )
+    assert "decision-human --scope plan" in needs["resumeCommand"], (
+        "T242: the plan condition names no resume command: " + repr(needs)
+    )
+    assert decision["closed"] is False, "T242: the second plan round closed the batch"
+    assert decision["labels"] == {"Q-2": "allow"}, (
+        "T242: the second plan round changed the settled labels to " + repr(decision["labels"])
+    )
+    assert document["state"] == "baselined", (
+        "T242: the second plan round left the run in " + repr(document["state"])
+    )

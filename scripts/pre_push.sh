@@ -45,6 +45,7 @@ run "changelog format" python3 scripts/check_changelog.py
 run "relative links" python3 scripts/check_links.py
 run "prompt mirror" python3 scripts/check_mirror.py
 run "report contract" python3 scripts/check_report_contract.py
+run "comment policy" python3 scripts/check_comment_policy.py
 
 if [ "$status" -eq 0 ]; then
   printf 'pre-push: every check passed\n'

@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "questionId": "goal-coverage",
+      "recommendation": "uncertain",
+      "verification": "Verified",
+      "evidence": "tests/atelier/test_goal.py:1-2",
+      "rationale": "every success criterion of the goal names a step of the approved plan",
+      "notCovered": "SC-3 names a step the analyst could not read"
+    }
+  ]
+}

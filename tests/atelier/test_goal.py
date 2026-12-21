@@ -1118,3 +1118,97 @@ def test_the_analyst_refuses_the_coverage_outside_its_stage_and_an_unreadable_re
         "T205: the coverage escalation is at "
         + repr(after["coverageDecision"]["escalation"]["stage"])
     )
+
+
+def test_the_coverage_the_analyst_left_open_opens_the_round_and_the_second_round_parks_it_resumable_by_a_person(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T241: the coverage the analyst left open opens the round and the second round parks it, resumable by a person"""
+    clear_decision_environment(monkeypatch)
+    run_dir, _ = coverage_run(run, str(tmp_path))
+    coverage_at_the_analyst(run, run_dir)
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-uncertain-verified.json", "R-4"
+    )
+    assert status == 1, (
+        "T241: the open analyst coverage exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "ANALYST_ROUND_PENDING", (
+        "T241: the open analyst coverage printed " + repr(printed_code(output))
+    )
+    document = run_document(run_dir)
+    escalation = document["coverageDecision"]["escalation"]
+    assert escalation["stage"] == "analyst-round", (
+        "T241: the open analyst coverage sits at " + repr(escalation["stage"])
+    )
+    assert escalation["needsHuman"] is None, (
+        "T241: the open analyst coverage parked a person with " + repr(escalation["needsHuman"])
+    )
+    assert document["coverageDecision"]["status"] == "pending", (
+        "T241: the open analyst coverage closed the record to "
+        + repr(document["coverageDecision"]["status"])
+    )
+    status, output, error = coverage_analyst(
+        run, run_dir, "coverage-analyst-uncertain-verified-new.json", "R-5"
+    )
+    assert status == 1, (
+        "T241: the second analyst coverage exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T241: the second analyst coverage printed " + repr(printed_code(output))
+    )
+    document = run_document(run_dir)
+    escalation = document["coverageDecision"]["escalation"]
+    assert escalation["stage"] == "human", (
+        "T241: the second analyst coverage sits at " + repr(escalation["stage"])
+    )
+    needs_human = escalation["needsHuman"]
+    assert needs_human["state"] == "NEEDS_HUMAN", (
+        "T241: the second analyst coverage records " + repr(needs_human["state"])
+    )
+    assert needs_human["scope"] == "coverage", (
+        "T241: the second analyst coverage covers " + repr(needs_human["scope"])
+    )
+    assert needs_human["questions"] == ["goal-coverage"], (
+        "T241: the second analyst coverage names " + repr(needs_human["questions"])
+    )
+    approval_path = os.path.join(str(tmp_path), "approval.json")
+    write_json(
+        approval_path,
+        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
+    )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "decision-human",
+        "--scope",
+        "coverage",
+        "--approval",
+        approval_path,
+        "--request-id",
+        "H-1",
+        "--expected-revision",
+        str(document["revision"]),
+    )
+    assert status == 0, (
+        "T241: the person who resumes the coverage exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    assert run_document(run_dir)["coverageDecision"]["status"] == "allowed", (
+        "T241: the person who resumes the coverage left it "
+        + repr(run_document(run_dir)["coverageDecision"]["status"])
+    )

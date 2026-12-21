@@ -71,8 +71,6 @@ HLJS_VERSION = "11.12.0"
 HLJS_BASE = f"https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@{HLJS_VERSION}"
 HLJS_URL = f"{HLJS_BASE}/highlight.min.js"
 HLJS_SRI = "sha384-wjfDDhOPPdjtva8vWBhWeVprSpmxisEu5aYT3q1JyACqXpdKpo3PWZTMVq24MBix"
-# Languages the common build lacks and the team writes: Scala (MDOM, MDOD), Groovy (Jenkins), .properties.
-# The official build has no HCL or Terraform grammar, so those fences stay plain text.
 HLJS_LANGUAGES = (
     ("scala", "sha384-VG8NRHHYMlILj7B8QIlb/1n4TKGng3TJrMaQMl9nzBwjaDyItiwrn73r4C5UKCIa"),
     ("groovy", "sha384-T3pAOCMtlhvbttiHMLES5r/LSOZUGYphLrWRjZt+2XskLDHrwjQQzJShJanN1D2Q"),

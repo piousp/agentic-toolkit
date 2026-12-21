@@ -2034,12 +2034,43 @@ def read_ticket_document(value: Any) -> Union[Pass[Ticket], Failure]:
     )
 
 
+def _union_paths(groups: Sequence[Tuple[str, ...]]) -> Tuple[str, ...]:
+    """Return every path of every group in first-seen order, without repetition."""
+    paths: List[str] = []
+    for group in groups:
+        for path in group:
+            if path not in paths:
+                paths.append(path)
+    return tuple(paths)
+
+
 def attempt_ticket(attempt: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
-    """Return the ticket of the step the attempt sealed, as the kernel reads it."""
+    """Return the ticket the attempt is measured against.
+
+    The identity and the check are the first sealed step's, and the paths are the union of the
+    paths every sealed step of the attempt declares.
+    """
     steps = attempt.get("steps")
     if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
         return Failure("STORE_INCONSISTENT", "the sealed attempt names no step")
-    return read_ticket_document(steps[0].get("ticket"))
+    tickets: List[Ticket] = []
+    for step in steps:
+        ticket = read_ticket_document(step.get("ticket") if _is_record(step) else None)
+        if isinstance(ticket, Failure):
+            return ticket
+        tickets.append(ticket.value)
+    first = tickets[0]
+    return Pass(
+        Ticket(
+            first.id,
+            first.title,
+            first.objective,
+            first.testIntent,
+            _union_paths([ticket.allowedPaths for ticket in tickets]),
+            _union_paths([ticket.contextPaths for ticket in tickets]),
+            first.check,
+        )
+    )
 
 
 def guard_evidence(name: str, receipt: GuardReceipt) -> Mapping[str, Any]:
@@ -2952,14 +2983,13 @@ def review_record_locked(
         )
     repairs = document["attempts"]["repair"]
     if repairs >= REPAIR_BUDGET:
-        updates["verdict"] = "failed"
         return commit_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
             "review-record",
-            "failed",
+            "review-recorded",
             "rejected",
             "ATTEMPT_BUDGET_EXHAUSTED",
             evidence.guard,
@@ -3716,8 +3746,7 @@ def check_fingerprint(receipt: Optional[CheckReceipt]) -> str:
                 "argv": list(receipt.argv),
                 "cwd": receipt.cwd,
                 "status": classified.entry.status,
-                "stdout": receipt.stdout,
-                "stderr": receipt.stderr,
+                "code": classified.error.code if classified.error else None,
             }
         )
     )
@@ -5561,6 +5590,88 @@ def analyst_document(
     }
 
 
+def analyst_round_adds_evidence(
+    previous: Optional[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, str]],
+    unresolved: Sequence[str],
+) -> bool:
+    """Return whether the round carries an unresolved row whose evidence text the round before did not send."""
+    if previous is None:
+        return True
+    sent = {
+        row.get("questionId"): row.get("evidence")
+        for row in previous.get("rows") or ()
+        if _is_record(row)
+    }
+    return any(
+        sent.get(row["questionId"]) != row["evidence"]
+        for row in rows
+        if row["questionId"] in unresolved
+    )
+
+
+ANALYST_ROUND_STAGE: str = "analyst-round"
+
+ANALYST_SCOPE_SUBJECTS: Mapping[str, str] = {
+    "operation": "the operation",
+    "coverage": "the coverage of the approved plan by the goal",
+    "plan": "every plan question",
+}
+
+
+@dataclass(frozen=True)
+class AnalystStop:
+    """What a recommendation that left the question open leaves: one more round, or the park."""
+
+    stage: str
+    code: str
+    detail: str
+    needs_human: Optional[Dict[str, Any]]
+
+
+def analyst_park_reason(
+    escalation: Mapping[str, Any], rows: Sequence[Mapping[str, str]], unresolved: Sequence[str]
+) -> str:
+    """Return what the park of an open answer states: the round it spent and the evidence it carried."""
+    if escalation.get("stage") != ANALYST_ROUND_STAGE:
+        return " on a row whose verification is not settled"
+    if analyst_round_adds_evidence(escalation.get("analyst"), rows, unresolved):
+        return " after the extra analyst round carried new evidence"
+    return " after the extra analyst round repeated the evidence it already sent"
+
+
+def analyst_unsettled(
+    scope: str,
+    escalation: Mapping[str, Any],
+    rows: Sequence[Mapping[str, str]],
+    unresolved: Sequence[str],
+    request_id: str,
+    payload_sha256: str,
+    analyst_doc: Mapping[str, Any],
+    created_at: str,
+) -> AnalystStop:
+    """Return what one open analyst answer leaves: the extra round, or the park a person resumes."""
+    subject = ANALYST_SCOPE_SUBJECTS.get(scope, scope)
+    if escalation.get("stage") == "analyst" and not any(
+        row["verification"] == "Unverified" for row in rows
+    ):
+        return AnalystStop(
+            ANALYST_ROUND_STAGE,
+            "ANALYST_ROUND_PENDING",
+            "the analyst left " + subject + " open over settled evidence, so one extra analyst round answers it",
+            None,
+        )
+    return AnalystStop(
+        "human",
+        "DECISION_PENDING",
+        "the analyst did not settle "
+        + subject
+        + analyst_park_reason(escalation, rows, unresolved)
+        + " and the run waits for a person",
+        needs_human_block(scope, unresolved, request_id, payload_sha256, analyst_doc, created_at),
+    )
+
+
 def needs_human_block(
     scope: str,
     question_ids: Sequence[str],
@@ -6630,7 +6741,10 @@ def analyst_operation(
     escalation = (
         pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
     )
-    if pending.get("result") is not None or escalation.get("stage") != "analyst":
+    if pending.get("result") is not None or escalation.get("stage") not in (
+        "analyst",
+        ANALYST_ROUND_STAGE,
+    ):
         return reject_transition(
             run_dir,
             document,
@@ -6726,18 +6840,25 @@ def analyst_operation(
             ),
             decision=analyst_doc,
         )
-    needs_human = needs_human_block(
+    stop = analyst_unsettled(
         "operation",
+        escalation,
+        rows.value,
         (operation.operationId,),
         request_id,
         str(pending.get("frozenSha256")),
         analyst_doc,
         created_at,
     )
-    record = escalation_stage(escalation, "human", escalation["projections"])
+    record = escalation_stage(escalation, stop.stage, escalation["projections"])
     record["analyst"] = analyst_doc
-    record["needsHuman"] = needs_human
+    record["needsHuman"] = stop.needs_human
     updated["escalation"] = record
+    parked = stop.needs_human is not None
+    operation_status = "needs-human" if parked else "uncertain"
+    operation_detail = (
+        "the operation needs a person" if parked else "the extra analyst round answers the operation"
+    )
     return commit_transition(
         run_dir,
         document,
@@ -6746,15 +6867,20 @@ def analyst_operation(
         "decision-analyst",
         document["state"],
         "rejected",
-        "DECISION_PENDING",
+        stop.code,
         guard_doc,
-        "the analyst did not settle the operation and the run waits for a person",
+        stop.detail,
         (),
         created_at,
         updates={"attempts": attempts, "pendingOperation": updated},
         status=1,
         operation=operation_evidence(
-            operation, "needs-human", payload_sha256, pending["frozenSha256"], "", "the operation needs a person"
+            operation,
+            operation_status,
+            payload_sha256,
+            pending["frozenSha256"],
+            "",
+            operation_detail,
         ),
         decision=analyst_doc,
     )
@@ -6792,7 +6918,7 @@ def analyst_coverage(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if record is None or escalation.get("stage") != "analyst":
+    if record is None or escalation.get("stage") not in ("analyst", ANALYST_ROUND_STAGE):
         return reject_transition(
             run_dir,
             document,
@@ -6871,15 +6997,18 @@ def analyst_coverage(
             status=1,
             decision=analyst_doc,
         )
-    answered["needsHuman"] = needs_human_block(
+    stop = analyst_unsettled(
         "coverage",
+        escalation,
+        rows.value,
         (COVERAGE_QUESTION_ID,),
         request_id,
         str(document["approvedPlanSha256"]),
         analyst_doc,
         created_at,
     )
-    held["escalation"] = escalation_stage(answered, "human", escalation["projections"])
+    answered["needsHuman"] = stop.needs_human
+    held["escalation"] = escalation_stage(answered, stop.stage, escalation["projections"])
     return commit_transition(
         run_dir,
         document,
@@ -6888,9 +7017,9 @@ def analyst_coverage(
         "decision-analyst",
         document["state"],
         "rejected",
-        "DECISION_PENDING",
+        stop.code,
         None,
-        "the analyst did not settle the coverage of the approved plan by the goal, so the coverage closes and the run waits for a person",
+        stop.detail,
         (),
         created_at,
         updates={"attempts": attempts, "coverageDecision": held},
@@ -6929,7 +7058,7 @@ def analyst_plan(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if escalation.get("stage") != "analyst" or not pending_ids:
+    if escalation.get("stage") not in ("analyst", ANALYST_ROUND_STAGE) or not pending_ids:
         return reject_transition(
             run_dir,
             document,
@@ -6969,19 +7098,26 @@ def analyst_plan(
         question_id for question_id in pending_ids if labels.get(question_id) == "uncertain"
     )
     closed = not unresolved
-    record = escalation_stage(
-        escalation, "authorized" if closed else "human", escalation["projections"]
-    )
-    record["analyst"] = analyst_doc
-    if not closed:
-        record["needsHuman"] = needs_human_block(
+    stop = (
+        None
+        if closed
+        else analyst_unsettled(
             "plan",
+            escalation,
+            rows.value,
             unresolved,
             request_id,
             str(document["approvedPlanSha256"]),
             analyst_doc,
             created_at,
         )
+    )
+    record = escalation_stage(
+        escalation, "authorized" if stop is None else stop.stage, escalation["projections"]
+    )
+    record["analyst"] = analyst_doc
+    if stop is not None:
+        record["needsHuman"] = stop.needs_human
     record_document = plan_decision_document(ids, settled, closed, record)
     return commit_transition(
         run_dir,
@@ -6991,11 +7127,11 @@ def analyst_plan(
         "decision-analyst",
         document["state"],
         "advanced" if closed else "rejected",
-        None if closed else "DECISION_PENDING",
+        None if stop is None else stop.code,
         None,
         "the analyst answered the plan questions the two passes left open"
-        if closed
-        else "the analyst did not settle every plan question and the run waits for a person",
+        if stop is None
+        else stop.detail,
         (),
         created_at,
         updates={"attempts": attempts, "planDecision": record_document},
@@ -7814,6 +7950,19 @@ def command_verify(
     )
 
 
+def verify_admitted(document: Mapping[str, Any]) -> bool:
+    """Return whether the run admits the final verification from the state it holds."""
+    if document["state"] == "review-clean":
+        return True
+    review = document["review"]
+    return (
+        document["state"] == "review-recorded"
+        and _is_record(review)
+        and review.get("gate") == "blocked"
+        and document["attempts"]["repair"] >= REPAIR_BUDGET
+    )
+
+
 def verify_locked(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -7830,7 +7979,7 @@ def verify_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] != "review-clean":
+    if not verify_admitted(document):
         return reject_transition(
             run_dir,
             document,
@@ -7838,7 +7987,8 @@ def verify_locked(
             payload_sha256,
             "verify",
             "INVALID_TRANSITION",
-            "the final verification follows a clean review, the run is " + document["state"],
+            "the final verification follows a clean review or a spent repair budget, the run is "
+            + document["state"],
             created_at,
         )
     repo_dir = document["repo"]["dir"]

@@ -11,6 +11,7 @@ from atelier.helpers import FIXTURES, SCRIPTS, git, script
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
+pr_body = script("atelier_pr_body")
 
 DECISION_NAMES = (
     "SYSTEMONE_BASE_URL",
@@ -112,7 +113,9 @@ def goal_bytes(area, check_argv, forbidden=()):
     ).encode("utf-8")
 
 
-def intent_step(number, allowed, check_argv, seam="S6 workflow-transitions", dispatch="mode: tdd"):
+def intent_step(
+    number, allowed, check_argv, seam="S6 workflow-transitions", dispatch="mode: tdd", context=()
+):
     """One step the approved plan seals: its number, its ticket, its dispatch and its seam."""
     return {
         "number": number,
@@ -122,7 +125,7 @@ def intent_step(number, allowed, check_argv, seam="S6 workflow-transitions", dis
             "objective": "close the workflow transitions",
             "testIntent": "a red guard stops the review",
             "allowedPaths": list(allowed),
-            "contextPaths": [],
+            "contextPaths": list(context),
             "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
         },
         "dispatch": dispatch,
@@ -387,16 +390,19 @@ def repair_manifest(
     number=1,
     resolved=None,
     numbers=None,
+    declared=None,
 ):
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     plan = read_bytes(str(FIXTURES / plan_fixture))
+    sealed_numbers = numbers or (number,)
+    declarations = declared or [(allowed, ()) for _ in sealed_numbers]
     document = plan_request(
         hashlib.sha256(plan).hexdigest(),
         ctx["goalSha256"],
         git(ctx["repo"], "rev-parse", "HEAD"),
         [
-            intent_step(sealed, allowed, check_argv, dispatch=dispatch)
-            for sealed in (numbers or (number,))
+            intent_step(sealed, paths, check_argv, dispatch=dispatch, context=context)
+            for sealed, (paths, context) in zip(sealed_numbers, declarations)
         ],
         (),
         "run-workflow",
@@ -955,8 +961,12 @@ def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, t
                 "T36: the third blocking review is " + repr(receipt["outcome"])
             )
             document = document_of(ctx["run"])
-            assert document["state"] == "failed", "T36: the budget closed the run as " + repr(document["state"])
-            assert document["verdict"] == "failed", "T36: the budget left the verdict " + repr(document["verdict"])
+            assert document["state"] == "review-recorded", (
+                "T36: the budget left the run in " + repr(document["state"])
+            )
+            assert document["verdict"] is None, (
+                "T36: the budget left the verdict " + repr(document["verdict"])
+            )
             assert document["attempts"] == {"implementation": 1, "repair": 2, "review": 3, "decision": 4}, (
                 "T36: the budget left the counters at " + repr(document["attempts"])
             )
@@ -973,14 +983,16 @@ def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, t
                 }
             ], "T36: the exhausted budget sealed " + repr(document["review"].get("findings"))
 
-            # No fourth round opens, and the terminal state refuses every mutation.
+            # No fourth round opens, and the run left at review-recorded refuses every round.
             status, output, error = change(run, ctx["run"], "review-start", request_id="V-9")
             assert status == 1, "T36: the fourth review exited " + str(status) + ": " + repr(output)
             assert (
-                json.loads(output)["code"] == "RUN_COMPLETED"
+                json.loads(output)["code"] == "INVALID_TRANSITION"
             ), "T36: the fourth review carries " + repr(json.loads(output)["code"])
             closed = document_of(ctx["run"])
-            assert closed["state"] == "failed", "T36: the refused fourth review left " + repr(closed["state"])
+            assert closed["state"] == "review-recorded", (
+                "T36: the refused fourth review left " + repr(closed["state"])
+            )
             assert closed["attempts"]["review"] == 3 and closed["review"]["round"] == 3, (
                 "T36: the refused fourth review opened r" + repr(closed["review"]["round"])
             )
@@ -2554,8 +2566,12 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
                 "T190: the third blocking round is " + repr(receipt["outcome"])
             )
             document = document_of(ctx["run"])
-            assert document["state"] == "failed", "T190: the budget left the run in " + repr(document["state"])
-            assert document["verdict"] == "failed", "T190: the budget left the verdict " + repr(document["verdict"])
+            assert document["state"] == "review-recorded", (
+                "T190: the budget left the run in " + repr(document["state"])
+            )
+            assert document["verdict"] is None, (
+                "T190: the budget left the verdict " + repr(document["verdict"])
+            )
             assert document["attempts"] == {"implementation": 2, "repair": 2, "review": 3, "decision": 5}, (
                 "T190: the budget left the counters at " + repr(document["attempts"])
             )
@@ -2563,7 +2579,7 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
             assert status == 1, (
                 "T190: the third repair cycle exited " + str(status) + ": " + repr(output)
             )
-            assert json.loads(output)["code"] == "RUN_COMPLETED", (
+            assert json.loads(output)["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
                 "T190: the third repair cycle carries " + repr(json.loads(output)["code"])
             )
             assert document_of(ctx["run"])["attempts"]["repair"] == 2, (
@@ -2943,4 +2959,479 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     document = document_of(ctx["run"])
     assert document["state"] == "repair-open", (
         "T212: the three-step repair left " + repr(document["state"])
+    )
+
+
+def blocking_reviews(run, ctx, base, cycles):
+    """Record `cycles` blocking reviews with one repair cycle after each, then one more blocking review."""
+    for number in range(1, cycles + 2):
+        document = document_of(ctx["run"])
+        items = confirming(
+            "workflow-items-block.json",
+            [confirmation_row(finding) for finding in document["review"]["confirms"]],
+        )
+        work = review_work(ctx, number, items, base=document["review"]["rangeBase"])
+        status, output, error = change(
+            run, ctx["run"], "review-record", "--work", work, request_id="W-" + str(number)
+        )
+        if number > cycles:
+            return status, output, error
+        assert status == 0, (
+            "the blocking review " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        repair_cycle(run, ctx, base, number)
+        status, output, error = change(
+            run, ctx["run"], "review-start", request_id="V-" + str(number + 1)
+        )
+        assert status == 0, (
+            "the review after repair "
+            + str(number)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+
+
+def test_the_review_that_spends_the_repair_budget_leaves_the_run_open_at_review_recorded(run, tmp_path):
+    """atelier workflow T229: the review that spends the repair budget leaves the run open at review-recorded"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T229: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+        "T229: the review that spends the budget carries " + repr(receipt["code"])
+    )
+    assert receipt["outcome"] == "rejected", (
+        "T229: the review that spends the budget is " + repr(receipt["outcome"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", (
+        "T229: the spent budget left the run in " + repr(document["state"])
+    )
+    assert document["verdict"] is None, (
+        "T229: the spent budget left the verdict " + repr(document["verdict"])
+    )
+    assert document["review"]["gate"] == "blocked", (
+        "T229: the spent budget recorded the gate " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["findings"] == [
+        {
+            "round": 3,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:1-2",
+            "title": "the fixture finding",
+        }
+    ], "T229: the spent budget sealed " + repr(document["review"].get("findings"))
+    assert document["attempts"]["repair"] == 2, (
+        "T229: the spent budget left the repair counter at " + repr(document["attempts"]["repair"])
+    )
+
+
+def test_a_blocked_gate_whose_repair_budget_is_spent_verifies_and_completes(run, tmp_path):
+    """atelier workflow T230: a blocked gate whose repair budget is spent verifies and completes"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T230: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 0, (
+        "T230: the verification exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", (
+        "T230: the verification left " + repr(document["state"])
+    )
+    assert document["verdict"] == "verified", (
+        "T230: the verification left the verdict " + repr(document["verdict"])
+    )
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-6")
+    assert status == 0, (
+        "T230: the closing exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "completed", (
+        "T230: the closing left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_the_findings_a_spent_repair_budget_sealed_reach_the_pending_section_of_the_body(
+    run, tmp_path
+):
+    """atelier workflow T236: the findings a spent repair budget sealed reach the pending section of the body"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T236: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 0, (
+        "T236: the verification exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    artifacts = machine.linked_artifacts(document)
+    assert isinstance(artifacts, machine.Pass), (
+        "T236: the verified run links no readable items.json: " + repr(artifacts)
+    )
+    built = pr_body.build_pr_body(pr_body.EvidenceBundle(document, artifacts.value))
+    assert isinstance(built, pr_body.Pass), "T236: the body was refused: " + repr(built)
+    text = built.value.text
+    assert "## pending blocking findings" in text, (
+        "T236: the body carries no pending blocking findings section"
+    )
+    start = text.index("## pending blocking findings")
+    end = text.find("\n\n## ", start)
+    pending = text[start:] if end < 0 else text[start:end]
+    assert "pending findings: 1" in pending, "T236: the pending section is " + repr(pending)
+    for needle in ("round 3", "B1", "BLOCK", "src/example.py:1-2", "the fixture finding"):
+        assert needle in pending, (
+            "T236: the pending section omits " + repr(needle) + " in " + repr(pending)
+        )
+
+
+def test_verify_refuses_a_blocked_gate_whose_repair_budget_is_not_spent(run, tmp_path):
+    """atelier workflow T231: verify refuses a blocked gate whose repair budget is not spent"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=1)
+    assert status == 0, (
+        "T231: the blocking review exited " + str(status) + ": " + repr(output)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded" and document["review"]["gate"] == "blocked", (
+        "T231: the blocking review left "
+        + repr(document["state"])
+        + " and "
+        + repr(document["review"]["gate"])
+    )
+    assert document["attempts"]["repair"] == 1, (
+        "T231: the blocking review spent " + repr(document["attempts"]["repair"])
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 1, (
+        "T231: the verification exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert json.loads(output)["code"] == "INVALID_TRANSITION", (
+        "T231: the verification carries " + repr(json.loads(output)["code"])
+    )
+    after = document_of(ctx["run"])
+    assert after["state"] == "review-recorded" and after["verdict"] is None, (
+        "T231: the refused verification left "
+        + repr(after["state"])
+        + " and "
+        + repr(after["verdict"])
+    )
+
+
+def test_the_spent_budget_refuses_a_third_repair_cycle_and_a_fourth_review_round(run, tmp_path):
+    """atelier workflow T232: the spent budget refuses a third repair cycle and a fourth review round"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T232: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-9")
+    assert status == 1, (
+        "T232: the third repair cycle exited " + str(status) + ": " + repr(output)
+    )
+    assert json.loads(output)["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+        "T232: the third repair cycle carries " + repr(json.loads(output)["code"])
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-9")
+    assert status == 1, (
+        "T232: the fourth review round exited " + str(status) + ": " + repr(output)
+    )
+    assert json.loads(output)["code"] == "INVALID_TRANSITION", (
+        "T232: the fourth review round carries " + repr(json.loads(output)["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["attempts"]["repair"] == 2, (
+        "T232: the refused cycle moved the repair counter to "
+        + repr(document["attempts"]["repair"])
+    )
+    assert document["state"] == "review-recorded" and document["review"]["round"] == 3, (
+        "T232: the refused round left "
+        + repr(document["state"])
+        + " and "
+        + repr(document["review"]["round"])
+    )
+
+
+def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_sealed_steps(run, tmp_path):
+    """atelier workflow T262: a multi-step repair guard measures the diff against the union of its sealed steps"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T262: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # Each step of the plan writes the one path its own ticket allows and commits it.
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            "T262: step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            "T262: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            "T262: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+
+    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T262: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T262: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T262: repair-open exited " + str(status) + ": " + repr(output)
+    manifest = repair_manifest(
+        run,
+        ctx,
+        os.path.join(base, "union.json"),
+        numbers=(1, 2),
+        declared=(
+            (("src/one.py",), ()),
+            (("src/two.py",), ("notes.txt",)),
+        ),
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T262: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
+    )
+    assert status == 0, (
+        "T262: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-recorded", (
+        "T262: the sealed repair left " + repr(document["state"])
+    )
+
+    # The repair touches both paths of the union and one path no sealed step allows.
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 11\n")
+    with open(os.path.join(ctx["repo"], "src", "two.py"), "w", encoding="utf-8") as handle:
+        handle.write("def two():\n    return 22\n")
+    with open(os.path.join(ctx["repo"], "src", "three.py"), "w", encoding="utf-8") as handle:
+        handle.write("def three():\n    return 33\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-1")
+    assert status == 1, "T262: the outside guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T262: the outside guard carries " + repr(receipt["code"])
+    )
+    assert "outside allowedPaths" in receipt["reason"], (
+        "T262: the outside guard reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["src/three.py"], (
+        "T262: the outside guard blames " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T262: the outside guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # A path a later sealed step declares in its contextPaths is refused too.
+    os.unlink(os.path.join(ctx["repo"], "src", "three.py"))
+    with open(os.path.join(ctx["repo"], "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the repair changed the notes\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-2")
+    assert status == 1, "T262: the context guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T262: the context guard carries " + repr(receipt["code"])
+    )
+    assert "touches a contextPaths file" in receipt["reason"], (
+        "T262: the context guard reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["notes.txt"], (
+        "T262: the context guard blames " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T262: the context guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # The union of the two sealed steps admits both paths and the commit takes exactly them.
+    with open(os.path.join(ctx["repo"], "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-3")
+    assert status == 0, (
+        "T262: the union guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T262: the union guard receipt is " + repr(receipt)
+    )
+    assert receipt["paths"] == ["src/one.py", "src/two.py"], (
+        "T262: the union guard measured " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "guarded", (
+        "T262: the union guard left " + repr(document_of(ctx["run"])["state"])
+    )
+    head = commit_attempt(run, ctx, "WF-COMMIT-R1")
+    committed = git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", head)
+    assert committed == "src/one.py\nsrc/two.py", (
+        "T262: the commit took " + repr(committed)
+    )
+
+
+def test_the_guard_refuses_a_repair_attempt_whose_later_sealed_step_names_no_allowed_path(run, tmp_path):
+    """atelier workflow T264: the guard refuses a repair attempt whose later sealed step names no allowed path"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T264: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # Each step of the plan writes the one path its own ticket allows and commits it.
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            "T264: step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            "T264: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            "T264: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+
+    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T264: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T264: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T264: repair-open exited " + str(status) + ": " + repr(output)
+    manifest = repair_manifest(
+        run,
+        ctx,
+        os.path.join(base, "sealed-paths.json"),
+        numbers=(1, 2),
+        declared=(
+            (("src/one.py",), ()),
+            (("src/two.py",), ()),
+        ),
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T264: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
+    )
+    assert status == 0, (
+        "T264: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert len(document["attempt"]["steps"]) == 2, (
+        "T264: the sealed repair holds " + repr(len(document["attempt"]["steps"])) + " sealed steps"
+    )
+
+    # The sealed attempt carries a ticket that names no allowed path, and the tree carries one
+    # change inside the first sealed step's paths.
+    document["attempt"]["steps"][1]["ticket"]["allowedPaths"] = []
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 11\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-1")
+    assert status == 2, "T264: the guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["error"]["code"] == "STORE_INCONSISTENT", (
+        "T264: the guard carries " + repr(receipt["error"]["code"])
+    )
+    assert receipt["error"]["detail"] == "the sealed ticket names no allowed path", (
+        "T264: the guard details " + repr(receipt["error"]["detail"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T264: the guard left " + repr(document_of(ctx["run"])["state"])
     )
