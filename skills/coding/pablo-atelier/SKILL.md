@@ -3,15 +3,16 @@ name: pablo-atelier
 description: >-
   Drive one approved plan through a closed run: seal its goal and its run
   document, decide the coverage of the plan by the goal, dispatch the existing
-  agents step by step, review the committed range once, repair what the review
-  blocks, and close the run on its own branch behind objective guards. Use when
-  a plan is approved and it has to be implemented, resumed, reviewed or
-  verified, or when a run stopped at a decision nobody settled. Needs
-  `skill:pablo-code-review` for the review round and `skill:find-pi-session` to
-  resolve the session artifact directory, so install both. [DO NOT] use to
-  plan, to derive a ticket, to choose a phase, to refactor, or with no
-  approved goal.
-summary: "Executes one approved plan, step by step, in pi behind objective guards."
+  agents step by step, run the refactor stage once between the last committed
+  step and the review, review the committed range in two passes, repair what
+  the first pass blocks and fix directly what the second blocks, and close the
+  run on its own branch behind objective guards. Use when a plan is approved
+  and it has to be implemented, resumed, reviewed or verified, or when a run
+  stopped at a decision nobody settled. Needs `skill:pablo-code-review` for the
+  review round and `skill:find-pi-session` to resolve the session artifact
+  directory, so install both. [DO NOT] use to plan, to derive a ticket, to
+  choose a phase, or with no approved goal.
+summary: "Executes one approved plan in pi behind guards, with a refactor stage and a two-pass review."
 ---
 
 # pablo-atelier
@@ -281,10 +282,25 @@ the three commands takes the revision the previous receipt printed, never the on
 
 ### 8. Review
 
+The run refactors once before it reviews, between the commit of the last sealed step and
+`review-start`: `M refactor-open` opens the stage from `guarded` and seals its directory
+`<run-dir>/refactor/`, the selector `<baseCommit>..<head>` and the head it measured. The cycle that
+runs in that directory is the one `pablo-refactor` owns, and the machine seals only what it is handed:
+`M refactor-detect --candidates FILE` seals the candidate block the detection of the cycle returned,
+`M refactor-decide --pass 1|2 [--response-file FILE]` records one pass of the decision seat over that
+block, one `allow`/`deny` question per sealed candidate row in the `refactor` threshold family, and
+writes the partition the labels spell to `<run-dir>/refactor/refactor-selection.json`, and `M
+refactor-plan --plan FILE [--manifest FILE]` seals the plan of the stage once the selection is
+closed. An empty candidate block and a selection that keeps nothing each close the stage with
+`status: "empty"` and admit the review at once. The stage opens once per run and never after a
+repair: `review-start` refuses a run whose refactor stage is still open, and `refactor-open` refuses
+any run that is not `guarded`, that already sealed the stage, or that sealed a review round already.
+
 `M review-start` seals the round, the committed head and the objective of the next review, and
 registers the sealed output directory `<run-dir>/review/`. It is admitted from `guarded` only when
-every sealed step of the plan was opened and committed, so one plan takes one review round over the
-whole committed range. Round 1 reads the whole approved range,
+every sealed step of the plan was opened and committed and the refactor stage of the run is closed,
+so the run reviews its committed range in at most two passes, the whole approved range in round 1 and
+only the delta the single repair cycle left in round 2. Round 1 reads the whole approved range,
 `<baseCommit>..<head>`, and confirms nothing: `review.rangeBase` is the approved base, `review.base`
 keeps meaning the approved base, `review.confirms` is `[]` and no confirm input is written. A round
 after a repair whose blocking round left findings to confirm reads only the delta: its objective is
@@ -403,6 +419,7 @@ Read [references/operations.md](references/operations.md) before `operation-open
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
 | the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |
+| the refactor stage is open, or the run already left it | `INVALID_TRANSITION` on `review-start` while the stage is open, and on a `refactor-open` that is not the first one of a `guarded` run before any review round |
 | a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a second repair cycle once the single cycle is spent; a second pass that still blocks leaves the run at `review-recorded` with its sealed findings, and no third review pass opens |
 | a question is unresolved | `ANALYST_ROUND_PENDING` while the one extra analyst round is open, `DECISION_PENDING` with the `needsHuman` block after that round or on an `Unverified` row; the run never blocks waiting for a person, and never authorizes itself |
 | the plan leaves the goal, or the goal is not projected | `TICKET_OUTSIDE_GOAL` with the reason and the paths that left it, or `GOAL_INVALID`, before any run artifact exists; a schema-1 request is `SCHEMA_UNSUPPORTED` |

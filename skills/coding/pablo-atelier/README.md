@@ -7,8 +7,9 @@ plan only when the objective guards and the final check agree. It is a skill plu
 state document: no runtime, no package, no second harness.
 
 The work is done by agents this repository already publishes: `code-planner` for the plan and for a
-repair plan, `code-implementer` for each sealed step, `pablo-code-review` for the review, `analyst`
-for the last decision rung. This skill holds the run together, measures the guards itself, and refuses
+repair plan, `code-implementer` for each sealed step, `pablo-code-review` for the review,
+`pablo-refactor` for the refactor stage of the run, `analyst` for the last decision rung. This skill
+holds the run together, measures the guards itself, and refuses
 to move past a transition that was not recorded. The [`SKILL.md`](./SKILL.md) is what an agent loads;
 this file is the guide for a person.
 
@@ -29,8 +30,9 @@ executes the sealed steps; the draft pull request publishes the committed range.
 
 It does not belong where the goal or the plan does not exist yet. Deriving a ticket, choosing a
 phase, opening a chain of rounds or widening the scope on its own are outside the skill; those
-belong to a person and to the planning passes. A refactor as an objective of its own belongs to
-[`pablo-refactor`](../pablo-refactor/README.md).
+belong to a person and to the planning passes. The refactor stage of a run is the cycle of
+[`pablo-refactor`](../pablo-refactor/README.md) over the committed range, with the decision seat
+deciding its selection; a refactor with no run around it belongs to that skill alone.
 
 ## What it needs before the first command
 
@@ -70,18 +72,22 @@ flowchart LR
     IM --> G2[guards]
     G2 -->|red| X[fail closed]
     G2 -->|green| C[commit, decided]
-    C --> R[review, one round over the plan]
-    R -->|blocking| RP[repair, at most two]
-    RP --> G2
+    C --> RF[refactor stage, once]
+    RF --> R[review, at most two passes]
     R -->|clean| V[verify]
-    RP -->|budget spent| V
+    R -->|blocking first pass| RP[repair, one cycle]
+    RP --> G2
+    R -->|blocking second pass| FX[direct fix]
+    FX --> G3[guard and commit]
+    G3 --> V
     V -->|green| D([complete])
     D -->|approved| O[push and draft PR]
 ```
 
-The document moves through fourteen states: `initialized`, `baselined`, `implementation-open`,
-`implementation-recorded`, `guarded`, `review-open`, `review-recorded`, `review-clean`,
-`repair-open`, `repair-dispatched`, `repair-recorded`, `verified`, `completed` and `failed`. The exact
+The document moves through seventeen states: `initialized`, `baselined`, `implementation-open`,
+`implementation-recorded`, `guarded`, `refactor-open`, `refactor-dispatched`, `review-open`,
+`review-recorded`, `review-clean`, `repair-open`, `repair-dispatched`, `repair-recorded`,
+`fix-dispatched`, `verified`, `completed` and `failed`. The exact
 edges between them are the table in the run document's contract; the script refuses any edge that is
 not there with `INVALID_TRANSITION` and a receipt that records the refusal. No transition invokes an
 agent: the skill makes the pi call between the command that opens the step and the one that records
@@ -112,13 +118,23 @@ the question is decided at the state the run is in, `initialized` or `baselined`
 step opens.
 
 Every sealed step of the plan is then opened, guarded and committed on its own, in the sealed order;
-the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed. A
+the review waits for the last step to be committed. A
 guard measures the attempt against the union of the paths its sealed steps declare, and its mandatory
 commit measures the same union: one sealed step for an implementation attempt, every step of the
 repair plan for a repair attempt. A change outside that union, a change touching any of those
 `contextPaths` entries and a change to a goal forbidden path are `DIFF_OUTSIDE_PATHS` whatever
 directory the step allows, and the final verification measures the committed range against the union
 of every sealed step's `allowedPaths` and `contextPaths`, never against one step's ticket.
+
+Between that last commit and the review the run takes its refactor stage once: `refactor-open` seals
+the directory and the selector `<baseCommit>..<head>`, the cycle of `pablo-refactor` runs in that
+directory, the decision seat decides its selection under the `refactor` threshold family, and
+`refactor-plan` seals the plan it produced. An empty candidate block and a selection that keeps
+nothing each close the stage at `guarded`. The review then reads the committed range in at most two
+passes: round 1 over the whole range, one repair cycle after a blocked first pass, and one direct fix
+sealed by `fix-start --manifest FILE` when the second pass blocks. The stage opens once and before
+any review round: a second `refactor-open`, and one after the review opened, are refused with
+`INVALID_TRANSITION`.
 
 ## The run directory
 
@@ -127,7 +143,8 @@ of every sealed step's `allowedPaths` and `contextPaths`, never against one step
 | File | What it is |
 |---|---|
 | `run.json` | The run document: twenty-one top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256` and the `coverageDecision` instead of a prose approval. |
-| `config.json` | The frozen decision configuration, sibling of `run.json`: one threshold per question family, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. A file frozen before the families carries one `threshold` and still reads, as that one number for the seven families. |
+| `config.json` | The frozen decision configuration, sibling of `run.json`: one threshold per question family, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. A file frozen before the families carries one `threshold` and still reads, as that one number for the eight families. |
+| `refactor/` | The directory the refactor stage writes into, sealed by `refactor-open` beside the candidate block, the selection and the state of the cycle. |
 | `review/` | The output directory the review writes into, sealed before the review starts. |
 
 Nothing of this lives inside the target repository. A corrupt document is refused with
@@ -150,20 +167,22 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M guard --scope attempt` | Measures the attempt against the union of the paths its sealed steps declare and against its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
 | `M refactor-open` | Seals the refactor stage once, from `guarded` with every sealed step committed and before any review round: its directory `<run-dir>/refactor/`, the selector `<baseCommit>..<head>` and the head it measured. |
 | `M refactor-detect --candidates FILE` | Seals the candidate block the refactor cycle detected over that selector, and closes the stage on an empty block so the review may open. |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the selection of the sealed candidate block, one `allow`/`deny` question per row in the `refactor` threshold family. The partition the labels spell is written to `<run-dir>/refactor/refactor-selection.json`, and a selection that keeps nothing closes the stage. |
 | `M refactor-plan --plan FILE [--manifest FILE]` | Seals the plan of the open refactor stage once the seat closed the selection: with a manifest, one attempt of kind `refactor` over its `mode: refactor` steps, held inside the union of the sealed plan's `allowedPaths`; without a manifest the stage closes and dispatches no step. |
 | `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed and the refactor stage is closed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
-| `M repair-open` | Opens one of the two repair cycles, before planning it. |
+| `M repair-open` | Opens the single repair cycle, after the blocked first pass only. |
 | `M repair-start --plan FILE --manifest FILE` | Seals a contained TDD repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed review left, and refuses one that does not before any step of it is dispatched. |
 | `M repair-record --reports DIR` | Requires exactly one closed report per sealed step. |
+| `M fix-start --manifest FILE` | Seals the direct fix of a blocked second pass, whose closed manifest names in `resolvedFindings` every blocking finding the sealed round left, declares a `mode: tdd` dispatch and keeps its paths inside the union of the sealed plan and the refactor. |
 | `M verify` | Repeats the containment of the full diff and the objective check with fresh output. |
 | `M complete` | Closes the run on its own branch, only from `verified` and with a clean tree. |
 | `M operation-open (--kind commit \| --operation FILE)` | Validates the operation and its guard, and freezes what the decision seat will see. |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the frozen operation. |
-| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. A recommendation that leaves the case open over settled evidence opens one bounded extra round: the receipt carries `ANALYST_ROUND_PENDING` and the escalation moves to `analyst-round` with no `needsHuman` block, so the next call of that scope answers it, and the park follows that round. |
-| `M decision-human --scope plan\|operation\|coverage --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash, and returns the coverage to `pending` when it replaces the plan. |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor --recommendation FILE` | Records the analyst rows. A row whose verification is `Unverified` becomes `uncertain` in code. A recommendation that leaves the case open over settled evidence opens one bounded extra round: the receipt carries `ANALYST_ROUND_PENDING` and the escalation moves to `analyst-round` with no `needsHuman` block, so the next call of that scope answers it, and the park follows that round. |
+| `M decision-human --scope plan\|operation\|coverage\|refactor --approval FILE [--plan FILE]` | Records the human escape, naming the same request id and the same payload hash, and returns the coverage to `pending` when it replaces the plan. The `refactor` scope takes no `--plan` and refuses one with `INVALID_TRANSITION`. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
-| `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. A blocked gate adds the pending blocking findings section between the review rounds and the repairs. |
+| `M pr-body` | Projects the verified ledger into the body of the pull request at the `bodyFile` the sealed `open-pr` operation names inside the run directory, without a receipt and without moving the revision. A blocked gate adds the blocking findings section, with its rows marked `pending` or `repaired`, between the review rounds and the repairs. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read or an exact replay; `1`
 for a domain rejection, which commits a receipt; `2` for an invalid invocation, an unreadable input,
@@ -171,12 +190,12 @@ a lock, CAS or protocol conflict, an unsupported schema or a corrupt document, w
 
 ## The decision seat
 
-Seven thresholds, one per question family, configure the risk policy, beside the two state budgets and
+Eight thresholds, one per question family, configure the risk policy, beside the two state budgets and
 the timeout. This module carries a default for each one, so a fresh clone runs without being
 configured, and the run freezes them at `init`: they land in the run's own `config.json`, the applied
 threshold and the family it belongs to travel in every decision receipt, and the environment only
 overrides them. The retired single name `ATELIER_DECISION_THRESHOLD` is refused with
-`DECISION_INVALID`, naming the seven replacements, and so is a per-family value the seat cannot read.
+`DECISION_INVALID`, naming the eight replacements, and so is a per-family value the seat cannot read.
 
 | Variable | Default | What it is |
 |---|---|---|
@@ -187,6 +206,7 @@ overrides them. The retired single name `ATELIER_DECISION_THRESHOLD` is refused 
 | `ATELIER_DECISION_THRESHOLD_REBASE` | `0.93` | the probability a rebase needs to be decisive |
 | `ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL` | `0.93` | the probability a global install needs to be decisive |
 | `ATELIER_DECISION_THRESHOLD_OPEN_PR` | `0.85` | the probability opening a pull request needs to be decisive |
+| `ATELIER_DECISION_THRESHOLD_REFACTOR` | `0.70` | the probability a candidate of the refactor block needs to be decisive |
 | `ATELIER_DECISION_STATE_BYTES` | `65536` | the evidence the first pass may carry |
 | `ATELIER_DECISION_STATE_BYTES_SECOND` | `131072` | the evidence the second pass may carry, always larger |
 | `ATELIER_DECISION_TIMEOUT_SECONDS` | `120` | how long a call may take |
@@ -204,7 +224,8 @@ confidence; an exact
 tie between the two, or a unique maximum below that threshold, is `uncertain`, and a probability under
 any other key is ignored. An answer that scores neither vote is refused with
 `MODEL_OUTPUT_INVALID`. The family of a question is `plan` for the batch of plan questions and the
-`kind` of the operation otherwise, and a family the frozen configuration does not carry is
+coverage of the plan by the goal, `refactor` for the selection of the refactor stage, and the `kind`
+of the operation otherwise, and a family the frozen configuration does not carry is
 `DECISION_INVALID` before any call.
 
 The escalation has three rungs and no more:

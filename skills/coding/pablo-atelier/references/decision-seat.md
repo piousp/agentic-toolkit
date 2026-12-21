@@ -13,7 +13,8 @@ whose probability equals that threshold decides. A probability under any other k
 included, is ignored and the receipt keeps the two votes. An answer that scores neither vote is refused
 with `MODEL_OUTPUT_INVALID`. `usage`, `cost`, `energy`, `confidence` and `joint` are recorded as opaque
 evidence. The family of a question is `plan` for the batch of plan questions and for the coverage
-question of the plan by the goal, and the `kind` of the operation otherwise. A family the frozen
+question of the plan by the goal, `refactor` for the selection of the refactor stage, and the `kind`
+of the operation otherwise. A family the frozen
 configuration does not carry is `DECISION_INVALID` before any call.
 
 ## Escalation
@@ -75,10 +76,17 @@ block is what a person signs.
 For a plan question, `deny` closes the batch without widening the step, and that is a finished answer,
 not a failure.
 
+For the selection of the refactor stage, `M refactor-decide --pass 1|2` asks one question per sealed
+candidate row, in the `refactor` family and with the id of the row as its question id: `allow`
+selects that row and `deny` leaves it out, and the run writes both halves the labels spell to
+`<run-dir>/refactor/refactor-selection.json`. An open question escalates like any other, and its
+escape is `M decision-human --scope refactor --approval FILE`, which takes no `--plan`: a selection
+has no approved plan to widen, and a run that hands one over is refused with `INVALID_TRANSITION`.
+
 `M decision-human --scope operation --approval FILE` is the escape, and it exists only after the
 analyst left the case open. The approval file is a JSON object with `requestId` and `payloadSha256`,
 both matching the recorded block, and the run then re-measures every guard before the effect runs. For
 a wider plan, the same command with `--plan FILE` takes a newly approved raw plan whose hash replaces
 the previous approval, and the coverage of the run returns to `pending` for that new plan hash; the
-run does not widen itself. The same three scopes are the same three escapes: `--scope plan`,
-`--scope operation` and `--scope coverage`.
+run does not widen itself. The same scopes are the same escapes: `--scope plan`, `--scope
+operation`, `--scope coverage` and `--scope refactor`.

@@ -7,10 +7,11 @@ description: >-
   ask that names a scope and wants its refactor candidates turned into a plan.
   Drives the refactor-planner agent in its two modes and records every
   transition with a state-machine script that seals the scope and the candidate
-  block and closes the plan only when its dispositions cover the sealed
-  selection exactly. Needs `skill:find-pi-session` to resolve the session
-  artifact directory, so install both. [DO NOT] use to apply a refactor, to
-  approve or execute plan steps, or when no scope can be declared.
+  block, takes the partition of that block from the decision seat under the
+  `refactor` threshold family, and closes the plan only when its dispositions
+  cover the sealed selection exactly. Needs `skill:find-pi-session` to resolve
+  the session artifact directory, so install both. [DO NOT] use to apply a
+  refactor, to approve or execute plan steps, or when no scope can be declared.
 summary: "Freeze, detect, select, plan: the driver of the refactor cycle."
 ---
 
