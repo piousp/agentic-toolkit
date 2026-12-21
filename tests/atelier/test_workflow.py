@@ -955,8 +955,12 @@ def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, t
                 "T36: the third blocking review is " + repr(receipt["outcome"])
             )
             document = document_of(ctx["run"])
-            assert document["state"] == "failed", "T36: the budget closed the run as " + repr(document["state"])
-            assert document["verdict"] == "failed", "T36: the budget left the verdict " + repr(document["verdict"])
+            assert document["state"] == "review-recorded", (
+                "T36: the budget left the run in " + repr(document["state"])
+            )
+            assert document["verdict"] is None, (
+                "T36: the budget left the verdict " + repr(document["verdict"])
+            )
             assert document["attempts"] == {"implementation": 1, "repair": 2, "review": 3, "decision": 4}, (
                 "T36: the budget left the counters at " + repr(document["attempts"])
             )
@@ -973,14 +977,16 @@ def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, t
                 }
             ], "T36: the exhausted budget sealed " + repr(document["review"].get("findings"))
 
-            # No fourth round opens, and the terminal state refuses every mutation.
+            # No fourth round opens, and the run left at review-recorded refuses every round.
             status, output, error = change(run, ctx["run"], "review-start", request_id="V-9")
             assert status == 1, "T36: the fourth review exited " + str(status) + ": " + repr(output)
             assert (
-                json.loads(output)["code"] == "RUN_COMPLETED"
+                json.loads(output)["code"] == "INVALID_TRANSITION"
             ), "T36: the fourth review carries " + repr(json.loads(output)["code"])
             closed = document_of(ctx["run"])
-            assert closed["state"] == "failed", "T36: the refused fourth review left " + repr(closed["state"])
+            assert closed["state"] == "review-recorded", (
+                "T36: the refused fourth review left " + repr(closed["state"])
+            )
             assert closed["attempts"]["review"] == 3 and closed["review"]["round"] == 3, (
                 "T36: the refused fourth review opened r" + repr(closed["review"]["round"])
             )
@@ -2554,8 +2560,12 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
                 "T190: the third blocking round is " + repr(receipt["outcome"])
             )
             document = document_of(ctx["run"])
-            assert document["state"] == "failed", "T190: the budget left the run in " + repr(document["state"])
-            assert document["verdict"] == "failed", "T190: the budget left the verdict " + repr(document["verdict"])
+            assert document["state"] == "review-recorded", (
+                "T190: the budget left the run in " + repr(document["state"])
+            )
+            assert document["verdict"] is None, (
+                "T190: the budget left the verdict " + repr(document["verdict"])
+            )
             assert document["attempts"] == {"implementation": 2, "repair": 2, "review": 3, "decision": 5}, (
                 "T190: the budget left the counters at " + repr(document["attempts"])
             )
@@ -2563,7 +2573,7 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
             assert status == 1, (
                 "T190: the third repair cycle exited " + str(status) + ": " + repr(output)
             )
-            assert json.loads(output)["code"] == "RUN_COMPLETED", (
+            assert json.loads(output)["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
                 "T190: the third repair cycle carries " + repr(json.loads(output)["code"])
             )
             assert document_of(ctx["run"])["attempts"]["repair"] == 2, (
@@ -2943,4 +2953,176 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     document = document_of(ctx["run"])
     assert document["state"] == "repair-open", (
         "T212: the three-step repair left " + repr(document["state"])
+    )
+
+
+def blocking_reviews(run, ctx, base, cycles):
+    """Record `cycles` blocking reviews with one repair cycle after each, then one more blocking review."""
+    for number in range(1, cycles + 2):
+        document = document_of(ctx["run"])
+        items = confirming(
+            "workflow-items-block.json",
+            [confirmation_row(finding) for finding in document["review"]["confirms"]],
+        )
+        work = review_work(ctx, number, items, base=document["review"]["rangeBase"])
+        status, output, error = change(
+            run, ctx["run"], "review-record", "--work", work, request_id="W-" + str(number)
+        )
+        if number > cycles:
+            return status, output, error
+        assert status == 0, (
+            "the blocking review " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        repair_cycle(run, ctx, base, number)
+        status, output, error = change(
+            run, ctx["run"], "review-start", request_id="V-" + str(number + 1)
+        )
+        assert status == 0, (
+            "the review after repair "
+            + str(number)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+
+
+def test_the_review_that_spends_the_repair_budget_leaves_the_run_open_at_review_recorded(run, tmp_path):
+    """atelier workflow T229: the review that spends the repair budget leaves the run open at review-recorded"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T229: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+        "T229: the review that spends the budget carries " + repr(receipt["code"])
+    )
+    assert receipt["outcome"] == "rejected", (
+        "T229: the review that spends the budget is " + repr(receipt["outcome"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded", (
+        "T229: the spent budget left the run in " + repr(document["state"])
+    )
+    assert document["verdict"] is None, (
+        "T229: the spent budget left the verdict " + repr(document["verdict"])
+    )
+    assert document["review"]["gate"] == "blocked", (
+        "T229: the spent budget recorded the gate " + repr(document["review"]["gate"])
+    )
+    assert document["review"]["findings"] == [
+        {
+            "round": 3,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:1-2",
+            "title": "the fixture finding",
+        }
+    ], "T229: the spent budget sealed " + repr(document["review"].get("findings"))
+    assert document["attempts"]["repair"] == 2, (
+        "T229: the spent budget left the repair counter at " + repr(document["attempts"]["repair"])
+    )
+
+
+def test_a_blocked_gate_whose_repair_budget_is_spent_verifies_and_completes(run, tmp_path):
+    """atelier workflow T230: a blocked gate whose repair budget is spent verifies and completes"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T230: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 0, (
+        "T230: the verification exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", (
+        "T230: the verification left " + repr(document["state"])
+    )
+    assert document["verdict"] == "verified", (
+        "T230: the verification left the verdict " + repr(document["verdict"])
+    )
+    status, output, error = change(run, ctx["run"], "complete", request_id="W-6")
+    assert status == 0, (
+        "T230: the closing exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "completed", (
+        "T230: the closing left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_verify_refuses_a_blocked_gate_whose_repair_budget_is_not_spent(run, tmp_path):
+    """atelier workflow T231: verify refuses a blocked gate whose repair budget is not spent"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=1)
+    assert status == 0, (
+        "T231: the blocking review exited " + str(status) + ": " + repr(output)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-recorded" and document["review"]["gate"] == "blocked", (
+        "T231: the blocking review left "
+        + repr(document["state"])
+        + " and "
+        + repr(document["review"]["gate"])
+    )
+    assert document["attempts"]["repair"] == 1, (
+        "T231: the blocking review spent " + repr(document["attempts"]["repair"])
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 1, (
+        "T231: the verification exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert json.loads(output)["code"] == "INVALID_TRANSITION", (
+        "T231: the verification carries " + repr(json.loads(output)["code"])
+    )
+    after = document_of(ctx["run"])
+    assert after["state"] == "review-recorded" and after["verdict"] is None, (
+        "T231: the refused verification left "
+        + repr(after["state"])
+        + " and "
+        + repr(after["verdict"])
+    )
+
+
+def test_the_spent_budget_refuses_a_third_repair_cycle_and_a_fourth_review_round(run, tmp_path):
+    """atelier workflow T232: the spent budget refuses a third repair cycle and a fourth review round"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T232: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-9")
+    assert status == 1, (
+        "T232: the third repair cycle exited " + str(status) + ": " + repr(output)
+    )
+    assert json.loads(output)["code"] == "ATTEMPT_BUDGET_EXHAUSTED", (
+        "T232: the third repair cycle carries " + repr(json.loads(output)["code"])
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-9")
+    assert status == 1, (
+        "T232: the fourth review round exited " + str(status) + ": " + repr(output)
+    )
+    assert json.loads(output)["code"] == "INVALID_TRANSITION", (
+        "T232: the fourth review round carries " + repr(json.loads(output)["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["attempts"]["repair"] == 2, (
+        "T232: the refused cycle moved the repair counter to "
+        + repr(document["attempts"]["repair"])
+    )
+    assert document["state"] == "review-recorded" and document["review"]["round"] == 3, (
+        "T232: the refused round left "
+        + repr(document["state"])
+        + " and "
+        + repr(document["review"]["round"])
     )

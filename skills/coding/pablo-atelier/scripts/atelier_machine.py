@@ -2952,14 +2952,13 @@ def review_record_locked(
         )
     repairs = document["attempts"]["repair"]
     if repairs >= REPAIR_BUDGET:
-        updates["verdict"] = "failed"
         return commit_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
             "review-record",
-            "failed",
+            "review-recorded",
             "rejected",
             "ATTEMPT_BUDGET_EXHAUSTED",
             evidence.guard,
@@ -7814,6 +7813,19 @@ def command_verify(
     )
 
 
+def verify_admitted(document: Mapping[str, Any]) -> bool:
+    """Return whether the run admits the final verification from the state it holds."""
+    if document["state"] == "review-clean":
+        return True
+    review = document["review"]
+    return (
+        document["state"] == "review-recorded"
+        and _is_record(review)
+        and review.get("gate") == "blocked"
+        and document["attempts"]["repair"] >= REPAIR_BUDGET
+    )
+
+
 def verify_locked(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -7830,7 +7842,7 @@ def verify_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] != "review-clean":
+    if not verify_admitted(document):
         return reject_transition(
             run_dir,
             document,
@@ -7838,7 +7850,8 @@ def verify_locked(
             payload_sha256,
             "verify",
             "INVALID_TRANSITION",
-            "the final verification follows a clean review, the run is " + document["state"],
+            "the final verification follows a clean review or a spent repair budget, the run is "
+            + document["state"],
             created_at,
         )
     repo_dir = document["repo"]["dir"]
