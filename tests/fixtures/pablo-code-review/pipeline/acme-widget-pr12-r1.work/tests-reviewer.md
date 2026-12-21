@@ -14,10 +14,10 @@ red: 1 test failing; unattributed: no stale reference found
    Fix: assert that 25.005 rounds up to 25.01.
 
 ### Tests
-No tests in the diff.
+Tests judged: 0 (0 outside the diff)
 
 ### Gaps
-- (no gaps)
+- [MEDIUM] src/order.ts:10: checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary)
 
 ### Open Questions
 - (none)

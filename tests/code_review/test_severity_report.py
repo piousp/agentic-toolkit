@@ -1097,7 +1097,7 @@ def test_a_pull_request_manifest_with_no_web_base_key_still_gets_links(run, roun
     """pablo-code-review render: a pull request manifest with no web_base key still gets links"""
     result, report = variant(run, rounds.base, tmp_path, "link-old-manifest", 'manifest.pop("web_base", None)')
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
-    line = f"| G1 | GAP | [order.ts:10]({BLOB}/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
+    line = f"| G1 | GAP | [order.ts:10]({BLOB}/src/order.ts#L10) | tests-reviewer | checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary) |"
 
     assert result.code == 0, str(result)
     assert lines.count(line) == 1, f"exit {result.code}, output {output(result)}, missing {line!r}"
@@ -1111,7 +1111,7 @@ def test_a_range_round_links_with_the_web_base_prepare_stored(run, rounds, tmp_p
     code = RANGE_TARGET + 'manifest["web_base"] = "https://git.example.test/acme/widget"'
     result, report = variant(run, rounds.base, tmp_path, "link-range-stored", code)
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
-    line = f"| G1 | GAP | [order.ts:10]({BLOB}/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |"
+    line = f"| G1 | GAP | [order.ts:10]({BLOB}/src/order.ts#L10) | tests-reviewer | checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary) |"
 
     assert result.code == 0, str(result)
     assert lines.count(line) == 1, f"exit {result.code}, output {output(result)}, missing {line!r}"
@@ -1143,9 +1143,9 @@ def test_two_paths_of_the_report_with_the_same_file_name_show_their_directory(ru
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     want = [
         f"| H2 | HIGH | [lib/order.ts:12]({BLOB}/lib/order.ts#L12) (+1) | code-qa, code-reviewer | The catch block returns an empty total |",
-        f"| G1 | GAP | [src/order.ts:10]({BLOB}/src/order.ts#L10) | code-qa | checkout with a discount code is tested, the discount above the subtotal is not |",
+        f"| G1 | GAP | [src/order.ts:10]({BLOB}/src/order.ts#L10) | tests-reviewer | checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary) |",
         "### H2 HIGH lib/order.ts:12: The catch block returns an empty total",
-        "### G1 GAP src/order.ts:10: checkout with a discount code is tested, the discount above the subtotal is not",
+        "### G1 GAP src/order.ts:10: checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary)",
         f"Locations: [lib/order.ts:10-14]({BLOB}/lib/order.ts#L10-L14), [lib/order.ts:12]({BLOB}/lib/order.ts#L12)",
         '  n2["src/order.ts: order total calculation (H2, L1, G1)"]',
     ]
@@ -1165,8 +1165,8 @@ def test_a_path_with_brackets_and_parentheses_cannot_close_the_link_text_or_the_
     result, report = variant(run, rounds.base, tmp_path, "link-hostile-path", code)
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     line = (
-        f"| G1 | GAP | [x\\](evil)y.ts:10]({BLOB}/src/x%5D%28evil%29y.ts#L10) | code-qa | "
-        "checkout with a discount code is tested, the discount above the subtotal is not |"
+        f"| G1 | GAP | [x\\](evil)y.ts:10]({BLOB}/src/x%5D%28evil%29y.ts#L10) | tests-reviewer | "
+        "checkout with a 25.00 discount on a 20.00 subtotal → total 0.00 (boundary) |"
     )
 
     assert result.code == 0, str(result)

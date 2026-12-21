@@ -1,10 +1,10 @@
 # Worked findings
 
-Three findings in the exact block shape the report uses, then three that are rejected. Read this
+Four findings in the exact block shape the report uses, then four that are rejected. Read this
 before writing the report, then close it: the finding you print is constructed from the diff in
 front of you, not matched against an example.
 
-## Three findings
+## Four findings
 
 ```
 ### Findings
@@ -20,6 +20,10 @@ front of you, not matched against an example.
    Evidence: `every { discounts.apply(any()) } returns 0.0` at tests/checkout/CheckoutTest.kt:44, read in this run, stubbing a domain service the change modified at src/checkout/Discounts.kt:26
    Mutation: src/checkout/Discounts.kt:26: `if (code.isBlank()) 0.0` → `if (code.isBlank()) 1.0` → `assertEquals(90.0, checkout.total(cart))` still passes, because the stub replaced the branch the change made
    Fix: drop the mock of the discount service and inject the real one, or mock only the HTTP client the discount lookup calls.
+4. [HIGH] src/checkout/Discounts.kt:26: an existing checkout test stubs the discount service, so the changed blank-code branch never runs
+   Evidence: `every { discounts.apply(any()) } returns 0.0` at tests/checkout/CartTotalTest.kt:18, read in this run; the diff does not touch this test, and it calls checkout.total, the one public caller of the changed Discounts.apply
+   Mutation: src/checkout/Discounts.kt:26: `if (code.isBlank()) 0.0` → `if (code.isBlank()) 1.0` → `assertEquals(90.0, checkout.total(cart))` at tests/checkout/CartTotalTest.kt:22 still passes
+   Fix: inject the real discount service into tests/checkout/CartTotalTest.kt and stub only the HTTP client its lookup calls.
 ```
 
 What each one shows:
@@ -31,8 +35,9 @@ What each one shows:
   catch: the finding is that the tightened delta that caught it was widened away.
 - The third is a mocked internal collaborator. The mutation edits the type the stub replaced, so
   the assertion never sees it; the `Fix` keeps a boundary mock only where a boundary exists.
+- The fourth sits on a test the diff does not touch: its header names the changed production line that exposes it, its Evidence cites the test, and its Mutation edits that changed line, so the finding stays inside the diff.
 
-## Three findings that are rejected
+## Four findings that are rejected
 
 - `[LOW] tests/pricing/QuoteTotalTest.kt:12: the setup repeats four lines`: a style opinion
   with no mutation behind it, below the third copy the rubric names, and no test's strength
@@ -41,3 +46,4 @@ What each one shows:
   so it belongs to the behavior lane; it names no assertion, and this review cannot state it.
 - `[MEDIUM] tests/checkout/: the changed discount path needs more tests`: a gap with no concrete
   input to expected outcome, which tells its author nothing they can write.
+- `[MEDIUM] src/pricing/Quote.kt:44: quantity 0 has no test`: a missing scenario changes no existing test, so it is a gap, never a finding: `[MEDIUM] src/pricing/Quote.kt:44: quantity 0 → rejected, not billed as a free line (boundary)` under Gaps.

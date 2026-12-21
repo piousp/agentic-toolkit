@@ -298,11 +298,11 @@ def test_a_round_collected_before_code_qa_lost_its_coverage_section_still_finali
     gaps = ",".join(
         f"{item['id']}:{item['members'][0]['key']}" for item in document(work / "items.json")["items"] if item["severity"] == "GAP"
     )
-    assert gaps == "G1:qa.C1,G2:qa.C3", f"gaps {gaps!r}, {result}"
+    assert gaps == "G1:tr.G1,G2:qa.C3", f"gaps {gaps!r}, {result}"
 
 
-def test_a_live_round_holds_no_code_qa_gap(run, tmp_path):
-    """pablo-code-review finalize: a live round holds no code-qa gap"""
+def test_a_live_round_holds_only_the_tests_reviewer_gap(run, tmp_path):
+    """pablo-code-review finalize: a live round holds only the tests-reviewer gap"""
     work = pipeline_copy(tmp_path, "fin-live")
     collect = code_review(run, "collect", work)
     assert collect.code == 0, str(collect)
@@ -310,9 +310,12 @@ def test_a_live_round_holds_no_code_qa_gap(run, tmp_path):
     result = code_review(run, "finalize", work)
 
     assert result.code == 0, str(result)
-    assert output(result) == "code-review: finalize ok; items: 14; verdict: BLOCK", str(result)
-    ids = ",".join(item["id"] for item in document(work / "items.json")["items"])
-    assert ids == "B1,H1,H2,L1,L2,N1,Q1,Q2,Q3,Q4,F1,F2,F3,F4", f"ids {ids!r}, {result}"
+    assert output(result) == "code-review: finalize ok; items: 15; verdict: BLOCK", str(result)
+    items = document(work / "items.json")["items"]
+    ids = ",".join(item["id"] for item in items)
+    assert ids == "B1,H1,H2,L1,L2,N1,G1,Q1,Q2,Q3,Q4,F1,F2,F3,F4", f"ids {ids!r}, {result}"
+    sources = [item["sources"] for item in items if item["id"] == "G1"]
+    assert sources == [["tests-reviewer"]], f"sources {sources!r}, {result}"
 
 
 def test_the_verdict_comes_from_final_severities(run, tmp_path):

@@ -6,7 +6,7 @@ suite: not run: no manifest declares a suite in this repository
 No confirmed defects.
 
 ### Tests
-No tests in the diff.
+Tests judged: 0 (0 outside the diff)
 
 ### Gaps
 - [HIGH] src/pay/Retry.kt:44: a gateway timeout on the last attempt → the failure is surfaced, not swallowed (branch)

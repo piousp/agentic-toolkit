@@ -30,6 +30,7 @@ RETIRED = (
     r"No tests to review\.",
     r"Integration Coverage",
     r"NOT COVERED",
+    r"No tests in the diff\.",
 )
 ANNEX = "carries the `collect` stderr lines that name the report of that agent, verbatim"
 

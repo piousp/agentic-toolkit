@@ -64,11 +64,11 @@ TR_RED = re.compile(r"red: [1-9]\d* tests? failing; (?:attributed: \S.*|unattrib
 TR_TESTS_HEADING = "### Tests"
 TR_GAPS_HEADING = "### Gaps"
 TR_TESTS_HEADER = "| # | Test | Mutation | Assertion | Verdict |"
-NO_TESTS_IN_DIFF = "No tests in the diff."
+TR_JUDGED = re.compile(r"Tests judged: (?P<judged>0|[1-9]\d*) \((?P<outside>0|[1-9]\d*) outside the diff\)")
 TR_NO_GAPS = "- (no gaps)"
 TR_DELIMITER = re.compile(r"\|(\s*:?-{3,}:?\s*\|){5}")
 TR_ROW = re.compile(rf"(?P<where>{LOC}) (?P<name>\S.*)")
-TR_TESTS_VERDICTS = ("MUTABLE", "STERILE", "SKIPPED")
+TR_TESTS_VERDICTS = ("STERILE", "SKIPPED")
 TR_LABELS = ("Evidence", "Mutation", "Fix")
 TR_MUTATION_LOCATION = re.compile(rf"{LOC}: ")
 TR_GAP = re.compile(rf"- \[(?P<severity>HIGH|MEDIUM)\] (?P<where>{LOC}): (?P<text>\S.* \((?:branch|boundary)\))")
@@ -668,14 +668,20 @@ def parse_code_reviewer(text: str) -> Parsed:
     return parse_shared(text, CR_LANE)
 
 
-def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
+def tests_row_records(heading_line: int, body: list[Line], problems: Problems) -> list[Record]:
     """One FYI record per row of the Tests table: the test, its mutation, its assertion and its verdict."""
-    if body and body[0][1] == NO_TESTS_IN_DIFF:
-        if len(body) > 1:
-            problems.add(body[1][0], f"`{NO_TESTS_IN_DIFF}` stands alone under `{TR_TESTS_HEADING}`")
+    total = TR_JUDGED.fullmatch(body[0][1]) if body else None
+    if not total:
+        problems.add(body[0][0] if body else heading_line, "the Tests section opens with `Tests judged: <n> (<e> outside the diff)`")
         return []
-    if not body or body[0][1] != TR_TESTS_HEADER:
-        problems.add(body[0][0] if body else 1, f"the Tests table opens with the row `{TR_TESTS_HEADER}`, or holds the single line `{NO_TESTS_IN_DIFF}`")
+    judged, outside = int(total["judged"]), int(total["outside"])
+    if outside > judged:
+        problems.add(body[0][0], "the tests judged outside the diff are at most the tests judged")
+    body = body[1:]
+    if not body:
+        return []
+    if body[0][1] != TR_TESTS_HEADER:
+        problems.add(body[0][0], f"after the `Tests judged:` line, the Tests table opens with the row `{TR_TESTS_HEADER}`")
         return []
     if len(body) < 2 or not TR_DELIMITER.fullmatch(body[1][1]):
         problems.add(body[1][0] if len(body) > 1 else body[0][0], "the Tests header is followed by its delimiter row")
@@ -691,13 +697,19 @@ def tests_row_records(body: list[Line], problems: Problems) -> list[Record]:
         seen += 1
         named = TR_ROW.fullmatch(test)
         broken = False
+        if seen == judged + 1:
+            problems.add(number, f"the Tests table lists at most the {judged} tests judged")
+            broken = True
         if marked != str(seen):
             problems.add(number, f"test rows are numbered 1..n, this one should be {seen}")
             broken = True
         if not named:
             problems.add(number, "the Test cell is `<path>:<line> <test name>`")
             broken = True
-        if verdict not in TR_TESTS_VERDICTS:
+        if verdict == "MUTABLE":
+            problems.add(number, "a MUTABLE test is counted on the `Tests judged:` line and gets no row")
+            broken = True
+        elif verdict not in TR_TESTS_VERDICTS:
             problems.add(number, f"the Verdict cell is exactly one of {', '.join(TR_TESTS_VERDICTS)}")
             broken = True
         if not mutation or not assertion:
@@ -764,9 +776,9 @@ def read_tests_header(header: list[Line], problems: Problems) -> None:
 
 def read_tests_own(sections: list[tuple[Line, list[Line]]], problems: Problems) -> Own:
     """The Tests and Gaps sections: one GAP record per gap, then one FYI record per test row; a HIGH gap is a HIGH entry."""
-    (_, tests_body), (_, gaps_body) = sections
+    (tests_heading, tests_body), (_, gaps_body) = sections
     gaps = tests_gap_records(gaps_body, problems)
-    rows = tests_row_records(tests_body, problems)
+    rows = tests_row_records(tests_heading[0], tests_body, problems)
     return Own(tuple(gaps + rows), any(one.agent_severity == "HIGH" for one in gaps))
 
 

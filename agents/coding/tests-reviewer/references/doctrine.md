@@ -81,8 +81,9 @@ Three details of the example generalize:
 - Every declared error path gets a test that asserts the declared failure, not merely that
   something threw.
 
-A boundary or branch of a changed seam with no test is a MEDIUM finding. A changed behavior with no
-test at all is a gap, stated as concrete input to expected outcome.
+A boundary or branch of a changed seam that no existing test holds is a MEDIUM gap, and a changed
+path real use takes that no test at any level exercises is a HIGH gap, each stated as concrete
+input to expected outcome. A finding changes an existing test.
 
 ## The four anti-patterns
 

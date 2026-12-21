@@ -1,28 +1,6 @@
 {
   "records": [
     {
-      "agent_severity": "PARTIAL",
-      "demoted_from": null,
-      "fields": [
-        [
-          "Status",
-          "PARTIAL"
-        ]
-      ],
-      "key": "qa.C1",
-      "locations": [
-        {
-          "end": 10,
-          "path": "src/order.ts",
-          "start": 10
-        }
-      ],
-      "ref": "coverage line 1",
-      "severity": "GAP",
-      "source": "code-qa",
-      "title": "checkout with a discount code is tested, the discount above the subtotal is not"
-    },
-    {
       "agent_severity": "NOT COVERED",
       "demoted_from": null,
       "fields": [

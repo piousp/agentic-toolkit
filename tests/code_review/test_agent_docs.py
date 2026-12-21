@@ -4,7 +4,7 @@ import json
 import re
 
 from code_review.helpers import code_review
-from support.agent_docs import QA
+from support.agent_docs import QA, TR, bullet, section
 from support.paths import ROOT
 
 QA_REFS = ROOT / "agents" / "coding" / "code-qa" / "references"
@@ -105,17 +105,23 @@ def test_the_example_report_parses(run, tmp_path):
     assert result.code == 0, str(result)
 
 
-def test_the_tests_reviewer_example_findings_parse(run, tmp_path):
-    """pablo-code-review agent-docs: the tests-reviewer example findings parse"""
+def tr_example_report(tmp_path):
+    """Write the tests-reviewer example findings inside an otherwise empty report and return its path."""
     report = tmp_path / "report.md"
     report.write_text(
         "## Tests Review: example\ndiff: handed-in: example.patch\n"
         "suite: not run: no manifest declares a suite\n\n"
         + excerpt(TR_FINDINGS, "### Findings")
-        + "\n### Tests\nNo tests in the diff.\n\n### Gaps\n- (no gaps)\n\n### Open Questions\n"
+        + "\n### Tests\nTests judged: 0 (0 outside the diff)\n\n### Gaps\n- (no gaps)\n\n### Open Questions\n"
         "- (none)\n\n### Verdict: NEEDS WORK\n",
         encoding="utf-8",
     )
+    return report
+
+
+def test_the_tests_reviewer_example_findings_parse(run, tmp_path):
+    """pablo-code-review agent-docs: the tests-reviewer example findings parse"""
+    report = tr_example_report(tmp_path)
     result = code_review(run, "parse", "--agent", "tests-reviewer", report)
 
     assert result.code == 0, str(result)
@@ -235,6 +241,141 @@ def test_no_code_qa_reference_names_an_integration_coverage_line():
     for path in sorted(QA_REFS.glob("*.md")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if re.search(r"Integration Coverage|NOT COVERED|COVERED \(", line):
+                found.append(f"{path.relative_to(ROOT)}:{number}")
+
+    assert not found, " | ".join(found)
+
+
+def filled_tr_template(text):
+    """The Output format template of the tests-reviewer prompt filled with one finding, one test row, one gap and its notes."""
+    lines = template_of(text)
+    if not lines:
+        return ""
+    filled, skip_fence = [], False
+    for line in lines:
+        if skip_fence and line.startswith("`"):
+            skip_fence = False
+            continue
+        skip_fence = False
+        if line.startswith("diff: "):
+            filled.append("diff: handed-in: example.patch")
+            skip_fence = True
+        elif line.startswith("suite: "):
+            filled.append("suite: run: npm test (exit 1, 3s)")
+        elif line.startswith("red: "):
+            filled.append("red: 1 test failing; unattributed: no stale reference found")
+        elif re.match(r"^1\. \[", line):
+            filled.append(
+                "1. [HIGH] tests/pay/RetryTest.kt:31: the test reads the module counter instead of the calls the client saw"
+            )
+        elif re.match(r"^(\s+)Mutation: ", line):
+            filled.append(
+                re.match(r"^(\s+)", line).group(1)
+                + "Mutation: src/pay/Retry.kt:31: `attempts < 3` \u2192 `attempts < 2`"
+                " \u2192 assertEquals(2, attempts) still passes"
+            )
+        elif line.startswith("Tests judged: "):
+            filled.append("Tests judged: 1 (0 outside the diff)")
+        elif re.match(r"^\| 1 \| ", line):
+            filled.append(
+                "| 1 | tests/pay/RetryTest.kt:48 retriesOnceAfterTimeout"
+                " | src/pay/Retry.kt:31: `attempts < 3` \u2192 `attempts < 1`"
+                " | assertEquals(2, client.calls) fails | SKIPPED |"
+            )
+        elif re.match(r"^- \[HIGH\|MEDIUM\] ", line):
+            filled.append(
+                "- [MEDIUM] src/pay/Retry.kt:44: a gateway timeout on the last attempt"
+                " \u2192 the failure is surfaced, not swallowed (branch)"
+            )
+        elif line.startswith("### Verdict: "):
+            filled.append("### Verdict: NEEDS WORK")
+        else:
+            filled.append(line)
+    return "\n".join(filled) + "\n"
+
+
+def test_the_tests_reviewer_output_format_template_filled_with_one_finding_parses(run, tmp_path):
+    """pablo-code-review agent-docs: the tests-reviewer Output format template filled with one finding parses"""
+    report = tmp_path / "report.md"
+    report.write_text(filled_tr_template(TR), encoding="utf-8")
+    result = code_review(run, "parse", "--agent", "tests-reviewer", report)
+
+    assert result.code == 0, str(result)
+    doc = json.loads(result.out)
+    keys = [item["key"] for item in doc["records"]]
+    assert keys == ["tr.F1", "tr.G1", "tr.T1", "tr.N1"], f"keys {keys}"
+    assert doc["verdict"] == "NEEDS WORK", f"verdict {doc['verdict']!r}"
+
+
+TR_SUMMARY = "Judges the tests that exercise a diff, at every level; names the mutation that turns each red."
+
+
+def test_tests_reviewer_reads_integration_tests_and_never_runs_them():
+    """pablo-code-review agent-docs: tests-reviewer reads integration tests and never runs them"""
+    assert "Integration tests are read, never run." in flat(TR)
+    assert "whether an integration or end-to-end suite covers the change" not in flat(TR)
+
+
+def test_tests_reviewer_files_a_missing_scenario_only_as_a_gap():
+    """pablo-code-review agent-docs: tests-reviewer files a missing scenario only as a gap"""
+    rubric = section(TR, "## Findings discipline")
+
+    assert "A missing scenario is a gap, never a finding." in flat(TR)
+    assert "missing boundary value" not in bullet(rubric, "  - **MEDIUM**:")
+    assert "default-path behavior with no test" not in bullet(rubric, "  - **HIGH**:")
+
+
+def test_tests_reviewer_anchors_a_finding_on_an_untouched_test_at_the_changed_line():
+    """pablo-code-review agent-docs: tests-reviewer anchors a finding on an untouched test at the changed line"""
+    want = (
+        "A finding on a test the diff does not touch sits at the changed line that exposes it "
+        "and cites the test on its Evidence line."
+    )
+    assert want in flat(TR)
+
+
+def test_tests_reviewer_gives_a_mutable_test_no_row():
+    """pablo-code-review agent-docs: tests-reviewer gives a MUTABLE test no row"""
+    assert "A MUTABLE test is counted on the `Tests judged:` line and gets no row." in flat(TR)
+    assert "No tests in the diff." not in TR
+
+
+def test_tests_reviewer_rates_a_gap_by_what_its_mutation_lets_go_wrong():
+    """pablo-code-review agent-docs: tests-reviewer rates a gap by what its mutation lets go wrong"""
+    assert "that no test at any level exercises is a HIGH gap" in flat(TR)
+    assert "A gap is never BLOCK" in flat(TR)
+
+
+def test_the_tests_reviewer_description_and_summary_own_coverage_at_every_level():
+    """pablo-code-review agent-docs: the tests-reviewer description and summary own coverage at every level"""
+    frontmatter = TR.split("\n---\n", 1)[0]
+    description = flat(frontmatter.split("description:", 1)[1].split("summary:", 1)[0])
+    summary = re.search(r'^summary: "(.*)"$', frontmatter, re.M).group(1)
+
+    assert summary == TR_SUMMARY
+    assert "integration tests" in description
+    assert "never runs" in description
+    assert "integration or end-to-end coverage" not in description
+
+
+def test_the_untouched_test_example_sits_at_a_production_line_and_cites_its_test(run, tmp_path):
+    """pablo-code-review agent-docs: the untouched-test example sits at a production line and cites its test"""
+    result = code_review(run, "parse", "--agent", "tests-reviewer", tr_example_report(tmp_path))
+
+    assert result.code == 0, str(result)
+    found = [item for item in json.loads(result.out)["records"] if item["key"] == "tr.F4"]
+    assert found, f"keys {[item['key'] for item in json.loads(result.out)['records']]}"
+    assert [place["path"] for place in found[0]["locations"]] == ["src/checkout/Discounts.kt"]
+    evidence = dict(found[0]["fields"])["Evidence"]
+    assert "tests/checkout/CartTotalTest.kt:18" in evidence, f"evidence {evidence!r}"
+
+
+def test_no_tests_reviewer_reference_shows_a_mutable_row():
+    """pablo-code-review agent-docs: no tests-reviewer reference shows a MUTABLE row"""
+    found = []
+    for path in sorted((ROOT / "agents" / "coding" / "tests-reviewer" / "references").glob("*.md")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if re.search(r"\| MUTABLE \|$", line):
                 found.append(f"{path.relative_to(ROOT)}:{number}")
 
     assert not found, " | ".join(found)
