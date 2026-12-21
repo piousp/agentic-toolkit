@@ -346,8 +346,10 @@ this order:
    blocking round left findings reads only the delta `<previous head>..<head>` and must answer those
    findings; a round whose blocking round left none reads the whole approved range and confirms nothing.
 
-After two repair cycles a gate that still blocks fails the run with `ATTEMPT_BUDGET_EXHAUSTED`. Do not
-open a third cycle, a second plan or a refactor lane.
+After two repair cycles a gate that still blocks records the round at `review-recorded` with a rejected
+receipt and the code `ATTEMPT_BUDGET_EXHAUSTED`, the run keeps the rows it sealed at
+`review.findings`, and `M verify` admits that run, so the blocked gate closes the run and its findings
+reach the body. Do not open a third cycle, a second plan or a refactor lane.
 
 ### 10. Verify and close
 
@@ -376,12 +378,15 @@ escaping `bodyFile`, the run directory itself, a file the run store owns and a p
 with `TICKET_INVALID`. The guard reads that same file and `gh pr create` publishes it, so
 the body `pr-body` writes, the body the guard reads and the body of the pull request are one file.
 The command adds no receipt and changes no revision, and two runs over the same ledger produce
-identical bytes. The body carries nine mandatory sections in a fixed order — the plan
+identical bytes. The body carries ten mandatory sections in a fixed order — the plan
 and the step, the baseline, every guard with the code of its receipt and without the authorization
 of the `open-pr` operation, the objective check with its
 `argv`, `cwd`, `timeoutMs`, the outcome and the recorded tail of both streams of the advancing guard
 receipt, the sealed review with its
-verdict, its gate, the `items.json` hash and every severity count, the two repair cycles or `none (0)`
+verdict, its gate, the `items.json` hash and every severity count, `## pending blocking findings` when
+the gate blocks and no section at all when it is clean, holding `pending findings` with the count of
+the rows `review.findings` sealed, `none` when the review sealed none, and one row per finding with
+its round, id, severity, location and title in the sealed order, the two repair cycles or `none (0)`
 of their advancing receipts, the decision-seat decisions with their source, model, pass,
 the probabilities the receipt carries, threshold, computed label
 and the request and response hashes, the final verification and the verdict — and it closes with the
@@ -394,7 +399,7 @@ prints `not recorded (response-file)`. Every stream is cut at 3072 bytes of vali
 `…[elided]…` around its head and its tail, a list keeps whole initial and final rows around
 `…[N item(s) elided]…` and every elided section keeps `items=N` and its `sectionSha256`, and each
 section holds its own budget: plan and step 1 KiB, baseline 1 KiB, guards 8 KiB, check 8 KiB, reviews
-6 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, verdict 1 KiB. A body
+6 KiB, pending 2 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, verdict 1 KiB. A body
 over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut. Sanitization runs before cutting: the
 absolute paths and the credential forms of the selected fields become `[redacted:absolute-path]` and
 `[redacted:credential]`, Markdown is escaped and every fence is longer than any backtick run it holds;
@@ -492,10 +497,23 @@ call.
    degrades every row whose `verification` is `Unverified` to `uncertain`, whatever its recommendation
    says.
 
+A recommendation that leaves the case open over settled evidence opens one bounded extra analyst round
+before a person is asked. While `escalation.stage` is `analyst` and no row carries an `Unverified`
+verification, `M decision-analyst` records the analyst document at `escalation.analyst`, moves
+`escalation.stage` to `analyst-round`, leaves `needsHuman` null and rejects the call with
+`ANALYST_ROUND_PENDING`, so the next call of the same scope answers over the evidence the round
+gathers. A row whose verification is `Unverified` opens no round and parks at once. The call made at
+`analyst-round` is the round itself: it settles the question like any other call when it answers
+`allow`, and when it leaves the question open it parks the run with `DECISION_PENDING` and the
+`needsHuman` block, whether it carried new evidence or repeated the evidence the round before sent.
+`escalation.stage` is `human` from then on, and no third analyst call is admitted
+(`INVALID_TRANSITION`); `M decision-human` resumes the park.
+
 For an operation, `allow` from any stage records the execution intent and `operation-execute` runs it
 under a re-measured guard. `deny` ends the run in `failed` with `CONFIRMATION_DENIED`, and the effect
-never runs. `uncertain` neither runs nor asks: the receipt carries `DECISION_PENDING`, the run keeps
-its state, and `pendingOperation.escalation.needsHuman` holds `state: NEEDS_HUMAN`, the scope, the open
+never runs. `uncertain` neither runs nor asks: the receipt carries `ANALYST_ROUND_PENDING` while the
+extra round is open and `DECISION_PENDING` after it, the run keeps its state, and
+`pendingOperation.escalation.needsHuman` holds `state: NEEDS_HUMAN`, the scope, the open
 question ids, the request id, the payload hash, the evidence and the command that resumes it. That
 block is what a person signs.
 
@@ -503,7 +521,8 @@ For a plan question, `deny` closes the batch without widening the step, and that
 not a failure.
 
 For the coverage of the plan by the goal, `deny` fails the run with `CONFIRMATION_DENIED` before any
-check, and `uncertain` after the analyst is terminal: the coverage record holds `needsHuman` with
+check, and `uncertain` is terminal once the extra analyst round is spent: the coverage record holds
+`needsHuman` with
 `state: NEEDS_HUMAN` and the resume command `M decision-human --scope coverage --approval FILE
 [--plan FILE]`, and no later `coverage-decide` is accepted.
 
@@ -523,10 +542,14 @@ operation handed as a file must also be an operation the manifest approved, fiel
 mandatory commit comes from `--kind commit` instead. Every operation passes its deterministic guard
 before the first question and again immediately before executing, and when the evidence the seat saw
 is no longer the evidence of the workspace, the authorization is invalidated with
-`WORKSPACE_MISMATCH`. The question of an operation is written by code from the facts it measured: the
-action line, the branch, head and base, the measured guard checks, the measured paths of a commit and
-the body file of an open-pr, and no hash of them. The open-pr body is one file of the projection diff,
-so the budget cuts it whole and names it when it does not fit, and pass 2 carries it.
+`WORKSPACE_MISMATCH`. That evidence is frozen by the verdict of the objective check and nothing else:
+the fingerprint hashes the `argv` of the check, its `cwd` and the status the check returned with the
+rejection code it carried, and never a byte of its two streams, so two green measurements of one tree
+freeze the same evidence while a red check never equals a green one; the streams stay evidence of the
+receipt that recorded the check. The question of an operation is written by code from the facts it
+measured: the action line, the branch, head and base, the measured guard checks, the measured paths
+of a commit and the body file of an open-pr, and no hash of them. The open-pr body is one file of the
+projection diff, so the budget cuts it whole and names it when it does not fit, and pass 2 carries it.
 
 - **commit**, from `guarded`: the run branch and head equal the attempt base, the index holds no path
   the attempt did not measure, the attempt diff is non-empty, textual, inside its limits and inside
@@ -574,8 +597,8 @@ execution without a post-state that says the first one did not happen.
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
 | the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |
-| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle or a still blocking gate after two |
-| a question is unresolved | `DECISION_PENDING` with the `needsHuman` block; the run never blocks waiting for a person, and never authorizes itself |
+| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle; a gate still blocking after two repair cycles leaves the run at `review-recorded` with its sealed findings, and `verify` admits it |
+| a question is unresolved | `ANALYST_ROUND_PENDING` while the one extra analyst round is open, `DECISION_PENDING` with the `needsHuman` block after that round or on an `Unverified` row; the run never blocks waiting for a person, and never authorizes itself |
 | the plan leaves the goal, or the goal is not projected | `TICKET_OUTSIDE_GOAL` with the reason and the paths that left it, or `GOAL_INVALID`, before any run artifact exists; a schema-1 request is `SCHEMA_UNSUPPORTED` |
 | the coverage of the plan by the goal is not sealed | `DECISION_PENDING` while the question is open, `CONFIRMATION_DENIED` after a denial or for another goal or plan, and no baseline and no step opens |
 | the gate of a review is absent or stale | `REVIEW_BLOCKED`, never clean |
