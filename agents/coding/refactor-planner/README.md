@@ -295,9 +295,9 @@ as delivered: `P1` and `P2` are material for this run, and `P3` is follow-up wor
 means the candidate travels into this plan, and the row names the steps that produce it. `deferred`
 means it did not travel, and the row carries the priority detection assigned it plus the reason it
 did not travel: `detected-P3` when detection put it at `P3`, and `deferred-by-plan` when detection
-rated it `P1` or `P2` and the fix needs production outside the frozen selector. The three reasons
-are exclusive, and a candidate a person left out at selection never reaches the plan at all: the caller
-records it as `human-selection`. A row detection already filtered out never reaches it either. The
+rated it `P1` or `P2` and the fix needs production outside the frozen selector. The two reasons are
+exclusive, and a candidate the decision seat denied at selection never reaches the plan at all: the
+caller records it as `deny`. A row detection already filtered out never reaches it either. The
 closing check, `dispatched + deferred = candidates received`, proves the plan is whole: one
 disposition per candidate, none without an exit.
 
