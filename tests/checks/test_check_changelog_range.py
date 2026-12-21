@@ -97,3 +97,19 @@ def test_an_unresolvable_base_is_rejected(run, tmp_path):
     assert result.code == 2, str(result)
     assert result.out == "", str(result)
     assert result.err == WANT, str(result)
+
+
+def test_ci_runs_the_range_check_on_a_pull_request_against_the_base_commit():
+    """check_changelog --base runs in CI on a pull request against the base commit of the range"""
+    from support.paths import ROOT
+
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    checks_job = text.split("  overlap:")[0]
+    assert "fetch-depth: 0" in checks_job, "the checks job does not fetch the base commit"
+    lines = text.splitlines()
+    index = next(
+        i for i, line in enumerate(lines) if "scripts/check_changelog.py --base" in line
+    )
+    step = "\n".join(lines[max(0, index - 2) : index + 1])
+    assert "if: github.event_name == 'pull_request'" in step, "the range check has no guard: " + step
+    assert "pull_request.base.sha" in lines[index], "the range check names no base: " + lines[index]

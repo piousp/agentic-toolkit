@@ -15,6 +15,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `.github/workflows/ci.yml`, `docs/conventions.md`, `tests/checks/test_check_changelog_range.py`: the checks job fetches the full history and runs `scripts/check_changelog.py --base` against the base commit of a pull request, and the conventions page states where the range mode runs.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`: `sealed_ticket_paths` collects one path group per sealed step and returns the union through `_union_paths`, so the order-preserving dedup rule lives in one loop.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_workflow.py`: `repair-start` refuses a repair whose declared paths cross a `contextPaths` entry of the sealed plan with `TICKET_OUTSIDE_GOAL` before its guard, matching what `verify` measures, with the extended T186 covering it.
 - `skills/coding/pablo-atelier/SKILL.md`: the command table row of `M guard --scope attempt` measures the attempt against the union of the paths its sealed steps declare, as section 6 states.
