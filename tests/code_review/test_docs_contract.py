@@ -673,3 +673,13 @@ def test_check_portability_accepts_the_committed_files(run):
     result = run(["bash", "scripts/check_portability.sh"])
 
     assert result.code == 0, str(result)
+
+
+def test_the_skill_readme_sends_coverage_to_tests_reviewer():
+    """pablo-code-review contract: the skill README sends coverage to tests-reviewer and bugs to code-qa"""
+    flat = " ".join(text_of(SKILL / "README.md").split())
+    found = [f"README.md still names '{token}'" for token in ("missing coverage", "tests a diff adds", "adds or modifies") if token in flat]
+    if "tests that exercise" not in flat:
+        found.append("README.md does not name 'tests that exercise'")
+
+    assert not found, " | ".join(found)
