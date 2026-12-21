@@ -13,6 +13,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-code-review/README.md`, `tests/code_review/test_docs_contract.py`: the skill README names code-qa as the hunter of behavior bugs against the intent and the domain rules and tests-reviewer as the judge of the tests that exercise a diff at every level.
 - `agents/coding/code-qa/AGENT.md`, `tests/code_review/test_agent_docs.py`, `tests/code_review/test_parse_tests_reviewer.py`, `tests/code_review/test_docs_contract.py`: the code-qa final pass and its Open Questions template admit a `[GATING]` deploy, environment or contract assumption beside the questions about intent, the ticket or a domain rule, the tests-reviewer template test fills only the placeholders of its `Tests judged:` and row lines so a template that stops parsing once filled turns it red, and the retired-line and skill README tests carry names that state what they check.
 
+### Fixed
+
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_operation.py`: `complete` refuses with `INVALID_TRANSITION` while a publication operation the manifest declared has no executed or reconciled receipt, with T265 covering it.
+
 ## 2026-12-20
 
 ### Added

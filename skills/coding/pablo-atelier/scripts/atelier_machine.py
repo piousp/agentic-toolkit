@@ -249,6 +249,8 @@ TERMINAL_STATES: Tuple[str, ...] = ("completed", "failed")
 
 REPAIR_BUDGET: int = 2
 
+PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
+
 REVIEW_DIR = "review"
 
 REPORT_SECTIONS: Tuple[str, ...] = (
@@ -4358,6 +4360,28 @@ def push_registered(document: Mapping[str, Any]) -> bool:
     return False
 
 
+def pending_publications(document: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the publication operations the manifest declared and no receipt executed yet."""
+    executed = set()
+    for receipt in document["receipts"]:
+        operation = receipt.get("operation")
+        if not _is_record(operation):
+            continue
+        if operation.get("kind") in PUBLISHING_KINDS and operation.get("status") in (
+            "executed",
+            "reconciled",
+        ):
+            executed.add(str(operation.get("operationId")))
+    pending: List[str] = []
+    for entry in document["request"].get("operations") or ():
+        parsed = parse_operation(entry)
+        if isinstance(parsed, Failure):
+            continue
+        if parsed.value.kind in PUBLISHING_KINDS and parsed.value.operationId not in executed:
+            pending.append(parsed.value.operationId)
+    return tuple(pending)
+
+
 def pull_request(
     document: Mapping[str, Any], operation: OpenPr, runner: CommandRunner
 ) -> Union[Pass[Any], Failure]:
@@ -8157,6 +8181,22 @@ def complete_locked(
         entries.append(GuardCheckEntry("clean", "failed", clean.code + ": " + clean.detail))
     else:
         entries.append(GuardCheckEntry("clean", "passed", "the workspace holds no change"))
+    pending = pending_publications(document)
+    if pending:
+        entries.append(
+            GuardCheckEntry(
+                "publication",
+                "failed",
+                "INVALID_TRANSITION: the run declares publication operations still pending: "
+                + ", ".join(pending),
+            )
+        )
+    else:
+        entries.append(
+            GuardCheckEntry(
+                "publication", "passed", "the run declares no pending publication operation"
+            )
+        )
     failed = next((entry for entry in entries if entry.status != "passed"), None)
     status = "failed" if failed else "passed"
     guard = guard_evidence("completion", GuardReceipt(status, tuple(entries)))

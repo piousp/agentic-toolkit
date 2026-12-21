@@ -336,7 +336,9 @@ reach the body. [DO NOT] open a third cycle, a second plan or a refactor lane.
 produces the `verified` verdict. The committed range is measured against the union of the
 `allowedPaths` and `contextPaths` of every sealed step, never against one step's ticket, and a
 committed path the goal forbids is `DIFF_OUTSIDE_PATHS`. `M complete` then closes the run on its branch, from `verified` with
-a clean tree, with `code: null`. A run that publishes nothing ends here.
+a clean tree, with `code: null`. A run that publishes nothing ends here. A run whose manifest
+declared a publication operation closes only after every declared `push` and `open-pr` carries an
+executed or reconciled receipt; `complete` refuses with `INVALID_TRANSITION` while one is pending.
 
 ### 11. Publication
 
