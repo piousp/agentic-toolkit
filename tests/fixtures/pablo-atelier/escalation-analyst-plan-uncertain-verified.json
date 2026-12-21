@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "questionId": "Q-1",
+      "recommendation": "uncertain",
+      "verification": "Verified",
+      "evidence": "src/example.py:1",
+      "rationale": "the measured diff stays inside the approved paths and the approved check",
+      "notCovered": "the widened plan names a path the analyst could not read"
+    }
+  ]
+}

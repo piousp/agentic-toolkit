@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "questionId": "O-1",
+      "recommendation": "allow",
+      "verification": "Verified",
+      "evidence": "src/example.py:1-2",
+      "rationale": "the measured diff stays inside the approved paths and the approved check",
+      "notCovered": "nothing the operation needs is left out"
+    }
+  ]
+}
