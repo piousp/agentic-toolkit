@@ -265,12 +265,14 @@ the state it reached, `- Reached: DONE`. The script seals the report and never r
 ### 6. Guards
 
 `M guard --scope attempt` measures the attempt: the diff, the paths it touches and the approved check.
-Every sealed step is guarded on its own: the attempt is measured against the open step's ticket and
-its own base head, so a plan of N steps takes N guards and N commits, and a change outside the open
-step's `allowedPaths` is `DIFF_OUTSIDE_PATHS`. A change to a path the goal forbids is
-`DIFF_OUTSIDE_PATHS` whatever directory the step allows. An empty attempt, a binary or damaged diff, a path
-outside `allowedPaths`, a touched `contextPaths` entry, a moved workspace identity or a failed check
-stops the run there. Ask no model to overturn it. Correct the tree and take the guard again.
+The attempt is measured against the union of the paths its sealed steps declare: an implementation
+attempt seals one step and a repair attempt seals every step of its repair plan, so the paths are the
+`allowedPaths` and the `contextPaths` of every sealed step of the attempt, never one step's ticket,
+and the attempt keeps its own base head. A change outside those `allowedPaths` or touching any of
+those `contextPaths` entries is `DIFF_OUTSIDE_PATHS`, and so is a change to a path the goal forbids,
+whatever directory the step allows. An empty attempt, a binary or damaged diff, a path outside
+`allowedPaths`, a touched `contextPaths` entry, a moved workspace identity or a failed check stops
+the run there. Ask no model to overturn it. Correct the tree and take the guard again.
 
 ### 7. The mandatory commit
 

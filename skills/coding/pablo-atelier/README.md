@@ -112,9 +112,12 @@ step opens.
 
 Every sealed step of the plan is then opened, guarded and committed on its own, in the sealed order;
 the review is one round over `<baseCommit>..<head>` and waits for the last step to be committed. A
-guard refuses a change to a goal forbidden path with `DIFF_OUTSIDE_PATHS` whatever directory the step
-allows, and the final verification measures the committed range against the union of every sealed
-step's `allowedPaths` and `contextPaths`, never against one step's ticket.
+guard measures the attempt against the union of the paths its sealed steps declare, and its mandatory
+commit measures the same union: one sealed step for an implementation attempt, every step of the
+repair plan for a repair attempt. A change outside that union, a change touching any of those
+`contextPaths` entries and a change to a goal forbidden path are `DIFF_OUTSIDE_PATHS` whatever
+directory the step allows, and the final verification measures the committed range against the union
+of every sealed step's `allowedPaths` and `contextPaths`, never against one step's ticket.
 
 ## The run directory
 
@@ -143,7 +146,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes the single batch of plan questions, in the pass it is asked for. |
 | `M implement-start --step N` | Seals the N-th approved dispatch and prints its bytes. It refuses a step out of order, a step already opened, or an opening transition that was not recorded. |
 | `M implement-record --step N --report FILE` | Seals a closed S7 report for the open step N without running the agent again. |
-| `M guard --scope attempt` | Measures the attempt of the open step against its own ticket and its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
+| `M guard --scope attempt` | Measures the attempt against the union of the paths its sealed steps declare and against its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
 | `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |

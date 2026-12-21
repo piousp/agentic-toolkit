@@ -24,6 +24,7 @@ ARTIFACT = "`skills/coding/pablo-atelier/"
 CHANGELOG_ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
 REPAIR = "### 9. Repair"
 REPAIR_START_ROW = "| `M repair-start"
+GUARD_UNION_RULE = "the union of the paths its sealed steps declare"
 UNDOCUMENTED = "t60-synthetic-command"
 COMMAND_ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
 MODEL_VALUE = "atelier-synthetic-primary-model-value"
@@ -625,6 +626,15 @@ def test_the_published_artifacts_describe_only_the_new_contract():
         "`schemaVersion` exactly `1` with an approval mark beside the plan hash."
     )
     assert contract_problems("a-mutant", mutant), "T195: the check stays green on the replaced contract"
+
+
+def test_the_runbook_states_the_guard_measures_the_attempt_against_the_union_of_its_sealed_steps():
+    """atelier artifact T263: the runbook states the guard measures the attempt against the union of its sealed steps"""
+    problems = []
+    for name, text in runbook_documents().items():
+        if GUARD_UNION_RULE not in text:
+            problems.append(name + " does not state the rule the guard measures an attempt by")
+    assert not problems, "\n".join("T263: " + problem for problem in problems)
 
 
 def test_the_runbook_pairs_the_widening_refusal_with_ticket_outside_goal_and_both_rows_name_resolved_findings():
