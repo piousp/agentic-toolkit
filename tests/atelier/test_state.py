@@ -880,6 +880,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
         ("rebase", "ATELIER_DECISION_THRESHOLD_REBASE", 0.93),
         ("global-install", "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL", 0.93),
         ("open-pr", "ATELIER_DECISION_THRESHOLD_OPEN_PR", 0.85),
+        ("refactor", "ATELIER_DECISION_THRESHOLD_REFACTOR", 0.70),
     )
     RETIRED = "ATELIER_DECISION_THRESHOLD"
     LADDER = {kind: default for kind, name, default in EXPECTED}
@@ -925,7 +926,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
                     "id": "T-159",
                     "title": "thresholds per family",
                     "objective": "freeze one threshold per family at init",
-                    "testIntent": "the seven defaults are frozen and a bad value is refused",
+                    "testIntent": "the eight defaults are frozen and a bad value is refused",
                     "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
                     "contextPaths": [],
                     "check": DEFAULT_CHECK,
@@ -1039,7 +1040,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
                 "T159: with " + name + " init wrote " + written
             )
 
-    # The retired single name is refused, naming the seven replacements.
+    # The retired single name is refused, naming the eight replacements.
     run_dir, status, output, error = open_run("run-retired", {RETIRED: "0.8"})
     assert status == 2, (
         "T159: with the retired name init exited "
@@ -1084,10 +1085,10 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
     assert retired == RETIRED, "T159: the retired name is " + repr(retired)
 
 
-def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_one_threshold_for_all_seven(
+def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_one_threshold_for_all_eight(
     tmp_path,
 ):
-    """atelier state T161: a frozen configuration written before the threshold families reads its one threshold for all seven"""
+    """atelier state T161: a frozen configuration written before the threshold families reads its one threshold for all eight"""
 
     def canonical(value):
         return json.dumps(
@@ -1103,6 +1104,7 @@ def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_
         "rebase",
         "global-install",
         "open-pr",
+        "refactor",
     )
     legacy = {
         "stateBytes": 65536,
@@ -1174,7 +1176,7 @@ def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_
     config = decision.config_from_environment(environ, use_response_file=True)
     assert isinstance(config, decision.Pass), "T161: the environment was refused: " + repr(config)
     assert dict(config.value.thresholds) == {kind: THRESHOLD for kind in FAMILIES}, (
-        "T161: the seven families resolved to " + repr(dict(config.value.thresholds))
+        "T161: the eight families resolved to " + repr(dict(config.value.thresholds))
     )
     for kind in FAMILIES:
         resolved = decision.threshold_for(config.value, kind)

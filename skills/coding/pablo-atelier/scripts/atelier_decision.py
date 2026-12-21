@@ -59,6 +59,7 @@ THRESHOLD_KINDS: Tuple[str, ...] = (
     "rebase",
     "global-install",
     "open-pr",
+    "refactor",
 )
 
 PLAN_KIND = "plan"
@@ -71,6 +72,7 @@ DEFAULT_THRESHOLDS: Mapping[str, float] = {
     "rebase": 0.93,
     "global-install": 0.93,
     "open-pr": 0.85,
+    "refactor": 0.70,
 }
 
 BASE_URL_VARIABLE = "SYSTEMONE_BASE_URL"

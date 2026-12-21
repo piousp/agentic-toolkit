@@ -28,16 +28,28 @@ CLEARED = (
     "ATELIER_DECISION_THRESHOLD_REBASE",
     "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
     "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_THRESHOLD_REFACTOR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
 )
 NUMERIC = (
     "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REFACTOR",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
 )
+FROZEN_THRESHOLDS = {
+    "plan": 0.7,
+    "commit": 0.7,
+    "delete": 0.93,
+    "push": 0.85,
+    "rebase": 0.93,
+    "global-install": 0.93,
+    "open-pr": 0.85,
+    "refactor": 0.7,
+}
 
 
 def configured_run(run, run_dir, name, value, *args):
@@ -489,4 +501,115 @@ def test_a_check_that_prints_nothing_leaves_the_bare_finished_detail_with_no_tra
     detail = entries[0]["detail"]
     assert detail == " ".join(check) + " finished with exit 0", (
         "T121: the detail records " + repr(detail)
+    )
+
+
+def test_init_freezes_the_refactor_threshold_family_beside_the_seven(run, tmp_path):
+    """atelier state T269: init freezes the refactor threshold family beside the seven"""
+    base = str(tmp_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    env = {cleared: None for cleared in CLEARED}
+    env["PYTHONPATH"] = str(SCRIPTS)
+    result = run(
+        [
+            sys.executable,
+            str(MACHINE),
+            run_dir,
+            *init_arguments(repo, request_path, plan_path, goal_path),
+        ],
+        env=env,
+    )
+    assert result.code == 0, (
+        "T269: init exited "
+        + str(result.code)
+        + " printing "
+        + repr(result.out)
+        + " and "
+        + repr(result.err)
+    )
+    with open(os.path.join(run_dir, "config.json"), "rb") as handle:
+        thresholds = json.loads(handle.read().decode("utf-8"))["config"]["thresholds"]
+    assert thresholds == FROZEN_THRESHOLDS, (
+        "T269: the frozen thresholds are " + repr(thresholds)
+    )
+
+
+def test_the_refactor_threshold_variable_sets_the_frozen_family(run, tmp_path):
+    """atelier state T270: the refactor threshold variable sets the frozen family"""
+    base = str(tmp_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = configured_run(
+        run,
+        run_dir,
+        "ATELIER_DECISION_THRESHOLD_REFACTOR",
+        "0.85",
+        *init_arguments(repo, request_path, plan_path, goal_path),
+    )
+    assert status == 0, (
+        "T270: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    with open(os.path.join(run_dir, "config.json"), "rb") as handle:
+        thresholds = json.loads(handle.read().decode("utf-8"))["config"]["thresholds"]
+    assert thresholds == dict(FROZEN_THRESHOLDS, refactor=0.85), (
+        "T270: the frozen thresholds are " + repr(thresholds)
+    )
+
+
+def test_a_frozen_configuration_that_carries_seven_families_is_refused(run, tmp_path):
+    """atelier state T271: a frozen configuration that carries seven families is refused"""
+    base = str(tmp_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = machine_run(
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+    )
+    assert status == 0, (
+        "T271: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    path = os.path.join(run_dir, "config.json")
+    with open(path, "rb") as handle:
+        frozen = json.loads(handle.read().decode("utf-8"))
+    for block in (frozen["config"], frozen["sealed"]["config"]):
+        del block["thresholds"]["refactor"]
+    with open(path, "wb") as handle:
+        handle.write(
+            (
+                json.dumps(
+                    frozen,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
+                + "\n"
+            ).encode("utf-8")
+        )
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        "1",
+    )
+    assert status == 2, (
+        "T271: coverage-decide exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert refusal_code(output) == "STORE_INCONSISTENT", (
+        "T271: the next decision refused with " + repr(refusal_code(output))
     )
