@@ -829,6 +829,44 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     )
 
 
+def test_the_extra_analyst_round_receipt_reaches_the_guards_section_with_its_code(
+    run, tmp_path
+):
+    """atelier pr body T257: the guards section renders the receipt of the extra analyst round with its code and the decisions section no row"""
+    recommendation = "c" * 64
+    document = ledger()
+    analyst = copy_document(document["receipts"][5])
+    analyst["requestId"] = "R-28"
+    analyst["revision"] = 27
+    analyst["requested"] = "decision-analyst"
+    analyst["outcome"] = "rejected"
+    analyst["code"] = "ANALYST_ROUND_PENDING"
+    analyst["operation"] = {
+        "operationId": "C-2",
+        "kind": "commit",
+        "status": "uncertain",
+        "detail": "the extra analyst round answers the operation",
+    }
+    analyst["decision"] = {
+        "source": "analyst",
+        "labels": {"C-2": "uncertain"},
+        "recommendationSha256": recommendation,
+    }
+    document["receipts"] = document["receipts"] + [analyst]
+    text = body_of(open_run(document, str(tmp_path / "analyst-round")), "T257")
+    guards = section_of(text, "guards")
+    assert "receipt 27: decision-analyst" in guards, (
+        "T257: the guards section omits the analyst round: " + repr(guards)
+    )
+    assert "code ANALYST\\_ROUND\\_PENDING" in guards, (
+        "T257: the guards section omits the code of the analyst round: " + repr(guards)
+    )
+    decisions = section_of(text, "decisions")
+    assert "decision-analyst" not in decisions, (
+        "T257: an analyst round is projected as a seat decision: " + repr(decisions)
+    )
+
+
 def test_the_ledger_and_artifact_invariants_of_a_verified_run_are_refused(run, tmp_path):
     """atelier pr body T69: the ledger and artifact invariants of a verified run are refused"""
     items = read_bytes(os.path.join(FIXTURE, "items.json"))

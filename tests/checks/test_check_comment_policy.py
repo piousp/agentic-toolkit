@@ -111,3 +111,21 @@ def test_the_offline_entry_points_name_the_comment_policy():
     for entry in ("scripts/pre_push.sh", ".github/workflows/ci.yml", "AGENTS.md"):
         text = (ROOT / entry).read_text(encoding="utf-8")
         assert SCRIPT in text, f"T253: {entry} does not name {SCRIPT}"
+
+
+def test_a_shebang_outside_the_first_line_is_rejected(run, tmp_path):
+    """checks comment policy T260: a shebang outside the first line is rejected"""
+    write_script(tmp_path, "VALUE = 1\n\n#!/usr/bin/env python3\n")
+
+    result, output = check(run, "--root", str(tmp_path))
+
+    assert result.code == 1, f"T260: a shebang after line 1 exited {result.code}\n{result}"
+    assert f"{DEMO}:3" in output, f"T260: the violation does not name the line\n{result}"
+
+
+def test_the_default_root_is_the_repository_the_script_sits_in(run):
+    """checks comment policy T261: the default root is the repository the script sits in"""
+    result, output = check(run)
+
+    assert result.code == 0, f"T261: the default root was refused\n{result}"
+    assert "check_comment_policy: ok (15 scripts)" in output, str(result)

@@ -2618,6 +2618,30 @@ def test_two_green_receipts_of_one_command_hash_alike_and_a_red_one_differs():
     )
 
 
+def test_a_red_check_and_a_timed_out_check_of_the_same_command_hash_to_different_fingerprints():
+    """atelier operation T256: a red check and a timed-out check of the same command hash to different fingerprints"""
+    red = kernel.CheckReceipt(
+        argv=("python3", "-m", "pytest"),
+        cwd=".",
+        outcome=kernel.Exit(1),
+        stdout="82 passed in 59.74s\n",
+        stderr="",
+    )
+    timed_out = kernel.CheckReceipt(
+        argv=("python3", "-m", "pytest"),
+        cwd=".",
+        outcome=kernel.Timeout(),
+        stdout="82 passed in 59.74s\n",
+        stderr="",
+    )
+    assert machine.check_fingerprint(red) != machine.check_fingerprint(timed_out), (
+        "T256: the red measurement is "
+        + repr(machine.check_fingerprint(red))
+        + " and the timed-out one "
+        + repr(machine.check_fingerprint(timed_out))
+    )
+
+
 def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tmp_path, monkeypatch):
     """atelier operation T255: the mandatory commit of a run whose check prints a different line on every run executes once"""
     operation_environment(monkeypatch)

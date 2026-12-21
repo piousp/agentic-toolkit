@@ -6823,6 +6823,11 @@ def analyst_operation(
     record["analyst"] = analyst_doc
     record["needsHuman"] = stop.needs_human
     updated["escalation"] = record
+    parked = stop.needs_human is not None
+    operation_status = "needs-human" if parked else "uncertain"
+    operation_detail = (
+        "the operation needs a person" if parked else "the extra analyst round answers the operation"
+    )
     return commit_transition(
         run_dir,
         document,
@@ -6840,11 +6845,11 @@ def analyst_operation(
         status=1,
         operation=operation_evidence(
             operation,
-            "needs-human",
+            operation_status,
             payload_sha256,
             pending["frozenSha256"],
             "",
-            "the operation needs a person",
+            operation_detail,
         ),
         decision=analyst_doc,
     )

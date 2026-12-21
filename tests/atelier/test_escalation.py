@@ -1943,6 +1943,23 @@ def test_a_round_carries_new_evidence_only_when_an_unresolved_row_changes_its_ev
     ), "T244: the first round of a question carried no evidence"
 
 
+def test_the_evidence_a_resolved_question_changes_is_no_new_evidence_for_an_open_one():
+    """atelier escalation T259: the evidence a resolved question changes is no new evidence for an open one"""
+    previous = {
+        "rows": [
+            analyst_row("O-1", "src/example.py:1"),
+            analyst_row("O-2", "src/beta.py:2"),
+        ]
+    }
+    rows = [
+        analyst_row("O-1", "src/example.py:1"),
+        analyst_row("O-2", "src/beta.py:2-3"),
+    ]
+    assert (
+        machine.analyst_round_adds_evidence(previous, rows, ("O-1",)) is False
+    ), "T259: the evidence text a resolved question changed counted as new evidence for the open one"
+
+
 def test_analyst_unsettled_names_the_round_for_a_settled_open_row_and_the_human_after_the_round_or_on_an_unverified_row():
     """atelier escalation T243: analyst_unsettled names the round for a settled open row and the human after the round or on an Unverified row"""
     row = analyst_row("O-1", "src/example.py:1")
@@ -2052,6 +2069,47 @@ def test_an_analyst_row_that_leaves_the_operation_open_opens_one_bounded_extra_r
         "T237: the receipt reads " + repr(document["receipts"][-1]["code"])
     )
     assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T237: the extra round moved HEAD"
+
+
+def test_the_open_extra_round_records_the_operation_as_uncertain_and_the_park_as_needing_a_person(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T258: the receipt of the open extra round records the operation as uncertain and the park as needing a person"""
+    escalation_environment(monkeypatch)
+    ctx = escalated_run(run, monkeypatch, str(tmp_path), "round-operation")
+    open_commit(run, ctx)
+    escalate_to_analyst(run, ctx)
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified.json", "A-1"
+    )
+    assert status == 1, (
+        "T258: the open extra round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    opened = json.loads(output)["operation"]
+    assert opened["status"] == "uncertain", (
+        "T258: the receipt of the open extra round records the operation as " + repr(opened)
+    )
+    assert opened["detail"] == "the extra analyst round answers the operation", (
+        "T258: the receipt of the open extra round states " + repr(opened["detail"])
+    )
+    status, output, error = recommendation(
+        run, ctx, "operation", "escalation-analyst-uncertain-verified-repeat.json", "A-2"
+    )
+    assert status == 1, (
+        "T258: the park of the repeated round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    parked = json.loads(output)["operation"]
+    assert parked["status"] == "needs-human", (
+        "T258: the receipt of the park records the operation as " + repr(parked)
+    )
+    assert parked["detail"] == "the operation needs a person", (
+        "T258: the receipt of the park states " + repr(parked["detail"])
+    )
 
 
 def test_the_extra_round_that_settles_the_question_authorizes_and_never_parks_a_person(
