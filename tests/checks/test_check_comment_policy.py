@@ -129,3 +129,13 @@ def test_the_default_root_is_the_repository_the_script_sits_in(run):
 
     assert result.code == 0, f"T261: the default root was refused\n{result}"
     assert "check_comment_policy: ok (15 scripts)" in output, str(result)
+
+
+def test_a_justifying_comment_that_merely_mentions_a_pragma_word_is_rejected(run, tmp_path):
+    """checks comment policy T269: a justifying comment that merely mentions a pragma word is rejected"""
+    write_script(tmp_path, "VALUE = 1\n\n# this line needs no noqa at all\n")
+
+    result, output = check(run, "--root", str(tmp_path))
+
+    assert result.code == 1, f"T269: a prose comment naming a pragma word exited {result.code}\n{result}"
+    assert f"{DEMO}:3" in output, f"T269: the violation does not name the line\n{result}"

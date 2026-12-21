@@ -249,6 +249,8 @@ TERMINAL_STATES: Tuple[str, ...] = ("completed", "failed")
 
 REPAIR_BUDGET: int = 2
 
+PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
+
 REVIEW_DIR = "review"
 
 REPORT_SECTIONS: Tuple[str, ...] = (
@@ -3243,9 +3245,21 @@ def repair_start_locked(
                 created_at,
             )
         ticket = destination.get("ticket")
+        scope = plan_scope(document)
+        if isinstance(scope, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                scope.code,
+                scope.detail,
+                created_at,
+            )
         contained = contain_step(
             repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-            (),
+            scope.value.contextPaths,
             repaired.ticket.allowedPaths,
             repaired.ticket.check,
             goal.value.check,
@@ -4358,6 +4372,28 @@ def push_registered(document: Mapping[str, Any]) -> bool:
     return False
 
 
+def pending_publications(document: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the publication operations the manifest declared and no receipt executed yet."""
+    executed = set()
+    for receipt in document["receipts"]:
+        operation = receipt.get("operation")
+        if not _is_record(operation):
+            continue
+        if operation.get("kind") in PUBLISHING_KINDS and operation.get("status") in (
+            "executed",
+            "reconciled",
+        ):
+            executed.add(str(operation.get("operationId")))
+    pending: List[str] = []
+    for entry in document["request"].get("operations") or ():
+        parsed = parse_operation(entry)
+        if isinstance(parsed, Failure):
+            continue
+        if parsed.value.kind in PUBLISHING_KINDS and parsed.value.operationId not in executed:
+            pending.append(parsed.value.operationId)
+    return tuple(pending)
+
+
 def pull_request(
     document: Mapping[str, Any], operation: OpenPr, runner: CommandRunner
 ) -> Union[Pass[Any], Failure]:
@@ -4468,6 +4504,7 @@ def guard_open_pr(
     located = open_pr_body_path(run_dir, operation.bodyFile)
     body = read_bytes(located.value) if isinstance(located, Pass) else located
     verified_body: Optional[str] = None
+    verified_evidence: Optional[str] = None
     if isinstance(body, Failure):
         entries.append(GuardCheckEntry("body", "failed", body.code + ": " + body.detail))
     elif isinstance(body, Refusal):
@@ -4490,6 +4527,7 @@ def guard_open_pr(
             )
         else:
             verified_body = checked.value.text
+            verified_evidence = checked.value.evidenceSha256
     remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + document["repo"]["branch"]))
     if isinstance(remote, Failure):
         entries.append(GuardCheckEntry("push", "failed", remote.code + ": " + remote.detail))
@@ -4525,6 +4563,7 @@ def guard_open_pr(
     frozen["remote"] = APPROVED_REMOTE
     frozen["body"] = verified_body
     frozen["bodySha256"] = sha256_hex(verified_body)
+    frozen["evidenceSha256"] = verified_evidence
     return operation_guard(
         (
             GuardCheckEntry("state", "passed", "the run is verified"),
@@ -5165,9 +5204,10 @@ def operation_evidence(
     pre_state_sha256: str,
     post_state_sha256: str,
     detail: str,
+    evidence_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return the operation block of a receipt."""
-    return {
+    block: Dict[str, Any] = {
         "operationId": operation.operationId,
         "kind": operation.kind,
         "status": status,
@@ -5176,6 +5216,9 @@ def operation_evidence(
         "postStateSha256": post_state_sha256,
         "detail": detail,
     }
+    if evidence_sha256 is not None:
+        block["evidenceSha256"] = evidence_sha256
+    return block
 
 
 def commit_message(operation_id: str, title: Optional[str]) -> str:
@@ -5314,7 +5357,13 @@ def operation_open_locked(
         updates={"pendingOperation": pending},
         attempt_ref=attempt_ref(document["attempt"]) if _is_record(document["attempt"]) else None,
         operation=operation_evidence(
-            operation, "open", payload_sha256, pending["frozenSha256"], "", guard.detail
+            operation,
+            "open",
+            payload_sha256,
+            pending["frozenSha256"],
+            "",
+            guard.detail,
+            evidence_sha256=guard.frozen.get("evidenceSha256"),
         ),
     )
 
@@ -5996,13 +6045,11 @@ def sealed_ticket_paths(
     steps = sealed_steps(document)
     if isinstance(steps, Failure):
         return steps
-    paths: List[str] = []
-    for row in steps.value:
-        ticket = row.get("ticket")
-        for path in repository_paths(ticket.get(key) if _is_record(ticket) else None):
-            if path not in paths:
-                paths.append(path)
-    return Pass(tuple(paths))
+    groups = tuple(
+        repository_paths(row.get("ticket").get(key) if _is_record(row.get("ticket")) else None)
+        for row in steps.value
+    )
+    return Pass(_union_paths(groups))
 
 
 def plan_extension_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
@@ -7529,34 +7576,48 @@ def probe_commit(
     document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return what the post-state of a commit says: its one commit, its absence, or nothing readable."""
-    found = git.run(("log", "--fixed-strings", "--grep=" + operation.operationId, "--format=%H"))
+    marker = "[" + operation.operationId + "]"
+    found = git.run(("log", "--fixed-strings", "--grep=" + marker, "--format=%H"))
     if found.status != 0:
         return Failure("WORKSPACE_MISMATCH", "git log exited " + str(found.status) + ": " + found.stderr.strip())
     commits = [line for line in found.stdout.split("\n") if line]
     if not commits:
         return Pass({"status": "absent", "head": None})
-    if len(commits) > 1:
-        return Pass({"status": "unknown", "head": commits[0], "count": len(commits)})
-    parent = git.run(("rev-parse", commits[0] + "^"))
+    exact: List[str] = []
+    for commit in commits:
+        subject = git.run(("log", "-1", "--format=%s", commit))
+        if subject.status != 0:
+            return Failure(
+                "WORKSPACE_MISMATCH",
+                "git log exited " + str(subject.status) + ": " + subject.stderr.strip(),
+            )
+        if subject.stdout.strip().endswith(" " + marker):
+            exact.append(commit)
+    if not exact:
+        return Pass({"status": "absent", "head": None})
+    if len(exact) > 1:
+        return Pass({"status": "unknown", "head": exact[0], "count": len(exact)})
+    commit = exact[0]
+    parent = git.run(("rev-parse", commit + "^"))
     if parent.status != 0:
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     if parent.stdout.strip() != frozen.get("base"):
-        return Pass({"status": "unknown", "head": commits[0]})
-    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commits[0]))
+        return Pass({"status": "unknown", "head": commit})
+    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commit))
     if isinstance(touched, Failure):
         return touched
     named = tuple(path for path in touched.value.split("\n") if path)
     if tuple(sorted(named)) != tuple(sorted(frozen.get("paths", ()))):
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     status = repository_status(git)
     if isinstance(status, Failure):
         return status
     if status.value != "":
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     return Pass(
         {
             "status": "present",
-            "head": commits[0],
+            "head": commit,
             "parent": parent.stdout.strip(),
             "paths": list(frozen.get("paths", ())),
         }
@@ -7905,7 +7966,13 @@ def operation_execute_locked(
         created_at,
         updates=updates,
         operation=operation_evidence(
-            operation, status, payload_sha256, pending["frozenSha256"], post_state_sha256, detail
+            operation,
+            status,
+            payload_sha256,
+            pending["frozenSha256"],
+            post_state_sha256,
+            detail,
+            evidence_sha256=frozen.get("evidenceSha256"),
         ),
     )
 
@@ -8157,6 +8224,22 @@ def complete_locked(
         entries.append(GuardCheckEntry("clean", "failed", clean.code + ": " + clean.detail))
     else:
         entries.append(GuardCheckEntry("clean", "passed", "the workspace holds no change"))
+    pending = pending_publications(document)
+    if pending:
+        entries.append(
+            GuardCheckEntry(
+                "publication",
+                "failed",
+                "INVALID_TRANSITION: the run declares publication operations still pending: "
+                + ", ".join(pending),
+            )
+        )
+    else:
+        entries.append(
+            GuardCheckEntry(
+                "publication", "passed", "the run declares no pending publication operation"
+            )
+        )
     failed = next((entry for entry in entries if entry.status != "passed"), None)
     status = "failed" if failed else "passed"
     guard = guard_evidence("completion", GuardReceipt(status, tuple(entries)))

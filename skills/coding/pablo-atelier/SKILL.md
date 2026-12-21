@@ -122,7 +122,7 @@ the document.
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
 | `M implement-start --step N` | seal the N-th approved step and print its dispatch verbatim |
 | `M implement-record --step N --report FILE` | seal a closed implementation report for the open step N |
-| `M guard --scope attempt` | measure the current attempt against the guards of its ticket |
+| `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
 | `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
@@ -260,8 +260,9 @@ python3 scripts/atelier_machine.py <run-dir> operation-decide --pass 1 --request
 python3 scripts/atelier_machine.py <run-dir> operation-execute --request-id C-3 --expected-revision N
 ```
 
-`--kind commit` builds the message from the open step and carries the operation id, which is what
-the recovery probe looks for. Its commit receipt is what admits the next step of the plan.
+`--kind commit` builds the message from the open step and carries the operation id as the bracketed
+marker `[<operationId>]` its subject ends with, which is what the recovery probe matches exactly. Its
+commit receipt is what admits the next step of the plan.
 `operation-open` refuses a red guard before any question is asked. Each of
 the three commands takes the revision the previous receipt printed, never the one it started with.
 
@@ -314,7 +315,8 @@ this order:
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
    of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
    dispatch, declares in `resolvedFindings` the blocking findings of the round that blocked as
-   `{round, id}` rows and keeps every path inside the approved area. Those findings are the rows
+   `{round, id}` rows and keeps every path inside the approved area and off the `contextPaths` of the
+   sealed plan. Those findings are the rows
    `review.findings` holds, a confirmation the round answered `open` included, each with the round that
    left it. A manifest that does not name exactly those findings is refused there with
    `TICKET_INVALID`, and one that widens the approved area is refused with `TICKET_OUTSIDE_GOAL` and the
@@ -336,7 +338,9 @@ reach the body. [DO NOT] open a third cycle, a second plan or a refactor lane.
 produces the `verified` verdict. The committed range is measured against the union of the
 `allowedPaths` and `contextPaths` of every sealed step, never against one step's ticket, and a
 committed path the goal forbids is `DIFF_OUTSIDE_PATHS`. `M complete` then closes the run on its branch, from `verified` with
-a clean tree, with `code: null`. A run that publishes nothing ends here.
+a clean tree, with `code: null`. A run that publishes nothing ends here. A run whose manifest
+declared a publication operation closes only after every declared `push` and `open-pr` carries an
+executed or reconciled receipt; `complete` refuses with `INVALID_TRANSITION` while one is pending.
 
 ### 11. Publication
 

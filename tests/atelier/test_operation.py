@@ -2677,3 +2677,98 @@ def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tm
     detail = pending["guard"]["checks"][2]["detail"]
     printed = [line for line in detail.splitlines() if re.match(r"^pid \d+ at [\d.]+$", line)]
     assert len(printed) == 1, "T255: the recorded output is " + repr(detail)
+
+
+def test_complete_refuses_while_a_declared_publication_operation_is_pending(run, tmp_path, monkeypatch):
+    """atelier operation T265: complete refuses while a declared publication operation has no executed receipt"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t265-")
+    push, pull = published_operations()
+
+    pushing = verified_run(run, base, "push-only", (push,), remote=bare_remote(base, "push-only.git"))
+    git(pushing["repo"], "branch", "main", pushing["head"])
+    status, output, error = change(run, pushing["run"], "complete", request_id="W-2")
+    assert status == 1, "T265: complete exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "INVALID_TRANSITION", "T265: complete carries " + repr(code_of(output))
+    document = document_of(pushing["run"])
+    assert document["state"] == "verified", "T265: the refused close left " + repr(document["state"])
+    guard = document["receipts"][-1]["guard"]
+    failed = [entry for entry in guard["checks"] if entry["status"] == "failed"]
+    assert failed and failed[0]["name"] == "publication", "T265: the guard is " + repr(guard)
+    assert "O-P" in failed[0]["detail"], "T265: the pending id is " + repr(failed[0]["detail"])
+    status, output, error = open_document_operation(
+        run, pushing, push, "push-only-push.json", request_id="O-P"
+    )
+    assert status == 0, "T265: operation-open exited " + str(status) + ": " + repr(output)
+    status, output, error = decide(
+        run,
+        pushing,
+        "O-P",
+        allowing(base, "allow-push-only-push.json", operation_id="O-P"),
+        request_id="O-Q",
+    )
+    assert status == 0, "T265: operation-decide exited " + str(status) + ": " + repr(output)
+    status, output, error = execute(run, pushing, request_id="O-R2")
+    assert status == 0, "T265: operation-execute exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, pushing["run"], "complete", request_id="W-3")
+    assert status == 0, "T265: complete exited " + str(status) + ": " + repr(output)
+    assert document_of(pushing["run"])["state"] == "completed", (
+        "T265: the closed run is " + repr(document_of(pushing["run"])["state"])
+    )
+
+    both = verified_run(
+        run, base, "push-and-pr", (push, pull), remote=bare_remote(base, "push-and-pr.git")
+    )
+    git(both["repo"], "branch", "main", both["head"])
+    status, output, error = open_document_operation(
+        run, both, push, "push-and-pr-push.json", request_id="O-P"
+    )
+    assert status == 0, "T265: operation-open exited " + str(status) + ": " + repr(output)
+    status, output, error = decide(
+        run,
+        both,
+        "O-P",
+        allowing(base, "allow-push-and-pr-push.json", operation_id="O-P"),
+        request_id="O-Q",
+    )
+    assert status == 0, "T265: operation-decide exited " + str(status) + ": " + repr(output)
+    status, output, error = execute(run, both, request_id="O-R2")
+    assert status == 0, "T265: operation-execute exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, both["run"], "complete", request_id="W-3")
+    assert status == 1, "T265: complete exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "INVALID_TRANSITION", "T265: complete carries " + repr(code_of(output))
+    detail = document_of(both["run"])["receipts"][-1]["guard"]["checks"][-1]["detail"]
+    assert "O-1" in detail and "O-P" not in detail, "T265: the pending id is " + repr(detail)
+    assert document_of(both["run"])["state"] == "verified", (
+        "T265: the refused close left " + repr(document_of(both["run"])["state"])
+    )
+
+
+def test_a_commit_message_that_holds_the_operation_id_without_its_marker_never_counts_as_the_commit(tmp_path):
+    """atelier operation T266: a commit message holding the operation id without its bracket marker never counts as the commit"""
+    repo = str(tmp_path / "probe-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    write_text(os.path.join(repo, "notes.txt"), "base\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "commit", "-q", "-m", "chore: mention C-1 and the approved step [C-10] in the past")
+    base = git(repo, "rev-parse", "HEAD")
+    runner = machine.SubprocessGitRunner(repo)
+    operation = machine.Commit("C-1", "the approved step")
+    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
+    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
+    assert resolved.value == {"status": "absent", "head": None}, (
+        "T266: the substring match is " + repr(resolved.value)
+    )
+    os.makedirs(os.path.join(repo, "src"), exist_ok=True)
+    write_text(os.path.join(repo, "src", "example.py"), "def example():\n    return 1\n")
+    git(repo, "add", "src/example.py")
+    git(repo, "commit", "-q", "-m", "atelier: the approved step [C-1]")
+    head = git(repo, "rev-parse", "HEAD")
+    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
+    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
+    assert resolved.value["status"] == "present" and resolved.value["head"] == head, (
+        "T266: the marker commit is " + repr(resolved.value)
+    )

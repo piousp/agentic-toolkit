@@ -39,7 +39,9 @@ projection diff, so the budget cuts it whole and names it when it does not fit, 
   not the projection, `STORE_INCONSISTENT` for no sealed review or a linked `items.json` that is
   unlinked, unreadable or does not hash, `EVIDENCE_TOO_LARGE` over 48 KiB, `TOOL_REFUSED` for a body
   that still carries a residue after sanitization or one the guard cannot read), no base other than the registered
-  one, and no pull request yet for that branch. It opens one draft pull request from the run branch
+  one, and no pull request yet for that branch. The guard freezes the body and both its hashes,
+  `bodySha256` and `evidenceSha256`, and the opening and executed receipts carry `evidenceSha256`.
+  It opens one draft pull request from the run branch
   against that base, publishing the bytes the guard verified, and records its number and URL.
 - **rebase**, from `verified`: the run branch, a clean tree, the green final check and the approved
   base. It rebases, updates base and head, invalidates the review, returns the run to `guarded` and
