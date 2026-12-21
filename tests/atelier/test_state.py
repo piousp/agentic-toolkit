@@ -182,6 +182,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "attempts",
         "planDecision",
         "attempt",
+        "sealedAttempts",
         "review",
         "refactor",
         "pendingOperation",
@@ -715,6 +716,9 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
         dict(first_receipt, revision=2, requestId="R-3"),
     ]
     unmonotonic["revision"] = 2
+    without_sealed = {
+        key: entry for key, entry in healthy.items() if key != "sealedAttempts"
+    }
     corruptions = (
         ("malformed JSON", b"{ this is not json\n"),
         (
@@ -726,6 +730,14 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
             (json.dumps(dict(healthy, requestSha256="0" * 64), indent=2) + "\n").encode("utf-8"),
         ),
         ("non-monotonic receipts", (json.dumps(unmonotonic, indent=2) + "\n").encode("utf-8")),
+        (
+            "missing sealed attempts",
+            (json.dumps(without_sealed, indent=2) + "\n").encode("utf-8"),
+        ),
+        (
+            "sealed attempts as an array",
+            (json.dumps(dict(healthy, sealedAttempts=[]), indent=2) + "\n").encode("utf-8"),
+        ),
     )
     for label, corrupt in corruptions:
         with open(document_path, "wb") as handle:
@@ -1391,6 +1403,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
         "attempts",
         "planDecision",
         "attempt",
+        "sealedAttempts",
         "review",
         "refactor",
         "pendingOperation",

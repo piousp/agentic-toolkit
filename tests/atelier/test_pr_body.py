@@ -888,7 +888,7 @@ def test_the_ledger_and_artifact_invariants_of_a_verified_run_are_refused(run, t
     refused(document, "INVALID_TRANSITION", "a run whose state is not verified")
 
     refused([], "STORE_INCONSISTENT", "a document that is not a JSON object")
-    for key in ("repo", "workspace", "request", "attempts", "attempt", "review"):
+    for key in ("repo", "workspace", "request", "attempts", "attempt", "sealedAttempts", "review"):
         document = ledger()
         document.pop(key)
         refused(document, "STORE_INCONSISTENT", "a document without " + key)
@@ -2114,6 +2114,7 @@ def blocked_fix_ledger(commit_receipt):
     attempt["paths"] = ["src/example.py", "tests/atelier/test_pr_body.py"]
     attempt["commitReceipt"] = commit_receipt
     document["attempt"] = attempt
+    document["sealedAttempts"]["fix"] = copy_document(attempt)
     return document
 
 
@@ -2240,4 +2241,119 @@ def test_the_open_pr_operation_freezes_and_records_the_evidence_hash(run, tmp_pa
     executed = json.loads(output)
     assert executed["operation"]["evidenceSha256"] == reported["evidenceSha256"], (
         "T267: the executed receipt carries " + repr(executed["operation"])
+    )
+
+
+def test_a_ledger_that_carries_no_sealed_attempt_record_is_refused_by_the_projection(
+    tmp_path,
+):
+    """atelier pr body T313: a ledger that carries no sealed attempt record is refused by the projection"""
+    document = ledger()
+    document.pop("sealedAttempts")
+    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "no-sealed"))))
+    assert isinstance(built, pr_body.Failure), (
+        "T313: the ledger without sealed attempts projected a body: " + repr(built)
+    )
+    assert built.code == "STORE_INCONSISTENT", (
+        "T313: the ledger without sealed attempts carries " + repr(built.code)
+    )
+
+
+def test_the_repairs_section_names_the_repair_evidence_after_the_direct_fix_replaced_the_attempt(
+    run, tmp_path
+):
+    """atelier pr body T312: the repairs section names the repair evidence after the direct fix replaced the attempt"""
+    run_dir = open_run(blocked_fix_ledger(23), str(tmp_path / "sealed-repair"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T312: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    repairs = section_of(
+        read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8"), "repairs"
+    )
+    assert (
+        "repair 1 plan sha256: b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8"
+        in repairs
+    ), "T312: the repairs section is " + repr(repairs)
+    assert (
+        "repair 1 manifest sha256: 8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08"
+        in repairs
+    ), "T312: the repairs section is " + repr(repairs)
+    assert (
+        "repair 1 paths: skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py,"
+        " tests/atelier/test\\_pr\\_body.py"
+    ) in repairs, "T312: the repairs section is " + repr(repairs)
+    assert "repair 1 evidence: not recorded" not in repairs, (
+        "T312: the repairs section is " + repr(repairs)
+    )
+
+
+def test_the_ledger_of_a_committed_direct_fix_projects_over_a_registered_head_past_the_review(
+    run, tmp_path
+):
+    """atelier pr body T310: the ledger of a committed direct fix projects over a registered head past the review"""
+    document = blocked_fix_ledger(23)
+    fix = document["attempt"]
+    fix["baseHead"] = document["review"]["head"]
+    fix["commitHead"] = "4" * 40
+    document["sealedAttempts"]["fix"] = copy_document(fix)
+    document["repo"]["head"] = fix["commitHead"]
+    run_dir = open_run(document, str(tmp_path / "moved-head"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T310: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
+    blocking = section_of(text, "blocking findings")
+    assert "repaired findings: 2" in blocking, "T310: the section declares " + repr(blocking)
+    assert "pending findings: 0" in blocking, "T310: the section declares " + repr(blocking)
+
+
+def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(run, tmp_path):
+    """atelier pr body T311: a registered head that is not the commit of the sealed fix is refused"""
+    document = blocked_fix_ledger(23)
+    fix = document["attempt"]
+    fix["baseHead"] = document["review"]["head"]
+    fix["commitHead"] = "4" * 40
+    document["sealedAttempts"]["fix"] = copy_document(fix)
+    document["repo"]["head"] = fix["commitHead"]
+    boundary = open_run(document, str(tmp_path / "head-of-fix"))
+    status, output, error = call(run, boundary, "pr-body")
+    assert status == 0, (
+        "T311: pr-body over the head of the sealed fix exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    elsewhere = copy_document(document)
+    elsewhere["repo"]["head"] = "5" * 40
+    moved = open_run(elsewhere, str(tmp_path / "other-head"))
+    status, output, error = call(run, moved, "pr-body")
+    assert status == 2, (
+        "T311: pr-body over another head exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "STORE_INCONSISTENT", (
+        "T311: pr-body over another head carries " + repr(code_of(output))
+    )
+    uncommitted = copy_document(document)
+    uncommitted["sealedAttempts"]["fix"]["commitHead"] = None
+    missing = open_run(uncommitted, str(tmp_path / "no-commit-head"))
+    status, output, error = call(run, missing, "pr-body")
+    assert status == 2, (
+        "T311: pr-body without a commit head exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "STORE_INCONSISTENT", (
+        "T311: pr-body without a commit head carries " + repr(code_of(output))
     )

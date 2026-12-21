@@ -195,6 +195,14 @@ python3 scripts/refactor_machine.py <artifacts-dir> plan \
 Return the whole plan verbatim in the conversation, and never write it to disk. The machine records
 dispositions; the plan itself has one home, and that is the answer to the user.
 
+## In the atelier
+
+`pablo-atelier` is a caller that opens this cycle once per run, in `<run-dir>/refactor/`. It opens
+the stage between the commit of the last sealed step and `review-start`, and never after a repair.
+The four states of the machine run unchanged in that directory, the selection is the decision
+seat's under the `refactor` threshold family, and the stage's closure is its own committed attempt,
+not the run's open one.
+
 ## Rejections
 
 A rejection is a stop, never a warning to carry forward.

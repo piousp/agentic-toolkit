@@ -367,6 +367,15 @@ def _sealed_steps(document: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
     return tuple(step for step in steps if _is_record(step))
 
 
+def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[str, Any]]:
+    """Return the attempt record the run sealed under one kind, or None."""
+    records = document.get("sealedAttempts")
+    if not _is_record(records):
+        return None
+    record = records.get(kind)
+    return record if _is_record(record) else None
+
+
 def _step_item(step: Mapping[str, Any]) -> str:
     """Return one sealed step as one item: its number and its seam, then its ticket."""
     ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
@@ -510,13 +519,9 @@ def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
         return None
     raw = review.get("findings")
     findings = tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
-    attempt = document["attempt"]
-    status = (
-        "repaired"
-        if attempt.get("kind") == "fix" and bool(attempt.get("commitReceipt"))
-        else "pending"
-    )
-    repaired = status == "repaired"
+    fix = _sealed_attempt(document, "fix")
+    repaired = fix is not None and bool(fix.get("commitReceipt"))
+    status = "repaired" if repaired else "pending"
     items = [
         "pending findings: " + _text(0 if repaired else len(findings)),
         "repaired findings: " + _text(len(findings) if repaired else 0),
@@ -545,7 +550,8 @@ def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
 
 def _repairs_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the single repair cycle and of the direct fix, each one or `none (0)`."""
-    attempt = document["attempt"]
+    repair = _sealed_attempt(document, "repair")
+    fix = _sealed_attempt(document, "fix")
     items: List[str] = []
     if _first_advancing(document, "repair-open", 1) is None:
         items.append("repair 1: none (0)")
@@ -566,11 +572,11 @@ def _repairs_section(document: Mapping[str, Any]) -> Section:
                     else "not recorded"
                 )
             )
-        if attempt.get("kind") == "repair":
-            reports = attempt.get("reportSha256s")
-            paths = attempt.get("paths")
-            items.append("repair 1 plan sha256: " + inline(attempt.get("planSha256")))
-            items.append("repair 1 manifest sha256: " + inline(attempt.get("manifestSha256")))
+        if repair is not None:
+            reports = repair.get("reportSha256s")
+            paths = repair.get("paths")
+            items.append("repair 1 plan sha256: " + inline(repair.get("planSha256")))
+            items.append("repair 1 manifest sha256: " + inline(repair.get("manifestSha256")))
             items.append(
                 "repair 1 reports: "
                 + inline(", ".join(reports) if isinstance(reports, list) and reports else "none")
@@ -586,9 +592,9 @@ def _repairs_section(document: Mapping[str, Any]) -> Section:
         items.append("direct fix: none (0)")
     else:
         items.append("direct fix started: revision " + _text(started.get("revision")))
-        if attempt.get("kind") == "fix":
-            paths = attempt.get("paths")
-            items.append("direct fix manifest sha256: " + inline(attempt.get("manifestSha256")))
+        if fix is not None:
+            paths = fix.get("paths")
+            items.append("direct fix manifest sha256: " + inline(fix.get("manifestSha256")))
             items.append(
                 "direct fix paths: "
                 + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
@@ -724,7 +730,7 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
             "STORE_INCONSISTENT",
             "the run is verified with the verdict " + _text(document.get("verdict")),
         )
-    for key in ("repo", "workspace", "request", "attempts", "attempt", "review"):
+    for key in ("repo", "workspace", "request", "attempts", "attempt", "sealedAttempts", "review"):
         if not _is_record(document.get(key)):
             return Failure("STORE_INCONSISTENT", "the run document carries no " + key)
     if not isinstance(document.get("runId"), str) or document.get("runId") == "":
@@ -743,13 +749,21 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
         return Failure("STORE_INCONSISTENT", "the run document carries no guard receipt")
     review = document["review"]
     if review.get("head") != repo.get("head"):
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the sealed review read the head "
-            + _text(review.get("head"))
-            + " and the run registered "
-            + str(repo.get("head")),
+        fix = _sealed_attempt(document, "fix")
+        committed = (
+            fix is not None
+            and bool(fix.get("commitReceipt"))
+            and fix.get("baseHead") == review.get("head")
+            and fix.get("commitHead") == repo.get("head")
         )
+        if not committed:
+            return Failure(
+                "STORE_INCONSISTENT",
+                "the sealed review read the head "
+                + _text(review.get("head"))
+                + " and the run registered "
+                + str(repo.get("head")),
+            )
     if review.get("base") != workspace.get("baseCommit"):
         return Failure(
             "STORE_INCONSISTENT",

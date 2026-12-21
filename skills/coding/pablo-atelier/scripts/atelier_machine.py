@@ -144,6 +144,7 @@ RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "attempts",
     "planDecision",
     "attempt",
+    "sealedAttempts",
     "review",
     "refactor",
     "pendingOperation",
@@ -486,6 +487,7 @@ def initial_document(
         "attempts": {name: 0 for name in ATTEMPT_COUNTER_KEYS},
         "planDecision": None,
         "attempt": None,
+        "sealedAttempts": {},
         "review": None,
         "refactor": None,
         "pendingOperation": None,
@@ -1148,6 +1150,13 @@ def validate_document(value: Any) -> List[str]:
     for key in ("planDecision", "attempt", "review", "pendingOperation"):
         if value.get(key) is not None and not _is_record(value.get(key)):
             details.append(key + " must be a JSON object or null")
+    sealed_attempts = value.get("sealedAttempts")
+    if not _is_record(sealed_attempts):
+        details.append("sealedAttempts must be a JSON object")
+    else:
+        for kind, record in sealed_attempts.items():
+            if not _is_record(record):
+                details.append("sealedAttempts." + str(kind) + " must be a JSON object")
     _validate_refactor(value.get("refactor"), details)
     verdict = value.get("verdict")
     if verdict is not None and verdict not in VERDICTS:
@@ -1549,6 +1558,19 @@ def repository_paths(value: Any) -> Tuple[str, ...]:
     return tuple(path for path in value if isinstance(path, str) and is_safe_repository_path(path))
 
 
+def declared_paths(value: Any, label: str) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the repository paths a declared path list holds, or the rejection that refuses it."""
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+        return Failure("TICKET_INVALID", label + " must be an array of strings")
+    paths = tuple(value)
+    if len(set(paths)) != len(paths):
+        return Failure("TICKET_INVALID", label + " must not repeat a path")
+    for path in paths:
+        if not is_safe_repository_path(path):
+            return Failure("TICKET_INVALID", label + " escapes the repository: " + path)
+    return Pass(paths)
+
+
 def sealed_plan_length(document: Mapping[str, Any]) -> int:
     """Return how many steps the sealed plan declares."""
     request = document.get("request")
@@ -1692,6 +1714,11 @@ def commit_transition(
     updated: Dict[str, Any] = dict(document)
     if updates is not None:
         updated.update(updates)
+        sealed = updates.get("attempt")
+        if _is_record(sealed) and isinstance(sealed.get("kind"), str):
+            records = dict(document.get("sealedAttempts") or {})
+            records[sealed["kind"]] = sealed
+            updated["sealedAttempts"] = records
     receipt = build_receipt(
         request_id,
         payload_sha256,
@@ -1804,6 +1831,7 @@ def attempt_document(
         "seam": seam,
         "reportSha256s": [],
         "commitReceipt": None,
+        "commitHead": None,
         "diffSha256": None,
         "paths": [],
         "steps": steps,
@@ -2174,6 +2202,15 @@ def guard_evidence(name: str, receipt: GuardReceipt) -> Mapping[str, Any]:
     }
 
 
+def sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[str, Any]]:
+    """Return the attempt record the run sealed under one kind, or None."""
+    records = document.get("sealedAttempts")
+    if not _is_record(records):
+        return None
+    record = records.get(kind)
+    return record if _is_record(record) else None
+
+
 def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the reference a receipt makes to the attempt it names."""
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
@@ -2480,13 +2517,8 @@ def refactor_closed(document: Mapping[str, Any]) -> bool:
         return False
     if stage.get("status") == "empty":
         return True
-    attempt = document.get("attempt")
-    return (
-        stage.get("status") == "planned"
-        and _is_record(attempt)
-        and attempt.get("kind") == "refactor"
-        and bool(attempt.get("commitReceipt"))
-    )
+    attempt = sealed_attempt(document, "refactor")
+    return attempt is not None and bool(attempt.get("commitReceipt"))
 
 
 def refactor_dir(run_dir: str) -> str:
@@ -4084,12 +4116,20 @@ def fix_ticket(value: Any) -> Union[Pass[Ticket], Failure]:
             return Failure(
                 "TICKET_INVALID", "the fix manifest step.ticket." + key + " must be a non-empty string"
             )
-    allowed = repository_paths(value.get("allowedPaths"))
-    if not allowed:
+    allowed = declared_paths(
+        value.get("allowedPaths"), "the fix manifest step.ticket.allowedPaths"
+    )
+    if isinstance(allowed, Failure):
+        return allowed
+    if not allowed.value:
         return Failure(
             "TICKET_INVALID", "the fix manifest step.ticket names no allowed path"
         )
-    context = repository_paths(value.get("contextPaths"))
+    context = declared_paths(
+        value.get("contextPaths"), "the fix manifest step.ticket.contextPaths"
+    )
+    if isinstance(context, Failure):
+        return context
     check = parse_ticket_check(canonical_json(value.get("check")))
     if isinstance(check, Failure):
         return Failure(
@@ -4101,8 +4141,8 @@ def fix_ticket(value: Any) -> Union[Pass[Ticket], Failure]:
             str(value["title"]),
             str(value["objective"]),
             str(value["testIntent"]),
-            allowed,
-            context,
+            allowed.value,
+            context.value,
             check.value,
         )
     )
@@ -4170,8 +4210,8 @@ def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
         return scope
     allowed: List[Tuple[str, ...]] = [scope.value.allowedPaths]
     context: List[Tuple[str, ...]] = [scope.value.contextPaths]
-    attempt = document.get("attempt")
-    if _is_record(attempt) and attempt.get("kind") == REFACTOR_KIND:
+    attempt = sealed_attempt(document, REFACTOR_KIND)
+    if attempt is not None:
         ticket = attempt_ticket(attempt)
         if isinstance(ticket, Failure):
             return ticket
@@ -6159,11 +6199,13 @@ def refactor_candidates_file(rows: Sequence[Mapping[str, Any]]) -> DiffFile:
     return DiffFile(REFACTOR_CANDIDATES_FILE, refactor_candidates_text(rows))
 
 
-def refactor_range_files(diff_spec: str, git: GitRunner) -> Tuple[DiffFile, ...]:
-    """Return one diff file per file the committed range changed, whole."""
+def refactor_range_files(
+    diff_spec: str, git: GitRunner
+) -> Union[Pass[Tuple[DiffFile, ...]], Failure]:
+    """Return one diff file per file the committed range changed, or the rejection that names the git failure."""
     listed = git_text(git, ("diff", "--name-only", "--no-ext-diff", diff_spec))
     if isinstance(listed, Failure):
-        return ()
+        return listed
     files: List[DiffFile] = []
     for path in sorted(name for name in listed.value.split("\n") if name):
         shown = git.run(
@@ -6180,7 +6222,7 @@ def refactor_range_files(diff_spec: str, git: GitRunner) -> Tuple[DiffFile, ...]
         )
         if shown.status == 0 and shown.stdout:
             files.append(DiffFile(path, shown.stdout))
-    return tuple(files)
+    return Pass(tuple(files))
 
 
 def refactor_questions(
@@ -7782,9 +7824,21 @@ def refactor_decide_locked(
             )
     files = (refactor_candidates_file(rows),)
     if pass_number == 2:
-        files = files + refactor_range_files(
+        ranged = refactor_range_files(
             str(stage["diffSpec"]), SubprocessGitRunner(document["repo"]["dir"])
         )
+        if isinstance(ranged, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-decide",
+                ranged.code,
+                ranged.detail,
+                created_at,
+            )
+        files = files + ranged.value
     questions = pass_questions(refactor_questions(open_ids, rows), previous, files, pass_number)
     projected = refactor_state(
         document, str(stage["diffSpec"]), files, admitted.value.budget, questions, pass_number
@@ -9440,6 +9494,7 @@ def operation_updates(
         if _is_record(attempt):
             sealed = dict(attempt)
             sealed["commitReceipt"] = request_id
+            sealed["commitHead"] = post.get("head")
             updates["attempt"] = sealed
         state = "guarded"
     elif isinstance(operation, Rebase):

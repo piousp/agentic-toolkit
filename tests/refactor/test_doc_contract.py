@@ -69,6 +69,29 @@ def select_problems():
     return found
 
 
+def atelier_problems():
+    """One line per claim about the atelier stage the cycle's documents break, nothing when they hold."""
+    found = []
+    skill = text_of(CYCLE / "SKILL.md")
+    body = section(skill, "## In the atelier")
+    if not body:
+        found.append("SKILL.md: no ## In the atelier section")
+    else:
+        for needle in (
+            "once per run",
+            "the commit of the last sealed step",
+            "`review-start`",
+            "never after a repair",
+        ):
+            if needle not in body:
+                found.append(f"SKILL.md: ## In the atelier does not name {needle}")
+    atelier = skill.find("\n## In the atelier\n")
+    rejections = skill.find("\n## Rejections\n")
+    if atelier > rejections:
+        found.append("SKILL.md: ## In the atelier does not sit before ## Rejections")
+    return found
+
+
 def planner_problems():
     """One line per claim about the reason a candidate stayed out the planner documents break."""
     found = []
@@ -94,5 +117,12 @@ def test_pablo_refactor_selects_by_the_seat_and_names_no_human_step_in_its_cycle
 def test_refactor_planner_retires_the_human_selection_reason():
     """refactor-planner retires the human-selection reason"""
     found = planner_problems()
+
+    assert not found, " | ".join(found)
+
+
+def test_pablo_refactor_publishes_the_one_atelier_stage_that_runs_before_the_review_and_never_after_a_repair():
+    """pablo-refactor publishes the one atelier stage that runs before the review and never after a repair"""
+    found = atelier_problems()
 
     assert not found, " | ".join(found)

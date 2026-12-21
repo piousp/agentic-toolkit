@@ -1,5 +1,6 @@
 """Cases for the S5 configuration and the recorded check tail of pablo-atelier."""
 
+import hashlib
 import json
 import os
 import re
@@ -559,8 +560,15 @@ def test_the_refactor_threshold_variable_sets_the_frozen_family(run, tmp_path):
     )
 
 
-def test_a_frozen_configuration_that_carries_seven_families_is_refused(run, tmp_path):
-    """atelier state T271: a frozen configuration that carries seven families is refused"""
+def canonical_text(value):
+    """Return one value as the canonical JSON the machine reads and hashes."""
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def test_a_frozen_configuration_of_seven_families_is_refused_by_the_family_check(run, tmp_path):
+    """atelier state T271: a frozen configuration of seven families is refused by the family check"""
     base = str(tmp_path)
     repo, plan_path, request_path, goal_path = prepared_request(base)
     run_dir = os.path.join(base, "run")
@@ -577,18 +585,12 @@ def test_a_frozen_configuration_that_carries_seven_families_is_refused(run, tmp_
     for block in (frozen["config"], frozen["sealed"]["config"]):
         del block["thresholds"]["refactor"]
     with open(path, "wb") as handle:
-        handle.write(
-            (
-                json.dumps(
-                    frozen,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                    allow_nan=False,
-                )
-                + "\n"
-            ).encode("utf-8")
-        )
+        handle.write((canonical_text(frozen) + "\n").encode("utf-8"))
+    document = document_of(run_dir)
+    document["receipts"][0]["payloadSha256"] = hashlib.sha256(
+        canonical_text(frozen["sealed"]).encode("utf-8")
+    ).hexdigest()
+    write_json(os.path.join(run_dir, "run.json"), document)
     status, output, error = machine_run(
         run,
         run_dir,
@@ -610,6 +612,10 @@ def test_a_frozen_configuration_that_carries_seven_families_is_refused(run, tmp_
         + " and "
         + repr(error)
     )
-    assert refusal_code(output) == "STORE_INCONSISTENT", (
-        "T271: the next decision refused with " + repr(refusal_code(output))
+    code, detail = refusal(output)
+    assert code == "STORE_INCONSISTENT", (
+        "T271: the next decision refused with " + repr(code)
+    )
+    assert "ATELIER_DECISION_THRESHOLD_REFACTOR" in detail, (
+        "T271: the refusal detail reads " + repr(detail)
     )

@@ -2656,3 +2656,52 @@ def test_an_analyst_row_settles_the_selection_and_an_unverified_one_parks_the_ru
         "selected": ["RF-1", "RF-2"],
         "not_selected": [],
     }, "T281: the human approval settled " + repr(document["refactor"]["selection"])
+
+
+def test_the_second_selection_pass_is_refused_when_the_range_cannot_be_read(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T305: the second selection pass is refused when the range cannot be read"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    grows = committed_attempt(run, escalated_run(run, monkeypatch, base, "grows"), base)
+    refactor_stage(run, grows, refactor_rows())
+    status, output, error = refactor_decide(
+        run, grows, "refactor-response-uncertain.json", "1", "F-3"
+    )
+    assert status == 1, (
+        "T305: the uncertain first pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T305: the uncertain first pass carries " + repr(code_of(output))
+    )
+    before = document_of(grows["run"])
+    spent = before["attempts"]["decision"]
+    assert before["refactor"]["decision"]["escalation"]["stage"] == "pass-2", (
+        "T305: the uncertain first pass left the escalation at "
+        + repr(before["refactor"]["decision"]["escalation"]["stage"])
+    )
+    os.rename(os.path.join(grows["repo"], ".git"), os.path.join(grows["repo"], ".git-moved"))
+    status, output, error = refactor_decide(
+        run, grows, "refactor-response-uncertain.json", "2", "F-4"
+    )
+    assert status == 1, (
+        "T305: the unreadable second pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "WORKSPACE_MISMATCH", (
+        "T305: the unreadable second pass carries " + repr(code_of(output))
+    )
+    assert "git diff --name-only" in (reason_of(output) or ""), (
+        "T305: the refusal reason reads " + repr(reason_of(output))
+    )
+    document = document_of(grows["run"])
+    assert document["state"] == "refactor-open", (
+        "T305: the refusal left the run in " + repr(document["state"])
+    )
+    assert document["refactor"]["decision"]["escalation"]["stage"] == "pass-2", (
+        "T305: the refusal left the escalation at "
+        + repr(document["refactor"]["decision"]["escalation"]["stage"])
+    )
+    assert document["attempts"]["decision"] == spent, (
+        "T305: the refused second pass spent " + repr(document["attempts"])
+    )
