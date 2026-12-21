@@ -7553,34 +7553,48 @@ def probe_commit(
     document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return what the post-state of a commit says: its one commit, its absence, or nothing readable."""
-    found = git.run(("log", "--fixed-strings", "--grep=" + operation.operationId, "--format=%H"))
+    marker = "[" + operation.operationId + "]"
+    found = git.run(("log", "--fixed-strings", "--grep=" + marker, "--format=%H"))
     if found.status != 0:
         return Failure("WORKSPACE_MISMATCH", "git log exited " + str(found.status) + ": " + found.stderr.strip())
     commits = [line for line in found.stdout.split("\n") if line]
     if not commits:
         return Pass({"status": "absent", "head": None})
-    if len(commits) > 1:
-        return Pass({"status": "unknown", "head": commits[0], "count": len(commits)})
-    parent = git.run(("rev-parse", commits[0] + "^"))
+    exact: List[str] = []
+    for commit in commits:
+        subject = git.run(("log", "-1", "--format=%s", commit))
+        if subject.status != 0:
+            return Failure(
+                "WORKSPACE_MISMATCH",
+                "git log exited " + str(subject.status) + ": " + subject.stderr.strip(),
+            )
+        if subject.stdout.strip().endswith(" " + marker):
+            exact.append(commit)
+    if not exact:
+        return Pass({"status": "absent", "head": None})
+    if len(exact) > 1:
+        return Pass({"status": "unknown", "head": exact[0], "count": len(exact)})
+    commit = exact[0]
+    parent = git.run(("rev-parse", commit + "^"))
     if parent.status != 0:
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     if parent.stdout.strip() != frozen.get("base"):
-        return Pass({"status": "unknown", "head": commits[0]})
-    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commits[0]))
+        return Pass({"status": "unknown", "head": commit})
+    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commit))
     if isinstance(touched, Failure):
         return touched
     named = tuple(path for path in touched.value.split("\n") if path)
     if tuple(sorted(named)) != tuple(sorted(frozen.get("paths", ()))):
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     status = repository_status(git)
     if isinstance(status, Failure):
         return status
     if status.value != "":
-        return Pass({"status": "unknown", "head": commits[0]})
+        return Pass({"status": "unknown", "head": commit})
     return Pass(
         {
             "status": "present",
-            "head": commits[0],
+            "head": commit,
             "parent": parent.stdout.strip(),
             "paths": list(frozen.get("paths", ())),
         }

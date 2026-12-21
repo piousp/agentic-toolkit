@@ -260,8 +260,9 @@ python3 scripts/atelier_machine.py <run-dir> operation-decide --pass 1 --request
 python3 scripts/atelier_machine.py <run-dir> operation-execute --request-id C-3 --expected-revision N
 ```
 
-`--kind commit` builds the message from the open step and carries the operation id, which is what
-the recovery probe looks for. Its commit receipt is what admits the next step of the plan.
+`--kind commit` builds the message from the open step and carries the operation id as the bracketed
+marker `[<operationId>]` its subject ends with, which is what the recovery probe matches exactly. Its
+commit receipt is what admits the next step of the plan.
 `operation-open` refuses a red guard before any question is asked. Each of
 the three commands takes the revision the previous receipt printed, never the one it started with.
 

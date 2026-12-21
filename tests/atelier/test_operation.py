@@ -2742,3 +2742,33 @@ def test_complete_refuses_while_a_declared_publication_operation_is_pending(run,
     assert document_of(both["run"])["state"] == "verified", (
         "T265: the refused close left " + repr(document_of(both["run"])["state"])
     )
+
+
+def test_a_commit_message_that_holds_the_operation_id_without_its_marker_never_counts_as_the_commit(tmp_path):
+    """atelier operation T266: a commit message holding the operation id without its bracket marker never counts as the commit"""
+    repo = str(tmp_path / "probe-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    write_text(os.path.join(repo, "notes.txt"), "base\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "commit", "-q", "-m", "chore: mention C-1 and the approved step [C-10] in the past")
+    base = git(repo, "rev-parse", "HEAD")
+    runner = machine.SubprocessGitRunner(repo)
+    operation = machine.Commit("C-1", "the approved step")
+    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
+    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
+    assert resolved.value == {"status": "absent", "head": None}, (
+        "T266: the substring match is " + repr(resolved.value)
+    )
+    os.makedirs(os.path.join(repo, "src"), exist_ok=True)
+    write_text(os.path.join(repo, "src", "example.py"), "def example():\n    return 1\n")
+    git(repo, "add", "src/example.py")
+    git(repo, "commit", "-q", "-m", "atelier: the approved step [C-1]")
+    head = git(repo, "rev-parse", "HEAD")
+    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
+    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
+    assert resolved.value["status"] == "present" and resolved.value["head"] == head, (
+        "T266: the marker commit is " + repr(resolved.value)
+    )
