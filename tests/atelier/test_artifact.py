@@ -491,7 +491,10 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
     # A needle is a phrase of the runbook, not a byte sequence of one of its lines: both sides are read
     # with their runs of whitespace collapsed, so a re-wrap of a sentence keeps the case green while a
     # reworded one still reddens it.
-    flat_skill_text = " ".join(skill_text.split())
+    reference_texts = [
+        text_of(path) for path in sorted(glob.glob(os.path.join(str(skill), "references", "*.md")))
+    ]
+    flat_skill_text = " ".join(" ".join([skill_text] + reference_texts).split())
     for needle in required:
         assert " ".join(needle.split()) in flat_skill_text, (
             "T57: the skill does not carry " + repr(needle)
@@ -507,6 +510,10 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
     expected = {
         "README.md",
         "SKILL.md",
+        "references/configuration.md",
+        "references/decision-seat.md",
+        "references/operations.md",
+        "references/pr-body.md",
         "scripts/atelier_decision.py",
         "scripts/atelier_goal.py",
         "scripts/atelier_kernel.py",
