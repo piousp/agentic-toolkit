@@ -3834,3 +3834,328 @@ def test_a_selection_that_keeps_nothing_closes_the_refactor_stage_and_admits_the
     assert document["review"]["objective"] == ctx["head"] + ".." + ctx["commit"], (
         "T282: the review reads " + repr(document["review"]["objective"])
     )
+
+
+def refactor_selected(run, ctx, request_id="F"):
+    """Open the refactor stage of a guarded run, seal its candidate block and select one of its rows."""
+    refactor_sealed(run, ctx, candidate_rows(), request_id=request_id)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id=request_id + "-decide",
+    )
+    assert status == 0, (
+        "refactor-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def refactor_manifest(
+    run,
+    ctx,
+    path,
+    plan_fixture="workflow-refactor-plan.md",
+    allowed=("src",),
+    check_argv=("python3", "-V"),
+    dispatch="mode: refactor",
+    number=1,
+):
+    """A refactor manifest of the shape the run request has, based on the head the plan starts from."""
+    plan = read_bytes(str(FIXTURES / plan_fixture))
+    write_json(
+        path,
+        plan_request(
+            hashlib.sha256(plan).hexdigest(),
+            ctx["goalSha256"],
+            git(ctx["repo"], "rev-parse", "HEAD"),
+            [intent_step(number, allowed, check_argv, dispatch=dispatch)],
+            (),
+            "run-workflow",
+        ),
+    )
+    return path
+
+
+def test_a_refactor_plan_seals_its_steps_in_the_refactor_mode_only(run, tmp_path):
+    """atelier workflow T283: a refactor plan seals its steps in the refactor mode only"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    plan = str(FIXTURES / "workflow-refactor-plan.md")
+    tdd = refactor_manifest(
+        run, ctx, os.path.join(ctx["base"], "refactor-tdd.json"), dispatch="mode: tdd"
+    )
+    status, output, error = change(
+        run, ctx["run"], "refactor-plan", "--plan", plan, "--manifest", tdd, request_id="F-4"
+    )
+    assert status == 1, (
+        "T283: the tdd refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T283: the tdd refactor plan carries " + repr(printed_code(output))
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open" and document["attempt"]["kind"] == "implementation", (
+        "T283: the refused refactor plan left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["attempt"])
+    )
+    refactoring = refactor_manifest(run, ctx, os.path.join(ctx["base"], "refactor-mode.json"))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        plan,
+        "--manifest",
+        refactoring,
+        request_id="F-5",
+    )
+    assert status == 0, (
+        "T283: the refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    attempt = document["attempt"]
+    assert document["state"] == "refactor-dispatched", (
+        "T283: the refactor plan left the run in " + repr(document["state"])
+    )
+    assert attempt["kind"] == "refactor" and attempt["number"] == 1, (
+        "T283: the refactor attempt reads " + repr(attempt)
+    )
+    assert attempt["planSha256"] == hashlib.sha256(read_bytes(plan)).hexdigest(), (
+        "T283: the refactor attempt carries " + repr(attempt["planSha256"])
+    )
+    assert attempt["manifestSha256"] == hashlib.sha256(read_bytes(refactoring)).hexdigest(), (
+        "T283: the refactor attempt carries " + repr(attempt["manifestSha256"])
+    )
+    assert document["refactor"]["status"] == "planned", (
+        "T283: the refactor stage reads " + repr(document["refactor"])
+    )
+
+
+def test_a_refactor_step_outside_the_union_of_the_sealed_plan_steps_is_refused(run, tmp_path):
+    """atelier workflow T284: a refactor step outside the union of the sealed plan steps is refused"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src", "other"), (), [("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T284: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    refactor_selected(run, ctx)
+    manifest = refactor_manifest(
+        run, ctx, os.path.join(base, "refactor-other.json"), allowed=("other/x.py",)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        str(FIXTURES / "workflow-refactor-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T284: the widened refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T284: the widened refactor plan carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "other/x.py" in receipt["reason"], (
+        "T284: the widened refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open", (
+        "T284: the widened refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T284: the widened refactor plan dispatched " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_allows(
+    run, tmp_path
+):
+    """atelier workflow T285: a refactor step on a goal forbidden path is refused whatever its union allows"""
+    base = str(tmp_path)
+    ctx = open_run(run, base, allowed=("src/one.py",), area=("src",))
+
+    # The pair the refactor plan has to be refused over is a sealed step whose directory holds a
+    # goal forbidden path, and init refuses that pair, so the case writes it into the run document.
+    document = document_of(ctx["run"])
+    goal = goal_bytes(("src",), ("python3", "-V"), forbidden=("src/sealed.py",))
+    document["goalText"] = goal.decode("utf-8")
+    document["goalSha256"] = hashlib.sha256(goal).hexdigest()
+    document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    document["request"]["steps"][0]["ticket"]["allowedPaths"] = ["src"]
+    document["requestSha256"] = machine.request_sha256(document["request"])
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    ctx["goalSha256"] = document["goalSha256"]
+
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T285: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    refactor_selected(run, ctx)
+    manifest = refactor_manifest(
+        run, ctx, os.path.join(base, "refactor-forbidden.json"), allowed=("src/sealed.py",)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        str(FIXTURES / "workflow-refactor-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T285: the forbidden refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T285: the forbidden refactor plan carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "pathForbidden" in receipt["reason"], (
+        "T285: the forbidden refactor plan reasons " + repr(receipt["reason"])
+    )
+    assert "src/sealed.py" in receipt["reason"], (
+        "T285: the forbidden refactor plan blames " + repr(receipt["reason"])
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open" and document["attempt"]["kind"] == "implementation", (
+        "T285: the forbidden refactor plan left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["attempt"])
+    )
+
+
+def test_the_refactor_attempt_is_guarded_and_its_commit_admits_the_review(run, tmp_path):
+    """atelier workflow T286: the refactor attempt is guarded and its commit admits the review"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    manifest = refactor_manifest(run, ctx, os.path.join(ctx["base"], "refactor-mode.json"))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        str(FIXTURES / "workflow-refactor-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 0, (
+        "T286: the refactor plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n\n\ndef base():\n    return 0\n")
+    status, output, error = change(
+        run, ctx["run"], "guard", "--scope", "attempt", request_id="G-R1"
+    )
+    assert status == 0, (
+        "T286: the refactor guard exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded", (
+        "T286: the refactor guard left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "refactor", (
+        "T286: the guarded attempt reads " + repr(document["attempt"])
+    )
+    assert document["attempt"]["paths"] == ["src/example.py"], (
+        "T286: the refactor guard measured " + repr(document["attempt"]["paths"])
+    )
+    commit = commit_attempt(run, ctx, "WF-COMMIT-R1")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T286: the review after the refactor exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "review-open", (
+        "T286: the review after the refactor left the run in " + repr(document["state"])
+    )
+    assert document["review"]["objective"] == ctx["head"] + ".." + commit, (
+        "T286: the review reads " + repr(document["review"]["objective"])
+    )
+    assert document["review"]["confirms"] == [] and document["review"]["round"] == 1, (
+        "T286: the first round reads " + repr(document["review"])
+    )
+
+
+def test_a_refactor_plan_that_dispatches_no_step_closes_the_stage(run, tmp_path):
+    """atelier workflow T287: a refactor plan that dispatches no step closes the stage"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    plan = str(FIXTURES / "workflow-refactor-plan.md")
+    status, output, error = change(run, ctx["run"], "refactor-plan", "--plan", plan, request_id="F-4")
+    assert status == 0, (
+        "T287: the stepless refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded", (
+        "T287: the stepless refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["refactor"]["status"] == "empty", (
+        "T287: the stepless refactor plan left the stage " + repr(document["refactor"])
+    )
+    assert document["refactor"]["planSha256"] == hashlib.sha256(read_bytes(plan)).hexdigest(), (
+        "T287: the stepless refactor plan sealed " + repr(document["refactor"]["planSha256"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T287: the stepless refactor plan dispatched " + repr(document["attempt"])
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T287: the review after the stepless stage exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "review-open" and document["review"]["round"] == 1, (
+        "T287: the review left the run in " + repr(document["state"])
+    )

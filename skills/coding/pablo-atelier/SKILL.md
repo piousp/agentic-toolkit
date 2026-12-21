@@ -127,6 +127,7 @@ the document.
 | `M refactor-open` | open the refactor stage once, between the commit of the last sealed step and the review, sealing its directory and the selector of the committed range |
 | `M refactor-detect --candidates FILE` | seal the candidate block the refactor cycle detected over that selector; an empty block closes the stage and admits the review |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the selection of the sealed candidate block, one question per candidate row under the `refactor` threshold family; the partition the labels spell is written to `<run-dir>/refactor/refactor-selection.json`, and a selection that keeps nothing closes the stage |
+| `M refactor-plan --plan FILE [--manifest FILE]` | seal the plan of the open refactor stage once the seat closed the selection: with a manifest, seal one attempt of kind `refactor` over the steps of that manifest, every one of them a `mode: refactor` dispatch whose paths stay inside the union of the sealed plan's `allowedPaths` and whose check is the goal one, and dispatch them to `code-implementer` one per step; without a manifest the plan dispatches no step and the stage closes with its `planSha256` sealed |
 | `M review-start` | seal the round, the head and the objective of the next review, once the refactor stage of the run is closed, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
@@ -244,6 +245,13 @@ Dispatch one step per dispatch and pass no other override. Keep the report verba
 `M implement-record --step N --report FILE`. A closed report carries the sections `State and evidence`,
 `Changed files`, `Flags and open questions` and `Not verified`, in that order, and one line stating
 the state it reached, `- Reached: DONE`. The script seals the report and never runs the agent again.
+
+The steps of the refactor plan are dispatched from the manifest that
+`M refactor-plan --plan FILE --manifest FILE` sealed, never from prose: every step of it is a dispatch
+in the refactor mode, handed to `code-implementer` with `mode: refactor` and one line confirming its
+seam as `seam confirmed: <seam>`, and the single attempt of kind `refactor` carries every step the
+refactor plan sealed. A refactor plan that dispatches no step closes the stage with only its
+`planSha256` sealed and no attempt.
 
 ### 6. Guards
 

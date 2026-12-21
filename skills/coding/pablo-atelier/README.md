@@ -150,6 +150,7 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M guard --scope attempt` | Measures the attempt against the union of the paths its sealed steps declare and against its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
 | `M refactor-open` | Seals the refactor stage once, from `guarded` with every sealed step committed and before any review round: its directory `<run-dir>/refactor/`, the selector `<baseCommit>..<head>` and the head it measured. |
 | `M refactor-detect --candidates FILE` | Seals the candidate block the refactor cycle detected over that selector, and closes the stage on an empty block so the review may open. |
+| `M refactor-plan --plan FILE [--manifest FILE]` | Seals the plan of the open refactor stage once the seat closed the selection: with a manifest, one attempt of kind `refactor` over its `mode: refactor` steps, held inside the union of the sealed plan's `allowedPaths`; without a manifest the stage closes and dispatches no step. |
 | `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed and the refactor stage is closed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |
