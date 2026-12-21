@@ -255,7 +255,7 @@ VERDICTS: Tuple[str, ...] = ("verified", "failed")
 
 TERMINAL_STATES: Tuple[str, ...] = ("completed", "failed")
 
-REPAIR_BUDGET: int = 2
+REVIEW_PASSES: int = 2
 
 PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
 
@@ -2901,6 +2901,22 @@ def review_start_locked(
             created_at,
             attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
         )
+    if document["attempts"]["review"] >= REVIEW_PASSES:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the run reviews in at most "
+            + str(REVIEW_PASSES)
+            + " passes, and "
+            + str(document["attempts"]["review"])
+            + " were sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
+        )
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
     sealed_steps = sealed_plan_length(document)
@@ -3650,28 +3666,6 @@ def review_record_locked(
             created_at,
             updates=updates,
         )
-    repairs = document["attempts"]["repair"]
-    if repairs >= REPAIR_BUDGET:
-        return commit_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "review-record",
-            "review-recorded",
-            "rejected",
-            "ATTEMPT_BUDGET_EXHAUSTED",
-            evidence.guard,
-            "the review of round "
-            + str(review["round"])
-            + " still blocks after "
-            + str(repairs)
-            + " repair cycle(s)",
-            evidence.paths,
-            created_at,
-            updates=updates,
-            status=1,
-        )
     return commit_transition(
         run_dir,
         document,
@@ -3684,7 +3678,12 @@ def review_record_locked(
         evidence.guard,
         "the review of round "
         + str(review["round"])
-        + " blocks and a repair cycle is required",
+        + " blocks"
+        + (
+            " and its single repair cycle is required"
+            if review["round"] == 1
+            else " after the single repair cycle, so the direct fix of its blocking findings is required"
+        ),
         evidence.paths,
         created_at,
         updates=updates,
@@ -3718,7 +3717,7 @@ def dispatch_mode(dispatch: str) -> Optional[str]:
 def command_repair_open(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Open one of the two repair cycles of the run."""
+    """Open the single repair cycle of the run."""
     return with_lock(
         run_dir,
         lambda directory: repair_open_locked(directory, request_id, expected_revision, created_at),
@@ -3744,6 +3743,30 @@ def repair_open_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
+    round_number = review.get("round") if _is_record(review) else None
+    if round_number != 1:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "INVALID_TRANSITION",
+            "a repair cycle follows the blocked first pass, the sealed review is round "
+            + str(round_number),
+            created_at,
+        )
+    if document["attempts"]["repair"] >= 1:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "ATTEMPT_BUDGET_EXHAUSTED",
+            "the run already spent its single repair cycle",
+            created_at,
+        )
     if document["state"] != "review-recorded":
         return reject_transition(
             run_dir,
@@ -3753,21 +3776,6 @@ def repair_open_locked(
             "repair-open",
             "INVALID_TRANSITION",
             "a repair opens from review-recorded, the run is " + document["state"],
-            created_at,
-        )
-    if document["attempts"]["repair"] >= REPAIR_BUDGET:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-open",
-            "ATTEMPT_BUDGET_EXHAUSTED",
-            "the run already spent "
-            + str(document["attempts"]["repair"])
-            + " of "
-            + str(REPAIR_BUDGET)
-            + " repair cycles",
             created_at,
         )
     attempts = dict(document["attempts"])
@@ -9371,15 +9379,7 @@ def command_verify(
 
 def verify_admitted(document: Mapping[str, Any]) -> bool:
     """Return whether the run admits the final verification from the state it holds."""
-    if document["state"] == "review-clean":
-        return True
-    review = document["review"]
-    return (
-        document["state"] == "review-recorded"
-        and _is_record(review)
-        and review.get("gate") == "blocked"
-        and document["attempts"]["repair"] >= REPAIR_BUDGET
-    )
+    return document["state"] == "review-clean"
 
 
 def verify_locked(
@@ -9406,7 +9406,7 @@ def verify_locked(
             payload_sha256,
             "verify",
             "INVALID_TRANSITION",
-            "the final verification follows a clean review or a spent repair budget, the run is "
+            "the final verification follows a clean review, the run is "
             + document["state"],
             created_at,
         )
@@ -9748,7 +9748,7 @@ def build_parser() -> argparse.ArgumentParser:
     review_start = commands.add_parser("review-start", help="seal the next review of the run")
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work")
-    repair_open = commands.add_parser("repair-open", help="open one of the two repair cycles")
+    repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
     repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
     repair_start.add_argument("--plan", required=True, dest="plan")
     repair_start.add_argument("--manifest", required=True, dest="manifest")

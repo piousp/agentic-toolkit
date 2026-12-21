@@ -130,7 +130,7 @@ the document.
 | `M refactor-plan --plan FILE [--manifest FILE]` | seal the plan of the open refactor stage once the seat closed the selection: with a manifest, seal one attempt of kind `refactor` over the steps of that manifest, every one of them a `mode: refactor` dispatch whose paths stay inside the union of the sealed plan's `allowedPaths` and whose check is the goal one, and dispatch them to `code-implementer` one per step; without a manifest the plan dispatches no step and the stage closes with its `planSha256` sealed |
 | `M review-start` | seal the round, the head and the objective of the next review, once the refactor stage of the run is closed, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
-| `M repair-open` | open one of the two repair cycles |
+| `M repair-open` | open the single repair cycle, after the blocked first pass only |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
 | `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
 | `M verify` | take the objective verification again and produce `verified` |
@@ -317,11 +317,13 @@ the round that left it.
 
 ### 9. Repair
 
-A gate carrying a `BLOCK`, `HIGH` or `MEDIUM` item, or a verdict other than `PASS`, blocks. Then, in
+A gate carrying a `BLOCK`, `HIGH` or `MEDIUM` item, or a verdict other than `PASS`, blocks. The run
+reviews in at most two passes and opens one repair cycle, after the blocked first pass only. Then, in
 this order:
 
-1. `M repair-open` opens one cycle and counts it. At most two cycles exist; a third is refused with
-   `ATTEMPT_BUDGET_EXHAUSTED`.
+1. `M repair-open` opens the single cycle and counts it. A second cycle is refused with
+   `ATTEMPT_BUDGET_EXHAUSTED`, and so is a cycle for any round that is not the first pass, with
+   `INVALID_TRANSITION`.
 2. Dispatch `code-planner` with the mechanical findings report of the round and the frozen scope, and
    let it write one repair plan.
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
@@ -339,10 +341,9 @@ this order:
    blocking round left findings reads only the delta `<previous head>..<head>` and must answer those
    findings; a round whose blocking round left none reads the whole approved range and confirms nothing.
 
-After two repair cycles a gate that still blocks records the round at `review-recorded` with a rejected
-receipt and the code `ATTEMPT_BUDGET_EXHAUSTED`, the run keeps the rows it sealed at
-`review.findings`, and `M verify` admits that run, so the blocked gate closes the run and its findings
-reach the body. [DO NOT] open a third cycle, a second plan or a refactor lane.
+After the single repair cycle a gate that still blocks records the round at `review-recorded`, the run
+keeps the rows it sealed at `review.findings`, and the repair cycle is spent: [DO NOT] open a second
+cycle, a second plan or a third review pass.
 
 ### 10. Verify and close
 
@@ -391,7 +392,7 @@ Read [references/operations.md](references/operations.md) before `operation-open
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
 | the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |
-| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle; a gate still blocking after two repair cycles leaves the run at `review-recorded` with its sealed findings, and `verify` admits it |
+| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a second repair cycle once the single cycle is spent; a second pass that still blocks leaves the run at `review-recorded` with its sealed findings, and no third review pass opens |
 | a question is unresolved | `ANALYST_ROUND_PENDING` while the one extra analyst round is open, `DECISION_PENDING` with the `needsHuman` block after that round or on an `Unverified` row; the run never blocks waiting for a person, and never authorizes itself |
 | the plan leaves the goal, or the goal is not projected | `TICKET_OUTSIDE_GOAL` with the reason and the paths that left it, or `GOAL_INVALID`, before any run artifact exists; a schema-1 request is `SCHEMA_UNSUPPORTED` |
 | the coverage of the plan by the goal is not sealed | `DECISION_PENDING` while the question is open, `CONFIRMATION_DENIED` after a denial or for another goal or plan, and no baseline and no step opens |
