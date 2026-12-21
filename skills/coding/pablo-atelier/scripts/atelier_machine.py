@@ -3245,9 +3245,21 @@ def repair_start_locked(
                 created_at,
             )
         ticket = destination.get("ticket")
+        scope = plan_scope(document)
+        if isinstance(scope, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "repair-start",
+                scope.code,
+                scope.detail,
+                created_at,
+            )
         contained = contain_step(
             repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-            (),
+            scope.value.contextPaths,
             repaired.ticket.allowedPaths,
             repaired.ticket.check,
             goal.value.check,
@@ -6033,13 +6045,11 @@ def sealed_ticket_paths(
     steps = sealed_steps(document)
     if isinstance(steps, Failure):
         return steps
-    paths: List[str] = []
-    for row in steps.value:
-        ticket = row.get("ticket")
-        for path in repository_paths(ticket.get(key) if _is_record(ticket) else None):
-            if path not in paths:
-                paths.append(path)
-    return Pass(tuple(paths))
+    groups = tuple(
+        repository_paths(row.get("ticket").get(key) if _is_record(row.get("ticket")) else None)
+        for row in steps.value
+    )
+    return Pass(_union_paths(groups))
 
 
 def plan_extension_paths(document: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:

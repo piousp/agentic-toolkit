@@ -122,7 +122,7 @@ the document.
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
 | `M implement-start --step N` | seal the N-th approved step and print its dispatch verbatim |
 | `M implement-record --step N --report FILE` | seal a closed implementation report for the open step N |
-| `M guard --scope attempt` | measure the current attempt against the guards of its ticket |
+| `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
 | `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
@@ -315,7 +315,8 @@ this order:
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
    of it runs. The manifest has the run's own shape, names the same `runId`, declares a `tdd`
    dispatch, declares in `resolvedFindings` the blocking findings of the round that blocked as
-   `{round, id}` rows and keeps every path inside the approved area. Those findings are the rows
+   `{round, id}` rows and keeps every path inside the approved area and off the `contextPaths` of the
+   sealed plan. Those findings are the rows
    `review.findings` holds, a confirmation the round answered `open` included, each with the round that
    left it. A manifest that does not name exactly those findings is refused there with
    `TICKET_INVALID`, and one that widens the approved area is refused with `TICKET_OUTSIDE_GOAL` and the

@@ -463,6 +463,96 @@ def repair_cycle(run, ctx, base, round_number):
     return commit_attempt(run, ctx, "WF-COMMIT-R" + str(round_number))
 
 
+def two_step_plan_commits(run, base, label):
+    """Open a two-step plan, pass its baseline and commit each step on its own path."""
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        label + ": the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            label + ": step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            label
+            + ": the report of step "
+            + str(step)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            label
+            + ": the guard of step "
+            + str(step)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+    return ctx
+
+
+def two_step_repair_sealed(run, ctx, base, label, manifest_name, declared):
+    """One blocking round over the two committed steps and a repair manifest sealing both."""
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        label + ": review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        label + ": the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, label + ": repair-open exited " + str(status) + ": " + repr(output)
+    manifest = repair_manifest(
+        run, ctx, os.path.join(base, manifest_name), numbers=(1, 2), declared=declared
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        label + ": repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
+    )
+    assert status == 0, (
+        label + ": repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+
 def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_closed_report_replays(run, tmp_path):
     """atelier workflow T31: the implementation is dispatched after its opening transition and a closed report replays"""
     base = str(tmp_path)
@@ -2742,54 +2832,7 @@ def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
 def test_a_two_step_plan_with_its_own_paths_verifies_over_the_whole_plan_scope(run, tmp_path):
     """atelier workflow T201: a two-step plan with its own paths verifies over the whole plan scope"""
     base = str(tmp_path)
-    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
-    status, output, error = baseline_of(run, ctx)
-    assert status == 0, (
-        "T201: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    report = str(FIXTURES / "workflow-report-done.md")
-    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
-
-    # Each step writes the one path its own ticket allows and commits it.
-    for step, name in ((1, "one.py"), (2, "two.py")):
-        status, output, error = change(
-            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
-        )
-        assert status == 0, (
-            "T201: step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(step),
-            "--report",
-            report,
-            request_id="I-2-" + str(step),
-        )
-        assert status == 0, (
-            "T201: the report of step "
-            + str(step)
-            + " exited "
-            + str(status)
-            + ": "
-            + repr(output)
-        )
-        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
-            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
-        status, output, error = change(
-            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
-        )
-        assert status == 0, (
-            "T201: the guard of step "
-            + str(step)
-            + " exited "
-            + str(status)
-            + ": "
-            + repr(output)
-        )
-        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+    ctx = two_step_plan_commits(run, base, "T201")
 
     # The one review round of the whole plan is clean.
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
@@ -3177,85 +3220,17 @@ def test_the_spent_budget_refuses_a_third_repair_cycle_and_a_fourth_review_round
 def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_sealed_steps(run, tmp_path):
     """atelier workflow T262: a multi-step repair guard measures the diff against the union of its sealed steps"""
     base = str(tmp_path)
-    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
-    status, output, error = baseline_of(run, ctx)
-    assert status == 0, (
-        "T262: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    report = str(FIXTURES / "workflow-report-done.md")
-    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
-
-    # Each step of the plan writes the one path its own ticket allows and commits it.
-    for step, name in ((1, "one.py"), (2, "two.py")):
-        status, output, error = change(
-            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
-        )
-        assert status == 0, (
-            "T262: step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(step),
-            "--report",
-            report,
-            request_id="I-2-" + str(step),
-        )
-        assert status == 0, (
-            "T262: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
-            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
-        status, output, error = change(
-            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
-        )
-        assert status == 0, (
-            "T262: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
-
-    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
-    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
-    assert status == 0, (
-        "T262: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    work = review_work(ctx, 1, "workflow-items-block.json")
-    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
-    assert status == 0, (
-        "T262: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
-    assert status == 0, "T262: repair-open exited " + str(status) + ": " + repr(output)
-    manifest = repair_manifest(
+    ctx = two_step_plan_commits(run, base, "T262")
+    two_step_repair_sealed(
         run,
         ctx,
-        os.path.join(base, "union.json"),
-        numbers=(1, 2),
+        base,
+        "T262",
+        "union.json",
         declared=(
             (("src/one.py",), ()),
             (("src/two.py",), ("notes.txt",)),
         ),
-    )
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "repair-start",
-        "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
-        "--manifest",
-        manifest,
-        request_id="Q-1",
-    )
-    assert status == 0, (
-        "T262: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = change(
-        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
-    )
-    assert status == 0, (
-        "T262: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     document = document_of(ctx["run"])
     assert document["state"] == "repair-recorded", (
@@ -3332,85 +3307,17 @@ def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_se
 def test_the_guard_refuses_a_repair_attempt_whose_later_sealed_step_names_no_allowed_path(run, tmp_path):
     """atelier workflow T264: the guard refuses a repair attempt whose later sealed step names no allowed path"""
     base = str(tmp_path)
-    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
-    status, output, error = baseline_of(run, ctx)
-    assert status == 0, (
-        "T264: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    report = str(FIXTURES / "workflow-report-done.md")
-    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
-
-    # Each step of the plan writes the one path its own ticket allows and commits it.
-    for step, name in ((1, "one.py"), (2, "two.py")):
-        status, output, error = change(
-            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
-        )
-        assert status == 0, (
-            "T264: step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(step),
-            "--report",
-            report,
-            request_id="I-2-" + str(step),
-        )
-        assert status == 0, (
-            "T264: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
-            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
-        status, output, error = change(
-            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
-        )
-        assert status == 0, (
-            "T264: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
-        )
-        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
-
-    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
-    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
-    assert status == 0, (
-        "T264: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    work = review_work(ctx, 1, "workflow-items-block.json")
-    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
-    assert status == 0, (
-        "T264: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
-    assert status == 0, "T264: repair-open exited " + str(status) + ": " + repr(output)
-    manifest = repair_manifest(
+    ctx = two_step_plan_commits(run, base, "T264")
+    two_step_repair_sealed(
         run,
         ctx,
-        os.path.join(base, "sealed-paths.json"),
-        numbers=(1, 2),
+        base,
+        "T264",
+        "sealed-paths.json",
         declared=(
             (("src/one.py",), ()),
             (("src/two.py",), ()),
         ),
-    )
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "repair-start",
-        "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
-        "--manifest",
-        manifest,
-        request_id="Q-1",
-    )
-    assert status == 0, (
-        "T264: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = change(
-        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
-    )
-    assert status == 0, (
-        "T264: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     document = document_of(ctx["run"])
     assert len(document["attempt"]["steps"]) == 2, (

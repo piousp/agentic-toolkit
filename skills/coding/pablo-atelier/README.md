@@ -103,8 +103,9 @@ the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan`
 files `goal.md` and `approved-plan.md`, so pass 2 asks its question over the files pass 1 left out.
 `allow` seals the execution and is bound to the two hashes,
 `deny` fails the run with `CONFIRMATION_DENIED` before any baseline, and `uncertain` escalates like
-every other question, with a terminal close: once the analyst leaves the coverage open, `needsHuman`
-holds the resume command `decision-human --scope coverage --approval FILE [--plan FILE]`, any later
+every other question: an analyst row that leaves the coverage open over settled evidence opens one
+bounded extra analyst round first, and the terminal close then records `needsHuman` holding the
+resume command `decision-human --scope coverage --approval FILE [--plan FILE]`; any later
 `coverage-decide` is refused with `INVALID_TRANSITION`, and `baseline` and `implement-start` refuse
 the run. A plan replaced by new bytes returns the coverage to `pending` for the new `planSha256`, and
 the question is decided at the state the run is in, `initialized` or `baselined`, before the first

@@ -2188,8 +2188,8 @@ def test_the_extra_round_that_leaves_the_question_open_parks_it_for_a_person(
     assert code_of(output) == "DECISION_PENDING", (
         "T239: the open extra round carries " + repr(code_of(output))
     )
-    assert "extra analyst round" in reason_of(output), (
-        "T239: the park names no spent round: " + repr(reason_of(output))
+    assert "after the extra analyst round carried new evidence" in reason_of(output), (
+        "T239: the park names no spent round with new evidence: " + repr(reason_of(output))
     )
     document = document_of(ctx["run"])
     escalation = escalation_of(document)

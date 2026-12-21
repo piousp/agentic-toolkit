@@ -15,6 +15,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`: `sealed_ticket_paths` collects one path group per sealed step and returns the union through `_union_paths`, so the order-preserving dedup rule lives in one loop.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_workflow.py`: `repair-start` refuses a repair whose declared paths cross a `contextPaths` entry of the sealed plan with `TICKET_OUTSIDE_GOAL` before its guard, matching what `verify` measures, with the extended T186 covering it.
+- `skills/coding/pablo-atelier/SKILL.md`: the command table row of `M guard --scope attempt` measures the attempt against the union of the paths its sealed steps declare, as section 6 states.
+- `skills/coding/pablo-atelier/README.md`: the coverage paragraph states the one bounded extra analyst round before the park that records `needsHuman`.
+- `tests/atelier/test_escalation.py`: T239 asserts the park names the extra analyst round that carried new evidence, so the repeated-evidence park no longer satisfies it.
+- `scripts/check_comment_policy.py`, `tests/checks/test_check_comment_policy.py`: a pragma is accepted only in its own directive shape, so a prose comment that merely mentions a pragma word is refused, with T269 covering it.
+- `tests/atelier/test_workflow.py`: T201, T262 and T264 share the two-step implement-and-commit helper and T262 and T264 also share the blocking round and repair seal helper instead of repeating the preamble.
 - `docs/conventions.md`, `docs/installation.md`: the checks section names eight offline checks as `AGENTS.md` already did and lists the comment policy check beside them.
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: the goal containment trims a trailing separator from a declared area or forbidden path before comparing, so a goal written with one contains its paths as without it, with T268 covering it.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/operations.md`, `tests/atelier/test_pr_body.py`: the open-pr guard freezes the `evidenceSha256` of the body projection beside `bodySha256` and the opening and executed receipts carry it, with T267 covering it.

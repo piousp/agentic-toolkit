@@ -24,9 +24,9 @@ from pathlib import Path
 
 PREFIX = "check_comment_policy:"
 PRAGMAS = (
-    re.compile(r"\bnoqa\b"),
-    re.compile(r"\btype:\s*ignore\b"),
-    re.compile(r"\bpragma:\s*no cover\b"),
+    re.compile(r"^#\s*noqa(\s*:.*)?$"),
+    re.compile(r"^#\s*type:\s*ignore(\[[^\]]*\])?$"),
+    re.compile(r"^#\s*pragma:\s*no cover$"),
 )
 URL = re.compile(r"https?://")
 SCRIPT_GLOB = "skills/*/*/scripts/*.py"
