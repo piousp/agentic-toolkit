@@ -15,6 +15,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Fixed
 
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: the goal containment trims a trailing separator from a declared area or forbidden path before comparing, so a goal written with one contains its paths as without it, with T268 covering it.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/operations.md`, `tests/atelier/test_pr_body.py`: the open-pr guard freezes the `evidenceSha256` of the body projection beside `bodySha256` and the opening and executed receipts carry it, with T267 covering it.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_operation.py`: the commit recovery probe matches the exact bracketed `[<operationId>]` marker its message subject ends with instead of a `--grep=` substring, so a stale commit that merely names the id is never taken for the commit, with T266 covering it.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_operation.py`: `complete` refuses with `INVALID_TRANSITION` while a publication operation the manifest declared has no executed or reconciled receipt, with T265 covering it.

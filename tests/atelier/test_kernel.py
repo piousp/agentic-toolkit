@@ -608,3 +608,35 @@ def test_the_steps_of_a_request_are_a_non_empty_array():
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
             "T207: " + label + " gave " + repr(refused)
         )
+
+
+def test_a_declared_area_or_forbidden_path_with_a_trailing_separator_contains_as_without_one():
+    """atelier kernel T268: a declared area or forbidden path with a trailing separator contains as without one"""
+
+    def check_of():
+        return kernel.TicketCheck(argv=("python3", "-V"), cwd=".", timeoutMs=1000)
+
+    check = check_of()
+    area = ("skills/coding/pablo-atelier/",)
+    forbidden = ("skills/coding/pablo-atelier/references/",)
+    accepted = kernel.contain_step(
+        area,
+        forbidden,
+        ("skills/coding/pablo-atelier/scripts/atelier_kernel.py",),
+        check,
+        check,
+    )
+    assert accepted.ok is True, "T268: the trailing separator refused a contained path: " + repr(accepted)
+    crossed = kernel.contain_step(
+        area,
+        forbidden,
+        ("skills/coding/pablo-atelier/references/tests.md",),
+        check,
+        check,
+    )
+    assert crossed.ok is False, "T268: the trailing separator let a forbidden path pass: " + repr(crossed)
+    assert crossed.code == "TICKET_OUTSIDE_GOAL", "T268: the crossing carries " + repr(crossed.code)
+    assert crossed.reason == "pathForbidden", "T268: the crossing reason is " + repr(crossed.reason)
+    assert crossed.paths == ("skills/coding/pablo-atelier/references/tests.md",), (
+        "T268: the crossing blames " + repr(crossed.paths)
+    )

@@ -681,15 +681,28 @@ class ContainmentResult:
     paths: Tuple[str, ...]
 
 
+def _without_trailing_separator(path: str) -> str:
+    """Return the path the containment compares, with no trailing separator."""
+    trimmed = path.rstrip("/")
+    return trimmed if trimmed != "" else path
+
+
 def _is_contained(path: str, area_scope: Tuple[str, ...]) -> bool:
     """Return whether a path is one area itself or sits under it."""
-    return any(path == area or path.startswith(area + "/") for area in area_scope)
+    trimmed = _without_trailing_separator(path)
+    return any(
+        trimmed == _without_trailing_separator(area)
+        or trimmed.startswith(_without_trailing_separator(area) + "/")
+        for area in area_scope
+    )
 
 
 def _crosses_forbidden(path: str, forbidden_paths: Tuple[str, ...]) -> bool:
     """Return whether a path is a forbidden path, sits under one, or contains one."""
+    trimmed = _without_trailing_separator(path)
     return _is_contained(path, forbidden_paths) or any(
-        forbidden.startswith(path + "/") for forbidden in forbidden_paths
+        _without_trailing_separator(forbidden).startswith(trimmed + "/")
+        for forbidden in forbidden_paths
     )
 
 
