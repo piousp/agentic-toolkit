@@ -2581,3 +2581,75 @@ def test_a_non_commit_operation_decides_at_its_own_family_threshold(run, tmp_pat
     assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
         "T164: the uncertain delete moved HEAD"
     )
+
+
+def test_two_green_receipts_of_one_command_hash_alike_and_a_red_one_differs():
+    """atelier operation T254: two green receipts of the same command with different output hash to the same fingerprint, and a failed verdict hashes differently"""
+    green = kernel.CheckReceipt(
+        argv=("python3", "-m", "pytest"),
+        cwd=".",
+        outcome=kernel.Exit(0),
+        stdout="82 passed in 59.74s\n",
+        stderr="",
+    )
+    other_green = kernel.CheckReceipt(
+        argv=("python3", "-m", "pytest"),
+        cwd=".",
+        outcome=kernel.Exit(0),
+        stdout="82 passed in 60.42s\n",
+        stderr="a warning the first run never printed\n",
+    )
+    assert machine.check_fingerprint(green) == machine.check_fingerprint(other_green), (
+        "T254: the two green measurements are "
+        + repr((machine.check_fingerprint(green), machine.check_fingerprint(other_green)))
+    )
+    red = kernel.CheckReceipt(
+        argv=("python3", "-m", "pytest"),
+        cwd=".",
+        outcome=kernel.Exit(1),
+        stdout="82 passed in 59.74s\n",
+        stderr="",
+    )
+    assert machine.check_fingerprint(red) != machine.check_fingerprint(green), (
+        "T254: the red measurement is "
+        + repr(machine.check_fingerprint(red))
+        + " and the green one "
+        + repr(machine.check_fingerprint(green))
+    )
+
+
+def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tmp_path, monkeypatch):
+    """atelier operation T255: the mandatory commit of a run whose check prints a different line on every run executes once"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t255-")
+    ctx = guarded_run(
+        run,
+        base,
+        check_argv=(
+            "python3",
+            "-c",
+            "import os, time; print('pid', os.getpid(), 'at', time.time())",
+        ),
+    )
+    status, output, error = open_commit(run, ctx)
+    assert status == 0, (
+        "T255: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = decide(run, ctx, "O-1", allowing(base))
+    assert status == 0, (
+        "T255: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = execute(run, ctx)
+    assert status == 0, (
+        "T255: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    assert head != ctx["head"], "T255: the commit left HEAD at " + head
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T255: the operation made more than one commit"
+    )
+    pending = document_of(ctx["run"])["pendingOperation"]
+    assert pending["result"]["status"] == "executed", "T255: the result is " + repr(pending["result"])
+    detail = pending["guard"]["checks"][2]["detail"]
+    printed = [line for line in detail.splitlines() if re.match(r"^pid \d+ at [\d.]+$", line)]
+    assert len(printed) == 1, "T255: the recorded output is " + repr(detail)

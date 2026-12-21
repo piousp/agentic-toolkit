@@ -3715,8 +3715,7 @@ def check_fingerprint(receipt: Optional[CheckReceipt]) -> str:
                 "argv": list(receipt.argv),
                 "cwd": receipt.cwd,
                 "status": classified.entry.status,
-                "stdout": receipt.stdout,
-                "stderr": receipt.stderr,
+                "code": classified.error.code if classified.error else None,
             }
         )
     )
