@@ -2,6 +2,8 @@
 
 import sys
 
+from support.paths import ROOT
+
 SCRIPT = "scripts/check_comment_policy.py"
 DEMO = "skills/coding/demo/scripts/demo.py"
 
@@ -94,3 +96,11 @@ def test_a_script_that_does_not_tokenize_is_an_environment_error(run, tmp_path):
 
     assert result.code == 2, f"T251: an unterminated string exited {result.code}\n{result}"
     assert DEMO in output, f"T251: the environment error does not name the file\n{result}"
+
+
+def test_this_repository_skill_scripts_are_accepted(run):
+    """checks comment policy T252: this repository's skill scripts are accepted"""
+    result, output = check(run, "--root", str(ROOT))
+
+    assert result.code == 0, f"T252: the repository's skill scripts were refused\n{result}"
+    assert "check_comment_policy: ok (15 scripts)" in output, str(result)
