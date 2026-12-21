@@ -3,7 +3,7 @@
 import json
 import shutil
 
-from code_review.helpers import AGENTS, FIXTURES, code_review, document, output
+from code_review.helpers import AGENTS, FIXTURES, add_history, code_review, document, output
 
 PIPELINE = FIXTURES / "pipeline"
 WORK = PIPELINE / "acme-widget-pr12-r1.work"
@@ -27,6 +27,7 @@ def collected(run, tmp_path, name):
     work = work_of(tmp_path, name)
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
+    add_history(work)
     return work
 
 

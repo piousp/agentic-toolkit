@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from support.cli import Result
@@ -18,6 +18,7 @@ CODE_REVIEW = SCRIPTS / "code_review.py"
 FIXTURES = FIX / "pablo-code-review"
 REPORTS = FIXTURES / "reports"
 QA_REPORTS = REPORTS / "code-qa"
+HISTORY = FIXTURES / "pipeline" / "history-records.json"
 GH_BIN = FIXTURES / "gh" / "bin"
 AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
 CACHE_DIRECTORY = "pablo-code-review"
@@ -61,6 +62,19 @@ def record(doc, key):
 def field_of(doc, key, name):
     """The value one label of a record's field list carries, or None."""
     return dict(record(doc, key)["fields"]).get(name)
+
+
+def add_history(work):
+    """Append the gaps of a round collected before code-qa lost its Integration Coverage section to <work>/records.json, in collect's order."""
+    sys.path.insert(0, str(SCRIPTS))
+    import review_model
+
+    path = Path(work) / "records.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    history = json.loads(HISTORY.read_text(encoding="utf-8"))
+    merged = review_model.ordered(tuple(review_model.record_of(item) for item in doc["records"] + history["records"]))
+    doc["records"] = [asdict(item) for item in merged]
+    path.write_text(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def manifest_field(work, key):

@@ -21,7 +21,9 @@ JOINED_SCENARIO = (
     "the subtraction is not clamped, so total = -5.00 and checkout() refunds the customer 5.00 on a new order."
 )
 
-QA_KEYS = ["qa.F1", "qa.F2", "qa.F3", "qa.C1", "qa.C3", "qa.Q1", "qa.Q2", "qa.N1"]
+LEFTOVER_LINE = 26
+
+QA_KEYS = ["qa.F1", "qa.F2", "qa.F3", "qa.Q1", "qa.Q2", "qa.N1"]
 
 # label, the rule the stderr line names, the fixture it edits and the edit of its text.
 REJECTED = [
@@ -56,18 +58,6 @@ REJECTED = [
         lambda text: text.replace("1. [BLOCK] src/order.ts:10-14:", "1. [BLOCK] src/order.ts:14-10:"),
     ),
     (
-        "a missing Integration Coverage section is rejected",
-        "expected the heading",
-        "valid.md",
-        lambda text: text[: text.index("### Integration Coverage")] + text[text.index("### Open Questions") :],
-    ),
-    (
-        "no integration suite with COVERED is rejected",
-        "takes only NOT COVERED",
-        "valid.md",
-        lambda text: text.replace("- src/pay.ts:30: COVERED", "- (no integration suite): COVERED"),
-    ),
-    (
         "a declined reply followed by a line is rejected",
         "the first line is",
         "diff-unavailable.md",
@@ -93,12 +83,6 @@ REJECTED = [
         "Lens is one of",
         "valid.md",
         lambda text: text.replace("Lens: data", "Lens: business-rule / gravity"),
-    ),
-    (
-        "a coverage line list with an empty element is rejected",
-        "a coverage line is",
-        "valid.md",
-        lambda text: text.replace("- src/order.ts:10: PARTIAL", "- src/order.ts:10,: PARTIAL"),
     ),
     (
         "a finding header listing several locations is rejected",
@@ -243,7 +227,7 @@ ACCEPTED_FIELDS = [
         "valid.md",
         "qa.N1",
         "title",
-        "Residual risk: src/new-util.ts is NOT COVERED.",
+        "Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read.",
         lambda text: text,
     ),
     (
@@ -251,8 +235,8 @@ ACCEPTED_FIELDS = [
         "valid.md",
         "qa.N1",
         "title",
-        "Residual risk: src/new-util.ts is NOT COVERED. Nothing else.",
-        lambda text: text.replace("NOT COVERED.\n", "NOT COVERED.\n  Nothing else.\n"),
+        "Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read. Nothing else.",
+        lambda text: text.replace("was not read.\n", "was not read.\n  Nothing else.\n"),
     ),
 ]
 
@@ -269,8 +253,8 @@ def variant(tmp_path, fixture, edit):
     return file
 
 
-def test_one_record_per_finding_gap_question_and_note(run):
-    """pablo-code-review parse code-qa: one record per finding, gap, question and note"""
+def test_one_record_per_finding_question_and_note(run):
+    """pablo-code-review parse code-qa: one record per finding, question and note"""
     result = code_review(run, "parse", "--agent", "code-qa", QA_REPORTS / "valid.md")
 
     assert result.code == 0, str(result)
@@ -313,17 +297,7 @@ def test_a_verdict_contradicting_the_findings_is_rejected(run):
     out = output(result)
 
     assert result.code == 1, str(result)
-    assert out.startswith(f"code-review: {report}:35: "), out
-
-
-def test_the_old_coverage_shape_is_rejected(run):
-    """pablo-code-review parse code-qa: the old coverage shape is rejected"""
-    report = QA_REPORTS / "invalid-coverage.md"
-    result = code_review(run, "parse", "--agent", "code-qa", report)
-    out = output(result)
-
-    assert result.code == 1, str(result)
-    assert out.startswith(f"code-review: {report}:27: "), out
+    assert out.startswith(f"code-review: {report}:30: "), out
 
 
 def test_diff_unavailable_is_a_declined_review(run):
@@ -336,58 +310,41 @@ def test_diff_unavailable_is_a_declined_review(run):
     assert result.err.strip() == "code-review: code-qa did not review: DIFF_UNAVAILABLE: /work/missing.patch", str(result)
 
 
-def test_an_empty_review_with_no_suite_gives_one_fyi(run):
-    """pablo-code-review parse code-qa: an empty review with no suite gives one FYI"""
+def test_an_empty_review_gives_no_record(run):
+    """pablo-code-review parse code-qa: an empty review gives no record"""
     result = code_review(run, "parse", "--agent", "code-qa", QA_REPORTS / "valid-empty.md")
-    records = parsed(result)["records"]
 
     assert result.code == 0, str(result)
-    assert len(records) == 1, f"records {records}"
-    assert records[0]["key"] == "qa.C1", f"records {records}"
-    assert records[0]["severity"] == "FYI", f"records {records}"
-    assert records[0]["title"] == (
-        "No integration suite (searched: **/*.test.ts and **/*.spec.ts in this repository)"
-    ), f"records {records}"
-
-
-def test_a_coverage_line_ending_in_a_period_is_accepted(run, tmp_path):
-    """pablo-code-review parse code-qa: a coverage line ending in a period is accepted"""
-    text = edited(
-        QA_REPORTS / "valid.md",
-        lambda source: source.replace(
-            "the discount above the subtotal is not)\n", "the discount above the subtotal is not).\n"
-        ),
-    )
-    report = tmp_path / "punctuated.md"
-    report.write_text(text, encoding="utf-8")
-    result = code_review(run, "parse", "--agent", "code-qa", report)
     doc = parsed(result)
-
-    assert result.code == 0, str(result)
-    assert (
-        "- src/order.ts:10: PARTIAL (checkout with a discount code is tested, the discount above the subtotal is not)."
-        in text.splitlines()
-    ), "the edit did not land on the coverage line"
-    keys = [item["key"] for item in doc["records"]]
-    assert keys == QA_KEYS, f"keys {keys}, stderr {result.err.strip()!r}"
-    title = record(doc, "qa.C1")["title"]
-    assert title == "checkout with a discount code is tested, the discount above the subtotal is not", f"title {title!r}"
+    assert doc["verdict"] == "PASS", f"verdict {doc['verdict']!r}"
+    assert doc["records"] == [], f"records {doc['records']}"
 
 
-def test_words_after_the_coverage_parentheses_are_rejected(run, tmp_path):
-    """pablo-code-review parse code-qa: words after the coverage parentheses are rejected"""
+def test_a_report_that_still_carries_an_integration_coverage_section_is_rejected(run, tmp_path):
+    """pablo-code-review parse code-qa: a report that still carries an Integration Coverage section is rejected"""
     report = variant(
         tmp_path,
         "valid.md",
-        lambda source: source.replace(
-            "the discount above the subtotal is not)\n", "the discount above the subtotal is not) more words\n"
+        lambda text: text.replace(
+            "### Open Questions",
+            "### Integration Coverage\n- src/pay.ts:30: COVERED (charge_retries_after_timeout)\n\n### Open Questions",
         ),
     )
     result = code_review(run, "parse", "--agent", "code-qa", report)
-    error = result.err.strip()
+    out = output(result)
 
     assert result.code == 1, str(result)
-    assert re.fullmatch(rf"code-review: {re.escape(str(report))}:27: a coverage line is .*", error, re.DOTALL), error
+    assert out.startswith(f"code-review: {report}:{LEFTOVER_LINE}: expected the heading `### Open Questions`"), out
+
+
+def test_the_parsed_report_carries_no_coverage_key(run):
+    """pablo-code-review parse code-qa: the parsed report carries no coverage key"""
+    result = code_review(run, "parse", "--agent", "code-qa", QA_REPORTS / "valid.md")
+
+    assert result.code == 0, str(result)
+    keys = sorted(parsed(result))
+    want = ["agent", "detail", "diff_source", "records", "residual_risk", "schema", "status", "verdict"]
+    assert keys == want, f"keys {keys}"
 
 
 def test_crlf_input_is_accepted(run, tmp_path, cr_scripts):
@@ -408,30 +365,13 @@ def test_crlf_input_is_accepted(run, tmp_path, cr_scripts):
     )
 
 
-def test_a_coverage_line_listing_several_locations_expands_to_one_location_per_spec(run, tmp_path):
-    """pablo-code-review parse code-qa: a coverage line listing several locations expands to one location per spec"""
-    report = variant(
-        tmp_path,
-        "valid.md",
-        lambda source: source.replace("- src/order.ts:10: PARTIAL", "- src/order.ts:10,12-14: PARTIAL"),
-    )
-    result = code_review(run, "parse", "--agent", "code-qa", report)
-
-    assert result.code == 0, str(result)
-    got = record(parsed(result), "qa.C1")["locations"]
-    assert got == [
-        {"end": 10, "path": "src/order.ts", "start": 10},
-        {"end": 14, "path": "src/order.ts", "start": 12},
-    ], f"got {got!r}, stderr {result.err.strip()!r}"
-
-
 def test_the_label_order_the_numbering_and_the_single_diff_line_accept_a_report(run):
     """pablo-code-review parse code-qa: the label order, the numbering and the single diff line accept a report"""
     result = code_review(run, "parse", "--agent", "code-qa", QA_REPORTS / "valid-rules.md")
 
     assert result.code == 0, str(result)
     keys = [item["key"] for item in parsed(result)["records"]]
-    assert keys == ["qa.F1", "qa.F2", "qa.C1", "qa.C2"], f"keys {keys}, stderr {result.err.strip()!r}"
+    assert keys == ["qa.F1", "qa.F2"], f"keys {keys}, stderr {result.err.strip()!r}"
 
 
 def test_a_label_out_of_order_is_rejected(run):

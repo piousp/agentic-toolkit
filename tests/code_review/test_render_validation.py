@@ -16,6 +16,7 @@ from code_review.helpers import (
     AGENTS,
     FIXTURES,
     SCRIPTS,
+    add_history,
     code_review,
     document,
     output,
@@ -61,6 +62,7 @@ def collected(run, work):
     """The work dir `work` collected and then carrying the pipeline merge file."""
     done = code_review(run, "collect", work)
     assert done.code == 0, str(done)
+    add_history(work)
     shutil.copyfile(MERGE, work / "merge.json")
     return work
 
@@ -79,9 +81,11 @@ def pipeline(run, directory, seed="0"):
     work = work_at(directory)
     shutil.copyfile(MERGE, work / "merge.json")
     environment = {"PYTHONHASHSEED": seed}
-    for command in ("collect", "finalize"):
-        done = code_review(run, command, work, env=environment)
-        assert done.code == 0, str(done)
+    done = code_review(run, "collect", work, env=environment)
+    assert done.code == 0, str(done)
+    add_history(work)
+    done = code_review(run, "finalize", work, env=environment)
+    assert done.code == 0, str(done)
     shutil.copyfile(PIPE / "interpretation.json", work / "interpretation.json")
     shutil.copyfile(PIPE / "comments.json", work / "comments.json")
     return code_review(run, "render", work, env=environment), work

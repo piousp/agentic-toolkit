@@ -5,6 +5,7 @@ import shutil
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
+    add_history,
     code_review,
     output,
 )
@@ -29,6 +30,7 @@ def finalized(run, tmp_path, name):
         (work / f"{agent}.md").write_text(text.replace("@WORK@", str(work)), encoding="utf-8")
     collected = code_review(run, "collect", work)
     assert collected.code == 0, str(collected)
+    add_history(work)
     shutil.copyfile(MERGE, work / "merge.json")
     result = code_review(run, "finalize", work)
     assert result.code == 0, str(result)

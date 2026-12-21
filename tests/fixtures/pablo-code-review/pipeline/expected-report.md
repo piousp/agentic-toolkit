@@ -49,7 +49,7 @@ flowchart TD
 ### FYI (not counted)
 | ID | Location | Sources | Title |
 |---|---|---|---|
-| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |
+| F1 | — | code-qa | Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read. |
 | F2 | — | code-reviewer | A dependency version moved in the lockfile |
 | F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |
 | F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |

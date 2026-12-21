@@ -61,7 +61,7 @@ def test_a_diff_with_a_byte_outside_utf8_keeps_the_round(run, tmp_path):
     result = code_review(run, "collect", work)
 
     assert result.code == 0, str(result)
-    assert output(result) == "code-review: collect ok; records: 17; groups: 1", str(result)
+    assert output(result) == "code-review: collect ok; records: 15; groups: 1", str(result)
     assert (work / "records.json").exists(), str(result)
 
 
@@ -128,18 +128,20 @@ def test_a_gap_is_never_grouped(run, tmp_path):
         tmp_path,
         "gap",
         edits={
-            "code-qa": lambda text: text.replace(
-                "- src/order.ts:10: PARTIAL", "- src/order.ts:12: PARTIAL"
+            "tests-reviewer": lambda text: text.replace(
+                "- (no gaps)",
+                "- [MEDIUM] src/order.ts:12: checkout with a 25.00 discount on a 20.00 subtotal"
+                " \u2192 total 0.00 (boundary)",
             )
         },
     )
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
-    gap = group_of(work, "qa.C1")
+    gap = group_of(work, "tr.G1")
     mate = group_of(work, "cr.F2")
 
     assert (gap, mate) == ("none", "qa.F2,cr.F2"), (
-        f"group of qa.C1 {gap!r}, of cr.F2 {mate!r}, {result}"
+        f"group of tr.G1 {gap!r}, of cr.F2 {mate!r}, {result}"
     )
 
 
@@ -378,7 +380,7 @@ def test_the_pipeline_fixture_matches_expected_txt(run, tmp_path):
     work = work_of(tmp_path, "full")
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
-    assert output(result) == "code-review: collect ok; records: 17; groups: 1", str(result)
+    assert output(result) == "code-review: collect ok; records: 15; groups: 1", str(result)
     order = ",".join(item["key"] for item in document(work / "records.json")["records"])
     numbered = ";".join(
         group["group"] + "=" + ",".join(member["key"] for member in group["members"])
@@ -386,10 +388,19 @@ def test_the_pipeline_fixture_matches_expected_txt(run, tmp_path):
     )
 
     assert order == (
-        "tr.F2,cr.F4,qa.Q1,qa.C1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,qa.F3,tr.F1,qa.C3,qa.Q2,qa.N1,"
-        "cr.N1,cr.N2,tr.N1"
+        "tr.F2,cr.F4,qa.Q1,qa.F2,cr.F2,cr.F3,cr.F1,qa.F1,qa.F3,tr.F1,qa.Q2,qa.N1,cr.N1,cr.N2,tr.N1"
     ), f"records {order!r}, {result}"
     assert numbered == "g1=qa.F2,cr.F2", f"groups {numbered!r}, {result}"
+
+
+def test_records_json_holds_no_coverage_key(run, tmp_path):
+    """pablo-code-review collect: records.json holds no coverage key"""
+    work = work_of(tmp_path, "no-coverage")
+    result = code_review(run, "collect", work)
+    assert result.code == 0, str(result)
+    keys = sorted(document(work / "records.json"))
+
+    assert keys == ["agents", "records", "residual_risk", "schema"], f"keys {keys!r}, {result}"
 
 
 def test_the_migrated_code_qa_report_is_read_its_verdict_and_its_note(run, tmp_path):
@@ -412,7 +423,7 @@ def test_the_migrated_code_qa_report_is_read_its_verdict_and_its_note(run, tmp_p
         "FYI",
         "NOTE",
         "N1",
-        "Residual risk: src/new-util.ts is NOT COVERED.",
+        "Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read.",
     ), f"got {got!r}, {result}"
 
 

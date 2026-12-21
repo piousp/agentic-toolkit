@@ -14,6 +14,7 @@ from code_review.helpers import (
     AGENTS,
     CODE_REVIEW,
     FIXTURES,
+    add_history,
     code_review,
     commit,
     document,
@@ -110,6 +111,7 @@ def pipeline_copy(run, tmp_path, name):
     shutil.copyfile(MERGE, work / "merge.json")
     collected = code_review(run, "collect", work)
     assert collected.code == 0, str(collected)
+    add_history(work)
     result = code_review(run, "finalize", work)
     assert result.code == 0, str(result)
     return work

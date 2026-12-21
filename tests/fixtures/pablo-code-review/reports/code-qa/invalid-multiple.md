@@ -19,12 +19,8 @@ diff: handed-in: /work/diff.patch
    Lens: regression
    Fix: API change - read the retry count from the constructor argument.
 
-### Integration Coverage
-- src/order.ts:10: PARTIAL (checkout with a discount is tested, the clamp is not)
-- (other changed paths): NOT COVERED (src/pay.ts has no retry test)
-
 ### Open Questions
 - (none)
 
 ### Verdict: BLOCK
-- Residual risk: src/pay.ts is NOT COVERED.
+- Residual risk: none.

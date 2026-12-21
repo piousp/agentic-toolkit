@@ -13,10 +13,6 @@ diff: handed-in: /work/diff.patch
    Lens: concurrency
    Fix: API change - charge(order, requestId) takes the idempotency key from the caller.
 
-### Integration Coverage
-- src/order.ts:10: PARTIAL (checkout with a discount is tested, the clamp is not)
-- (other changed paths): NOT COVERED (src/pay.ts has no retry test)
-
 ### Open Questions
 - (none)
 

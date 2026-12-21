@@ -121,14 +121,11 @@ HIGH; this has neither.
 **Why it fails:** no consumer of the backoff value was traced, so the blast radius is unknown.
 HIGH requires "every input on a path real use takes, default or not, now gets wrong output for a traced consumer"; without one the severity is not justified.
 
-**Reported properly:** trace the caller first; with no traced consumer it is not HIGH. When
-the ticket asks for the new multiplier and the diff removes no assertion, it is not a
-Finding: report it on the Integration Coverage line, naming the one missing assertion:
-```
-- services/notifications/Backoff.kt:74: NOT COVERED (multiplier 3 → 2; missing: assert the retry schedule)
-```
-(see findings-examples.md #7 for the shape). When no ticket line covers the change, it is a
-deliberate behavior change: a MEDIUM finding written as "before → after: intended?".
+**Reported properly:** trace the caller first; with no traced consumer it is not HIGH. When the
+ticket asks for the new multiplier, it is not a Finding and not a line of this report: whether a
+test pins the new schedule belongs to tests-reviewer (see findings-examples.md #7). When no ticket
+line covers the change, it is a deliberate behavior change: a MEDIUM finding written as "before →
+after: intended?".
 
 ### 7. Unreachable scenario
 
@@ -179,15 +176,11 @@ line, the author cannot find the defect and the reviewer cannot verify it.
 ### Verdict: PASS
 ```
 
-**Why it fails:** the output format requires the notes under the verdict to state the residual
-risk and every NOT COVERED path. A bare PASS certifies without evidence and reads like a rubber
-stamp.
+**Why it fails:** the output format requires the notes under the verdict to state the residual risk.
+A bare PASS certifies without evidence and reads like a rubber stamp.
 
 **Reported properly:**
 ```
 ### Verdict: PASS
-- Residual risk: the dedup guard at services/queue/QueueConsumer.kt:22 is NOT COVERED by any
-  integration test; a redelivery scenario is plausible but unconfirmed and is documented
-  under Open Questions.
-- NOT COVERED: QueueConsumer redelivery path.
+- Residual risk: a message redelivered after a restart may be applied twice by the in-memory dedup guard at services/queue/QueueConsumer.kt:22; plausible but unconfirmed - read the ack order in QueueConsumer.kt
 ```

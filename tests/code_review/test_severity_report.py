@@ -17,6 +17,7 @@ from code_review.helpers import (
     AGENTS,
     FIXTURES,
     SCRIPTS,
+    add_history,
     code_review,
     document,
     output,
@@ -443,6 +444,7 @@ def collected(run, work):
         (work / f"{agent}.md").write_text(text.replace("@WORK@", str(work)), encoding="utf-8")
     done = code_review(run, "collect", work)
     assert done.code == 0, str(done)
+    add_history(work)
     shutil.copyfile(MERGE, work / "merge.json")
     return work
 
@@ -759,7 +761,7 @@ def test_a_report_with_only_fyi_items_says_no_findings_and_still_lists_them(run,
         "No findings.",
         "### FYI (not counted)",
         "| ID | Location | Sources | Title |",
-        "| F1 | — | code-qa | Residual risk: src/new-util.ts is NOT COVERED. |",
+        "| F1 | — | code-qa | Residual risk: the deployed configuration that may override the retry count of src/pay.ts was not read. |",
         "| F2 | — | code-reviewer | A dependency version moved in the lockfile |",
         "| F3 | — | code-reviewer | Data: package cycle between src/order.ts and src/other.ts |",
         "| F4 | — | tests-reviewer | Residual risk: src/new-util.ts changed with no test that a mutation of it reddens. |",

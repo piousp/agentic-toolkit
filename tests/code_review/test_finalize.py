@@ -9,6 +9,7 @@ from code_review.helpers import (
     AGENTS,
     FIXTURES,
     SCRIPTS,
+    add_history,
     code_review,
     document,
     output,
@@ -67,6 +68,7 @@ def collected(run, tmp_path, name, merge=MERGE):
     work = pipeline_copy(tmp_path, name)
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
+    add_history(work)
     if merge is not None:
         shutil.copyfile(merge, work / "merge.json")
     return work
@@ -284,6 +286,33 @@ def test_ids_follow_severity_then_location(run, tmp_path):
     assert result.code == 0, str(result)
     ids = ",".join(item["id"] for item in document(work / "items.json")["items"])
     assert ids == "B1,H1,H2,L1,L2,N1,G1,G2,Q1,Q2,Q3,Q4,F1,F2,F3,F4", f"ids {ids!r}, {result}"
+
+
+def test_a_round_collected_before_code_qa_lost_its_coverage_section_still_finalizes_its_gaps(run, tmp_path):
+    """pablo-code-review finalize: a round collected before code-qa lost its coverage section still finalizes its gaps"""
+    work = collected(run, tmp_path, "fin-history")
+    result = code_review(run, "finalize", work)
+
+    assert result.code == 0, str(result)
+    assert output(result) == "code-review: finalize ok; items: 16; verdict: BLOCK", str(result)
+    gaps = ",".join(
+        f"{item['id']}:{item['members'][0]['key']}" for item in document(work / "items.json")["items"] if item["severity"] == "GAP"
+    )
+    assert gaps == "G1:qa.C1,G2:qa.C3", f"gaps {gaps!r}, {result}"
+
+
+def test_a_live_round_holds_no_code_qa_gap(run, tmp_path):
+    """pablo-code-review finalize: a live round holds no code-qa gap"""
+    work = pipeline_copy(tmp_path, "fin-live")
+    collect = code_review(run, "collect", work)
+    assert collect.code == 0, str(collect)
+    shutil.copyfile(MERGE, work / "merge.json")
+    result = code_review(run, "finalize", work)
+
+    assert result.code == 0, str(result)
+    assert output(result) == "code-review: finalize ok; items: 14; verdict: BLOCK", str(result)
+    ids = ",".join(item["id"] for item in document(work / "items.json")["items"])
+    assert ids == "B1,H1,H2,L1,L2,N1,Q1,Q2,Q3,Q4,F1,F2,F3,F4", f"ids {ids!r}, {result}"
 
 
 def test_the_verdict_comes_from_final_severities(run, tmp_path):

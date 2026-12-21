@@ -23,14 +23,9 @@ diff: handed-in: /work/diff.patch
    Evidence: src/pay.ts:31-33 (diff)
    Lens: regression
 
-### Integration Coverage
-- src/order.ts:10: PARTIAL (checkout with a discount code is tested, the discount above the subtotal is not)
-- src/pay.ts:30: COVERED (charge_retries_after_timeout)
-- (other changed paths): NOT COVERED (src/new-util.ts has no test)
-
 ### Open Questions
 - src/new-util.ts:5 - Does roundCents run for a 25.005 input? Impact: a one cent difference in totals - read the ticket section on rounding
 - (no file) - Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner
 
 ### Verdict: PASS
-- Residual risk: src/new-util.ts is NOT COVERED.
+- Residual risk: none.

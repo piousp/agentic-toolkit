@@ -8,6 +8,7 @@ import shutil
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
+    add_history,
     code_review,
     document,
     output,
@@ -63,6 +64,7 @@ def collected(run, tmp_path, name, merge=None):
     work = pipeline_copy(tmp_path, name)
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
+    add_history(work)
     if merge is not None:
         shutil.copyfile(merge, work / "merge.json")
     return work
