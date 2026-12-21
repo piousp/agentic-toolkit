@@ -183,6 +183,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "planDecision",
         "attempt",
         "review",
+        "refactor",
         "pendingOperation",
         "verdict",
     )
@@ -235,7 +236,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "review": 0,
         "decision": 0,
     }, "T25: attempts are " + repr(document["attempts"])
-    for key in ("planDecision", "attempt", "review", "pendingOperation", "verdict"):
+    for key in ("planDecision", "attempt", "review", "refactor", "pendingOperation", "verdict"):
         assert document[key] is None, "T25: " + key + " is " + repr(document[key])
     assert len(document["receipts"]) == 1, (
         "T25: the run starts with " + repr(len(document["receipts"])) + " receipts"
@@ -1391,6 +1392,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
         "planDecision",
         "attempt",
         "review",
+        "refactor",
         "pendingOperation",
         "verdict",
     )

@@ -374,10 +374,51 @@ def review_ready(run, base, items="workflow-items-clean.json"):
     status, output, error = baseline_of(run, ctx)
     assert status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     ctx["commit"] = implementation(run, ctx)
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     ctx["items"] = items
     return ctx
+
+
+def committed_run(run, base):
+    """A guarded run whose every sealed step is committed, ready for the refactor stage."""
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    return ctx
+
+
+def candidates_file(ctx, name, rows):
+    """Write one candidate block of the refactor stage and return its path."""
+    path = os.path.join(ctx["base"], name)
+    write_json(path, rows)
+    return path
+
+
+def status_document(run, ctx):
+    """The document one print of `M status --json` reads back."""
+    status, output, error = call(run, ctx["run"], "status", "--json")
+    assert status == 0, "status exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    return json.loads(output)
+
+
+def refactor_closed(run, ctx, request_id="F"):
+    """Open the refactor stage of a guarded run and close it on an empty candidate block."""
+    status, output, error = change(
+        run, ctx["run"], "refactor-open", request_id=request_id + "-open"
+    )
+    assert status == 0, (
+        "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, request_id + "-candidates.json", [])
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
+    )
+    assert status == 0, (
+        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
 
 
 def repair_manifest(
@@ -519,6 +560,7 @@ def two_step_plan_commits(run, base, label):
 
 def two_step_repair_sealed(run, ctx, base, label, manifest_name, declared):
     """One blocking round over the two committed steps and a repair manifest sealing both."""
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         label + ": review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -984,6 +1026,7 @@ def test_two_repairs_get_a_new_verdict_each_and_a_third_cycle_never_opens(run, t
     status, output, error = baseline_of(run, ctx)
     assert status == 0, "T36: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     commits = [implementation(run, ctx)]
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, "T36: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
 
@@ -2564,6 +2607,7 @@ def test_review_start_waits_for_every_sealed_step_to_be_committed(run, tmp_path)
     # After the last sealed step is committed, one round reads the whole plan.
     last = implementation(run, ctx, step=2)
     assert last != first, "T189: the second commit left the head at " + repr(last)
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
     assert status == 0, (
         "T189: the review of the whole plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -2587,6 +2631,7 @@ def test_one_review_round_covers_the_whole_plan_and_two_repairs_close_the_budget
     status, output, error = baseline_of(run, ctx)
     assert status == 0, "T190: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     commits = [implementation(run, ctx, step=1), implementation(run, ctx, step=2)]
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         "T190: the single review of the plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -2689,6 +2734,7 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     assert status == 0, "T191: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     for step in (1, 2):
         implementation(run, ctx, step=step)
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         "T191: the review of the whole plan exited "
@@ -2836,6 +2882,7 @@ def test_a_two_step_plan_with_its_own_paths_verifies_over_the_whole_plan_scope(r
     ctx = two_step_plan_commits(run, base, "T201")
 
     # The one review round of the whole plan is clean.
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         "T201: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -2972,6 +3019,7 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     assert status == 0, "T212: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     for step in (1, 2):
         implementation(run, ctx, step=step)
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, "T212: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
     work = review_work(ctx, 1, "workflow-items-block.json")
@@ -3342,4 +3390,261 @@ def test_the_guard_refuses_a_repair_attempt_whose_later_sealed_step_names_no_all
     )
     assert document_of(ctx["run"])["state"] == "repair-recorded", (
         "T264: the guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_the_refactor_stage_seals_the_selector_of_the_committed_range(run, tmp_path):
+    """atelier workflow T272: the refactor stage seals the selector of the committed range"""
+    base = str(tmp_path)
+    ctx = two_step_plan_commits(run, base, "T272")
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T272: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["requested"] == "refactor-open" and receipt["code"] is None, (
+        "T272: the receipt reads " + repr(receipt)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open", (
+        "T272: the stage left the run in " + repr(document["state"])
+    )
+    stage = document["refactor"]
+    assert stage["diffSpec"] == ctx["head"] + ".." + head, (
+        "T272: the stage sealed the selector " + repr(stage["diffSpec"])
+    )
+    assert stage["dir"] == os.path.join(os.path.realpath(ctx["run"]), "refactor"), (
+        "T272: the stage sealed the directory " + repr(stage["dir"])
+    )
+    assert os.path.isdir(stage["dir"]), (
+        "T272: the stage did not create the directory " + repr(stage["dir"])
+    )
+    assert stage["baseHead"] == head, (
+        "T272: the stage sealed the head " + repr(stage["baseHead"])
+    )
+    assert stage["status"] == "open", "T272: the stage sealed " + repr(stage["status"])
+    assert (
+        stage["candidates"] is None
+        and stage["decision"] is None
+        and stage["selection"] is None
+        and stage["planSha256"] is None
+    ), "T272: the stage sealed " + repr(stage)
+
+
+def test_an_empty_candidate_block_closes_the_refactor_stage_and_admits_the_review(
+    run, tmp_path
+):
+    """atelier workflow T273: an empty candidate block closes the refactor stage and admits the review"""
+    ctx = committed_run(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T273: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, "refactor-candidates.json", [])
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
+    )
+    assert status == 0, (
+        "T273: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded", (
+        "T273: the empty block left the run in " + repr(document["state"])
+    )
+    assert document["refactor"]["status"] == "empty", (
+        "T273: the empty block sealed " + repr(document["refactor"])
+    )
+    assert document["refactor"]["candidates"] == [], (
+        "T273: the empty block sealed " + repr(document["refactor"]["candidates"])
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T273: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "review-open" and document["review"]["round"] == 1, (
+        "T273: the review left the run in " + repr(document["state"])
+    )
+    assert document["review"]["objective"] == ctx["head"] + ".." + ctx["commit"], (
+        "T273: the review reads " + repr(document["review"]["objective"])
+    )
+
+
+def test_the_refactor_stage_never_opens_after_a_repair(run, tmp_path):
+    """atelier workflow T274: the refactor stage never opens after a repair"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T274: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "review-recorded", (
+        "T274: the blocked first pass left " + repr(document["state"])
+    )
+    before = document["refactor"]
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-9")
+    assert status == 1, (
+        "T274: refactor-open over a recorded review exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T274: refactor-open over a recorded review carries " + repr(printed_code(output))
+    )
+    repair_cycle(run, ctx, base, 1)
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded", (
+        "T274: the repair left the run in " + repr(document["state"])
+    )
+    assert document["attempts"]["review"] == 1, (
+        "T274: the repair left " + repr(document["attempts"])
+    )
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-10")
+    assert status == 1, (
+        "T274: refactor-open after a repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T274: refactor-open after a repair carries " + repr(printed_code(output))
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded" and document["refactor"] == before, (
+        "T274: the refused stage left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["refactor"])
+    )
+
+
+def test_the_refactor_stage_opens_once_between_the_last_committed_step_and_the_review(
+    run, tmp_path
+):
+    """atelier workflow T275: the refactor stage opens once between the last committed step and the review"""
+    ctx = committed_run(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T275: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    stage = document["refactor"]
+    assert document["state"] == "refactor-open", (
+        "T275: the stage left the run in " + repr(document["state"])
+    )
+    assert stage["dir"] and stage["diffSpec"] and stage["baseHead"], (
+        "T275: the stage sealed " + repr(stage)
+    )
+    path = candidates_file(ctx, "refactor-candidates.json", [])
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
+    )
+    assert status == 0, (
+        "T275: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    closed = status_document(run, ctx)["refactor"]
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-3")
+    assert status == 1, (
+        "T275: the second refactor-open exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T275: the second refactor-open carries " + repr(printed_code(output))
+    )
+    document = status_document(run, ctx)
+    assert document["state"] == "guarded" and document["refactor"] == closed, (
+        "T275: the refused stage left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["refactor"])
+    )
+
+
+def test_the_review_refuses_to_open_before_the_refactor_stage_closed(run, tmp_path):
+    """atelier workflow T276: the review refuses to open before the refactor stage closed"""
+    base = str(tmp_path)
+    unopened = committed_run(run, os.path.join(base, "unopened"))
+    status, output, error = change(run, unopened["run"], "review-start", request_id="V-1")
+    assert status == 1, (
+        "T276: the review before the refactor stage exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T276: the review before the refactor stage carries " + repr(printed_code(output))
+    )
+    document = status_document(run, unopened)
+    assert document["state"] == "guarded" and document["review"] is None, (
+        "T276: the refused review left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["review"])
+    )
+    assert document["attempts"]["review"] == 0, (
+        "T276: the refused review counted " + repr(document["attempts"])
+    )
+
+    opened = committed_run(run, os.path.join(base, "open"))
+    status, output, error = change(run, opened["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T276: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    rows = [
+        {
+            "id": "RF-1",
+            "category": "duplication",
+            "priority": "P1",
+            "evidence": "src/example.py:1 repeats the base of the run",
+        }
+    ]
+    path = candidates_file(opened, "refactor-candidates.json", rows)
+    status, output, error = change(
+        run, opened["run"], "refactor-detect", "--candidates", path, request_id="F-2"
+    )
+    assert status == 0, (
+        "T276: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, opened)
+    assert document["state"] == "refactor-open", (
+        "T276: the sealed candidate block left the run in " + repr(document["state"])
+    )
+    assert document["refactor"]["status"] == "open", (
+        "T276: the sealed candidate block carries " + repr(document["refactor"])
+    )
+    assert document["refactor"]["candidates"] == rows, (
+        "T276: the stage sealed " + repr(document["refactor"]["candidates"])
+    )
+    status, output, error = change(run, opened["run"], "review-start", request_id="V-1")
+    assert status == 1, (
+        "T276: the review over an open stage exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T276: the review over an open stage carries " + repr(printed_code(output))
+    )
+    document = status_document(run, opened)
+    assert document["state"] == "refactor-open" and document["review"] is None, (
+        "T276: the review over an open stage left the run in "
+        + repr(document["state"])
+        + " with "
+        + repr(document["review"])
     )

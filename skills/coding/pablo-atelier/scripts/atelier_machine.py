@@ -144,6 +144,7 @@ RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "planDecision",
     "attempt",
     "review",
+    "refactor",
     "pendingOperation",
     "verdict",
 )
@@ -230,6 +231,7 @@ RUN_STATES: Tuple[str, ...] = (
     "implementation-open",
     "implementation-recorded",
     "guarded",
+    "refactor-open",
     "review-open",
     "review-recorded",
     "review-clean",
@@ -252,6 +254,27 @@ REPAIR_BUDGET: int = 2
 PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
 
 REVIEW_DIR = "review"
+
+REFACTOR_DIR = "refactor"
+
+REFACTOR_KEYS: Tuple[str, ...] = (
+    "dir",
+    "diffSpec",
+    "baseHead",
+    "candidates",
+    "decision",
+    "selection",
+    "planSha256",
+    "status",
+)
+
+REFACTOR_STATUSES: Tuple[str, ...] = ("open", "empty", "planned")
+
+REFACTOR_CANDIDATE_KEYS: Tuple[str, ...] = ("id", "category", "priority", "evidence")
+
+REFACTOR_PRIORITIES: Tuple[str, ...] = ("P1", "P2", "P3")
+
+REFACTOR_CANDIDATE_ID = re.compile(r"RF-\d+\Z")
 
 REPORT_SECTIONS: Tuple[str, ...] = (
     "State and evidence",
@@ -442,6 +465,7 @@ def initial_document(
         "planDecision": None,
         "attempt": None,
         "review": None,
+        "refactor": None,
         "pendingOperation": None,
         "verdict": None,
     }
@@ -971,6 +995,45 @@ def _validate_coverage_decision(
     _validate_escalation(value.get("escalation"), label + ".escalation", details)
 
 
+def _validate_refactor(value: Any, details: List[str]) -> None:
+    """Record every defect of the record the refactor stage of a run seals."""
+    if value is None:
+        return
+    if not _is_record(value):
+        details.append("refactor must be a JSON object or null")
+        return
+    for key in _unknown_fields(value, REFACTOR_KEYS):
+        details.append("refactor carries the unknown field: " + key)
+    for key in REFACTOR_KEYS:
+        if key not in value:
+            details.append("refactor is missing the field: " + key)
+    for key in ("dir", "diffSpec", "baseHead"):
+        entry = value.get(key)
+        if not isinstance(entry, str) or entry == "":
+            details.append("refactor." + key + " must be a non-empty string")
+    if value.get("status") not in REFACTOR_STATUSES:
+        details.append(
+            "refactor.status must be one of " + ", ".join(REFACTOR_STATUSES)
+        )
+    candidates = value.get("candidates")
+    if candidates is not None and not isinstance(candidates, list):
+        details.append("refactor.candidates must be an array or null")
+    elif isinstance(candidates, list):
+        for index, row in enumerate(candidates):
+            _validate_record(
+                row,
+                "refactor.candidates[" + str(index) + "]",
+                REFACTOR_CANDIDATE_KEYS,
+                details,
+            )
+    for key in ("decision", "selection"):
+        if value.get(key) is not None and not _is_record(value.get(key)):
+            details.append("refactor." + key + " must be a JSON object or null")
+    plan_sha256 = value.get("planSha256")
+    if plan_sha256 is not None and not _is_sha256(plan_sha256):
+        details.append("refactor.planSha256 must be null or a sha256 in lowercase hex")
+
+
 def validate_document(value: Any) -> List[str]:
     """Return every defect the run document carries, empty when the document is closed.
 
@@ -1062,6 +1125,7 @@ def validate_document(value: Any) -> List[str]:
     for key in ("planDecision", "attempt", "review", "pendingOperation"):
         if value.get(key) is not None and not _is_record(value.get(key)):
             details.append(key + " must be a JSON object or null")
+    _validate_refactor(value.get("refactor"), details)
     verdict = value.get("verdict")
     if verdict is not None and verdict not in VERDICTS:
         details.append("verdict must be null, verified or failed, got " + repr(verdict))
@@ -2198,9 +2262,349 @@ def guard_locked(
     )
 
 
+def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
+    """Return the candidate block the refactor cycle detected, or why it is not one."""
+    try:
+        rows = json.loads(text)
+    except ValueError as error:
+        return Failure(None, "the candidate block is not valid JSON: " + str(error))
+    if not isinstance(rows, list):
+        return Failure("TICKET_INVALID", "the candidate block is not a list")
+    seen: List[str] = []
+    sealed: List[Dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        if not _is_record(row):
+            return Failure(
+                "TICKET_INVALID", "the candidate " + str(index) + " is not a JSON object"
+            )
+        for key in REFACTOR_CANDIDATE_KEYS:
+            if key not in row:
+                return Failure(
+                    "TICKET_INVALID", "the candidate " + str(index) + " is missing " + key
+                )
+        if not REFACTOR_CANDIDATE_ID.match(str(row["id"])):
+            return Failure(
+                "TICKET_INVALID",
+                "the candidate "
+                + str(index)
+                + " carries the id "
+                + repr(row["id"])
+                + ", which is not RF-<n>",
+            )
+        if row["priority"] not in REFACTOR_PRIORITIES:
+            return Failure(
+                "TICKET_INVALID",
+                "the candidate "
+                + str(index)
+                + " carries the priority "
+                + repr(row["priority"])
+                + ", which is not P1, P2 or P3",
+            )
+        for key in ("category", "evidence"):
+            if not isinstance(row[key], str) or row[key] == "":
+                return Failure(
+                    "TICKET_INVALID",
+                    "the candidate " + str(index) + " carries an empty " + key,
+                )
+        if row["id"] in seen:
+            return Failure(
+                "TICKET_INVALID", "the candidate id " + str(row["id"]) + " appears twice"
+            )
+        seen.append(row["id"])
+        sealed.append({key: row[key] for key in REFACTOR_CANDIDATE_KEYS})
+    return Pass(sealed)
+
+
+def command_refactor_detect(
+    run_dir: str,
+    candidates_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the candidate block the refactor cycle detected, or close an empty stage."""
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_detect_locked(
+            directory, candidates_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def refactor_detect_locked(
+    run_dir: str,
+    candidates_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the candidate block under the lock, or return what stopped it."""
+    block = read_text(candidates_path, "the candidate block")
+    if isinstance(block, Refusal):
+        return refuse(block.code, block.detail)
+    payload_sha256 = request_payload(
+        "refactor-detect", {"candidatesSha256": sha256_hex(block.value)}
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        expected_revision,
+        "refactor-detect",
+        created_at,
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "refactor-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "INVALID_TRANSITION",
+            "the candidate block is sealed from refactor-open, the run is " + document["state"],
+            created_at,
+        )
+    stage = document["refactor"]
+    if not _is_record(stage):
+        return refuse("STORE_INCONSISTENT", "the open refactor stage carries no record")
+    if stage.get("candidates") is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "INVALID_TRANSITION",
+            "the refactor stage already sealed its candidate block",
+            created_at,
+        )
+    rows = candidate_rows(block.value)
+    if isinstance(rows, Failure):
+        if rows.code is None:
+            return refuse(None, rows.detail)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            rows.code,
+            rows.detail,
+            created_at,
+        )
+    sealed = dict(stage)
+    sealed["candidates"] = rows.value
+    if rows.value:
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "refactor-open",
+            "advanced",
+            None,
+            None,
+            "the refactor stage sealed "
+            + str(len(rows.value))
+            + " candidate(s) over "
+            + stage["diffSpec"],
+            (),
+            created_at,
+            updates={"refactor": sealed},
+        )
+    sealed["status"] = "empty"
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-detect",
+        "guarded",
+        "advanced",
+        None,
+        None,
+        "the refactor stage closed on an empty candidate block",
+        (),
+        created_at,
+        updates={"refactor": sealed},
+    )
+
+
 def review_out_dir(run_dir: str) -> str:
     """Return the directory the reviews of one run write to, inside the run directory."""
     return os.path.join(os.path.realpath(run_dir), REVIEW_DIR)
+
+
+def refactor_closed(document: Mapping[str, Any]) -> bool:
+    """Return whether the refactor stage of a run is closed and its review may open."""
+    stage = document.get("refactor")
+    if not _is_record(stage):
+        return False
+    if stage.get("status") == "empty":
+        return True
+    attempt = document.get("attempt")
+    return (
+        stage.get("status") == "planned"
+        and _is_record(attempt)
+        and attempt.get("kind") == "refactor"
+        and bool(attempt.get("commitReceipt"))
+    )
+
+
+def refactor_dir(run_dir: str) -> str:
+    """Return the directory the refactor stage of one run writes to, inside the run directory."""
+    return os.path.join(os.path.realpath(run_dir), REFACTOR_DIR)
+
+
+def command_refactor_open(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the refactor stage of the run once, between the last commit and the review."""
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_open_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def refactor_open_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the refactor stage under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    attempt = document["attempt"]
+    extra = {
+        "attempt": attempt.get("number") if _is_record(attempt) else None,
+        "baseHead": attempt.get("baseHead") if _is_record(attempt) else None,
+    }
+    payload_sha256 = request_payload("refactor-open", extra)
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-open", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "guarded":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens from guarded, the run is " + document["state"],
+            created_at,
+            attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
+        )
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
+    if document["refactor"] is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage of this run was already sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if document["attempts"]["review"] != 0:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens once, before any review round: "
+            + str(document["attempts"]["review"])
+            + " round(s) were already sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    sealed_steps = sealed_plan_length(document)
+    if document["attempts"]["implementation"] < sealed_steps:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens after every sealed step was committed: "
+            + str(document["attempts"]["implementation"])
+            + " of "
+            + str(sealed_steps)
+            + " steps were opened",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not attempt.get("commitReceipt"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    stage_dir = refactor_dir(run_dir)
+    os.makedirs(stage_dir, exist_ok=True)
+    stage = {
+        "dir": stage_dir,
+        "diffSpec": document["workspace"]["baseCommit"] + ".." + head,
+        "baseHead": head,
+        "candidates": None,
+        "decision": None,
+        "selection": None,
+        "planSha256": None,
+        "status": "open",
+    }
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-open",
+        "refactor-open",
+        "advanced",
+        None,
+        None,
+        "the refactor stage was opened over " + stage["diffSpec"],
+        (),
+        created_at,
+        updates={"refactor": stage},
+        attempt_ref=attempt_ref(attempt),
+    )
 
 
 def command_review_start(
@@ -2274,6 +2678,18 @@ def review_start_locked(
             "review-start",
             "INVALID_TRANSITION",
             "the review opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not refactor_closed(document):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens once the refactor stage of the run is closed",
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
@@ -4437,9 +4853,9 @@ def open_pr_body_path(run_dir: str, body_file: Any) -> Union[Pass[str], Failure]
 
 
 def names_run_store(body_file: str) -> bool:
-    """Return whether an open-pr body file names a root store file, a path under one or a path under review/."""
+    """Return whether an open-pr body file names a run store path: a store file, review/ or refactor/."""
     leading = os.path.normpath(body_file).lower().split(os.sep)[0]
-    return leading in STORE_FILES or leading == REVIEW_DIR
+    return leading in STORE_FILES or leading in (REVIEW_DIR, REFACTOR_DIR)
 
 
 def body_file_defect(body_file: Any) -> Optional[str]:
@@ -8376,6 +8792,13 @@ def build_parser() -> argparse.ArgumentParser:
     implement_record.add_argument("--report", required=True, dest="report")
     guard = commands.add_parser("guard", help="measure the current attempt against its guards")
     guard.add_argument("--scope", required=True, dest="scope")
+    refactor_open = commands.add_parser(
+        "refactor-open", help="open the refactor stage of the run once"
+    )
+    refactor_detect = commands.add_parser(
+        "refactor-detect", help="seal the candidate block the refactor cycle detected"
+    )
+    refactor_detect.add_argument("--candidates", required=True, dest="candidates")
     review_start = commands.add_parser("review-start", help="seal the next review of the run")
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work")
@@ -8430,6 +8853,8 @@ def build_parser() -> argparse.ArgumentParser:
         implement_start,
         implement_record,
         guard,
+        refactor_open,
+        refactor_detect,
         review_start,
         review_record,
         repair_open,
@@ -8498,6 +8923,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             outcome = command_guard(
                 arguments.run_dir,
                 arguments.scope,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "refactor-open":
+            outcome = command_refactor_open(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "refactor-detect":
+            outcome = command_refactor_detect(
+                arguments.run_dir,
+                arguments.candidates,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

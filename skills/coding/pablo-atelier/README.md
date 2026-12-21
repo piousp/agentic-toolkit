@@ -126,7 +126,7 @@ of every sealed step's `allowedPaths` and `contextPaths`, never against one step
 
 | File | What it is |
 |---|---|
-| `run.json` | The run document: twenty top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256` and the `coverageDecision` instead of a prose approval. |
+| `run.json` | The run document: twenty-one top-level keys, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256` and the `coverageDecision` instead of a prose approval. |
 | `config.json` | The frozen decision configuration, sibling of `run.json`: one threshold per question family, the two state budgets and the timeout, captured by `init`. Decisions read it from here, never from the environment at the moment of the action. Its values are sealed by the payload hash of the first receipt. A file frozen before the families carries one `threshold` and still reads, as that one number for the seven families. |
 | `review/` | The output directory the review writes into, sealed before the review starts. |
 
@@ -148,7 +148,9 @@ Let `M` be `python3 scripts/atelier_machine.py <run-dir>`.
 | `M implement-start --step N` | Seals the N-th approved dispatch and prints its bytes. It refuses a step out of order, a step already opened, or an opening transition that was not recorded. |
 | `M implement-record --step N --report FILE` | Seals a closed S7 report for the open step N without running the agent again. |
 | `M guard --scope attempt` | Measures the attempt against the union of the paths its sealed steps declare and against its own base head: diff, paths and check. A red guard stops the run, and no stored authorization overrides it. |
-| `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed. |
+| `M refactor-open` | Seals the refactor stage once, from `guarded` with every sealed step committed and before any review round: its directory `<run-dir>/refactor/`, the selector `<baseCommit>..<head>` and the head it measured. |
+| `M refactor-detect --candidates FILE` | Seals the candidate block the refactor cycle detected over that selector, and closes the stage on an empty block so the review may open. |
+| `M review-start` | Seals the objective, the head, the round and the review output directory, once every sealed step of the plan was opened and committed and the refactor stage is closed. |
 | `M review-record --work DIR` | Validates freshness and computes the gate over a fresh `items.json`: any BLOCK, HIGH or MEDIUM blocks, and so does a verdict other than PASS. A missing or stale gate is never clean. |
 | `M repair-open` | Opens one of the two repair cycles, before planning it. |
 | `M repair-start --plan FILE --manifest FILE` | Seals a contained TDD repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed review left, and refuses one that does not before any step of it is dispatched. |

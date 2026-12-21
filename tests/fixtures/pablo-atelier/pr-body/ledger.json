@@ -1279,6 +1279,16 @@
     "gate": "clean",
     "itemsSha256": "f27bd0c9e171bc22f1a136b629fc6b2ecf8288c0a1b47712f2c1e3e1bd825d9b"
   },
+  "refactor": {
+    "dir": "/run/atelier/PR-1/refactor",
+    "diffSpec": "1111111111111111111111111111111111111111..2222222222222222222222222222222222222222",
+    "baseHead": "2222222222222222222222222222222222222222",
+    "candidates": [],
+    "decision": null,
+    "selection": null,
+    "planSha256": null,
+    "status": "empty"
+  },
   "pendingOperation": null,
   "verdict": "verified"
 }

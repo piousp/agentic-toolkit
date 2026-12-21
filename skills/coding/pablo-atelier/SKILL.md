@@ -81,6 +81,7 @@ that does not exist.
 |---|---|
 | `<run-dir>/run.json` | the run document, the only source of the run's state |
 | `<run-dir>/config.json` | the decision configuration `init` froze; a sibling of `run.json` |
+| `<run-dir>/refactor/` | the directory the refactor stage writes into |
 | `<run-dir>/review/` | the directory the review rounds write into |
 | `<run-dir>/run.lock` | the lock one writer holds |
 
@@ -123,7 +124,9 @@ the document.
 | `M implement-start --step N` | seal the N-th approved step and print its dispatch verbatim |
 | `M implement-record --step N --report FILE` | seal a closed implementation report for the open step N |
 | `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
-| `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
+| `M refactor-open` | open the refactor stage once, between the commit of the last sealed step and the review, sealing its directory and the selector of the committed range |
+| `M refactor-detect --candidates FILE` | seal the candidate block the refactor cycle detected over that selector; an empty block closes the stage and admits the review |
+| `M review-start` | seal the round, the head and the objective of the next review, once the refactor stage of the run is closed, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
 | `M repair-open` | open one of the two repair cycles |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
