@@ -113,7 +113,9 @@ def goal_bytes(area, check_argv, forbidden=()):
     ).encode("utf-8")
 
 
-def intent_step(number, allowed, check_argv, seam="S6 workflow-transitions", dispatch="mode: tdd"):
+def intent_step(
+    number, allowed, check_argv, seam="S6 workflow-transitions", dispatch="mode: tdd", context=()
+):
     """One step the approved plan seals: its number, its ticket, its dispatch and its seam."""
     return {
         "number": number,
@@ -123,7 +125,7 @@ def intent_step(number, allowed, check_argv, seam="S6 workflow-transitions", dis
             "objective": "close the workflow transitions",
             "testIntent": "a red guard stops the review",
             "allowedPaths": list(allowed),
-            "contextPaths": [],
+            "contextPaths": list(context),
             "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
         },
         "dispatch": dispatch,
@@ -388,16 +390,19 @@ def repair_manifest(
     number=1,
     resolved=None,
     numbers=None,
+    declared=None,
 ):
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     plan = read_bytes(str(FIXTURES / plan_fixture))
+    sealed_numbers = numbers or (number,)
+    declarations = declared or [(allowed, ()) for _ in sealed_numbers]
     document = plan_request(
         hashlib.sha256(plan).hexdigest(),
         ctx["goalSha256"],
         git(ctx["repo"], "rev-parse", "HEAD"),
         [
-            intent_step(sealed, allowed, check_argv, dispatch=dispatch)
-            for sealed in (numbers or (number,))
+            intent_step(sealed, paths, check_argv, dispatch=dispatch, context=context)
+            for sealed, (paths, context) in zip(sealed_numbers, declarations)
         ],
         (),
         "run-workflow",
@@ -3166,4 +3171,159 @@ def test_the_spent_budget_refuses_a_third_repair_cycle_and_a_fourth_review_round
         + repr(document["state"])
         + " and "
         + repr(document["review"]["round"])
+    )
+
+
+def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_sealed_steps(run, tmp_path):
+    """atelier workflow T262: a multi-step repair guard measures the diff against the union of its sealed steps"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T262: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # Each step of the plan writes the one path its own ticket allows and commits it.
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            "T262: step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            "T262: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            "T262: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+
+    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T262: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T262: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T262: repair-open exited " + str(status) + ": " + repr(output)
+    manifest = repair_manifest(
+        run,
+        ctx,
+        os.path.join(base, "union.json"),
+        numbers=(1, 2),
+        declared=(
+            (("src/one.py",), ()),
+            (("src/two.py",), ("notes.txt",)),
+        ),
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T262: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
+    )
+    assert status == 0, (
+        "T262: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-recorded", (
+        "T262: the sealed repair left " + repr(document["state"])
+    )
+
+    # The repair touches both paths of the union and one path no sealed step allows.
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 11\n")
+    with open(os.path.join(ctx["repo"], "src", "two.py"), "w", encoding="utf-8") as handle:
+        handle.write("def two():\n    return 22\n")
+    with open(os.path.join(ctx["repo"], "src", "three.py"), "w", encoding="utf-8") as handle:
+        handle.write("def three():\n    return 33\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-1")
+    assert status == 1, "T262: the outside guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T262: the outside guard carries " + repr(receipt["code"])
+    )
+    assert "outside allowedPaths" in receipt["reason"], (
+        "T262: the outside guard reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["src/three.py"], (
+        "T262: the outside guard blames " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T262: the outside guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # A path a later sealed step declares in its contextPaths is refused too.
+    os.unlink(os.path.join(ctx["repo"], "src", "three.py"))
+    with open(os.path.join(ctx["repo"], "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the repair changed the notes\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-2")
+    assert status == 1, "T262: the context guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T262: the context guard carries " + repr(receipt["code"])
+    )
+    assert "touches a contextPaths file" in receipt["reason"], (
+        "T262: the context guard reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["notes.txt"], (
+        "T262: the context guard blames " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T262: the context guard left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # The union of the two sealed steps admits both paths and the commit takes exactly them.
+    with open(os.path.join(ctx["repo"], "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-3")
+    assert status == 0, (
+        "T262: the union guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["outcome"] == "advanced" and receipt["code"] is None, (
+        "T262: the union guard receipt is " + repr(receipt)
+    )
+    assert receipt["paths"] == ["src/one.py", "src/two.py"], (
+        "T262: the union guard measured " + repr(receipt["paths"])
+    )
+    assert document_of(ctx["run"])["state"] == "guarded", (
+        "T262: the union guard left " + repr(document_of(ctx["run"])["state"])
+    )
+    head = commit_attempt(run, ctx, "WF-COMMIT-R1")
+    committed = git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", head)
+    assert committed == "src/one.py\nsrc/two.py", (
+        "T262: the commit took " + repr(committed)
     )

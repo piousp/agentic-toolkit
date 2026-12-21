@@ -2034,12 +2034,43 @@ def read_ticket_document(value: Any) -> Union[Pass[Ticket], Failure]:
     )
 
 
+def _union_paths(groups: Sequence[Tuple[str, ...]]) -> Tuple[str, ...]:
+    """Return every path of every group in first-seen order, without repetition."""
+    paths: List[str] = []
+    for group in groups:
+        for path in group:
+            if path not in paths:
+                paths.append(path)
+    return tuple(paths)
+
+
 def attempt_ticket(attempt: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
-    """Return the ticket of the step the attempt sealed, as the kernel reads it."""
+    """Return the ticket the attempt is measured against.
+
+    The identity and the check are the first sealed step's, and the paths are the union of the
+    paths every sealed step of the attempt declares.
+    """
     steps = attempt.get("steps")
     if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
         return Failure("STORE_INCONSISTENT", "the sealed attempt names no step")
-    return read_ticket_document(steps[0].get("ticket"))
+    tickets: List[Ticket] = []
+    for step in steps:
+        ticket = read_ticket_document(step.get("ticket") if _is_record(step) else None)
+        if isinstance(ticket, Failure):
+            return ticket
+        tickets.append(ticket.value)
+    first = tickets[0]
+    return Pass(
+        Ticket(
+            first.id,
+            first.title,
+            first.objective,
+            first.testIntent,
+            _union_paths([ticket.allowedPaths for ticket in tickets]),
+            _union_paths([ticket.contextPaths for ticket in tickets]),
+            first.check,
+        )
+    )
 
 
 def guard_evidence(name: str, receipt: GuardReceipt) -> Mapping[str, Any]:
