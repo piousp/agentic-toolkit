@@ -3327,3 +3327,111 @@ def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_se
     assert committed == "src/one.py\nsrc/two.py", (
         "T262: the commit took " + repr(committed)
     )
+
+
+def test_the_guard_refuses_a_repair_attempt_whose_later_sealed_step_names_no_allowed_path(run, tmp_path):
+    """atelier workflow T264: the guard refuses a repair attempt whose later sealed step names no allowed path"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T264: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    report = str(FIXTURES / "workflow-report-done.md")
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # Each step of the plan writes the one path its own ticket allows and commits it.
+    for step, name in ((1, "one.py"), (2, "two.py")):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-1-" + str(step)
+        )
+        assert status == 0, (
+            "T264: step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(step),
+            "--report",
+            report,
+            request_id="I-2-" + str(step),
+        )
+        assert status == 0, (
+            "T264: the report of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return " + str(step) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-" + str(step)
+        )
+        assert status == 0, (
+            "T264: the guard of step " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+        commit_attempt(run, ctx, "WF-COMMIT-S" + str(step))
+
+    # One blocking round of the whole plan, its repair and a repair manifest sealing two steps.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T264: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T264: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T264: repair-open exited " + str(status) + ": " + repr(output)
+    manifest = repair_manifest(
+        run,
+        ctx,
+        os.path.join(base, "sealed-paths.json"),
+        numbers=(1, 2),
+        declared=(
+            (("src/one.py",), ()),
+            (("src/two.py",), ()),
+        ),
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        str(FIXTURES / "workflow-repair-plan.md"),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T264: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "repair-record", "--reports", repair_reports(base, 2), request_id="X-1"
+    )
+    assert status == 0, (
+        "T264: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert len(document["attempt"]["steps"]) == 2, (
+        "T264: the sealed repair holds " + repr(len(document["attempt"]["steps"])) + " sealed steps"
+    )
+
+    # The sealed attempt carries a ticket that names no allowed path, and the tree carries one
+    # change inside the first sealed step's paths.
+    document["attempt"]["steps"][1]["ticket"]["allowedPaths"] = []
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 11\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="H-1")
+    assert status == 2, "T264: the guard exited " + str(status) + ": " + repr(output)
+    receipt = json.loads(output)
+    assert receipt["error"]["code"] == "STORE_INCONSISTENT", (
+        "T264: the guard carries " + repr(receipt["error"]["code"])
+    )
+    assert receipt["error"]["detail"] == "the sealed ticket names no allowed path", (
+        "T264: the guard details " + repr(receipt["error"]["detail"])
+    )
+    assert document_of(ctx["run"])["state"] == "repair-recorded", (
+        "T264: the guard left " + repr(document_of(ctx["run"])["state"])
+    )
