@@ -11,6 +11,7 @@ from atelier.helpers import FIXTURES, SCRIPTS, git, script
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
+pr_body = script("atelier_pr_body")
 
 DECISION_NAMES = (
     "SYSTEMONE_BASE_URL",
@@ -3057,6 +3058,46 @@ def test_a_blocked_gate_whose_repair_budget_is_spent_verifies_and_completes(run,
     assert document_of(ctx["run"])["state"] == "completed", (
         "T230: the closing left " + repr(document_of(ctx["run"])["state"])
     )
+
+
+def test_the_findings_a_spent_repair_budget_sealed_reach_the_pending_section_of_the_body(
+    run, tmp_path
+):
+    """atelier workflow T236: the findings a spent repair budget sealed reach the pending section of the body"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base)
+    status, output, error = blocking_reviews(run, ctx, base, cycles=2)
+    assert status == 1, (
+        "T236: the review that spends the budget exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-5")
+    assert status == 0, (
+        "T236: the verification exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    artifacts = machine.linked_artifacts(document)
+    assert isinstance(artifacts, machine.Pass), (
+        "T236: the verified run links no readable items.json: " + repr(artifacts)
+    )
+    built = pr_body.build_pr_body(pr_body.EvidenceBundle(document, artifacts.value))
+    assert isinstance(built, pr_body.Pass), "T236: the body was refused: " + repr(built)
+    text = built.value.text
+    assert "## pending blocking findings" in text, (
+        "T236: the body carries no pending blocking findings section"
+    )
+    start = text.index("## pending blocking findings")
+    end = text.find("\n\n## ", start)
+    pending = text[start:] if end < 0 else text[start:end]
+    assert "pending findings: 1" in pending, "T236: the pending section is " + repr(pending)
+    for needle in ("round 3", "B1", "BLOCK", "src/example.py:1-2", "the fixture finding"):
+        assert needle in pending, (
+            "T236: the pending section omits " + repr(needle) + " in " + repr(pending)
+        )
 
 
 def test_verify_refuses_a_blocked_gate_whose_repair_budget_is_not_spent(run, tmp_path):

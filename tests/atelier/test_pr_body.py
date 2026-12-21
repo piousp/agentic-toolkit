@@ -506,6 +506,7 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
         "guards": 8192,
         "check": 8192,
         "reviews": 6144,
+        "pending": 2048,
         "repairs": 4096,
         "decisions": 12288,
         "final": 4096,
@@ -513,6 +514,9 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     }
     assert dict(pr_body.SECTION_BUDGETS) == BUDGETS, (
         "T65: the documented budgets are " + repr(dict(pr_body.SECTION_BUDGETS))
+    )
+    assert sum(BUDGETS.values()) < pr_body.PR_BODY_MAX_BYTES, (
+        "T65: the ten budgets sum to " + str(sum(BUDGETS.values()))
     )
     blocks = [("header", text.split("\n\n## ", 1)[0])] + [
         (name, section_of(text, title))
@@ -1940,3 +1944,104 @@ def test_the_objective_check_section_reports_the_goal_check(run, tmp_path):
     assert "test\\_pr\\_body.py" not in objective, (
         "T208: the objective check still reads a step ticket: " + repr(objective)
     )
+
+
+def test_a_verified_ledger_whose_sealed_gate_blocks_carries_the_pending_blocking_findings_section(
+    run, tmp_path
+):
+    """atelier pr body T233: a verified ledger whose sealed gate blocks carries the pending blocking findings section"""
+    document = ledger()
+    document["review"]["verdict"] = "BLOCK"
+    document["review"]["gate"] = "blocked"
+    document["review"]["findings"] = [
+        {
+            "round": 1,
+            "id": "H2",
+            "severity": "HIGH",
+            "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
+            "title": "the fixture finding",
+        },
+        {
+            "round": 2,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:1-2",
+            "title": "the sealed finding",
+        },
+    ]
+    text = body_of(open_run(document, str(tmp_path / "blocked")), "T233")
+    assert "## pending blocking findings" in text, (
+        "T233: the body carries no pending blocking findings section"
+    )
+    assert text.index("## review rounds") < text.index("## pending blocking findings") < (
+        text.index("## repairs")
+    ), "T233: the pending section is not between the review rounds and the repairs"
+    pending = section_of(text, "pending blocking findings")
+    assert len(pending.encode("utf-8")) <= 2048, (
+        "T233: the pending section is " + str(len(pending.encode("utf-8"))) + " bytes"
+    )
+    assert "pending findings: 2" in pending, (
+        "T233: the pending section declares " + repr(pending)
+    )
+    rows = [row for row in pending.split("\n") if row.startswith("- round ")]
+    assert rows == [
+        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702: "
+        "the fixture finding",
+        "- round 2 B1 BLOCK src/example.py:1-2: the sealed finding",
+    ], "T233: the pending rows are " + repr(rows)
+
+
+def test_the_same_blocked_ledger_renders_the_same_pending_section_twice_and_a_clean_ledger_carries_none(
+    run, tmp_path
+):
+    """atelier pr body T234: the same blocked ledger renders the same pending section twice and a clean ledger carries none"""
+    document = ledger()
+    document["review"]["gate"] = "blocked"
+    document["review"]["findings"] = [
+        {
+            "round": 2,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:1-2",
+            "title": "the sealed finding",
+        }
+    ]
+    run_dir = open_run(document, str(tmp_path / "blocked-twice"))
+    one = pr_body.build_pr_body(bundle(run_dir))
+    two = pr_body.build_pr_body(bundle(run_dir))
+    assert isinstance(one, pr_body.Pass), "T234: the first build was refused: " + repr(one)
+    assert isinstance(two, pr_body.Pass), "T234: the second build was refused: " + repr(two)
+    assert one.value.text == two.value.text, "T234: the two blocked builds differ"
+    assert one.value.sha256 == two.value.sha256, "T234: the body hash moved between builds"
+    assert one.value.evidenceSha256 == two.value.evidenceSha256, (
+        "T234: the evidence hash moved between builds"
+    )
+    pending = section_of(one.value.text, "pending blocking findings")
+    assert "pending findings: 1" in pending, "T234: the pending section declares " + repr(pending)
+    clean = pr_body.build_pr_body(bundle(open_run(ledger(), str(tmp_path / "clean"))))
+    assert isinstance(clean, pr_body.Pass), "T234: the clean ledger was refused: " + repr(clean)
+    assert "## pending blocking findings" not in clean.value.text, (
+        "T234: the clean ledger carries a pending section"
+    )
+    golden = read_bytes(os.path.join(FIXTURE, "body.md"))
+    assert clean.value.text.encode("utf-8") == golden, (
+        "T234: the clean ledger is not the golden body: " + repr(clean.value.text[:400])
+    )
+
+
+def test_a_blocked_gate_with_no_pending_row_still_declares_the_section(run, tmp_path):
+    """atelier pr body T235: a blocked gate with no pending row still declares the section"""
+    document = ledger()
+    document["review"]["gate"] = "blocked"
+    document["review"]["findings"] = []
+    text = body_of(open_run(document, str(tmp_path / "no-row")), "T235")
+    assert "## pending blocking findings" in text, (
+        "T235: the body carries no pending blocking findings section"
+    )
+    pending = section_of(text, "pending blocking findings")
+    assert pending.split("\n") == [
+        "## pending blocking findings",
+        "",
+        "pending findings: 0",
+        "none",
+    ], "T235: the empty pending section is " + repr(pending)

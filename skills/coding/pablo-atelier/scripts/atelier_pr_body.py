@@ -32,6 +32,7 @@ SECTION_BUDGETS: Mapping[str, int] = MappingProxyType(
         "guards": 8192,
         "check": 8192,
         "reviews": 6144,
+        "pending": 2048,
         "repairs": 4096,
         "decisions": 12288,
         "final": 4096,
@@ -502,6 +503,33 @@ def _reviews_section(document: Mapping[str, Any], items_bytes: int) -> Section:
     return Section("reviews", "## review rounds", tuple(items))
 
 
+def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
+    """Return the section of the findings a blocked gate still holds, or None for a clean gate."""
+    review = document["review"]
+    if review.get("gate") != "blocked":
+        return None
+    raw = review.get("findings")
+    findings = tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
+    items = ["pending findings: " + _text(len(findings))]
+    if not findings:
+        items.append("none")
+    for finding in findings:
+        items.append(
+            detail_row(
+                "- round "
+                + inline(finding.get("round"))
+                + " "
+                + inline(finding.get("id"))
+                + " "
+                + inline(finding.get("severity"))
+                + " "
+                + inline(finding.get("location")),
+                finding.get("title"),
+            )
+        )
+    return Section("pending", "## pending blocking findings", tuple(items))
+
+
 def _repairs_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the two repair cycles, each one or `none (0)`."""
     attempt = document["attempt"]
@@ -654,18 +682,20 @@ def _verdict_section(document: Mapping[str, Any]) -> Section:
 
 
 def _sections(document: Mapping[str, Any], items_bytes: int) -> Tuple[Section, ...]:
-    """Return the nine mandatory sections of the body, in their fixed order."""
-    return (
+    """Return the sections of the body, in their fixed order, the pending one when it is blocked."""
+    sections = (
         _header(document),
         _baseline_section(document),
         _guards_section(document),
         _check_section(document),
         _reviews_section(document, items_bytes),
+        _pending_section(document),
         _repairs_section(document),
         _decisions_section(document),
         _final_section(document),
         _verdict_section(document),
     )
+    return tuple(section for section in sections if section is not None)
 
 
 def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
