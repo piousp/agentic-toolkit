@@ -4492,6 +4492,7 @@ def guard_open_pr(
     located = open_pr_body_path(run_dir, operation.bodyFile)
     body = read_bytes(located.value) if isinstance(located, Pass) else located
     verified_body: Optional[str] = None
+    verified_evidence: Optional[str] = None
     if isinstance(body, Failure):
         entries.append(GuardCheckEntry("body", "failed", body.code + ": " + body.detail))
     elif isinstance(body, Refusal):
@@ -4514,6 +4515,7 @@ def guard_open_pr(
             )
         else:
             verified_body = checked.value.text
+            verified_evidence = checked.value.evidenceSha256
     remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + document["repo"]["branch"]))
     if isinstance(remote, Failure):
         entries.append(GuardCheckEntry("push", "failed", remote.code + ": " + remote.detail))
@@ -4549,6 +4551,7 @@ def guard_open_pr(
     frozen["remote"] = APPROVED_REMOTE
     frozen["body"] = verified_body
     frozen["bodySha256"] = sha256_hex(verified_body)
+    frozen["evidenceSha256"] = verified_evidence
     return operation_guard(
         (
             GuardCheckEntry("state", "passed", "the run is verified"),
@@ -5189,9 +5192,10 @@ def operation_evidence(
     pre_state_sha256: str,
     post_state_sha256: str,
     detail: str,
+    evidence_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return the operation block of a receipt."""
-    return {
+    block: Dict[str, Any] = {
         "operationId": operation.operationId,
         "kind": operation.kind,
         "status": status,
@@ -5200,6 +5204,9 @@ def operation_evidence(
         "postStateSha256": post_state_sha256,
         "detail": detail,
     }
+    if evidence_sha256 is not None:
+        block["evidenceSha256"] = evidence_sha256
+    return block
 
 
 def commit_message(operation_id: str, title: Optional[str]) -> str:
@@ -5338,7 +5345,13 @@ def operation_open_locked(
         updates={"pendingOperation": pending},
         attempt_ref=attempt_ref(document["attempt"]) if _is_record(document["attempt"]) else None,
         operation=operation_evidence(
-            operation, "open", payload_sha256, pending["frozenSha256"], "", guard.detail
+            operation,
+            "open",
+            payload_sha256,
+            pending["frozenSha256"],
+            "",
+            guard.detail,
+            evidence_sha256=guard.frozen.get("evidenceSha256"),
         ),
     )
 
@@ -7943,7 +7956,13 @@ def operation_execute_locked(
         created_at,
         updates=updates,
         operation=operation_evidence(
-            operation, status, payload_sha256, pending["frozenSha256"], post_state_sha256, detail
+            operation,
+            status,
+            payload_sha256,
+            pending["frozenSha256"],
+            post_state_sha256,
+            detail,
+            evidence_sha256=frozen.get("evidenceSha256"),
         ),
     )
 

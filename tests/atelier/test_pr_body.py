@@ -2083,3 +2083,44 @@ def test_a_blocked_gate_with_no_pending_row_still_declares_the_section(run, tmp_
         "pending findings: 0",
         "none",
     ], "T235: the empty pending section is " + repr(pending)
+
+
+def test_the_open_pr_operation_freezes_and_records_the_evidence_hash(run, tmp_path, monkeypatch):
+    """atelier pr body T267: the open-pr operation freezes and records the evidenceSha256 of the body projection"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path / "evidence")
+    push, pull = published_operations()
+    gh_shim(base, monkeypatch)
+    ctx = published_run(run, base, "evidence", (push, pull))
+    status, output, error = call(run, ctx["run"], "pr-body")
+    assert status == 0, (
+        "T267: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    reported = json.loads(output)
+    status, output, error = open_document_operation(run, ctx, pull, "pull.json", request_id="O-1")
+    assert status == 0, (
+        "T267: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    opening = json.loads(output)
+    frozen = document_of(ctx["run"])["pendingOperation"]["frozen"]
+    assert frozen["evidenceSha256"] == reported["evidenceSha256"], (
+        "T267: the frozen evidence is " + repr(frozen.get("evidenceSha256"))
+    )
+    assert frozen["bodySha256"] == reported["bodySha256"], (
+        "T267: the frozen body hash is " + repr(frozen.get("bodySha256"))
+    )
+    assert opening["operation"]["evidenceSha256"] == reported["evidenceSha256"], (
+        "T267: the opening receipt carries " + repr(opening["operation"])
+    )
+    status, output, error = decide(run, ctx, "O-1", allowing(base, "allow-t267.json"))
+    assert status == 0, (
+        "T267: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = execute(run, ctx)
+    assert status == 0, (
+        "T267: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    executed = json.loads(output)
+    assert executed["operation"]["evidenceSha256"] == reported["evidenceSha256"], (
+        "T267: the executed receipt carries " + repr(executed["operation"])
+    )
