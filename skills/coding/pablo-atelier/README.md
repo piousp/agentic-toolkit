@@ -278,6 +278,11 @@ file.
 skills/coding/pablo-atelier/
   SKILL.md                 the instructions an agent loads
   README.md                this guide
+  references/
+    configuration.md       the decision environment, the frozen config.json and what a receipt records
+    decision-seat.md       how a label is decided and the escalation of a question
+    operations.md          the closed operation vocabulary, the guard of each kind and the execution rule
+    pr-body.md             the contract of the pull request body
   scripts/
     atelier_kernel.py      codes, shapes, parsers of the goal, the request and the ticket, hashes, limits, objective guards
     atelier_goal.py        the goal stage before a run exists: the projection of goal.md and the offline dispatch of code-planner

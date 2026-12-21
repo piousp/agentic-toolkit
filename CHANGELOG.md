@@ -2,6 +2,13 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-21
+
+### Changed
+
+- `agents/general/planner/AGENT.md`, `agents/coding/code-planner/AGENT.md`: the planner split follows the content of the deliverable, so `code-planner` takes code, tests, build files, executable configuration and migrations, and `planner` takes Markdown, LaTeX, text and documentation even inside a repository.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/references/configuration.md`, `skills/coding/pablo-atelier/references/decision-seat.md`, `skills/coding/pablo-atelier/references/operations.md`, `skills/coding/pablo-atelier/references/pr-body.md`, `skills/coding/pablo-atelier/README.md`, `tests/atelier/test_artifact.py`: the runbook body falls under 500 lines by moving the decision configuration, the label and escalation rules, the per-kind operation guards and the pull request body contract into four references read on demand, defines `G` as `python3 scripts/atelier_goal.py`, states each repeated rule once with its directives marked, and T57 reads its needles over the body and its references.
+
 ## 2026-12-20
 
 ### Added
