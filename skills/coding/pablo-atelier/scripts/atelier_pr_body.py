@@ -504,13 +504,23 @@ def _reviews_section(document: Mapping[str, Any], items_bytes: int) -> Section:
 
 
 def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
-    """Return the section of the findings a blocked gate still holds, or None for a clean gate."""
+    """Return the section of the findings a blocked gate holds, each marked pending or repaired."""
     review = document["review"]
     if review.get("gate") != "blocked":
         return None
     raw = review.get("findings")
     findings = tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
-    items = ["pending findings: " + _text(len(findings))]
+    attempt = document["attempt"]
+    status = (
+        "repaired"
+        if attempt.get("kind") == "fix" and bool(attempt.get("commitReceipt"))
+        else "pending"
+    )
+    repaired = status == "repaired"
+    items = [
+        "pending findings: " + _text(0 if repaired else len(findings)),
+        "repaired findings: " + _text(len(findings) if repaired else 0),
+    ]
     if not findings:
         items.append("none")
     for finding in findings:
@@ -523,32 +533,31 @@ def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
                 + " "
                 + inline(finding.get("severity"))
                 + " "
-                + inline(finding.get("location")),
+                + inline(finding.get("location"))
+                + " ["
+                + status
+                + "]",
                 finding.get("title"),
             )
         )
-    return Section("pending", "## pending blocking findings", tuple(items))
+    return Section("pending", "## blocking findings", tuple(items))
 
 
 def _repairs_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the two repair cycles, each one or `none (0)`."""
+    """Return the section of the single repair cycle and of the direct fix, each one or `none (0)`."""
     attempt = document["attempt"]
     items: List[str] = []
-    for cycle in (1, 2):
-        opened = _first_advancing(document, "repair-open", cycle)
-        if opened is None:
-            items.append("repair " + str(cycle) + ": none (0)")
-            continue
+    if _first_advancing(document, "repair-open", 1) is None:
+        items.append("repair 1: none (0)")
+    else:
         for requested, label in (
             ("repair-open", "opened"),
             ("repair-start", "started"),
             ("repair-record", "recorded"),
         ):
-            found = _first_advancing(document, requested, cycle)
+            found = _first_advancing(document, requested, 1)
             items.append(
-                "repair "
-                + str(cycle)
-                + " "
+                "repair 1 "
                 + label
                 + ": "
                 + (
@@ -557,32 +566,35 @@ def _repairs_section(document: Mapping[str, Any]) -> Section:
                     else "not recorded"
                 )
             )
-        if attempt.get("kind") == "repair" and attempt.get("number") == cycle:
+        if attempt.get("kind") == "repair":
             reports = attempt.get("reportSha256s")
             paths = attempt.get("paths")
+            items.append("repair 1 plan sha256: " + inline(attempt.get("planSha256")))
+            items.append("repair 1 manifest sha256: " + inline(attempt.get("manifestSha256")))
             items.append(
-                "repair " + str(cycle) + " plan sha256: " + inline(attempt.get("planSha256"))
-            )
-            items.append(
-                "repair "
-                + str(cycle)
-                + " manifest sha256: "
-                + inline(attempt.get("manifestSha256"))
-            )
-            items.append(
-                "repair "
-                + str(cycle)
-                + " reports: "
+                "repair 1 reports: "
                 + inline(", ".join(reports) if isinstance(reports, list) and reports else "none")
             )
             items.append(
-                "repair "
-                + str(cycle)
-                + " paths: "
+                "repair 1 paths: "
                 + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
             )
         else:
-            items.append("repair " + str(cycle) + " evidence: not recorded")
+            items.append("repair 1 evidence: not recorded")
+    started = _first_advancing(document, "fix-start")
+    if started is None:
+        items.append("direct fix: none (0)")
+    else:
+        items.append("direct fix started: revision " + _text(started.get("revision")))
+        if attempt.get("kind") == "fix":
+            paths = attempt.get("paths")
+            items.append("direct fix manifest sha256: " + inline(attempt.get("manifestSha256")))
+            items.append(
+                "direct fix paths: "
+                + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
+            )
+        else:
+            items.append("direct fix evidence: not recorded")
     return Section("repairs", "## repairs", tuple(items))
 
 
@@ -682,7 +694,7 @@ def _verdict_section(document: Mapping[str, Any]) -> Section:
 
 
 def _sections(document: Mapping[str, Any], items_bytes: int) -> Tuple[Section, ...]:
-    """Return the sections of the body, in their fixed order, the pending one when it is blocked."""
+    """Return the sections of the body, in their fixed order, the blocking findings one when it blocks."""
     sections = (
         _header(document),
         _baseline_section(document),

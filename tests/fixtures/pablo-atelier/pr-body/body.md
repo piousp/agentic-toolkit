@@ -89,7 +89,7 @@ repair 1 plan sha256: b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d1
 repair 1 manifest sha256: 8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08
 repair 1 reports: 68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489
 repair 1 paths: skills/coding/pablo-atelier/scripts/atelier\_pr\_body.py, tests/atelier/test\_pr\_body.py
-repair 2: none (0)
+direct fix: none (0)
 
 ## decisions
 
@@ -132,4 +132,4 @@ state: verified
 
 ## binding
 
-evidenceSha256: db224c1b73e17f76fc66e432a5578665ed9b7e3bca2f39168a4d17d6f541e7b2
+evidenceSha256: e3e8663ec4305d060e66988ad9d94b1e137a387be61da881ba4ebb1c11c7f913

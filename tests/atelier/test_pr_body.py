@@ -168,7 +168,7 @@ def test_the_body_enumerates_every_piece_of_evidence_without_omitting_a_guard(ru
         "items.json sha256: ",
         "## repairs",
         "repair 1 opened: revision 12",
-        "repair 2: none (0)",
+        "direct fix: none (0)",
         "## decisions",
         "requestSha256:",
         "responseSha256:",
@@ -1014,7 +1014,7 @@ def test_the_objective_check_and_the_repairs_select_the_advancing_receipt(run, t
     extra["code"] = "INVALID_TRANSITION"
     document["receipts"] = document["receipts"] + [extra]
     repairs = section_of(body_of_document(document, str(tmp_path / "extra-repair-open")), "repairs")
-    assert "repair 2: none (0)" in repairs, "T71: the repairs section is " + repr(repairs)
+    assert "direct fix: none (0)" in repairs, "T71: the repairs section is " + repr(repairs)
     assert "repair 1 opened: revision 12" in repairs, "T71: the repairs section is " + repr(repairs)
     assert "revision 27" not in repairs, "T71: a rejected repair-open receipt is " + repr(repairs)
 
@@ -1987,7 +1987,7 @@ def test_the_objective_check_section_reports_the_goal_check(run, tmp_path):
 def test_a_verified_ledger_whose_sealed_gate_blocks_carries_the_pending_blocking_findings_section(
     run, tmp_path
 ):
-    """atelier pr body T233: a verified ledger whose sealed gate blocks carries the pending blocking findings section"""
+    """atelier pr body T233: a verified ledger whose sealed gate blocks carries the blocking findings section"""
     document = ledger()
     document["review"]["verdict"] = "BLOCK"
     document["review"]["gate"] = "blocked"
@@ -2008,31 +2008,31 @@ def test_a_verified_ledger_whose_sealed_gate_blocks_carries_the_pending_blocking
         },
     ]
     text = body_of(open_run(document, str(tmp_path / "blocked")), "T233")
-    assert "## pending blocking findings" in text, (
-        "T233: the body carries no pending blocking findings section"
+    assert "## blocking findings" in text, (
+        "T233: the body carries no blocking findings section"
     )
-    assert text.index("## review rounds") < text.index("## pending blocking findings") < (
+    assert text.index("## review rounds") < text.index("## blocking findings") < (
         text.index("## repairs")
-    ), "T233: the pending section is not between the review rounds and the repairs"
-    pending = section_of(text, "pending blocking findings")
+    ), "T233: the blocking findings section is not between the review rounds and the repairs"
+    pending = section_of(text, "blocking findings")
     assert len(pending.encode("utf-8")) <= 2048, (
-        "T233: the pending section is " + str(len(pending.encode("utf-8"))) + " bytes"
+        "T233: the blocking findings section is " + str(len(pending.encode("utf-8"))) + " bytes"
     )
     assert "pending findings: 2" in pending, (
-        "T233: the pending section declares " + repr(pending)
+        "T233: the blocking findings section declares " + repr(pending)
     )
     rows = [row for row in pending.split("\n") if row.startswith("- round ")]
     assert rows == [
-        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702: "
-        "the fixture finding",
-        "- round 2 B1 BLOCK src/example.py:1-2: the sealed finding",
-    ], "T233: the pending rows are " + repr(rows)
+        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
+        " [pending]: the fixture finding",
+        "- round 2 B1 BLOCK src/example.py:1-2 [pending]: the sealed finding",
+    ], "T233: the blocking rows are " + repr(rows)
 
 
 def test_the_same_blocked_ledger_renders_the_same_pending_section_twice_and_a_clean_ledger_carries_none(
     run, tmp_path
 ):
-    """atelier pr body T234: the same blocked ledger renders the same pending section twice and a clean ledger carries none"""
+    """atelier pr body T234: the same blocked ledger renders the same blocking findings section twice and a clean ledger carries none"""
     document = ledger()
     document["review"]["gate"] = "blocked"
     document["review"]["findings"] = [
@@ -2054,12 +2054,12 @@ def test_the_same_blocked_ledger_renders_the_same_pending_section_twice_and_a_cl
     assert one.value.evidenceSha256 == two.value.evidenceSha256, (
         "T234: the evidence hash moved between builds"
     )
-    pending = section_of(one.value.text, "pending blocking findings")
-    assert "pending findings: 1" in pending, "T234: the pending section declares " + repr(pending)
+    pending = section_of(one.value.text, "blocking findings")
+    assert "pending findings: 1" in pending, "T234: the section declares " + repr(pending)
     clean = pr_body.build_pr_body(bundle(open_run(ledger(), str(tmp_path / "clean"))))
     assert isinstance(clean, pr_body.Pass), "T234: the clean ledger was refused: " + repr(clean)
-    assert "## pending blocking findings" not in clean.value.text, (
-        "T234: the clean ledger carries a pending section"
+    assert "## blocking findings" not in clean.value.text, (
+        "T234: the clean ledger carries a blocking findings section"
     )
     golden = read_bytes(os.path.join(FIXTURE, "body.md"))
     assert clean.value.text.encode("utf-8") == golden, (
@@ -2073,16 +2073,133 @@ def test_a_blocked_gate_with_no_pending_row_still_declares_the_section(run, tmp_
     document["review"]["gate"] = "blocked"
     document["review"]["findings"] = []
     text = body_of(open_run(document, str(tmp_path / "no-row")), "T235")
-    assert "## pending blocking findings" in text, (
-        "T235: the body carries no pending blocking findings section"
+    assert "## blocking findings" in text, (
+        "T235: the body carries no blocking findings section"
     )
-    pending = section_of(text, "pending blocking findings")
+    pending = section_of(text, "blocking findings")
     assert pending.split("\n") == [
-        "## pending blocking findings",
+        "## blocking findings",
         "",
         "pending findings: 0",
+        "repaired findings: 0",
         "none",
-    ], "T235: the empty pending section is " + repr(pending)
+    ], "T235: the empty blocking findings section is " + repr(pending)
+
+
+def blocked_fix_ledger(commit_receipt):
+    """Return the ledger of a blocked second pass and the direct fix attempt that answers it."""
+    document = ledger()
+    document["review"]["verdict"] = "BLOCK"
+    document["review"]["gate"] = "blocked"
+    document["review"]["findings"] = [
+        {
+            "round": 1,
+            "id": "H2",
+            "severity": "HIGH",
+            "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
+            "title": "the fixture finding",
+        },
+        {
+            "round": 2,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:1-2",
+            "title": "the sealed finding",
+        },
+    ]
+    attempt = copy_document(document["attempt"])
+    attempt["kind"] = "fix"
+    attempt["number"] = 1
+    attempt["manifestSha256"] = "9" * 64
+    attempt["paths"] = ["src/example.py", "tests/atelier/test_pr_body.py"]
+    attempt["commitReceipt"] = commit_receipt
+    document["attempt"] = attempt
+    return document
+
+
+def test_the_body_names_the_findings_of_the_blocked_gate_as_repaired(run, tmp_path):
+    """atelier pr body T295: the body names the findings of the blocked gate as repaired"""
+    run_dir = open_run(blocked_fix_ledger(23), str(tmp_path / "repaired"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T295: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
+    assert "## blocking findings" in text, "T295: the body carries no blocking findings section"
+    assert text.index("## review rounds") < text.index("## blocking findings") < text.index(
+        "## repairs"
+    ), "T295: the blocking findings section is not between the review rounds and the repairs"
+    blocking = section_of(text, "blocking findings")
+    assert len(blocking.encode("utf-8")) <= 2048, (
+        "T295: the blocking findings section is " + str(len(blocking.encode("utf-8"))) + " bytes"
+    )
+    assert "pending findings: 0" in blocking, "T295: the section declares " + repr(blocking)
+    assert "repaired findings: 2" in blocking, "T295: the section declares " + repr(blocking)
+    rows = [row for row in blocking.split("\n") if row.startswith("- round ")]
+    assert rows == [
+        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
+        " [repaired]: the fixture finding",
+        "- round 2 B1 BLOCK src/example.py:1-2 [repaired]: the sealed finding",
+    ], "T295: the blocking rows are " + repr(rows)
+
+
+def test_the_body_names_a_finding_a_fix_did_not_declare_as_pending(run, tmp_path):
+    """atelier pr body T296: the body names a finding a fix did not declare as pending"""
+    run_dir = open_run(blocked_fix_ledger(None), str(tmp_path / "pending"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T296: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
+    assert "## blocking findings" in text, "T296: the body carries no blocking findings section"
+    blocking = section_of(text, "blocking findings")
+    assert "pending findings: 2" in blocking, "T296: the section declares " + repr(blocking)
+    assert "repaired findings: 0" in blocking, "T296: the section declares " + repr(blocking)
+    rows = [row for row in blocking.split("\n") if row.startswith("- round ")]
+    assert rows == [
+        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
+        " [pending]: the fixture finding",
+        "- round 2 B1 BLOCK src/example.py:1-2 [pending]: the sealed finding",
+    ], "T296: the blocking rows are " + repr(rows)
+
+
+def test_the_repairs_section_names_the_single_cycle_and_the_direct_fix(run, tmp_path):
+    """atelier pr body T297: the repairs section names the single cycle and the direct fix"""
+    document = blocked_fix_ledger(23)
+    started = copy_document(document["receipts"][11])
+    started["requestId"] = "R-27"
+    started["revision"] = 27
+    started["requested"] = "fix-start"
+    started["reason"] = (
+        "the direct fix of the blocked second pass was sealed before its step is dispatched"
+    )
+    document["receipts"] = document["receipts"] + [started]
+    document["revision"] = 27
+    run_dir = open_run(document, str(tmp_path / "single-cycle"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T297: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
+    repairs = section_of(text, "repairs")
+    assert "repair 1 opened: revision 12" in repairs, (
+        "T297: the repairs section is " + repr(repairs)
+    )
+    assert "repair 1 recorded: revision 14" in repairs, (
+        "T297: the repairs section is " + repr(repairs)
+    )
+    assert "direct fix started: revision 27" in repairs, (
+        "T297: the repairs section is " + repr(repairs)
+    )
+    assert "direct fix manifest sha256: " + "9" * 64 in repairs, (
+        "T297: the repairs section is " + repr(repairs)
+    )
+    assert "direct fix paths: src/example.py, tests/atelier/test\\_pr\\_body.py" in repairs, (
+        "T297: the repairs section is " + repr(repairs)
+    )
+    assert "repair 2" not in repairs, (
+        "T297: the repairs section names a second cycle: " + repr(repairs)
+    )
 
 
 def test_the_open_pr_operation_freezes_and_records_the_evidence_hash(run, tmp_path, monkeypatch):

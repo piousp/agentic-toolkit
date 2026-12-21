@@ -475,7 +475,7 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "so a run that declares plan questions or an operation still needs them before the",
         "final verification 4 KiB, verdict 1 KiB",
         "pending 2 KiB",
-        "## pending blocking findings",
+        "## blocking findings",
         "ANALYST_ROUND_PENDING",
         "analyst-round",
         "and never a byte of its two streams",
