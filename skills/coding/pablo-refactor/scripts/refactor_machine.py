@@ -25,10 +25,12 @@ from pathlib import Path
 STATE_FILE = "refactor-state.json"
 PREFIX = "refactor-machine: "
 FACTS = ("test_framework", "test_layout_naming", "source_layout_naming", "full_suite_command")
-CANDIDATE_FIELDS = ("id", "category", "priority", "evidence")
 CANDIDATE_ID = re.compile(r"RF-\d+\Z")
 CANDIDATE_PRIORITIES = ("P1", "P2", "P3")
 DISPOSITIONS = ("dispatched", "deferred")
+FINDING_HEADING = re.compile(r"####\s+(?:\[(?P<id>[^\]]*)\]\s*)?(?P<title>.*)\Z")
+EVIDENCE_BULLET = "- Evidence:"
+DISPOSITION_HEADER = ("Candidate", "Category", "Priority", "Disposition")
 
 
 class Guard(Exception):
@@ -50,6 +52,22 @@ def read_state(artifacts: Path) -> dict[str, object]:
 def digest(data: bytes) -> str:
     """Return the sha256 of the bytes the caller sealed."""
     return hashlib.sha256(data).hexdigest()
+
+
+def read_document(path: Path) -> bytes:
+    """Return the bytes of the document the caller handed in."""
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise Guard(f"cannot read {path}", 2) from error
+
+
+def as_text(data: bytes, path: Path) -> str:
+    """Return the document's bytes as UTF-8 text; a document that is not text fails the environment."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Guard(f"cannot read {path}", 2) from error
 
 
 def load_conventions(path: Path) -> dict[str, object]:
@@ -149,40 +167,64 @@ def freeze(artifacts: Path, state: dict[str, object], args: argparse.Namespace) 
     return 0
 
 
+def candidate_rows(text: str) -> list[dict[str, str]]:
+    """Return one row per finding heading of the block, with the evidence line it carries."""
+    rows: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in text.splitlines():
+        heading = FINDING_HEADING.match(line)
+        if heading:
+            current = {"id": heading["id"] or "", "title": heading["title"].strip(), "evidence": ""}
+            rows.append(current)
+            continue
+        if line.startswith("## ") or line.startswith("### "):
+            current = None
+            continue
+        if current is not None and line.strip().startswith(EVIDENCE_BULLET):
+            current["evidence"] = line.strip()[len(EVIDENCE_BULLET):].strip()
+    return rows
+
+
+def validated_candidates(text: str) -> list[dict[str, str]]:
+    """Return the candidate rows the block carries once every guard holds."""
+    candidates = []
+    seen: set[str] = set()
+    for index, row in enumerate(candidate_rows(text)):
+        name = row["id"]
+        if not name:
+            raise Guard(f"candidates[{index}] is missing id", 1)
+        if not CANDIDATE_ID.match(name):
+            raise Guard(f"candidates[{index}] carries id {name}, which is not RF-<n>", 1)
+        category, separator, priority = row["title"].rpartition(":")
+        category, priority = category.strip(), priority.strip()
+        if not separator:
+            raise Guard(f"candidates[{index}] is missing priority", 1)
+        if priority not in CANDIDATE_PRIORITIES:
+            raise Guard(
+                f"candidates[{index}] carries priority {priority}, which is not P1, P2 or P3",
+                1,
+            )
+        if not category:
+            raise Guard(f"candidates[{index}] carries an empty category", 1)
+        if not row["evidence"]:
+            raise Guard(f"candidates[{index}] carries an empty evidence", 1)
+        if name in seen:
+            raise Guard(f"candidate id {name} appears twice", 1)
+        seen.add(name)
+        candidates.append(
+            {"id": name, "category": category, "priority": priority, "evidence": row["evidence"]}
+        )
+    return candidates
+
+
 def detect(artifacts: Path, state: dict[str, object], args: argparse.Namespace) -> int:
     """Seal the candidate block the caller named and record the machine as `detect`."""
     current = state.get("state")
     if current != "freeze":
         raise Guard(f"illegal transition: detect runs only from freeze, the machine is in {current}", 1)
     path = Path(args.candidates)
-    try:
-        data = path.read_bytes()
-    except OSError as error:
-        raise Guard(f"cannot read {path}", 2) from error
-    try:
-        candidates = json.loads(data)
-    except ValueError as error:
-        raise Guard(f"invalid JSON in {path}", 2) from error
-    if not isinstance(candidates, list):
-        raise Guard("the candidate block is not a list", 1)
-    seen: set[str] = set()
-    for index, row in enumerate(candidates):
-        for field in CANDIDATE_FIELDS:
-            if field not in row:
-                raise Guard(f"candidates[{index}] is missing {field}", 1)
-        if not CANDIDATE_ID.match(str(row["id"])):
-            raise Guard(f"candidates[{index}] carries id {row['id']}, which is not RF-<n>", 1)
-        if row["priority"] not in CANDIDATE_PRIORITIES:
-            raise Guard(
-                f"candidates[{index}] carries priority {row['priority']}, which is not P1, P2 or P3",
-                1,
-            )
-        for field in ("category", "evidence"):
-            if not row[field]:
-                raise Guard(f"candidates[{index}] carries an empty {field}", 1)
-        if row["id"] in seen:
-            raise Guard(f"candidate id {row['id']} appears twice", 1)
-        seen.add(row["id"])
+    data = read_document(path)
+    candidates = validated_candidates(as_text(data, path))
     seal = digest(data)
     recorded = dict(state)
     recorded["state"] = "detect"
@@ -196,11 +238,7 @@ def detect(artifacts: Path, state: dict[str, object], args: argparse.Namespace) 
 def load_json(path: Path) -> object:
     """Return the document the caller handed in; a missing or broken one fails the environment."""
     try:
-        data = path.read_bytes()
-    except OSError as error:
-        raise Guard(f"cannot read {path}", 2) from error
-    try:
-        return json.loads(data)
+        return json.loads(read_document(path))
     except ValueError as error:
         raise Guard(f"invalid JSON in {path}", 2) from error
 
@@ -231,13 +269,57 @@ def select(artifacts: Path, state: dict[str, object], args: argparse.Namespace) 
     return 0
 
 
+def table_cells(line: str) -> list[str]:
+    """Return the trimmed cells of one markdown table line, or an empty list."""
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return []
+    return [cell.strip() for cell in stripped.strip("|").split("|")]
+
+
+def disposition_of(cell: str) -> str:
+    """Return the disposition the cell opens with, or the cell when it opens with neither."""
+    for name in DISPOSITIONS:
+        if cell.startswith(name):
+            return name
+    return cell
+
+
+def disposition_rows(text: str) -> list[dict[str, str]]:
+    """Return the rows of the plan's candidate disposition table."""
+    rows = []
+    inside = False
+    for line in text.splitlines():
+        cells = table_cells(line)
+        if tuple(cells) == DISPOSITION_HEADER:
+            inside = True
+            continue
+        if not inside:
+            continue
+        if not cells:
+            break
+        if all(set(cell) <= set("-:") for cell in cells):
+            continue
+        named = dict(zip(DISPOSITION_HEADER, cells))
+        rows.append(
+            {
+                "id": named.get("Candidate", ""),
+                "category": named.get("Category", ""),
+                "priority": named.get("Priority", ""),
+                "disposition": disposition_of(named.get("Disposition", "")),
+            }
+        )
+    return rows
+
+
 def plan(artifacts: Path, state: dict[str, object], args: argparse.Namespace) -> int:
     """Record the disposition of every selected candidate and close the cycle."""
     current = state.get("state")
     if current != "select":
         requires = "; a registered selection is required before plan" if current == "detect" else ""
         raise Guard(f"illegal transition: plan runs only from select, the machine is in {current}{requires}", 1)
-    rows = load_json(Path(args.dispositions))
+    path = Path(args.plan)
+    rows = disposition_rows(as_text(read_document(path), path))
     given = [row["id"] for row in rows]
     for name in state["selection"]["selected"]:
         if name not in given:
@@ -280,7 +362,7 @@ def main(argv: list[str]) -> int:
     select_cmd = commands.add_parser("select", help="record the partition over the sealed block")
     select_cmd.add_argument("--selection", required=True)
     plan_cmd = commands.add_parser("plan", help="record the dispositions and close the cycle")
-    plan_cmd.add_argument("--dispositions", required=True)
+    plan_cmd.add_argument("--plan", required=True)
     args = parser.parse_args(argv)
     try:
         state = read_state(Path(args.artifacts))
