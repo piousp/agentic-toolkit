@@ -369,9 +369,9 @@ def test_the_coverage_allow_opens_the_execution_without_changing_the_frozen_evid
     assert sealed.value["requestId"] == "R-2", (
         "T177: the receipt the seal reads is " + repr(sealed.value["requestId"])
     )
-    labels = sealed.value["decision"]["labels"]
-    assert labels[machine.COVERAGE_QUESTION_ID] == "allow", (
-        "T177: the coverage receipt carries the labels " + repr(labels)
+    votes = sealed.value["decision"]["votes"]
+    assert votes[machine.COVERAGE_QUESTION_ID] == {"label": "allow", "probability": 0.9}, (
+        "T177: the coverage receipt carries the votes " + repr(votes)
     )
     status, output, error = machine_run(
         run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"

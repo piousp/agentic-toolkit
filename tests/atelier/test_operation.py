@@ -624,7 +624,7 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     )
     receipt = json.loads(output)
     evidence = receipt["decision"]
-    assert evidence["labels"]["O-1"] == "allow", "T38: the label is " + repr(evidence["labels"])
+    assert evidence["votes"]["O-1"]["label"] == "allow", "T38: the vote is " + repr(evidence["votes"])
     assert evidence["threshold"] == 0.7, "T38: the threshold is " + repr(evidence["threshold"])
     assert evidence["source"] == "response-file" and evidence["model"] is None, (
         "T38: the source is " + repr(evidence)
@@ -810,8 +810,8 @@ def test_a_decisive_denial_stops_the_mandatory_commit_and_closes_in_failure(run,
     receipt = json.loads(output)
     assert receipt["code"] == "CONFIRMATION_DENIED", "T40: the denial carries " + repr(receipt["code"])
     assert receipt["outcome"] == "rejected", "T40: the denial outcome is " + repr(receipt["outcome"])
-    assert receipt["decision"]["labels"]["O-1"] == "deny", (
-        "T40: the denial label is " + repr(receipt["decision"]["labels"])
+    assert receipt["decision"]["votes"]["O-1"]["label"] == "deny", (
+        "T40: the denial vote is " + repr(receipt["decision"]["votes"])
     )
     assert receipt["operation"]["status"] == "denied", (
         "T40: the denial operation is " + repr(receipt["operation"])
@@ -2526,7 +2526,7 @@ def test_every_decision_receipt_records_the_family_and_the_number_it_applied_and
     listed = list(document)
     assert (
         listed.index("thresholdKind") == listed.index("threshold") + 1
-        and listed.index("thresholdKind") < listed.index("labels")
+        and listed.index("thresholdKind") < listed.index("votes")
     ), "T160: the evidence document lists " + repr(listed)
 
 
@@ -2578,8 +2578,8 @@ def test_a_non_commit_operation_decides_at_its_own_family_threshold(run, tmp_pat
     assert recorded["thresholdKind"] == "delete", (
         "T164: the receipt family is " + repr(recorded["thresholdKind"])
     )
-    assert recorded["labels"] == {"O-1": "uncertain"}, (
-        "T164: the receipt labels are " + repr(recorded["labels"])
+    assert recorded["votes"] == {"O-1": {"label": "allow", "probability": 0.8}}, (
+        "T164: the receipt votes are " + repr(recorded["votes"])
     )
     assert pending["intent"] is None, "T164: the uncertain delete recorded an intent"
     assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
@@ -2837,3 +2837,73 @@ def test_an_open_pr_body_file_may_not_sit_under_the_refactor_directory(run, tmp_
     assert pr_body_helpers.store_of(run_dir) == before, (
         "T277: the refused pr-body changed the run store"
     )
+
+
+def unproven_shim(base, monkeypatch):
+    """An npm stand-in whose install succeeds and whose verify probe never finds the package."""
+    directory = os.path.join(base, "npm-bin")
+    state = os.path.join(base, "npm-state")
+    os.makedirs(directory, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
+    body = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "printf \"%s\\n\" \"$*\" >> \"" + state + "/calls.log\"",
+            "if [ \"$1\" = \"install\" ]; then exit 0; fi",
+            "exit 1",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "npm")
+    write_text(shim, body)
+    os.chmod(shim, 0o755)
+    monkeypatch.setenv("PATH", directory + os.pathsep + os.environ.get("PATH", ""))
+    return state
+
+
+def test_an_unproven_post_state_is_recorded_unconfirmed_never_uncertain(run, tmp_path, monkeypatch):
+    """atelier operation T165: an operation whose post-state is not proven is recorded unconfirmed"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t165-")
+    operation = {
+        "kind": "global-install",
+        "operationId": "O-1",
+        "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+        "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+    }
+    ctx = open_run(run, base, operations=(operation,))
+    state = unproven_shim(base, monkeypatch)
+    path = os.path.join(base, "install.json")
+    write_json(path, operation)
+    status, output, error = change(
+        run, ctx["run"], "operation-open", "--operation", path, request_id="O-1"
+    )
+    assert status == 0, (
+        "T165: the install could not open: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    status, output, error = decide(run, ctx, "O-1", allowing(base, "allow-install.json"))
+    assert status == 0, (
+        "T165: the install could not decide: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    status, output, error = execute(run, ctx)
+    assert status == 0, (
+        "T165: the executed install exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["operation"]["status"] == "unconfirmed", (
+        "T165: the unproven post-state is recorded " + repr(receipt["operation"])
+    )
+    document = document_of(ctx["run"])
+    result = document["pendingOperation"]["result"]
+    assert result["status"] == "unconfirmed", "T165: the result reads " + repr(result)
+    assert result["probe"] == "absent", "T165: the post-state probe reads " + repr(result)
+    statuses = [
+        receipt["operation"]["status"]
+        for receipt in document["receipts"]
+        if isinstance(receipt.get("operation"), dict)
+    ]
+    assert "uncertain" not in statuses, "T165: the receipt statuses read " + repr(statuses)
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    assert [line for line in calls if line.startswith("install")] == [
+        "install --global example-tool@1.2.3 --ignore-scripts"
+    ], "T165: the tool ran " + repr(calls)

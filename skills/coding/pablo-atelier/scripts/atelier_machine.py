@@ -34,7 +34,6 @@ from typing import (
 )
 
 from atelier_decision import (
-    LABELS,
     PLAN_KIND,
     STATE_BYTES_SECOND_VARIABLE,
     STATE_BYTES_VARIABLE,
@@ -48,6 +47,8 @@ from atelier_decision import (
     ProjectionInput,
     ResponseFileTransport,
     Threshold,
+    Vote,
+    aggregate,
     build_request,
     canonical_json,
     config_from_environment,
@@ -202,7 +203,7 @@ GUARD_CHECK_KEYS: Tuple[str, ...] = ("name", "status", "detail")
 
 ATTEMPT_COUNTER_KEYS: Tuple[str, ...] = ("implementation", "repair", "review", "decision")
 
-ANALYST_RECOMMENDATIONS: Tuple[str, ...] = LABELS
+ANALYST_RECOMMENDATIONS: Tuple[str, ...] = ("allow", "deny", "uncertain")
 
 ANALYST_VERIFICATIONS: Tuple[str, ...] = ("Verified", "Inferred", "Unverified")
 
@@ -6082,6 +6083,75 @@ def projection_grew(previous: Mapping[str, Any], current: Mapping[str, Any]) -> 
     return len(current["includedFiles"]) > len(previous["includedFiles"])
 
 
+def decision_votes(decision: Any, question_id: str) -> Tuple[Vote, ...]:
+    """Return the votes one decision recorded for a question, empty when it cast none."""
+    if not _is_record(decision):
+        return ()
+    votes = decision.get("votes")
+    entry = votes.get(question_id) if _is_record(votes) else None
+    if not _is_record(entry) or not isinstance(entry.get("label"), str):
+        return ()
+    probability = entry.get("probability")
+    if isinstance(probability, bool) or not isinstance(probability, (int, float)):
+        return ()
+    return (Vote(entry["label"], float(probability)),)
+
+
+def recorded_outcome(
+    decisions: Sequence[Any], question_id: str, pass_number: int = 2
+) -> Optional[str]:
+    """Return what the decisions of one scope settle for one question at one pass.
+
+    The votes every pass recorded for the question are aggregated together, and the
+    last decision another seat signed settles the question with the label it names.
+    The first pass settles a question alone only when the vote it cast reaches the
+    threshold: a vote under it, a tie or no readable answer leaves the question for
+    the second pass.
+    """
+    votes: List[Vote] = []
+    threshold: Optional[float] = None
+    named: Optional[str] = None
+    for decision in decisions:
+        if not _is_record(decision):
+            continue
+        labels = decision.get("labels")
+        if _is_record(labels):
+            settled = labels.get(question_id)
+            if isinstance(settled, str):
+                named = settled
+            continue
+        votes.extend(decision_votes(decision, question_id))
+        number = decision.get("threshold")
+        if isinstance(number, (int, float)) and not isinstance(number, bool):
+            threshold = float(number)
+    if named is not None:
+        return named
+    if not votes or threshold is None:
+        return None
+    if pass_number == 1:
+        cast = votes[-1]
+        reaching = cast.label in VOTE_LABELS and cast.probability >= threshold
+        return cast.label if reaching else "pending"
+    return aggregate(votes, threshold)
+
+
+def scope_outcomes(
+    document: Mapping[str, Any],
+    question_ids: Sequence[str],
+    pass_number: int,
+    evidence_doc: Mapping[str, Any],
+) -> Dict[str, str]:
+    """Return what each question of one pass settles, the votes of every pass taken together."""
+    decisions = [
+        receipt.get("decision") for receipt in document["receipts"] if _is_record(receipt)
+    ]
+    decisions.append(evidence_doc)
+    return {
+        question_id: recorded_outcome(decisions, question_id, pass_number) or "pending"
+        for question_id in question_ids
+    }
+
+
 def second_pass_question(
     first: DecisionQuestion,
     omitted: Tuple[str, ...],
@@ -6417,9 +6487,14 @@ def coverage_receipt(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any
         same_revision = receipt.get("revision") == reference.get("revision")
         if not same_revision or receipt.get("requestId") != reference.get("requestId"):
             continue
-        decision = receipt.get("decision")
-        labels = decision.get("labels") if _is_record(decision) else None
-        if not (_is_record(labels) and labels.get(COVERAGE_QUESTION_ID) == "allow"):
+        decided = [
+            entry.get("decision")
+            for entry in document["receipts"]
+            if _is_record(entry)
+            and int(entry.get("revision", 0) or 0) <= int(reference.get("revision", 0) or 0)
+            and _is_record(entry.get("decision"))
+        ]
+        if recorded_outcome(decided, COVERAGE_QUESTION_ID) != "allow":
             return Failure(
                 "CONFIRMATION_DENIED",
                 "the coverage receipt "
@@ -7220,11 +7295,13 @@ def operation_decide_locked(
         )
     evidence = decided.value
     evidence_doc = evidence.as_document()
-    label = evidence.labels[operation.operationId]
+    outcome = scope_outcomes(
+        document, (operation.operationId,), pass_number, evidence_doc
+    )[operation.operationId]
     intent = operation_intent(operation, pending, evidence.requestSha256, created_at)
     decisions = list(pending.get("decisions") or [])
     decisions.append(evidence_doc)
-    if label == "allow":
+    if outcome == "allow":
         updated = dict(pending)
         updated["decisions"] = decisions
         updated["intent"] = intent
@@ -7255,8 +7332,9 @@ def operation_decide_locked(
         )
     updated = dict(pending)
     updated["decisions"] = decisions
-    updated["escalation"] = escalation_stage(escalation, pass_two_stage(pass_number), projections)
-    if label == "deny":
+    stage = "resolution" if outcome == "escalate" else pass_two_stage(pass_number)
+    updated["escalation"] = escalation_stage(escalation, stage, projections)
+    if outcome == "deny":
         return commit_transition(
             run_dir,
             document,
@@ -7294,8 +7372,8 @@ def operation_decide_locked(
         guard_doc,
         "pass "
         + str(pass_number)
-        + " left the operation uncertain and "
-        + updated["escalation"]["stage"]
+        + " left the operation open and "
+        + stage
         + " answers it",
         (),
         created_at,
@@ -7303,11 +7381,11 @@ def operation_decide_locked(
         status=1,
         operation=operation_evidence(
             operation,
-            "uncertain",
+            "pending",
             payload_sha256,
             pending["frozenSha256"],
             "",
-            "uncertain in pass " + str(pass_number),
+            "open in pass " + str(pass_number),
         ),
         decision=evidence_doc,
     )
@@ -7677,7 +7755,11 @@ def coverage_decide_locked(
             updates={"attempts": attempts, "coverageDecision": updated},
             status=1,
         )
-    if decided.value.labels[COVERAGE_QUESTION_ID] == "allow":
+    evidence_doc = decided.value.as_document()
+    outcome = scope_outcomes(
+        document, (COVERAGE_QUESTION_ID,), pass_number, evidence_doc
+    )[COVERAGE_QUESTION_ID]
+    if outcome == "allow":
         allowed = dict(updated)
         allowed["status"] = "allowed"
         allowed["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
@@ -7696,9 +7778,9 @@ def coverage_decide_locked(
             (),
             created_at,
             updates={"attempts": attempts, "coverageDecision": allowed},
-            decision=decided.value.as_document(),
+            decision=evidence_doc,
         )
-    if decided.value.labels[COVERAGE_QUESTION_ID] == "deny":
+    if outcome == "deny":
         denied = dict(updated)
         denied["status"] = "denied"
         return commit_transition(
@@ -7716,8 +7798,10 @@ def coverage_decide_locked(
             created_at,
             updates={"attempts": attempts, "coverageDecision": denied, "verdict": "failed"},
             status=1,
-            decision=decided.value.as_document(),
+            decision=evidence_doc,
         )
+    stage = "resolution" if outcome == "escalate" else pass_two_stage(pass_number)
+    updated["escalation"] = escalation_stage(escalation, stage, projections)
     return commit_transition(
         run_dir,
         document,
@@ -7737,7 +7821,7 @@ def coverage_decide_locked(
         created_at,
         updates={"attempts": attempts, "coverageDecision": updated},
         status=1,
-        decision=decided.value.as_document(),
+        decision=evidence_doc,
     )
 
 
@@ -7928,19 +8012,19 @@ def refactor_decide_locked(
             updates={"attempts": attempts, "refactor": held},
             status=1,
         )
-    evidence = decided.value
+    evidence_doc = decided.value.as_document()
+    outcomes = scope_outcomes(document, asked, pass_number, evidence_doc)
     settled.update(
-        {question_id: label for question_id, label in evidence.labels.items() if label != "uncertain"}
+        {question_id: outcome for question_id, outcome in outcomes.items() if outcome != "pending"}
     )
-    unresolved = tuple(
-        question_id for question_id in asked if evidence.labels.get(question_id) == "uncertain"
-    )
-    closed = not unresolved
+    unresolved = tuple(question_id for question_id in asked if question_id not in settled)
+    escalated = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+    closed = not unresolved and not escalated
+    stage_name = "resolution" if escalated else pass_two_stage(pass_number)
     record = escalation_stage(
-        escalation, "authorized" if closed else pass_two_stage(pass_number), projections
+        escalation, "authorized" if closed else stage_name, projections
     )
     held["decision"] = plan_decision_document(ids, settled, closed, record)
-    evidence_doc = evidence.as_document()
     if closed:
         return commit_refactor_selection(
             run_dir,
@@ -8159,21 +8243,16 @@ def plan_decide_locked(
             status=1,
         )
     evidence = decided.value
-    settled.update(
-        {
-            question_id: label
-            for question_id, label in evidence.labels.items()
-            if label != "uncertain"
-        }
-    )
-    unresolved = tuple(
-        question_id for question_id in asked if evidence.labels.get(question_id) == "uncertain"
-    )
-    closed = not unresolved
-    record = escalation_stage(
-        escalation, "authorized" if closed else pass_two_stage(pass_number), projections
-    )
     evidence_doc = evidence.as_document()
+    outcomes = scope_outcomes(document, asked, pass_number, evidence_doc)
+    settled.update(
+        {question_id: outcome for question_id, outcome in outcomes.items() if outcome != "pending"}
+    )
+    unresolved = tuple(question_id for question_id in asked if question_id not in settled)
+    escalated = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+    closed = not unresolved and not escalated
+    stage = "resolution" if escalated else pass_two_stage(pass_number)
+    record = escalation_stage(escalation, "authorized" if closed else stage, projections)
     if closed:
         return commit_transition(
             run_dir,
@@ -8219,6 +8298,277 @@ def plan_decide_locked(
         },
         status=1,
         decision=evidence_doc,
+    )
+
+
+def recorded_votes(document: Mapping[str, Any], question_id: str) -> Tuple[Vote, ...]:
+    """Return every vote the receipts of one run recorded for one question, in revision order."""
+    votes: List[Vote] = []
+    for receipt in document["receipts"]:
+        if not _is_record(receipt):
+            continue
+        votes.extend(decision_votes(receipt.get("decision"), question_id))
+    return tuple(votes)
+
+
+@dataclass(frozen=True)
+class Discrepancy:
+    """What one scope owes to the coordinator: the escalation it waits on and the questions in dispute."""
+
+    escalation: Mapping[str, Any]
+    ids: Tuple[str, ...]
+    ids_all: Tuple[str, ...]
+    settled: Mapping[str, str]
+
+
+def discrepancy_of(document: Mapping[str, Any], scope: str) -> Union[Pass[Discrepancy], Failure]:
+    """Return the discrepancy one scope recorded, or the refusal of a scope that holds none."""
+    if scope == "operation":
+        resolved = pending_operation_of(document)
+        if isinstance(resolved, Failure):
+            return resolved
+        operation, pending = resolved.value
+        escalation = (
+            pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
+        )
+        ids = (operation.operationId,) if escalation.get("stage") == "resolution" else ()
+        return Pass(Discrepancy(escalation, ids, (operation.operationId,), {}))
+    if scope == "coverage":
+        record = document.get("coverageDecision")
+        if not _is_record(record):
+            return Failure("STORE_INCONSISTENT", "the run document carries no coverage decision")
+        escalation = (
+            record.get("escalation") if _is_record(record.get("escalation")) else escalation_record()
+        )
+        ids = (COVERAGE_QUESTION_ID,) if escalation.get("stage") == "resolution" else ()
+        return Pass(Discrepancy(escalation, ids, (COVERAGE_QUESTION_ID,), {}))
+    if scope == "plan":
+        decision = document.get("planDecision")
+        ids = tuple(document["request"].get("planQuestions") or ())
+        settled = dict(decision.get("labels") or {}) if _is_record(decision) else {}
+        escalation = (
+            decision["escalation"]
+            if _is_record(decision) and _is_record(decision.get("escalation"))
+            else escalation_record()
+        )
+        disputed = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+        return Pass(Discrepancy(escalation, disputed, ids, settled))
+    stage, decision, ids, rows = refactor_stage_decision(document)
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    disputed = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+    return Pass(Discrepancy(escalation, disputed, ids, settled))
+
+
+def resolution_document(
+    document: Mapping[str, Any],
+    disputed: Sequence[str],
+    label: str,
+    reason: str,
+    reason_sha256: str,
+    created_at: str,
+) -> Dict[str, Any]:
+    """Return the resolution of the coordinator as the receipt seals it: both votes, the label and the reason."""
+    return {
+        "source": "coordinator",
+        "label": label,
+        "labels": {question_id: label for question_id in disputed},
+        "votes": {
+            question_id: [
+                vote.as_document() for vote in recorded_votes(document, question_id)
+            ]
+            for question_id in disputed
+        },
+        "reason": reason,
+        "reasonSha256": reason_sha256,
+        "recordedAt": created_at,
+    }
+
+
+def command_decision_resolve(
+    run_dir: str,
+    scope: str,
+    label: str,
+    reason_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the decision of the coordinator over the questions one scope holds in dispute."""
+    if scope not in ("plan", "operation", "coverage", "refactor"):
+        return refuse(None, "--scope takes plan, operation, coverage or refactor, got " + repr(scope))
+    if label not in VOTE_LABELS:
+        return refuse(None, "--label takes allow or deny, got " + repr(label))
+    return with_lock(
+        run_dir,
+        lambda directory: decision_resolve_locked(
+            directory, scope, label, reason_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def decision_resolve_locked(
+    run_dir: str,
+    scope: str,
+    label: str,
+    reason_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Settle one discrepancy under the lock, or return the rejection that refuses the resolution."""
+    reason = read_text(reason_path, "the reason of the resolution")
+    if isinstance(reason, Refusal):
+        return refuse(reason.code, reason.detail)
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    reason_sha256 = sha256_hex(reason.value)
+    payload_sha256 = request_payload(
+        "decision-resolve",
+        {"scope": scope, "label": label, "reasonSha256": reason_sha256},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-resolve", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    found = discrepancy_of(document, scope)
+    if isinstance(found, Failure):
+        return reject_transition(
+            run_dir, document, request_id, payload_sha256, "decision-resolve",
+            found.code, found.detail, created_at,
+        )
+    discrepancy = found.value
+    if not discrepancy.ids:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-resolve",
+            "INVALID_TRANSITION",
+            "the " + scope + " holds no discrepancy to resolve: its escalation is at "
+            + str(discrepancy.escalation.get("stage")),
+            created_at,
+        )
+    resolution = resolution_document(
+        document, discrepancy.ids, label, reason.value, reason_sha256, created_at
+    )
+    projections = discrepancy.escalation.get("projections") or []
+    if scope == "operation":
+        operation, pending = pending_operation_of(document).value
+        guard_doc = pending.get("guard")
+        updated = dict(pending)
+        updated["decisions"] = list(pending.get("decisions") or []) + [resolution]
+        updated["escalation"] = escalation_stage(discrepancy.escalation, "authorized", projections)
+        if label == "allow":
+            updated["intent"] = operation_intent(operation, pending, payload_sha256, created_at)
+            return commit_transition(
+                run_dir, document, request_id, payload_sha256, "decision-resolve",
+                document["state"], "advanced", None, guard_doc,
+                "the coordinator allowed the operation and its execution intent was recorded",
+                (), created_at,
+                updates={"pendingOperation": updated},
+                operation=operation_evidence(
+                    operation, "allowed", payload_sha256, pending["frozenSha256"], "",
+                    "allowed by the coordinator",
+                ),
+                decision=resolution,
+            )
+        return commit_transition(
+            run_dir, document, request_id, payload_sha256, "decision-resolve",
+            "failed", "rejected", "CONFIRMATION_DENIED", guard_doc,
+            "the coordinator denied the operation, so its mandatory effect never runs",
+            (), created_at,
+            updates={"pendingOperation": updated, "verdict": "failed"},
+            status=1,
+            operation=operation_evidence(
+                operation, "denied", payload_sha256, pending["frozenSha256"], "",
+                "denied by the coordinator",
+            ),
+            decision=resolution,
+        )
+    if scope == "coverage":
+        held = dict(document["coverageDecision"])
+        held["escalation"] = escalation_stage(discrepancy.escalation, "authorized", projections)
+        if label == "allow":
+            held["status"] = "allowed"
+            held["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
+            return commit_transition(
+                run_dir, document, request_id, payload_sha256, "decision-resolve",
+                document["state"], "advanced", None, None,
+                "the coordinator allowed the coverage of the approved plan by the goal, so the run executes",
+                (), created_at,
+                updates={"coverageDecision": held},
+                decision=resolution,
+            )
+        held["status"] = "denied"
+        return commit_transition(
+            run_dir, document, request_id, payload_sha256, "decision-resolve",
+            "failed", "rejected", "CONFIRMATION_DENIED", None,
+            "the coordinator denied the coverage of the approved plan by the goal, so the run closes before any check",
+            (), created_at,
+            updates={"coverageDecision": held, "verdict": "failed"},
+            status=1,
+            decision=resolution,
+        )
+    settled = dict(discrepancy.settled)
+    settled.update({question_id: label for question_id in discrepancy.ids})
+    closed = all(
+        question_id in settled and settled[question_id] != "escalate"
+        for question_id in discrepancy.ids_all
+    )
+    record = escalation_stage(
+        discrepancy.escalation,
+        "authorized" if closed else pass_two_stage(2),
+        projections,
+    )
+    batch = plan_decision_document(discrepancy.ids_all, settled, closed, record)
+    if scope == "plan":
+        if closed:
+            return commit_transition(
+                run_dir, document, request_id, payload_sha256, "decision-resolve",
+                document["state"], "advanced", None, None,
+                "the coordinator resolved the discrepancy of the plan batch and closed it",
+                (), created_at,
+                updates={"planDecision": batch},
+                decision=resolution,
+            )
+        return commit_transition(
+            run_dir, document, request_id, payload_sha256, "decision-resolve",
+            document["state"], "rejected", "DECISION_PENDING", None,
+            "the coordinator resolved the discrepancy of the plan batch, which still waits on "
+            + record["stage"],
+            (), created_at,
+            updates={"planDecision": batch},
+            status=1,
+            decision=resolution,
+        )
+    held_stage = dict(document["refactor"])
+    held_stage["decision"] = batch
+    if closed:
+        return commit_refactor_selection(
+            run_dir, document, request_id, payload_sha256, "decision-resolve",
+            held_stage, refactor_selection(discrepancy.ids_all, settled), created_at,
+            decision=resolution,
+        )
+    return commit_transition(
+        run_dir, document, request_id, payload_sha256, "decision-resolve",
+        document["state"], "rejected", "DECISION_PENDING", None,
+        "the coordinator resolved the discrepancy of the selection, which still waits on "
+        + record["stage"],
+        (), created_at,
+        updates={"refactor": held_stage},
+        status=1,
+        decision=resolution,
     )
 
 
@@ -9560,12 +9910,9 @@ def operation_execute_locked(
             if _is_record(receipt.get("operation")) and receipt["operation"].get("operationId") == operation.operationId:
                 return Outcome(0, receipt)
         return refuse("STORE_INCONSISTENT", "the executed operation left no receipt")
-    labels = [
-        decision.get("labels", {}).get(operation.operationId)
-        for decision in pending.get("decisions") or []
-        if _is_record(decision)
-    ]
-    if not labels:
+    decisions = [decision for decision in pending.get("decisions") or [] if _is_record(decision)]
+    outcome = recorded_outcome(decisions, operation.operationId)
+    if outcome is None:
         return reject_transition(
             run_dir,
             document,
@@ -9577,7 +9924,7 @@ def operation_execute_locked(
             created_at,
             guard=guard_doc,
         )
-    if labels[-1] != "allow":
+    if outcome != "allow":
         return reject_transition(
             run_dir,
             document,
@@ -9702,7 +10049,7 @@ def operation_execute_locked(
             post["probe"] = "present"
         else:
             post["probe"] = str(after.value.get("status", "unknown"))
-            status = "uncertain"
+            status = "unconfirmed"
     post_state_sha256 = sha256_hex(canonical_json({key: str(post.get(key, "")) for key in sorted(post)}))
     result = {
         "status": status,
@@ -10198,6 +10545,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     coverage_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
     coverage_decide.add_argument("--response-file", required=False, dest="response_file")
+    decision_resolve = commands.add_parser(
+        "decision-resolve", help="settle the discrepancy the coordinator is owed"
+    )
+    decision_resolve.add_argument("--scope", required=True, dest="scope")
+    decision_resolve.add_argument("--label", required=True, dest="label")
+    decision_resolve.add_argument("--reason", required=True, dest="reason")
     decision_analyst = commands.add_parser(
         "decision-analyst", help="record the recommendation of the analyst"
     )
@@ -10238,6 +10591,7 @@ def build_parser() -> argparse.ArgumentParser:
         operation_execute,
         plan_decide,
         coverage_decide,
+        decision_resolve,
         decision_analyst,
         decision_human,
     ):
@@ -10433,6 +10787,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.run_dir,
                 arguments.pass_number,
                 arguments.response_file,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "decision-resolve":
+            outcome = command_decision_resolve(
+                arguments.run_dir,
+                arguments.scope,
+                arguments.label,
+                arguments.reason,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

@@ -151,8 +151,13 @@ def test_the_projection_is_canonical_and_carries_no_credential(monkeypatch):
         assert "ATELIER_DECISION" not in text, (
             "T21: " + carrier + " carries an environment name: " + repr(text)
         )
-    assert outcome.evidence.labels == {"q1": "allow", "q2": "deny"}, (
-        "T21: the labels are " + repr(outcome.evidence.labels)
+    assert {
+        question_id: vote.as_document() for question_id, vote in outcome.evidence.votes.items()
+    } == {
+        "q1": {"label": "allow", "probability": 0.9},
+        "q2": {"label": "deny", "probability": 0.9},
+    }, (
+        "T21: the votes are " + repr(outcome.evidence.votes)
     )
 
 

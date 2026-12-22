@@ -215,8 +215,10 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
     assert executed["operation"]["status"] == "executed", (
         "T53: the commit status is " + repr(executed["operation"]["status"])
     )
-    assert document["receipts"][7]["decision"]["labels"] == {"C-1": "allow"}, (
-        "T53: the commit label is " + repr(document["receipts"][7]["decision"]["labels"])
+    assert document["receipts"][7]["decision"]["votes"] == {
+        "C-1": {"label": "allow", "probability": 0.95}
+    }, (
+        "T53: the commit vote is " + repr(document["receipts"][7]["decision"]["votes"])
     )
     assert executed["paths"] == ["src/example.py"], "T53: the committed paths are " + repr(executed["paths"])
     assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
