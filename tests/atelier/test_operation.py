@@ -11,7 +11,7 @@ import tempfile
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier import pr_body_helpers
-from atelier.test_workflow import refactor_closed
+from atelier.test_workflow import refactor_closed, staged_report
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -343,7 +343,7 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, (

@@ -258,6 +258,14 @@ def commit_attempt(run, ctx, operation_id):
     return git(ctx["repo"], "rev-parse", "HEAD")
 
 
+def staged_report(ctx, step=1, name="workflow-report-done.md"):
+    """Write one report fixture at the path the opening transition staged, and return it."""
+    path = os.path.join(ctx["run"], "staging", "step-" + str(step), "report.md")
+    with open(path, "wb") as handle:
+        handle.write(read_bytes(str(FIXTURES / name)))
+    return path
+
+
 def implementation(run, ctx, report="workflow-report-done.md", step=1):
     """Open and seal one step of the plan, record its report, pass the guards and commit it."""
     status, output, error = change(
@@ -271,7 +279,7 @@ def implementation(run, ctx, report="workflow-report-done.md", step=1):
         "--step",
         str(step),
         "--report",
-        str(FIXTURES / report),
+        staged_report(ctx, step, report),
         request_id="I-2-" + str(step),
     )
     assert status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -479,7 +487,6 @@ def two_step_plan_commits(run, base, label):
     assert status == 0, (
         label + ": the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    report = str(FIXTURES / "workflow-report-done.md")
     os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
     for step, name in ((1, "one.py"), (2, "two.py")):
         status, output, error = change(
@@ -495,7 +502,7 @@ def two_step_plan_commits(run, base, label):
             "--step",
             str(step),
             "--report",
-            report,
+            staged_report(ctx, step),
             request_id="I-2-" + str(step),
         )
         assert status == 0, (
@@ -625,7 +632,7 @@ def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_clo
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-partial.md"),
+        staged_report(ctx, 1, "workflow-report-partial.md"),
         request_id="I-2",
     )
     assert status == 1, "T31: the partial report exited " + str(status) + ": " + repr(output)
@@ -637,7 +644,7 @@ def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_clo
     assert document["attempt"]["reportSha256s"] == [], "T31: the partial report sealed " + repr(document["attempt"])
 
     # A closed report is sealed once, with the hash of its bytes.
-    report_path = str(FIXTURES / "workflow-report-done.md")
+    report_path = staged_report(ctx, 1)
     status, output, error = change(
         run, ctx["run"], "implement-record", "--step", "1", "--report", report_path, request_id="I-3"
     )
@@ -710,7 +717,7 @@ def test_a_failed_implementation_guard_stops_the_review_and_no_stored_allow_over
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, "T32: implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -2345,7 +2352,6 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
     ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",), ("src",)])
     status, output, error = baseline_of(run, ctx)
     assert status == 0, "T187: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    report = str(FIXTURES / "workflow-report-done.md")
     os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
 
     # The first step opens from baselined and seals its own number.
@@ -2363,7 +2369,7 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
         "T187: the first attempt measures from " + repr(document["attempt"]["baseHead"])
     )
     status, output, error = change(
-        run, ctx["run"], "implement-record", "--step", "1", "--report", report, request_id="I-2"
+        run, ctx["run"], "implement-record", "--step", "1", "--report", staged_report(ctx, 1), request_id="I-2"
     )
     assert status == 0, "T187: the report of the first step exited " + str(status) + ": " + repr(output)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
@@ -2420,7 +2426,7 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
 
     # The second step is recorded, guarded and committed on the same loop.
     status, output, error = change(
-        run, ctx["run"], "implement-record", "--step", "2", "--report", report, request_id="I-6"
+        run, ctx["run"], "implement-record", "--step", "2", "--report", staged_report(ctx, 2), request_id="I-6"
     )
     assert status == 0, "T187: the report of the second step exited " + str(status) + ": " + repr(output)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
@@ -2441,7 +2447,7 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
         "T187: the third attempt is " + repr(document["attempt"])
     )
     status, output, error = change(
-        run, ctx["run"], "implement-record", "--step", "3", "--report", report, request_id="I-8"
+        run, ctx["run"], "implement-record", "--step", "3", "--report", staged_report(ctx, 3), request_id="I-8"
     )
     assert status == 0, "T187: the report of the third step exited " + str(status) + ": " + repr(output)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
@@ -2477,14 +2483,13 @@ def test_each_step_is_guarded_and_committed_on_its_own_measured_paths(run, tmp_p
     ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src/one.py",), ("src/two.py",)])
     status, output, error = baseline_of(run, ctx)
     assert status == 0, "T188: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    report = str(FIXTURES / "workflow-report-done.md")
     os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
 
     # The first step writes its own path, and its commit holds exactly that path.
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
     assert status == 0, "T188: the first step exited " + str(status) + ": " + repr(output)
     status, output, error = change(
-        run, ctx["run"], "implement-record", "--step", "1", "--report", report, request_id="I-2"
+        run, ctx["run"], "implement-record", "--step", "1", "--report", staged_report(ctx, 1), request_id="I-2"
     )
     assert status == 0, "T188: the report of the first step exited " + str(status) + ": " + repr(output)
     with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
@@ -2506,7 +2511,7 @@ def test_each_step_is_guarded_and_committed_on_its_own_measured_paths(run, tmp_p
         "T188: the second attempt sealed " + repr(document["attempt"]["steps"])
     )
     status, output, error = change(
-        run, ctx["run"], "implement-record", "--step", "2", "--report", report, request_id="I-4"
+        run, ctx["run"], "implement-record", "--step", "2", "--report", staged_report(ctx, 2), request_id="I-4"
     )
     assert status == 0, "T188: the report of the second step exited " + str(status) + ": " + repr(output)
     with open(os.path.join(ctx["repo"], "src", "two.py"), "w", encoding="utf-8") as handle:
@@ -2773,7 +2778,7 @@ def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, "T200: the report of the step exited " + str(status) + ": " + repr(output)
@@ -2913,7 +2918,7 @@ def test_review_start_refuses_a_guarded_attempt_with_no_commit_receipt(run, tmp_
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, "T211: the report exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -4628,7 +4633,7 @@ def test_the_commit_pins_the_head_it_produced_on_the_attempt_it_closed(run, tmp_
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2-1",
     )
     assert status == 0, (
@@ -4697,7 +4702,7 @@ def test_the_sealed_implementation_keeps_the_committed_attempt_when_the_next_ste
         "--step",
         "2",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 2),
         request_id="I-2-2",
     )
     assert status == 0, (
@@ -5059,4 +5064,112 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
     ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
     assert "direct fix paths: src/example.py" in repairs, (
         "T309: the repairs section is " + repr(repairs)
+    )
+
+
+def test_the_opening_transition_seals_the_report_path_it_creates(run, tmp_path):
+    """atelier workflow T26: the opening transition seals the report path it creates"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T26: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, (
+        "T26: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged = os.path.join(ctx["run"], "staging", "step-1", "report.md")
+    document = status_document(run, ctx)
+    assert document["attempt"]["steps"][0]["staging"] == {"report": staged}, (
+        "T26: the opening sealed " + repr(document["attempt"]["steps"])
+    )
+    assert os.path.isdir(os.path.dirname(staged)), (
+        "T26: the opening left no staging directory at " + repr(os.path.dirname(staged))
+    )
+
+
+def test_a_report_outside_the_sealed_path_is_refused(run, tmp_path):
+    """atelier workflow T27: a report outside the sealed path is refused"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T27: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, (
+        "T27: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    elsewhere = os.path.join(base, "elsewhere.md")
+    with open(elsewhere, "wb") as handle:
+        handle.write(read_bytes(str(FIXTURES / "workflow-report-done.md")))
+    before = revision_of(ctx["run"])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        elsewhere,
+        request_id="I-2",
+    )
+    assert status == 2, (
+        "T27: the report outside the sealed path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "STAGING_PATH_MISMATCH", (
+        "T27: the report outside the sealed path carries " + repr(output)
+    )
+    after = document_of(ctx["run"])
+    assert after["revision"] == before, (
+        "T27: the refused report moved the revision to " + repr(after["revision"])
+    )
+    assert after["state"] == "implementation-open" and after["attempt"]["reportSha256s"] == [], (
+        "T27: the refused report left the run in "
+        + repr(after["state"])
+        + " with "
+        + repr(after["attempt"]["reportSha256s"])
+    )
+
+
+def test_the_sealed_report_path_seals_the_report(run, tmp_path):
+    """atelier workflow T28: the sealed report path seals the report"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T28: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, (
+        "T28: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged = staged_report(ctx, 1)
+    status, output, error = change(
+        run, ctx["run"], "implement-record", "--step", "1", request_id="I-2"
+    )
+    assert status == 0, (
+        "T28: implement-record without a report flag exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["attempt"]["reportSha256s"] == [
+        hashlib.sha256(read_bytes(staged)).hexdigest()
+    ], "T28: the sealed reports are " + repr(document["attempt"]["reportSha256s"])
+    assert document["state"] == "implementation-recorded", (
+        "T28: the sealed report left the run in " + repr(document["state"])
     )

@@ -7,6 +7,7 @@ import re
 import sys
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.test_workflow import staged_report
 from atelier.test_operation import (
     allowing,
     call,
@@ -253,7 +254,7 @@ def escalated_run(
         "--step",
         "1",
         "--report",
-        fixture("workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, (

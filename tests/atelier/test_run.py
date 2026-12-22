@@ -27,6 +27,7 @@ from atelier.test_workflow import (
     plan_request,
     read_bytes,
     refactor_closed,
+    staged_report,
     write_json,
 )
 
@@ -103,7 +104,7 @@ def dispatched(run, ctx):
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -357,7 +358,7 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         "--request-id",
         "I-2",
         "--expected-revision",

@@ -49,6 +49,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "RUN_BUSY",
         "REQUEST_ID_CONFLICT",
         "REVISION_CONFLICT",
+        "STAGING_PATH_MISMATCH",
         "STORE_INCONSISTENT",
     )
     assert tuple(kernel.DOMAIN_REJECTION_CODES) == domain, (

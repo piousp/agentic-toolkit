@@ -110,6 +110,10 @@ from atelier_pr_body import (
 
 DOCUMENT_FILE = "run.json"
 
+STAGING_DIR = "staging"
+
+STAGED_REPORT_FILE = "report.md"
+
 CONFIG_FILE = "config.json"
 
 CONFIG_KEYS: Tuple[str, ...] = ("config", "sealed")
@@ -1849,6 +1853,13 @@ def attempt_document(
     }
 
 
+def staged_step_report(run_dir: str, step_number: int) -> str:
+    """Return the absolute path the named step stages its implementation report at."""
+    return os.path.abspath(
+        os.path.join(run_dir, STAGING_DIR, "step-" + str(step_number), STAGED_REPORT_FILE)
+    )
+
+
 def command_implement_start(
     run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -1959,13 +1970,21 @@ def implement_start_locked(
     attempts["implementation"] += 1
     number = attempts["implementation"]
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
+    report_path = staged_step_report(run_dir, step["number"])
+    os.makedirs(os.path.dirname(report_path), exist_ok=True)
     attempt = attempt_document(
         "implementation",
         number,
         measured.value.head,
         dispatch,
         step["seam"],
-        [{"number": step["number"], "ticket": ticket}],
+        [
+            {
+                "number": step["number"],
+                "ticket": ticket,
+                "staging": {"report": report_path},
+            }
+        ],
         created_at,
     )
     commit_transition(
@@ -2023,7 +2042,7 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
 def command_implement_record(
     run_dir: str,
     step_number: int,
-    report_path: str,
+    report_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -2037,15 +2056,55 @@ def command_implement_record(
     )
 
 
+def sealed_report_path(
+    document: Mapping[str, Any], step_number: int
+) -> Union[Pass[str], Failure]:
+    """Return the report path the open attempt sealed for the named step."""
+    attempt = document.get("attempt")
+    steps = attempt.get("steps") if _is_record(attempt) else None
+    if not isinstance(steps, list):
+        return Failure("STORE_INCONSISTENT", "the run carries no open attempt to stage a report for")
+    for row in steps:
+        if not _is_record(row) or row.get("number") != step_number:
+            continue
+        staging = row.get("staging")
+        report = staging.get("report") if _is_record(staging) else None
+        if isinstance(report, str) and report != "":
+            return Pass(report)
+    return Failure(
+        "STORE_INCONSISTENT",
+        "the open attempt sealed no report path for step " + str(step_number),
+    )
+
+
 def implement_record_locked(
     run_dir: str,
     step_number: int,
-    report_path: str,
+    report_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Seal the report of the open attempt under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    staged = sealed_report_path(document, step_number)
+    if report_path is None:
+        if isinstance(staged, Failure):
+            return refuse(staged.code, staged.detail)
+        report_path = staged.value
+    elif isinstance(staged, Pass) and os.path.abspath(report_path) != staged.value:
+        return refuse(
+            "STAGING_PATH_MISMATCH",
+            "the report of step "
+            + str(step_number)
+            + " is staged at "
+            + staged.value
+            + " and the request names "
+            + report_path,
+        )
     report = read_text(report_path, "the implementation report")
     if isinstance(report, Refusal):
         return refuse(report.code, report.detail)
@@ -2053,10 +2112,6 @@ def implement_record_locked(
     payload_sha256 = request_payload(
         "implement-record", {"step": step_number, "reportSha256": report_sha256}
     )
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "implement-record", created_at
     )
@@ -9804,7 +9859,7 @@ def build_parser() -> argparse.ArgumentParser:
         "implement-record", help="seal a closed S7 report for the open step"
     )
     implement_record.add_argument("--step", required=True, type=int, dest="step_number")
-    implement_record.add_argument("--report", required=True, dest="report")
+    implement_record.add_argument("--report", required=False, dest="report")
     guard = commands.add_parser("guard", help="measure the current attempt against its guards")
     guard.add_argument("--scope", required=True, dest="scope")
     refactor_open = commands.add_parser(
