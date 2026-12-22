@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "runId": "PR-1",
   "repo": {
     "name": "agentic-toolkit",
@@ -8,70 +8,30 @@
     "head": "3333333333333333333333333333333333333333"
   },
   "request": {
-    "schemaVersion": 2,
+    "schemaVersion": 3,
     "runId": "PR-1",
     "approvedPlan": {
-      "sha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+      "sha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
       "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4"
     },
     "steps": [
       {
-        "number": 1,
-        "ticket": {
-          "id": "PR-1",
-          "title": "the verified ledger becomes a bounded body",
-          "objective": "project a verified ledger into the pull request body behind a white list",
-          "testIntent": "seven cases pin the projection, its cuts and its refusals",
-          "allowedPaths": [
-            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-            "skills/coding/pablo-atelier/scripts/atelier_machine.py"
-          ],
-          "contextPaths": [
-            "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
-          ],
-          "check": {
-            "argv": [
-              "python3",
-              "-m",
-              "pytest",
-              "tests/atelier/test_pr_body.py",
-              "-q"
-            ],
-            "cwd": ".",
-            "timeoutMs": 420000
-          }
-        },
-        "dispatch": "mode: tdd\n\nproject the verified ledger into a bounded body",
-        "seam": "S12 pr-body-contract"
+        "allowedPaths": [
+          "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+          "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+        ],
+        "contextPaths": [
+          "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+        ]
       },
       {
-        "number": 2,
-        "ticket": {
-          "id": "PR-2",
-          "title": "one review round covers the whole plan",
-          "objective": "review the whole plan once and repair it inside the same round",
-          "testIntent": "a blocking round spends the two repair cycles of the run",
-          "allowedPaths": [
-            "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
-            "skills/coding/pablo-atelier/scripts/atelier_machine.py"
-          ],
-          "contextPaths": [
-            "tests/atelier/test_pr_body.py"
-          ],
-          "check": {
-            "argv": [
-              "python3",
-              "-m",
-              "pytest",
-              "tests/atelier/test_pr_body.py",
-              "-q"
-            ],
-            "cwd": ".",
-            "timeoutMs": 420000
-          }
-        },
-        "dispatch": "mode: tdd\n\nreview the whole plan once and repair it inside the same round",
-        "seam": "S10 single-review"
+        "allowedPaths": [
+          "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+          "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+        ],
+        "contextPaths": [
+          "tests/atelier/test_pr_body.py"
+        ]
       }
     ],
     "workspace": {
@@ -94,16 +54,16 @@
       }
     ]
   },
-  "requestSha256": "3a43a12d4ff20f7b1bc1820d034c2e4a42003faff62e16c72598f9394f32713f",
-  "approvedPlanText": "the approved plan of the pr body\n",
-  "approvedPlanSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+  "requestSha256": "d744011f6b617031d65c6a408016b53cfaf3607cbc6a3f56b65448f294079ed6",
+  "approvedPlanText": "# Approved plan\n\nOne step projects the verified ledger into the body of its pull request, and\none review round covers the whole plan.\n\n```atelier-steps\n1. project the verified ledger into a bounded body — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R10 — depends on: none — seam: S1 — tests: T61,T62 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n2. review the whole plan once and repair it inside the same round — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R11 — depends on: 1 — seam: S2 — tests: T66,T67 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n```\n",
+  "approvedPlanSha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
   "goalText": "# Goal: a verified ledger becomes the body of its pull request\n\nThe atelier reads this document before any run exists. It declares the area the\nplan may touch and the check that proves the work of every step.\n\n```atelier-goal\n{\n  \"areaScope\": [\n    \"skills/coding/pablo-atelier\",\n    \"tests/fixtures/pablo-atelier/pr-body\"\n  ],\n  \"forbiddenPaths\": [],\n  \"check\": {\n    \"argv\": [\n      \"python3\",\n      \"-m\",\n      \"pytest\",\n      \"tests/atelier/test_pr_body.py\",\n      \"-q\"\n    ],\n    \"cwd\": \".\",\n    \"timeoutMs\": 420000\n  },\n  \"successCriteria\": [\n    {\n      \"id\": \"SC-1\",\n      \"observation\": \"the verified ledger projects into a bounded pull request body\"\n    },\n    {\n      \"id\": \"SC-2\",\n      \"observation\": \"every section of the body stays inside its byte budget\"\n    }\n  ]\n}\n```\n",
   "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4",
   "coverageDecision": {
     "questionId": "goal-coverage",
     "status": "allowed",
     "goalSha256": "6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4",
-    "planSha256": "2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4",
+    "planSha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
     "receiptRef": {
       "requestId": "R-C",
       "revision": 2
@@ -112,16 +72,16 @@
       "stage": "authorized",
       "projections": [
         {
-          "sha256": "983b2843e9ea19f042b540d7d716ff87be41580ef2274c9194506ae512dddec5",
+          "sha256": "e4daf391c198a65be40227ad6fee7f6f3b77ce390660023c0b910a348985c715",
           "truncated": false,
-          "originalDiffBytes": 820,
-          "includedDiffBytes": 820,
+          "originalDiffBytes": 1453,
+          "includedDiffBytes": 1453,
           "includedFiles": [
             "approved-plan.md",
             "goal.md"
           ],
           "omittedFiles": [],
-          "state": "{\"diff\":{\"files\":[{\"patch\":\"the approved plan of the pr body\\n\",\"path\":\"approved-plan.md\"},{\"patch\":\"# Goal: a verified ledger becomes the body of its pull request\\n\\nThe atelier reads this document before any run exists. It declares the area the\\nplan may touch and the check that proves the work of every step.\\n\\n```atelier-goal\\n{\\n  \\\"areaScope\\\": [\\n    \\\"skills/coding/pablo-atelier\\\",\\n    \\\"tests/fixtures/pablo-atelier/pr-body\\\"\\n  ],\\n  \\\"forbiddenPaths\\\": [],\\n  \\\"check\\\": {\\n    \\\"argv\\\": [\\n      \\\"python3\\\",\\n      \\\"-m\\\",\\n      \\\"pytest\\\",\\n      \\\"tests/atelier/test_pr_body.py\\\",\\n      \\\"-q\\\"\\n    ],\\n    \\\"cwd\\\": \\\".\\\",\\n    \\\"timeoutMs\\\": 420000\\n  },\\n  \\\"successCriteria\\\": [\\n    {\\n      \\\"id\\\": \\\"SC-1\\\",\\n      \\\"observation\\\": \\\"the verified ledger projects into a bounded pull request body\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"SC-2\\\",\\n      \\\"observation\\\": \\\"every section of the body stays inside its byte budget\\\"\\n    }\\n  ]\\n}\\n```\\n\",\"path\":\"goal.md\"}],\"includedDiffBytes\":820,\"omittedFiles\":[],\"originalDiffBytes\":820,\"truncated\":false},\"metadata\":{\"evidence\":{\"base\":\"1111111111111111111111111111111111111111\",\"branch\":\"atelier/workflow\",\"head\":\"3333333333333333333333333333333333333333\"},\"goal\":{\"sha256\":\"6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4\"},\"pass\":1,\"plan\":{\"sha256\":\"2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4\"},\"runId\":\"PR-1\",\"scope\":\"coverage\",\"state\":\"verified\"}}",
+          "state": "{\"diff\":{\"files\":[{\"patch\":\"# Approved plan\\n\\nOne step projects the verified ledger into the body of its pull request, and\\none review round covers the whole plan.\\n\\n```atelier-steps\\n1. project the verified ledger into a bounded body — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R10 — depends on: none — seam: S1 — tests: T61,T62 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\\n2. review the whole plan once and repair it inside the same round — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R11 — depends on: 1 — seam: S2 — tests: T66,T67 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\\n```\\n\",\"path\":\"approved-plan.md\"},{\"patch\":\"# Goal: a verified ledger becomes the body of its pull request\\n\\nThe atelier reads this document before any run exists. It declares the area the\\nplan may touch and the check that proves the work of every step.\\n\\n```atelier-goal\\n{\\n  \\\"areaScope\\\": [\\n    \\\"skills/coding/pablo-atelier\\\",\\n    \\\"tests/fixtures/pablo-atelier/pr-body\\\"\\n  ],\\n  \\\"forbiddenPaths\\\": [],\\n  \\\"check\\\": {\\n    \\\"argv\\\": [\\n      \\\"python3\\\",\\n      \\\"-m\\\",\\n      \\\"pytest\\\",\\n      \\\"tests/atelier/test_pr_body.py\\\",\\n      \\\"-q\\\"\\n    ],\\n    \\\"cwd\\\": \\\".\\\",\\n    \\\"timeoutMs\\\": 420000\\n  },\\n  \\\"successCriteria\\\": [\\n    {\\n      \\\"id\\\": \\\"SC-1\\\",\\n      \\\"observation\\\": \\\"the verified ledger projects into a bounded pull request body\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"SC-2\\\",\\n      \\\"observation\\\": \\\"every section of the body stays inside its byte budget\\\"\\n    }\\n  ]\\n}\\n```\\n\",\"path\":\"goal.md\"}],\"includedDiffBytes\":1453,\"omittedFiles\":[],\"originalDiffBytes\":1453,\"truncated\":false},\"metadata\":{\"evidence\":{\"base\":\"1111111111111111111111111111111111111111\",\"branch\":\"atelier/workflow\",\"head\":\"3333333333333333333333333333333333333333\"},\"goal\":{\"sha256\":\"6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4\"},\"pass\":1,\"plan\":{\"sha256\":\"540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837\"},\"runId\":\"PR-1\",\"scope\":\"coverage\",\"state\":\"verified\"}}",
           "questions": {
             "goal-coverage": {
               "type": "choice",
@@ -192,8 +152,11 @@
           "goal-coverage": "allow"
         },
         "threshold": 0.7,
-        "labels": {
-          "goal-coverage": "allow"
+        "votes": {
+          "goal-coverage": {
+            "label": "allow",
+            "probability": 0.93
+          }
         },
         "confidence": {
           "goal-coverage": 0.5
@@ -396,8 +359,11 @@
           "C-1": "allow"
         },
         "threshold": 0.7,
-        "labels": {
-          "C-1": "allow"
+        "votes": {
+          "C-1": {
+            "label": "allow",
+            "probability": 0.9
+          }
         },
         "confidence": {
           "C-1": 0.5
@@ -699,8 +665,11 @@
           "C-2": "allow"
         },
         "threshold": 0.7,
-        "labels": {
-          "C-2": "allow"
+        "votes": {
+          "C-2": {
+            "label": "allow",
+            "probability": 0.85
+          }
         },
         "confidence": {
           "C-2": 0.5
@@ -933,8 +902,11 @@
           "P-1": "allow"
         },
         "threshold": 0.7,
-        "labels": {
-          "P-1": "allow"
+        "votes": {
+          "P-1": {
+            "label": "allow",
+            "probability": 0.95
+          }
         },
         "confidence": {
           "P-1": 0.5
@@ -1149,8 +1121,11 @@
           "O-1": "allow"
         },
         "threshold": 0.7,
-        "labels": {
-          "O-1": "allow"
+        "votes": {
+          "O-1": {
+            "label": "allow",
+            "probability": 0.99
+          }
         },
         "confidence": {
           "O-1": 0.5

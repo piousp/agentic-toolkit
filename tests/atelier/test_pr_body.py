@@ -138,6 +138,24 @@ def body_of(run_dir, label):
     return built.value.text
 
 
+def plan_with_seams(*seams):
+    """Return an approved plan whose steps declare the given seams, one per step."""
+    lines = [
+        str(number)
+        + ". do the work of the step"
+        + " \u2014 where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+        + " \u2014 covers: R10"
+        + " \u2014 depends on: "
+        + ("none" if number == 1 else "1")
+        + " \u2014 seam: "
+        + seam
+        + " \u2014 tests: T61"
+        + " \u2192 verify: python3 -m pytest tests/atelier/test_pr_body.py -q"
+        for number, seam in enumerate(seams, start=1)
+    ]
+    return "# Approved plan\n\n```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+
+
 def test_the_body_enumerates_every_piece_of_evidence_without_omitting_a_guard(run, tmp_path):
     """atelier pr body T61: the body enumerates every piece of evidence without omitting a guard"""
     run_dir = open_run(ledger(), str(tmp_path / "ceremony"))
@@ -540,7 +558,7 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     )
     assert "verdict: verified" in text, "T65: the cut lost the verdict"
     huge = ledger()
-    huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][22]) for _ in range(122)]
+    huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][22]) for _ in range(130)]
     run_dir = open_run(huge, str(tmp_path / "huge"))
     try:
         pr_body.SECTION_BUDGETS["verdict"] = 1
@@ -579,17 +597,18 @@ def test_a_long_list_declares_what_it_elides_and_keeps_the_full_hash(run, tmp_pa
     assert rows[-1] == "decision 43 (operation-decide, revision 23):", (
         "T66: the elided list ends with " + repr(rows[-1])
     )
-    marker = "\u2026[10 item(s) elided]\u2026"
+    kept = len(rows)
+    total = 3 + 40
+    marker = "\u2026[" + str(total - kept) + " item(s) elided]\u2026"
+    assert 0 < total - kept < total, (
+        "T66: the section elides " + str(total - kept) + " row(s) of " + str(total)
+    )
     assert marker in block, "T66: the elision marker is " + repr(marker)
     assert block.index(rows[0]) < block.index(marker) < block.index(rows[-1]), (
         "T66: the elision marker is not between the first and the last decision row"
     )
-    kept = len(rows)
-    total = 3 + 40
     elided = [row for row in block.split("\n") if " item(s) elided]\u2026" in row]
-    assert elided == ["\u2026[" + str(total - kept) + " item(s) elided]\u2026"], (
-        "T66: the elision marker is " + repr(elided)
-    )
+    assert elided == [marker], "T66: the elision marker is " + repr(elided)
     assert "items=" + str(total) in block, "T66: the section does not declare items=" + str(total)
     complete = pr_body.build_pr_body(
         bundle(run_dir), budgets={**pr_body.SECTION_BUDGETS, "decisions": 10 ** 7}
@@ -1033,17 +1052,17 @@ def test_the_objective_check_and_the_repairs_select_the_advancing_receipt(run, t
     assert "revision 13" not in repairs, "T71: a rejected repair-start receipt is " + repr(repairs)
 
 
-def test_a_ticket_title_that_opens_a_markdown_block_is_escaped(run, tmp_path):
-    """atelier pr body T72: a ticket title that opens a Markdown block is escaped"""
-    for index, title in enumerate(("- dash", "# hash", "+ plus", "> quote")):
+def test_a_step_seam_that_opens_a_markdown_block_is_escaped(run, tmp_path):
+    """atelier pr body T72: a step seam that opens a Markdown block is escaped"""
+    for index, seam in enumerate(("- dash", "# hash", "+ plus", "> quote")):
         document = ledger()
-        document["request"]["steps"][0]["ticket"]["title"] = title
-        text = body_of(open_run(document, str(tmp_path / ("title-" + str(index)))), "T72")
-        assert "ticket title: " + chr(92) + title in text, (
-            "T72: the ticket title " + repr(title) + " is not escaped"
+        document["approvedPlanText"] = plan_with_seams(seam, "S2")
+        text = body_of(open_run(document, str(tmp_path / ("seam-" + str(index)))), "T72")
+        assert "step 1: seam " + chr(92) + seam in text, (
+            "T72: the step seam " + repr(seam) + " is not escaped"
         )
-        assert not any(row.startswith(title) for row in text.split("\n")), (
-            "T72: a body line begins with the raw title " + repr(title)
+        assert not any(row.startswith(seam) for row in text.split("\n")), (
+            "T72: a body line begins with the raw seam " + repr(seam)
         )
 
 
@@ -1153,15 +1172,14 @@ def test_credential_and_residue_patterns_keep_ordinary_words_whole(run, tmp_path
     """atelier pr body T77: credential and residue patterns keep ordinary words whole"""
     document = ledger()
     compound = "-".join(("task", "management", "workflow"))
-    document["request"]["steps"][0]["ticket"]["title"] = "the task-list renders"
-    document["request"]["steps"][0]["ticket"]["objective"] = compound
+    document["approvedPlanText"] = plan_with_seams("the task-list renders", compound)
     document["receipts"][14]["guard"]["checks"][2]["detail"] = "the check leaves the bearer token alone"
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "ordinary-words"))))
     assert isinstance(built, pr_body.Pass), "T77: an ordinary word was refused: " + repr(built)
     text = built.value.text
     header = text.split("\n\n## baseline", 1)[0]
-    assert "ticket title: the task-list renders" in header, "T77: the header carries " + repr(header)
-    assert "ticket objective: " + compound in header, "T77: the header carries " + repr(header)
+    assert "step 1: seam the task-list renders" in header, "T77: the header carries " + repr(header)
+    assert "step 2: seam " + compound in header, "T77: the header carries " + repr(header)
     assert "the check leaves the bearer token alone" in text, (
         "T77: the body carries " + repr(section_of(text, "guards"))
     )
@@ -1416,16 +1434,14 @@ def test_a_rejected_receipt_after_the_advancing_one_never_wins(run, tmp_path):
 def test_inline_markdown_specials_are_escaped(run, tmp_path):
     """atelier pr body T85: inline Markdown specials are escaped"""
     document = ledger()
-    document["request"]["steps"][0]["ticket"]["objective"] = "*em* [x](y) <z> and `tick`"
+    document["approvedPlanText"] = plan_with_seams("*em* [x](y) <z> and `tick`", "S2")
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "specials"))))
     assert isinstance(built, pr_body.Pass), "T85: the ledger was refused: " + repr(built)
     header = built.value.text.split("\n\n## baseline", 1)[0]
-    rows = [row for row in header.split("\n") if row.startswith("  ticket objective: ")]
-    assert len(rows) == len(document["request"]["steps"]), (
-        "T85: the header carries " + repr(header)
-    )
-    assert "  ticket objective: \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\`" in rows, (
-        "T85: the objective rows are " + repr(rows)
+    rows = [row for row in header.split("\n") if row.startswith("step 1: seam ")]
+    assert len(rows) == 1, "T85: the header carries " + repr(header)
+    assert rows[0] == "step 1: seam \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\`", (
+        "T85: the seam row is " + repr(rows)
     )
     assert "<z>" not in header, "T85: the header carries " + repr(header)
 
@@ -1870,10 +1886,11 @@ def test_a_review_whose_range_base_is_null_or_empty_measures_its_objective_again
     )
 
 
-def test_the_decision_line_names_only_the_labels_the_receipt_carries(run, tmp_path):
-    """atelier pr body T154: the decision line names only the labels the receipt carries"""
+def test_the_decision_line_names_only_the_votes_the_receipt_carries(run, tmp_path):
+    """atelier pr body T154: the decision line names only the votes the receipt carries"""
 
     def decisions_of(record, name):
+        """Return the decisions section of the body the given decision record projects."""
         document = ledger()
         document["receipts"][16]["decision"] = record
         run_dir = open_run(document, str(tmp_path / name))
@@ -1884,8 +1901,8 @@ def test_the_decision_line_names_only_the_labels_the_receipt_carries(run, tmp_pa
         written = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
         return section_of(written, "decisions")
 
-    # The probabilities of one question are the ones the receipt recorded: a two-vote
-    # receipt publishes two votes and never a third one code made up.
+    # The vote of one question is the one the receipt recorded: a receipt that scored
+    # two options publishes the vote it cast and never a third one code made up.
     record = {
         "source": "response-file",
         "model": None,
@@ -1893,32 +1910,39 @@ def test_the_decision_line_names_only_the_labels_the_receipt_carries(run, tmp_pa
         "threshold": 0.7,
         "requestSha256": "1" * 64,
         "responseSha256": "2" * 64,
-        "labels": {"C-1": "uncertain"},
+        "votes": {"C-1": {"label": "allow", "probability": 0.3}},
         "probabilities": {"C-1": {"allow": 0.3, "deny": 0.1}},
     }
-    decisions = decisions_of(record, "two-vote")
-    assert "  question C-1: label uncertain, probabilities allow=0.3 deny=0.1" in decisions, (
-        "T154: a two-vote receipt carries " + repr(decisions)
+    decisions = decisions_of(record, "one-vote")
+    assert "  question C-1: label allow, probability 0.3" in decisions, (
+        "T154: the vote of the receipt renders " + repr(decisions)
     )
-    assert "uncertain=" not in decisions, "T154: the decision line fabricates " + repr(decisions)
+    assert "deny=" not in decisions, "T154: the decision line fabricates " + repr(decisions)
+    assert "probability 0.1" not in decisions, (
+        "T154: the decision line fabricates the second probability: " + repr(decisions)
+    )
 
-    # A receipt that also recorded a third probability publishes what it recorded.
+    # A receipt that recorded two questions publishes one line per vote it carries.
     record = dict(
         record,
-        labels={"C-1": "allow"},
-        probabilities={"C-1": {"allow": 0.9, "deny": 0.05, "uncertain": 0.05}},
+        votes={
+            "C-1": {"label": "allow", "probability": 0.9},
+            "C-2": {"label": "deny", "probability": 0.8},
+        },
     )
-    decisions = decisions_of(record, "three-vote")
-    assert (
-        "  question C-1: label allow, probabilities allow=0.9 deny=0.05 uncertain=0.05"
-        in decisions
-    ), "T154: a receipt carrying a third probability renders " + repr(decisions)
+    decisions = decisions_of(record, "two-votes")
+    assert "  question C-1: label allow, probability 0.9" in decisions, (
+        "T154: the first vote renders " + repr(decisions)
+    )
+    assert "  question C-2: label deny, probability 0.8" in decisions, (
+        "T154: the second vote renders " + repr(decisions)
+    )
 
-    # A receipt that recorded no probabilities says none instead of inventing them.
-    record = {key: value for key, value in record.items() if key != "probabilities"}
-    decisions = decisions_of(record, "no-probabilities")
-    assert "  question C-1: label allow, probabilities none" in decisions, (
-        "T154: a receipt without probabilities renders " + repr(decisions)
+    # A receipt that recorded no vote says none instead of inventing one.
+    record = {key: value for key, value in record.items() if key != "votes"}
+    decisions = decisions_of(record, "no-votes")
+    assert "  question ids: none" in decisions, (
+        "T154: a receipt without votes renders " + repr(decisions)
     )
 
 
@@ -1935,8 +1959,8 @@ def test_the_published_body_names_every_step_of_the_plan(run, tmp_path):
     )
     steps = document["request"]["steps"]
     assert len(steps) == 2, "T192: the sealed plan carries " + str(len(steps)) + " step(s)"
-    for step in steps:
-        named = "step " + str(step["number"]) + ": seam " + step["seam"]
+    for number, seam in ((1, "S1"), (2, "S2")):
+        named = "step " + str(number) + ": seam " + seam
         assert named in header, (
             "T192: the plan section of the body omits " + repr(named) + " in " + repr(header)
         )
@@ -2357,3 +2381,46 @@ def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(r
     assert code_of(output) == "STORE_INCONSISTENT", (
         "T311: pr-body without a commit head carries " + repr(code_of(output))
     )
+
+
+def test_the_step_section_names_the_derived_seam_and_dependencies(run, tmp_path):
+    """atelier pr body T44: the step section names the derived seam and the derived dependencies"""
+    text = body_of(open_run(ledger(), str(tmp_path / "derived-steps")), "T44")
+    header = text.split("\n\n## baseline", 1)[0]
+    assert "step 1: seam S1\n  depends on: none" in header, (
+        "T44: the header carries " + repr(header)
+    )
+    assert "step 2: seam S2\n  depends on: 1" in header, (
+        "T44: the header carries " + repr(header)
+    )
+    assert "sealed steps: 2" in header, "T44: the header carries " + repr(header)
+    for prose in ("ticket:", "ticket id:", "ticket title:", "ticket objective:"):
+        assert prose not in text, "T44: the body carries " + repr(prose)
+
+
+def test_a_decision_shows_the_votes_of_each_pass_and_no_uncertain(run, tmp_path):
+    """atelier pr body T45: the body shows the votes of each pass and never the token uncertain"""
+    document = ledger()
+    document["receipts"][16]["decision"] = {
+        "source": "response-file",
+        "model": None,
+        "pass": 2,
+        "threshold": 0.7,
+        "thresholdKind": "commit",
+        "requestSha256": "1" * 64,
+        "responseSha256": "2" * 64,
+        "probabilities": {"C-2": {"allow": 0.1, "deny": 0.8}},
+        "returnedChoices": {"C-2": "uncertain"},
+        "votes": {"C-2": {"label": "deny", "probability": 0.8}},
+    }
+    text = body_of(open_run(document, str(tmp_path / "votes")), "T45")
+    decisions = section_of(text, "decisions")
+    assert "  pass: 1" in decisions, "T45: the decisions section is " + repr(decisions)
+    assert "  pass: 2" in decisions, "T45: the decisions section is " + repr(decisions)
+    assert "  question C-1: label allow, probability 0.9" in decisions, (
+        "T45: the vote of pass 1 is " + repr(decisions)
+    )
+    assert "  question C-2: label deny, probability 0.8" in decisions, (
+        "T45: the vote of pass 2 is " + repr(decisions)
+    )
+    assert "uncertain" not in text, "T45: the body carries the token uncertain"

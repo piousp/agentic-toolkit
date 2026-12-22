@@ -15,7 +15,15 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
-from atelier_kernel import Failure, GoalProjection, Pass, byte_size, parse_goal, sha256_hex
+from atelier_kernel import (
+    Failure,
+    GoalProjection,
+    Pass,
+    byte_size,
+    derive_steps,
+    parse_goal,
+    sha256_hex,
+)
 
 PR_BODY_MAX_BYTES = 49152
 
@@ -359,12 +367,16 @@ def _goal_of(document: Mapping[str, Any]) -> Optional[GoalProjection]:
     return parsed.value if isinstance(parsed, Pass) else None
 
 
-def _sealed_steps(document: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
-    """Return the steps the sealed request carries, in the order its plan names them."""
-    steps = document["request"].get("steps")
-    if not isinstance(steps, list):
+def _derived_steps(
+    document: Mapping[str, Any], goal: Optional[GoalProjection]
+) -> Tuple[Mapping[str, Any], ...]:
+    """Return the steps the sealed plan derives from its own bytes, in the order it declares them."""
+    plan_text = document.get("approvedPlanText")
+    declared = document["request"].get("steps")
+    if not isinstance(plan_text, str) or not isinstance(declared, list) or goal is None:
         return ()
-    return tuple(step for step in steps if _is_record(step))
+    derived = derive_steps(plan_text, declared, goal.check)
+    return () if isinstance(derived, Failure) else tuple(derived.value)
 
 
 def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[str, Any]]:
@@ -377,14 +389,13 @@ def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[
 
 
 def _step_item(step: Mapping[str, Any]) -> str:
-    """Return one sealed step as one item: its number and its seam, then its ticket."""
-    ticket = step.get("ticket") if _is_record(step.get("ticket")) else {}
+    """Return one derived step as one item: its number and its seam, then its dependencies."""
+    depends = step.get("dependsOn")
+    named = ", ".join(str(each) for each in depends) if isinstance(depends, list) else ""
     return "\n".join(
         (
             "step " + _text(step.get("number")) + ": seam " + inline(step.get("seam")),
-            "  ticket: " + inline(ticket.get("id")),
-            "  ticket title: " + inline(ticket.get("title")),
-            "  ticket objective: " + inline(ticket.get("objective")),
+            "  depends on: " + inline(named if named else "none"),
         )
     )
 
@@ -394,7 +405,7 @@ def _header(document: Mapping[str, Any]) -> Section:
     goal = _goal_of(document)
     coverage = document.get("coverageDecision")
     status = coverage.get("status") if _is_record(coverage) else None
-    steps = _sealed_steps(document)
+    steps = _derived_steps(document, goal)
     items = [
         "plan sha256: " + inline(document.get("approvedPlanSha256")),
         "goal sha256: " + inline(document.get("goalSha256")),
@@ -631,22 +642,20 @@ def _decision_item(index: int, receipt: Mapping[str, Any]) -> str:
         "  pass: " + inline(decision.get("pass")),
         "  threshold: " + inline(decision.get("threshold")),
     ]
-    probabilities = decision.get("probabilities") if _is_record(decision.get("probabilities")) else {}
-    labels = decision.get("labels") if _is_record(decision.get("labels")) else {}
-    for question in sorted(labels):
-        values = probabilities.get(question) if _is_record(probabilities.get(question)) else {}
-        rendered = " ".join(name + "=" + inline(values[name]) for name in sorted(values))
+    votes = decision.get("votes") if _is_record(decision.get("votes")) else {}
+    for question in sorted(votes):
+        vote = votes[question] if _is_record(votes[question]) else {}
         lines.append(
             "  question "
             + inline(question)
             + ": label "
-            + inline(labels.get(question))
-            + ", probabilities "
-            + (rendered if rendered else "none")
+            + inline(vote.get("label"))
+            + ", probability "
+            + inline(vote.get("probability"))
         )
     lines.append("  requestSha256: " + inline(decision.get("requestSha256")))
     lines.append("  responseSha256: " + inline(decision.get("responseSha256")))
-    if not labels:
+    if not votes:
         lines.append("  question ids: none")
     return "\n".join(lines)
 
