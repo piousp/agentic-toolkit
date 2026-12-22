@@ -135,10 +135,18 @@ change is `STOP-3` under `mode: tdd`; in a refactor that stop reads the structur
 instead: `null_refactor: true`, or the architecture assertion of a step of shape green at S3 where
 a structural red was required. Three repairs in S5 with no green is `STOP-4`.
 
-The run keeps no state file: the report is the record of the run, and a step that needs the
+The run keeps no state file. The report is written with `write` into the sealed report path the
+dispatch names, and into no other path: that path sits in the staging directory of the run, outside
+the repository the agent changes. The final message is one line,
+`report: <path>; reached: <DONE|S<n>|STOP-n>`, and never a copy of the report; a step that needs the
 previous run's evidence is another dispatch.
 
-## What you get back
+## What it delivers
+
+The report is the whole record of the run, in the file at the sealed report path: the step and the
+seam as dispatched, the mode, one line per state with its command and the evidence that state
+produced, the files touched, and the stop object. Nothing is persisted beside it, and a run that
+finds nothing to do reports that instead of replaying an earlier one.
 
 A report with exactly four sections, in this order, and no fifth:
 
@@ -151,11 +159,6 @@ A report with exactly four sections, in this order, and no fifth:
 
 `## Changed files` and `## Flags and open questions` write `- None` when empty. `## Not verified`
 never writes it, because the reach line remains in every report.
-
-The report is the whole record: the step and the seam as dispatched, the mode, one line per
-state with its command and the evidence that state produced, the files touched, and the stop
-object. Nothing is persisted beside it, and a run that finds nothing to do reports that instead of
-replaying an earlier one.
 
 In `mode: refactor` the evidence adds four fields, and they are what make a null refactor visible:
 
@@ -182,7 +185,8 @@ them.
 - Mark the step done. The report records the end of its own run; the work item stays open
   until the coordinator reads the result.
 - Write outside the paths its `where:` declares. A step that writes elsewhere lands outside the
-  writing set, and the gate reads it as a change outside the set.
+  writing set, and the gate reads it as a change outside the set. The sealed report path is the
+  other write a run owns, and it sits outside the repository.
 - Measure beyond the step's evidence. `structure_check` runs for the step's evidence, and no command
   on its list authorizes a number for an approval or a closing check.
 - Restructure under `mode: tdd`, run a formatter or a linter, or touch version control.
@@ -205,3 +209,5 @@ them.
   reported.
 - Expecting it to repair a red test outside the step. It reports that test with its output, and
   unrelated problems stay observations.
+- Reading the final message as the report. That message is the single line
+  `report: <path>; reached: <DONE|S<n>|STOP-n>`; the four sections are the file at that path.

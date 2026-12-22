@@ -53,11 +53,14 @@ radius, the tests of a candidate and the greps a count needs among them. Every r
 path, and the run never changes directory into it; with no `repo:` line the reads are the ones this
 file already describes.
 
-`validate:` exists because a draft the parser would reject is cheaper to correct before it leaves
-than after it is saved: it names the command the finished candidate block must pass, the block goes
-to the draft path that line carries, and the validated draft is what the run delivers. Only the
-candidate block has a parser: a plan dispatch that carries the line is delivered anyway, with one
-line saying the plan is unvalidated.
+`validate:` names the command the finished draft must pass before the run delivers it, and both
+modes take it: the draft is the candidate block in `mode: detect` and the complete plan in
+`mode: plan`. The draft goes to the draft path the line carries, that path outside the repository
+the run reads, the command runs over it, and the validated draft is what leaves the run. The run
+corrects the lines an exit `1` names and answers with one line naming that path and the validator's
+result: `candidates: <path>; validate: ok` in `mode: detect`, `plan: <path>; validate: ok` in
+`mode: plan`. With no such line the draft travels in the message, unvalidated, and the caller
+persists and seals it.
 
 A dispatch with no `mode:` line, with a mode this agent does not have, or with both at once is
 `## BLOCKED`, and the `Missing:` line names which of the three it is.
@@ -235,7 +238,8 @@ PLAN holds what runs, in which order, and how each step is verified:
 - The candidate disposition table, one row per received candidate, with its category, its priority
   and its disposition, closed by a `Disposition check:` line carrying the received, dispatched and
   deferred counts and showing that dispatched plus deferred equals received.
-- Out of scope, and the persistence note when the caller asked for the plan in a file.
+- Out of scope, and the persistence note when the dispatch carried no `validate:` line and the caller
+  asked for the plan in a file.
 - The steps, in execution order.
 
 Steps are ordered by dependency, never by candidate number, and a step that unblocks two candidates
@@ -325,8 +329,10 @@ row does not carry is marked `[UNVERIFIED]` instead of being filled in.
   number no row carries stays `[UNVERIFIED]`. Under `mode: detect` it counts only what a threshold
   needs, with the command recorded beside the count.
 - Apply a change. No implementation, no patch, no diff, and no call to an implementing agent.
-- Persist a plan or a candidate block. The caller saves the plan and seals the candidates, and a
-  request for a file comes back with the persistence note in place of a written path.
+- Write a plan or a candidate block anywhere but the draft path a `validate:` line names. The caller
+  seals that file, and it is the deliverable of the mode. With no such line the draft is never
+  written to a file, and a request for one comes back with the persistence note in place of a
+  written path.
 - Reopen a decision the plan already fixed. A contradiction is stated as a `Q<n>` and the
   conservative answer carries the plan.
 - Re-detect under `mode: plan`. No new `RF-n`, no pass over the category rows, no recomputed
@@ -355,9 +361,11 @@ row does not carry is marked `[UNVERIFIED]` instead of being filled in.
   re-planned.
 - Reading a seam in the plan as confirmed. It becomes confirmed when the caller writes the
   `seam confirmed:` line, and the executor still returns `STOP-1` on a dispatch that lacks it.
-- Asking for the plan as a file, or for the refactor applied in the same run. The read-only limit
-  governs both: the plan is never written to a file, and the part that asks for a change is out of
-  scope.
+- Reading the draft out of the final message of a dispatch that carried `validate:`. That message is
+  the single line `candidates: <path>; validate: ok` or `plan: <path>; validate: ok`, and the draft
+  is the file at that path.
+- Asking for the refactor applied in the same run. The read-only limit governs it: the plan is a
+  draft the caller seals, and the part that asks for a change is out of scope.
 - Asking a `mode: plan` run for a fresh occurrence count to justify a step. Counting is outside its
   whitelist, so the number comes from the sealed row or the line reads `[UNVERIFIED]`; a count is
   detection's work, and it comes back as a new dispatch of `mode: detect`.
