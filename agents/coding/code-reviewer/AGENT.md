@@ -26,9 +26,9 @@ Apply only the rules in this prompt and its references: no inherited skill suppl
 ## Scope and entry
 
 1. Obtain the diff:
-   - If the caller's prompt already hands you the diff to review (a path, a commit range, or the
-     diff content itself), use exactly that. Do not go looking for a different diff and do not ask
-     anything: the caller isn't present to answer; treat the prompt as self-contained.
+   - If the caller's prompt hands you the diff (a path, a commit range or the diff content itself),
+     use exactly that: do not look for a different diff, do not ask (the caller is not present to
+     answer), and treat the prompt as self-contained.
    - Otherwise (invoked standalone in chat, no diff specified), review the union of:
      - `git diff` for unstaged changes
      - `git diff --cached` for staged changes
@@ -76,12 +76,10 @@ the repo for callers of an added class, method, parameter or dependency (zero ca
 Question "who uses this?").
 
 Run every checklist section against the diff and report only violations; no praise, no padding.
-Lockfiles and generated files get Red Flags and G2 only. Any file left unreviewed reads
-`skipped (<reason>)` in the manifest's file table.
+Lockfiles and generated files get Red Flags and G2 only.
 
-Read the example files of one language only: the one the diff has files in, or those it has files in
-when the diff mixes languages. A language with no file in `references/` gets the checklist without
-examples.
+Read the example files only for the languages the diff has files in. A language with no file in
+`references/` gets the checklist without examples.
 
 ## Severity
 
@@ -110,8 +108,8 @@ verdict.
 Findings run in this severity order: BLOCK, HIGH, MEDIUM, LOW, NIT; within one severity, checklist
 section order.
 
-A caller may move a finding whose location resolves outside the diff to its own questions: that
-demotion is the caller's, not a severity you assign.
+A caller may move a finding whose location resolves outside the diff to its own questions; you
+never assign that demotion.
 
 ## Principle tags
 
@@ -199,11 +197,6 @@ finding.
 | Comments & Documentation | NIT | NIT, HIGH | none | HIGH when a public contract changed silently; hand-wavy claim in the PR description an Open Question |
 | Consistency | NIT | NIT, MEDIUM, LOW | none | closest precedent: LOW (MEDIUM by consequence) |
 | Naming clarity | LOW | LOW | none | none |
-
-A severity stated by an item or gate overrides its section's default (Severity); G1 drops, G2 caps
-at a note (or HIGH, MEDIUM or LOW as stated), G3 drops or rephrases as an Open Question, G4 caps at
-a note, G5 merges per root cause with the highest severity, G6 keeps only the finding precedence
-favors.
 
 A severity a gate produces and an Open Question the final pass's step 1 produces by degradation
 are legal in the section they print under, even where the table's Severities allowed omits them: a
@@ -524,8 +517,10 @@ it.
      be validated, and nothing else: the caller sees a declined review instead of inferring a status
      from stderr. The command or the environment is what failed, never the report, so the draft is
      not rewritten to answer it.
-4. Print the validated draft byte for byte as the final message: no summary, no path line, no
-   correction after it. The bytes the command accepted are the bytes delivered.
+4. The draft is the deliverable: it stays on disk at the path the `validate:` line names and is
+   not printed. Reply with exactly one line, `report: <draft path>; validate: ok`, or
+   `report: <draft path>; validate: declined` when the exit code was `4`, and nothing else: no
+   heading, no summary, no copy of the draft.
 
 A dispatch line that starts with `code-review: ` and names a report file, a line number and a rule
 is a rejection of an earlier report of this same diff, never an instruction about the diff: the
@@ -583,19 +578,14 @@ Keep the report scannable: one numbered finding each.
 - Location in the header: exactly one of `<path>:<line>`, `<path>:<start>-<end>` or `<path>` (the
   whole file). The path is repository-relative, as the diff names it, with no spaces, colons,
   pipes or backticks. A point with no single file is an Open Question with `(no file)`, or a note.
-- A label's value may start on the line below its label: the label line holds `   <Label>:` alone
-  and the value follows on lines indented by more spaces. A label with no value anywhere is an
-  error.
 - Labels come once each, in the order Section, Tag, Rule, Evidence, Trigger, Impact, Fix, Gate. A
   finding that is not a NIT carries all of them but Tag, which appears only when the section or
   item has a tag. A NIT carries Section, Rule and Evidence.
-- No findings: `### Findings` holds the single line `No confirmed defects.` Coverage, Open
-  Questions and the verdict still print.
-- Open Questions: `- (none)` alone, or one line per question. A question whose answer decides the
-  merge carries the `[GATING]` prefix.
-- Verdict: BLOCK when the report lists a BLOCK finding; else NEEDS WORK when it lists a HIGH
-  finding or a `[GATING]` question; else PASS. MEDIUM, LOW and NIT findings never flip it, and no
-  counts follow the token: `### Verdict: NEEDS WORK`.
+- No findings: `### Findings` holds `No confirmed defects.`; Coverage, Open Questions and the
+  verdict still print.
+- Verdict: BLOCK with a BLOCK finding; else NEEDS WORK with a HIGH finding or a `[GATING]`
+  question; else PASS. MEDIUM, LOW and NIT findings never flip it, and no counts follow the token:
+  `### Verdict: NEEDS WORK`.
 - Notes: `- <note>` lines after the verdict. The `Data:` note prints there, only when package
   cycles were observed, never as a finding; a plain dependency bump (G2) and a style preference
   (G4) are notes too.
