@@ -134,9 +134,7 @@
           }
         }
       ],
-      "analyst": null,
-      "human": null,
-      "needsHuman": null
+      "analyst": null
     }
   },
   "workspace": {

@@ -193,8 +193,6 @@ COVERAGE_ESCALATION_KEYS: Tuple[str, ...] = (
     "stage",
     "projections",
     "analyst",
-    "human",
-    "needsHuman",
 )
 
 GUARD_KEYS: Tuple[str, ...] = ("name", "status", "checks")
@@ -203,7 +201,7 @@ GUARD_CHECK_KEYS: Tuple[str, ...] = ("name", "status", "detail")
 
 ATTEMPT_COUNTER_KEYS: Tuple[str, ...] = ("implementation", "repair", "review", "decision")
 
-ANALYST_RECOMMENDATIONS: Tuple[str, ...] = ("allow", "deny", "uncertain")
+ANALYST_RECOMMENDATIONS: Tuple[str, ...] = ("allow", "deny")
 
 ANALYST_VERIFICATIONS: Tuple[str, ...] = ("Verified", "Inferred", "Unverified")
 
@@ -215,8 +213,6 @@ ANALYST_ROW_KEYS: Tuple[str, ...] = (
     "rationale",
     "notCovered",
 )
-
-NEEDS_HUMAN_STATE = "NEEDS_HUMAN"
 
 PLAN_CRITERIA: Mapping[str, str] = {
     "allow": "allow when the answer the plan needs stays inside the approved area and uses its approved check",
@@ -970,9 +966,8 @@ def _validate_escalation(value: Any, label: str, details: List[str]) -> None:
         details.append(label + ".stage must be a non-empty string")
     if not isinstance(value.get("projections"), list):
         details.append(label + ".projections must be an array")
-    for key in ("analyst", "human", "needsHuman"):
-        if value.get(key) is not None and not _is_record(value.get(key)):
-            details.append(label + "." + key + " must be a JSON object or null")
+    if value.get("analyst") is not None and not _is_record(value.get("analyst")):
+        details.append(label + ".analyst must be a JSON object or null")
 
 
 def _validate_receipt_ref(value: Any, label: str, details: List[str]) -> None:
@@ -6069,8 +6064,6 @@ def escalation_record() -> Dict[str, Any]:
         "stage": "pass-1",
         "projections": [],
         "analyst": None,
-        "human": None,
-        "needsHuman": None,
     }
 
 
@@ -6974,21 +6967,19 @@ def read_recommendation(
 
 
 def analyst_labels(rows: Sequence[Mapping[str, str]]) -> Dict[str, str]:
-    """Return the label of every row, degrading to uncertain every unverified one."""
+    """Return the label of every row whose verification settled it, and none for the rows it did not."""
     return {
-        row["questionId"]: (
-            "uncertain" if row["verification"] == "Unverified" else row["recommendation"]
-        )
+        row["questionId"]: row["recommendation"]
         for row in rows
+        if row["verification"] != "Unverified"
     }
 
 
-def settled_label(labels: Mapping[str, str]) -> str:
-    """Return the label a batch of rows settles to: deny first, then uncertain, then allow."""
-    for label in ("deny", "uncertain"):
-        if label in labels.values():
-            return label
-    return "allow"
+def settled_label(labels: Mapping[str, str]) -> Optional[str]:
+    """Return the label a batch of rows settles to: deny first, then allow, and none when no row settled."""
+    if not labels:
+        return None
+    return "deny" if "deny" in labels.values() else "allow"
 
 
 def analyst_document(
@@ -7005,28 +6996,6 @@ def analyst_document(
     }
 
 
-def analyst_round_adds_evidence(
-    previous: Optional[Mapping[str, Any]],
-    rows: Sequence[Mapping[str, str]],
-    unresolved: Sequence[str],
-) -> bool:
-    """Return whether the round carries an unresolved row whose evidence text the round before did not send."""
-    if previous is None:
-        return True
-    sent = {
-        row.get("questionId"): row.get("evidence")
-        for row in previous.get("rows") or ()
-        if _is_record(row)
-    }
-    return any(
-        sent.get(row["questionId"]) != row["evidence"]
-        for row in rows
-        if row["questionId"] in unresolved
-    )
-
-
-ANALYST_ROUND_STAGE: str = "analyst-round"
-
 ANALYST_SCOPE_SUBJECTS: Mapping[str, str] = {
     "operation": "the operation",
     "coverage": "the coverage of the approved plan by the goal",
@@ -7037,108 +7006,24 @@ ANALYST_SCOPE_SUBJECTS: Mapping[str, str] = {
 
 @dataclass(frozen=True)
 class AnalystStop:
-    """What a recommendation that left the question open leaves: one more round, or the park."""
+    """What a recommendation that left a question open leaves: the resolution of the coordinator."""
 
     stage: str
     code: str
     detail: str
-    needs_human: Optional[Dict[str, Any]]
 
 
-def analyst_park_reason(
-    escalation: Mapping[str, Any], rows: Sequence[Mapping[str, str]], unresolved: Sequence[str]
-) -> str:
-    """Return what the park of an open answer states: the round it spent and the evidence it carried."""
-    if escalation.get("stage") != ANALYST_ROUND_STAGE:
-        return " on a row whose verification is not settled"
-    if analyst_round_adds_evidence(escalation.get("analyst"), rows, unresolved):
-        return " after the extra analyst round carried new evidence"
-    return " after the extra analyst round repeated the evidence it already sent"
-
-
-def analyst_unsettled(
-    scope: str,
-    escalation: Mapping[str, Any],
-    rows: Sequence[Mapping[str, str]],
-    unresolved: Sequence[str],
-    request_id: str,
-    payload_sha256: str,
-    analyst_doc: Mapping[str, Any],
-    created_at: str,
-) -> AnalystStop:
-    """Return what one open analyst answer leaves: the extra round, or the park a person resumes."""
+def analyst_unsettled(scope: str, unresolved: Sequence[str]) -> AnalystStop:
+    """Return what one open analyst answer leaves: the questions its verification did not settle."""
     subject = ANALYST_SCOPE_SUBJECTS.get(scope, scope)
-    if escalation.get("stage") == "analyst" and not any(
-        row["verification"] == "Unverified" for row in rows
-    ):
-        return AnalystStop(
-            ANALYST_ROUND_STAGE,
-            "ANALYST_ROUND_PENDING",
-            "the analyst left " + subject + " open over settled evidence, so one extra analyst round answers it",
-            None,
-        )
     return AnalystStop(
-        "human",
+        "resolution",
         "DECISION_PENDING",
-        "the analyst did not settle "
+        "the analyst left "
         + subject
-        + analyst_park_reason(escalation, rows, unresolved)
-        + " and the run waits for a person",
-        needs_human_block(scope, unresolved, request_id, payload_sha256, analyst_doc, created_at),
+        + " open over evidence it did not verify, so the coordinator resolves "
+        + ", ".join(unresolved),
     )
-
-
-def needs_human_block(
-    scope: str,
-    question_ids: Sequence[str],
-    request_id: str,
-    payload_sha256: str,
-    evidence: Any,
-    created_at: str,
-) -> Dict[str, Any]:
-    """Return the condition of a run that waits for a person, with the command that resumes it."""
-    return {
-        "state": NEEDS_HUMAN_STATE,
-        "scope": scope,
-        "questions": list(question_ids),
-        "requestId": request_id,
-        "payloadSha256": payload_sha256,
-        "evidence": evidence,
-        "resumeCommand": "decision-human --scope " + scope + " --approval FILE",
-        "recordedAt": created_at,
-    }
-
-
-def read_approval(
-    text: str, needs_human: Mapping[str, Any]
-) -> Union[Pass[str], Failure]:
-    """Return the request id one human approval names, or the rejection of one that names other evidence."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return Failure("DECISION_INVALID", "the approval is not valid JSON")
-    if not _is_record(data):
-        return Failure("DECISION_INVALID", "the approval is not a JSON object")
-    unknown = _unknown_fields(data, ("requestId", "payloadSha256"))
-    if unknown:
-        return Failure("DECISION_INVALID", "the approval carries the unknown field: " + unknown[0])
-    for key in ("requestId", "payloadSha256"):
-        if not isinstance(data.get(key), str) or data.get(key) == "":
-            return Failure("DECISION_INVALID", "the approval needs a non-empty " + key)
-    if data["requestId"] != needs_human.get("requestId"):
-        return Failure(
-            "INVALID_TRANSITION",
-            "the approval names request "
-            + data["requestId"]
-            + " and the run waits on "
-            + str(needs_human.get("requestId")),
-        )
-    if data["payloadSha256"] != needs_human.get("payloadSha256"):
-        return Failure(
-            "INVALID_TRANSITION",
-            "the approval names another payload than the evidence the run froze",
-        )
-    return Pass(data["requestId"])
 
 
 def command_operation_decide(
@@ -8331,6 +8216,18 @@ class Discrepancy:
     settled: Mapping[str, str]
 
 
+def disputed_questions(
+    ids: Sequence[str], settled: Mapping[str, str], escalation: Mapping[str, Any]
+) -> Tuple[str, ...]:
+    """Return the questions a batch owes the coordinator: the ones a pass split, and the ones the analyst left open."""
+    resolution = escalation.get("stage") == "resolution"
+    return tuple(
+        question_id
+        for question_id in ids
+        if settled.get(question_id) == "escalate" or (resolution and question_id not in settled)
+    )
+
+
 def discrepancy_of(document: Mapping[str, Any], scope: str) -> Union[Pass[Discrepancy], Failure]:
     """Return the discrepancy one scope recorded, or the refusal of a scope that holds none."""
     if scope == "operation":
@@ -8361,7 +8258,7 @@ def discrepancy_of(document: Mapping[str, Any], scope: str) -> Union[Pass[Discre
             if _is_record(decision) and _is_record(decision.get("escalation"))
             else escalation_record()
         )
-        disputed = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+        disputed = disputed_questions(ids, settled, escalation)
         return Pass(Discrepancy(escalation, disputed, ids, settled))
     stage, decision, ids, rows = refactor_stage_decision(document)
     settled = dict(decision.get("labels") or {}) if decision is not None else {}
@@ -8370,7 +8267,7 @@ def discrepancy_of(document: Mapping[str, Any], scope: str) -> Union[Pass[Discre
         if decision is not None and _is_record(decision.get("escalation"))
         else escalation_record()
     )
-    disputed = tuple(question_id for question_id in ids if settled.get(question_id) == "escalate")
+    disputed = disputed_questions(ids, settled, escalation)
     return Pass(Discrepancy(escalation, disputed, ids, settled))
 
 
@@ -8670,10 +8567,7 @@ def analyst_operation(
     escalation = (
         pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
     )
-    if pending.get("result") is not None or escalation.get("stage") not in (
-        "analyst",
-        ANALYST_ROUND_STAGE,
-    ):
+    if pending.get("result") is not None or escalation.get("stage") != "analyst":
         return reject_transition(
             run_dir,
             document,
@@ -8769,25 +8663,10 @@ def analyst_operation(
             ),
             decision=analyst_doc,
         )
-    stop = analyst_unsettled(
-        "operation",
-        escalation,
-        rows.value,
-        (operation.operationId,),
-        request_id,
-        str(pending.get("frozenSha256")),
-        analyst_doc,
-        created_at,
-    )
+    stop = analyst_unsettled("operation", (operation.operationId,))
     record = escalation_stage(escalation, stop.stage, escalation["projections"])
     record["analyst"] = analyst_doc
-    record["needsHuman"] = stop.needs_human
     updated["escalation"] = record
-    parked = stop.needs_human is not None
-    operation_status = "needs-human" if parked else "uncertain"
-    operation_detail = (
-        "the operation needs a person" if parked else "the extra analyst round answers the operation"
-    )
     return commit_transition(
         run_dir,
         document,
@@ -8805,11 +8684,11 @@ def analyst_operation(
         status=1,
         operation=operation_evidence(
             operation,
-            operation_status,
+            "pending",
             payload_sha256,
             pending["frozenSha256"],
             "",
-            operation_detail,
+            "the coordinator resolves the operation",
         ),
         decision=analyst_doc,
     )
@@ -8847,7 +8726,7 @@ def analyst_coverage(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if record is None or escalation.get("stage") not in ("analyst", ANALYST_ROUND_STAGE):
+    if record is None or escalation.get("stage") != "analyst":
         return reject_transition(
             run_dir,
             document,
@@ -8884,7 +8763,8 @@ def analyst_coverage(
     answered = dict(escalation)
     answered["analyst"] = analyst_doc
     held = dict(record)
-    if settled_label(labels) == "allow":
+    label = settled_label(labels)
+    if label == "allow":
         held["status"] = "allowed"
         held["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
         held["escalation"] = escalation_stage(
@@ -8907,7 +8787,7 @@ def analyst_coverage(
             decision=analyst_doc,
         )
     held["escalation"] = answered
-    if settled_label(labels) == "deny":
+    if label == "deny":
         held["status"] = "denied"
         return commit_transition(
             run_dir,
@@ -8926,17 +8806,7 @@ def analyst_coverage(
             status=1,
             decision=analyst_doc,
         )
-    stop = analyst_unsettled(
-        "coverage",
-        escalation,
-        rows.value,
-        (COVERAGE_QUESTION_ID,),
-        request_id,
-        str(document["approvedPlanSha256"]),
-        analyst_doc,
-        created_at,
-    )
-    answered["needsHuman"] = stop.needs_human
+    stop = analyst_unsettled("coverage", (COVERAGE_QUESTION_ID,))
     held["escalation"] = escalation_stage(answered, stop.stage, escalation["projections"])
     return commit_transition(
         run_dir,
@@ -8966,7 +8836,7 @@ def analyst_refactor(
     created_at: str,
 ) -> Outcome:
     """Record the analyst rows of the refactor selection the two passes left open."""
-    stage, decision, ids, sealed = refactor_stage_decision(document)
+    stage, decision, ids, _ = refactor_stage_decision(document)
     escalation = (
         decision["escalation"]
         if decision is not None and _is_record(decision.get("escalation"))
@@ -8990,10 +8860,7 @@ def analyst_refactor(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if stage is None or escalation.get("stage") not in (
-        "analyst",
-        ANALYST_ROUND_STAGE,
-    ) or not pending_ids:
+    if stage is None or escalation.get("stage") != "analyst" or not pending_ids:
         return reject_transition(
             run_dir,
             document,
@@ -9027,33 +8894,14 @@ def analyst_refactor(
         )
     labels = analyst_labels(rows.value)
     analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
-    settled.update(
-        {question_id: label for question_id, label in labels.items() if label != "uncertain"}
-    )
-    unresolved = tuple(
-        question_id for question_id in pending_ids if labels.get(question_id) == "uncertain"
-    )
+    settled.update(labels)
+    unresolved = tuple(question_id for question_id in pending_ids if question_id not in labels)
     closed = not unresolved
-    stop = (
-        None
-        if closed
-        else analyst_unsettled(
-            REFACTOR_KIND,
-            escalation,
-            rows.value,
-            unresolved,
-            request_id,
-            sha256_hex(refactor_candidates_text(sealed)),
-            analyst_doc,
-            created_at,
-        )
-    )
+    stop = None if closed else analyst_unsettled(REFACTOR_KIND, unresolved)
     record = escalation_stage(
         escalation, "authorized" if stop is None else stop.stage, escalation["projections"]
     )
     record["analyst"] = analyst_doc
-    if stop is not None:
-        record["needsHuman"] = stop.needs_human
     held = dict(stage)
     held["decision"] = plan_decision_document(ids, settled, closed, record)
     if closed:
@@ -9120,7 +8968,7 @@ def analyst_plan(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if escalation.get("stage") not in ("analyst", ANALYST_ROUND_STAGE) or not pending_ids:
+    if escalation.get("stage") != "analyst" or not pending_ids:
         return reject_transition(
             run_dir,
             document,
@@ -9153,33 +9001,14 @@ def analyst_plan(
         )
     labels = analyst_labels(rows.value)
     analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
-    settled.update(
-        {question_id: label for question_id, label in labels.items() if label != "uncertain"}
-    )
-    unresolved = tuple(
-        question_id for question_id in pending_ids if labels.get(question_id) == "uncertain"
-    )
+    settled.update(labels)
+    unresolved = tuple(question_id for question_id in pending_ids if question_id not in labels)
     closed = not unresolved
-    stop = (
-        None
-        if closed
-        else analyst_unsettled(
-            "plan",
-            escalation,
-            rows.value,
-            unresolved,
-            request_id,
-            str(document["approvedPlanSha256"]),
-            analyst_doc,
-            created_at,
-        )
-    )
+    stop = None if closed else analyst_unsettled("plan", unresolved)
     record = escalation_stage(
         escalation, "authorized" if stop is None else stop.stage, escalation["projections"]
     )
     record["analyst"] = analyst_doc
-    if stop is not None:
-        record["needsHuman"] = stop.needs_human
     record_document = plan_decision_document(ids, settled, closed, record)
     return commit_transition(
         run_dir,
@@ -9199,501 +9028,6 @@ def analyst_plan(
         updates={"attempts": attempts, "planDecision": record_document},
         status=0 if closed else 1,
         decision=analyst_doc,
-    )
-
-
-def command_decision_human(
-    run_dir: str,
-    scope: str,
-    approval_path: str,
-    plan_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record the escape a person signs after the run stopped for one."""
-    if scope not in ("plan", "operation", "coverage", "refactor"):
-        return refuse(None, "--scope takes plan, operation, coverage or refactor, got " + repr(scope))
-    return with_lock(
-        run_dir,
-        lambda directory: human_locked(
-            directory, scope, approval_path, plan_path, request_id, expected_revision, created_at
-        ),
-    )
-
-
-def human_locked(
-    run_dir: str,
-    scope: str,
-    approval_path: str,
-    plan_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record one human approval under the lock, or return what stopped it."""
-    approval = read_text(approval_path, "the human approval")
-    if isinstance(approval, Refusal):
-        return refuse(approval.code, approval.detail)
-    if scope == "operation":
-        return human_operation(run_dir, approval, request_id, expected_revision, created_at)
-    if scope == "coverage":
-        return human_coverage(run_dir, approval, plan_path, request_id, expected_revision, created_at)
-    if scope == "refactor":
-        return human_refactor(run_dir, approval, plan_path, request_id, expected_revision, created_at)
-    return human_plan(run_dir, approval, plan_path, request_id, expected_revision, created_at)
-
-
-def human_operation(
-    run_dir: str,
-    approval: Pass[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record the person who approved the operation the analyst did not settle."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    resolved = pending_operation_of(document)
-    if isinstance(resolved, Failure):
-        return refuse(resolved.code, resolved.detail)
-    operation, pending = resolved.value
-    payload_sha256 = request_payload(
-        "decision-human",
-        {
-            "scope": "operation",
-            "operationId": operation.operationId,
-            "frozenSha256": pending.get("frozenSha256"),
-            "approvalSha256": sha256_hex(approval.value),
-        },
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    guard_doc = pending.get("guard")
-    escalation = (
-        pending.get("escalation") if _is_record(pending.get("escalation")) else escalation_record()
-    )
-    needs_human = escalation.get("needsHuman")
-    if escalation.get("stage") != "human" or not _is_record(needs_human):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            "INVALID_TRANSITION",
-            "the operation does not wait for a person: the escalation is at " + str(escalation.get("stage")),
-            created_at,
-            guard=guard_doc,
-        )
-    named = read_approval(approval.value, needs_human)
-    if isinstance(named, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            named.code,
-            named.detail,
-            created_at,
-            guard=guard_doc,
-        )
-    approval_doc = {
-        "source": "human",
-        "labels": {operation.operationId: "allow"},
-        "approvalSha256": sha256_hex(approval.value),
-        "recordedAt": created_at,
-    }
-    record = escalation_stage(escalation, "authorized", escalation["projections"])
-    record["human"] = approval_doc
-    updated = dict(pending)
-    updated["decisions"] = list(pending.get("decisions") or []) + [approval_doc]
-    updated["escalation"] = record
-    updated["intent"] = operation_intent(operation, pending, sha256_hex(approval.value), created_at)
-    return commit_transition(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "decision-human",
-        document["state"],
-        "advanced",
-        None,
-        guard_doc,
-        "a person approved the operation and its execution intent was recorded; every guard is measured again before it runs",
-        (),
-        created_at,
-        updates={"pendingOperation": updated},
-        operation=operation_evidence(
-            operation, "allowed", payload_sha256, pending["frozenSha256"], "", "approved by a person"
-        ),
-        decision=approval_doc,
-    )
-
-
-def human_coverage(
-    run_dir: str,
-    approval: Pass[str],
-    plan_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record the person who closed the coverage question the analyst did not settle."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    record = document.get("coverageDecision") if _is_record(document.get("coverageDecision")) else None
-    escalation = (
-        record["escalation"]
-        if record is not None and _is_record(record.get("escalation"))
-        else escalation_record()
-    )
-    new_plan: Optional[str] = None
-    if plan_path is not None:
-        plan = read_text(plan_path, "the approved plan")
-        if isinstance(plan, Refusal):
-            return refuse(plan.code, plan.detail)
-        new_plan = plan.value
-    payload_sha256 = request_payload(
-        "decision-human",
-        {
-            "scope": "coverage",
-            "goalSha256": document["goalSha256"],
-            "planSha256": None if new_plan is None else sha256_hex(new_plan),
-            "approvalSha256": sha256_hex(approval.value),
-        },
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    needs_human = escalation.get("needsHuman")
-    if record is None or escalation.get("stage") != "human" or not _is_record(needs_human):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            "INVALID_TRANSITION",
-            "the coverage does not wait for a person: it is at " + str(escalation.get("stage")),
-            created_at,
-        )
-    named = read_approval(approval.value, needs_human)
-    if isinstance(named, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            named.code,
-            named.detail,
-            created_at,
-        )
-    updated = dict(record)
-    updates: Dict[str, Any] = {}
-    if new_plan is not None:
-        new_sha256 = sha256_hex(new_plan)
-        if new_sha256 == document["approvedPlanSha256"]:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "decision-human",
-                "INVALID_TRANSITION",
-                "a wider plan needs an approved plan whose hash is not the one the run already sealed",
-                created_at,
-            )
-        updates["approvedPlanText"] = new_plan
-        updates["approvedPlanSha256"] = new_sha256
-        updates["coverageDecision"] = initial_coverage_decision(
-            document["goalSha256"], new_sha256
-        )
-        return commit_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            document["state"],
-            "advanced",
-            None,
-            None,
-            "a person replaced the approved plan and the coverage of the new plan returns to pending",
-            (),
-            created_at,
-            updates=updates,
-        )
-    approval_doc = {
-        "source": "human",
-        "labels": {COVERAGE_QUESTION_ID: "allow"},
-        "approvalSha256": sha256_hex(approval.value),
-        "recordedAt": created_at,
-    }
-    answered = escalation_stage(escalation, "authorized", escalation["projections"])
-    answered["human"] = approval_doc
-    updated["status"] = "allowed"
-    updated["receiptRef"] = {"requestId": request_id, "revision": document["revision"] + 1}
-    updated["escalation"] = answered
-    return commit_transition(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "decision-human",
-        document["state"],
-        "advanced",
-        None,
-        None,
-        "a person allowed the coverage of the approved plan by the goal, so the run executes",
-        (),
-        created_at,
-        updates={"coverageDecision": updated},
-        decision=approval_doc,
-    )
-
-
-def human_refactor(
-    run_dir: str,
-    approval: Pass[str],
-    plan_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record the person who closed the refactor selection the analyst did not settle."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    stage, decision, ids, _ = refactor_stage_decision(document)
-    escalation = (
-        decision["escalation"]
-        if decision is not None and _is_record(decision.get("escalation"))
-        else escalation_record()
-    )
-    settled = dict(decision.get("labels") or {}) if decision is not None else {}
-    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
-    new_plan: Optional[str] = None
-    if plan_path is not None:
-        plan = read_text(plan_path, "the approved plan")
-        if isinstance(plan, Refusal):
-            return refuse(plan.code, plan.detail)
-        new_plan = plan.value
-    payload_sha256 = request_payload(
-        "decision-human",
-        {
-            "scope": REFACTOR_KIND,
-            "candidates": list(ids),
-            "approvalSha256": sha256_hex(approval.value),
-            "planSha256": None if new_plan is None else sha256_hex(new_plan),
-        },
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    needs_human = escalation.get("needsHuman")
-    if (
-        stage is None
-        or escalation.get("stage") != "human"
-        or not _is_record(needs_human)
-        or not pending_ids
-    ):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            "INVALID_TRANSITION",
-            "the selection of the refactor block does not wait for a person: it is at "
-            + str(escalation.get("stage")),
-            created_at,
-        )
-    if new_plan is not None:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            "INVALID_TRANSITION",
-            "the selection of the refactor block has no approved plan to widen",
-            created_at,
-        )
-    named = read_approval(approval.value, needs_human)
-    if isinstance(named, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            named.code,
-            named.detail,
-            created_at,
-        )
-    approval_doc = {
-        "source": "human",
-        "labels": {question_id: "allow" for question_id in pending_ids},
-        "approvalSha256": sha256_hex(approval.value),
-        "recordedAt": created_at,
-    }
-    settled.update(approval_doc["labels"])
-    record = escalation_stage(escalation, "authorized", escalation["projections"])
-    record["human"] = approval_doc
-    held = dict(stage)
-    held["decision"] = plan_decision_document(ids, settled, True, record)
-    return commit_refactor_selection(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "decision-human",
-        held,
-        refactor_selection(ids, settled),
-        created_at,
-        decision=approval_doc,
-    )
-
-
-def human_plan(
-    run_dir: str,
-    approval: Pass[str],
-    plan_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Record the person who closed the batch of plan questions a run stopped on."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    ids = tuple(document["request"].get("planQuestions") or ())
-    decision = document.get("planDecision") if _is_record(document.get("planDecision")) else None
-    escalation = (
-        decision["escalation"]
-        if decision is not None and _is_record(decision.get("escalation"))
-        else escalation_record()
-    )
-    settled = dict(decision.get("labels") or {}) if decision is not None else {}
-    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
-    new_plan: Optional[str] = None
-    if plan_path is not None:
-        plan = read_text(plan_path, "the approved plan")
-        if isinstance(plan, Refusal):
-            return refuse(plan.code, plan.detail)
-        new_plan = plan.value
-    payload_sha256 = request_payload(
-        "decision-human",
-        {
-            "scope": "plan",
-            "planQuestions": list(ids),
-            "approvalSha256": sha256_hex(approval.value),
-            "planSha256": None if new_plan is None else sha256_hex(new_plan),
-        },
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    needs_human = escalation.get("needsHuman")
-    if escalation.get("stage") != "human" or not _is_record(needs_human) or not pending_ids:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            "INVALID_TRANSITION",
-            "the batch of plan questions does not wait for a person: it is at " + str(escalation.get("stage")),
-            created_at,
-        )
-    named = read_approval(approval.value, needs_human)
-    if isinstance(named, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "decision-human",
-            named.code,
-            named.detail,
-            created_at,
-        )
-    updates: Dict[str, Any] = {}
-    if new_plan is not None:
-        new_sha256 = sha256_hex(new_plan)
-        if new_sha256 == document["approvedPlanSha256"]:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "decision-human",
-                "INVALID_TRANSITION",
-                "a wider plan needs an approved plan whose hash is not the one the run already sealed",
-                created_at,
-            )
-        updates["approvedPlanText"] = new_plan
-        updates["approvedPlanSha256"] = new_sha256
-        updates["coverageDecision"] = initial_coverage_decision(
-            document["goalSha256"], new_sha256
-        )
-    approval_doc = {
-        "source": "human",
-        "labels": {question_id: "allow" for question_id in pending_ids},
-        "approvalSha256": sha256_hex(approval.value),
-        "planSha256": None if new_plan is None else sha256_hex(new_plan),
-        "recordedAt": created_at,
-    }
-    settled.update(approval_doc["labels"])
-    record = escalation_stage(escalation, "authorized", escalation["projections"])
-    record["human"] = approval_doc
-    updates["planDecision"] = plan_decision_document(ids, settled, True, record)
-    return commit_transition(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "decision-human",
-        document["state"],
-        "advanced",
-        None,
-        None,
-        "a person closed the batch of plan questions"
-        + (
-            " and the coverage of the new approved plan returns to pending"
-            if new_plan is not None
-            else ""
-        ),
-        (),
-        created_at,
-        updates=updates,
-        decision=approval_doc,
     )
 
 
@@ -10566,12 +9900,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     decision_analyst.add_argument("--scope", required=True, dest="scope")
     decision_analyst.add_argument("--recommendation", required=True, dest="recommendation")
-    decision_human = commands.add_parser(
-        "decision-human", help="record the escape a person signs"
-    )
-    decision_human.add_argument("--scope", required=True, dest="scope")
-    decision_human.add_argument("--approval", required=True, dest="approval")
-    decision_human.add_argument("--plan", required=False, dest="plan")
     commands.add_parser(
         "pr-body", help="project the verified ledger into the body of its pull request"
     )
@@ -10603,7 +9931,6 @@ def build_parser() -> argparse.ArgumentParser:
         coverage_decide,
         decision_resolve,
         decision_analyst,
-        decision_human,
     ):
         writer.add_argument("--request-id", required=True, dest="request_id")
         writer.add_argument(
@@ -10816,16 +10143,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.run_dir,
                 arguments.scope,
                 arguments.recommendation,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "decision-human":
-            outcome = command_decision_human(
-                arguments.run_dir,
-                arguments.scope,
-                arguments.approval,
-                arguments.plan,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

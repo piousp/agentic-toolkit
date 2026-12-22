@@ -1434,8 +1434,6 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
             "stage": "pass-1",
             "projections": [],
             "analyst": None,
-            "human": None,
-            "needsHuman": None,
         },
     }, "T172: the coverage decision is " + repr(document["coverageDecision"])
     assert machine.validate_document(document) == [], (
@@ -1517,8 +1515,8 @@ def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is
         lambda record: record.update({"receiptRef": {"revision": 1}}),
     )
     damaged(
-        "an escalation without needsHuman",
-        lambda record: record["escalation"].pop("needsHuman"),
+        "an escalation without analyst",
+        lambda record: record["escalation"].pop("analyst"),
     )
     assert valid["coverageDecision"]["status"] == "pending", (
         "T209: the valid document carries " + repr(valid["coverageDecision"]["status"])

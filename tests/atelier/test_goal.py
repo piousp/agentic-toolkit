@@ -695,21 +695,11 @@ def test_an_unverified_analyst_row_closes_the_coverage_and_refuses_any_later_dec
         "T184: the closed coverage record is " + repr(record["status"])
     )
     escalation = record["escalation"]
-    assert escalation["stage"] == "human", (
+    assert escalation["stage"] == "resolution", (
         "T184: the closed coverage sits at " + repr(escalation["stage"])
     )
-    needs_human = escalation["needsHuman"]
-    assert needs_human["state"] == "NEEDS_HUMAN", (
-        "T184: the terminal coverage records " + repr(needs_human["state"])
-    )
-    assert needs_human["scope"] == "coverage", (
-        "T184: the terminal coverage covers " + repr(needs_human["scope"])
-    )
-    assert needs_human["questions"] == ["goal-coverage"], (
-        "T184: the terminal coverage names " + repr(needs_human["questions"])
-    )
-    assert "decision-human --scope coverage" in needs_human["resumeCommand"], (
-        "T184: the terminal coverage names no resume command: " + repr(needs_human)
+    assert escalation["analyst"]["labels"] == {}, (
+        "T184: the terminal coverage sealed " + repr(escalation["analyst"]["labels"])
     )
     status, output, error = machine_run(
         run,
@@ -727,217 +717,6 @@ def test_an_unverified_analyst_row_closes_the_coverage_and_refuses_any_later_dec
     )
     refused_by_the_seal(
         run, run_dir, "T184: a coverage the analyst left open", "DECISION_PENDING"
-    )
-
-
-def test_new_plan_bytes_return_the_coverage_to_pending(run, tmp_path, monkeypatch):
-    """atelier goal T185: new plan bytes return the coverage to pending"""
-    clear_decision_environment(monkeypatch)
-    base = str(tmp_path)
-    run_dir, _ = coverage_run(run, base, plan_questions=["Q-1"])
-    document = run_document(run_dir)
-    machine = script("atelier_machine")
-    needs_human = machine.needs_human_block(
-        "plan",
-        ["Q-1"],
-        "A-1",
-        document["approvedPlanSha256"],
-        None,
-        "2026-01-01T00:00:00Z",
-    )
-    document["planDecision"] = {
-        "closed": False,
-        "ids": ["Q-1"],
-        "labels": {},
-        "escalation": {
-            "stage": "human",
-            "projections": [],
-            "analyst": None,
-            "human": None,
-            "needsHuman": needs_human,
-        },
-    }
-    write_json(os.path.join(run_dir, DOCUMENT), document)
-    wider = "a wider plan the run did not seal\n"
-    plan_path = os.path.join(base, "wider-plan.txt")
-    with open(plan_path, "w", encoding="utf-8") as handle:
-        handle.write(wider)
-    approval_path = os.path.join(base, "approval.json")
-    write_json(
-        approval_path,
-        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
-    )
-    status, output, error = machine_run(
-        run,
-        run_dir,
-        "decision-human",
-        "--scope",
-        "plan",
-        "--approval",
-        approval_path,
-        "--plan",
-        plan_path,
-        "--request-id",
-        "H-1",
-        "--expected-revision",
-        str(document["revision"]),
-    )
-    assert status == 0, (
-        "T185: the plan replacement exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
-    )
-    replaced = run_document(run_dir)
-    record = replaced["coverageDecision"]
-    assert record["status"] == "pending", (
-        "T185: the coverage record after the new plan bytes is " + repr(record["status"])
-    )
-    assert record["planSha256"] == hashlib.sha256(wider.encode("utf-8")).hexdigest(), (
-        "T185: the coverage record names the plan " + repr(record["planSha256"])
-    )
-    assert record["goalSha256"] == replaced["goalSha256"], (
-        "T185: the coverage record names the goal " + repr(record["goalSha256"])
-    )
-    assert record["receiptRef"] is None and record["escalation"]["stage"] == "pass-1", (
-        "T185: the coverage record after the new plan bytes is " + repr(record)
-    )
-    assert replaced["approvedPlanText"] == wider, (
-        "T185: the run sealed the plan " + repr(replaced["approvedPlanText"])
-    )
-    refused_by_the_seal(run, run_dir, "T185: after the new plan bytes", "DECISION_PENDING")
-
-
-def test_the_coverage_of_a_replaced_plan_is_decided_at_the_baselined_state(
-    run, tmp_path, monkeypatch
-):
-    """atelier goal T202: the coverage of a replaced plan is decided at the baselined state"""
-    clear_decision_environment(monkeypatch)
-    base = str(tmp_path)
-    run_dir, _ = coverage_run(run, base, plan_questions=["Q-1"])
-    status, output, error = machine_run(
-        run, run_dir, *coverage_arguments("coverage-response-allow.json", "R-2", 1)
-    )
-    assert status == 0, (
-        "T202: the coverage allow before the baseline exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
-    )
-    status, output, error = machine_run(
-        run, run_dir, "baseline", "--request-id", "R-3", "--expected-revision", "2"
-    )
-    assert status == 0, (
-        "T202: baseline exited " + str(status) + " printing " + output + " and " + error
-    )
-    document = run_document(run_dir)
-    assert document["state"] == "baselined", (
-        "T202: the baseline left the run in " + repr(document["state"])
-    )
-    machine = script("atelier_machine")
-    needs_human = machine.needs_human_block(
-        "plan",
-        ["Q-1"],
-        "A-1",
-        document["approvedPlanSha256"],
-        None,
-        "2026-01-01T00:00:00Z",
-    )
-    document["planDecision"] = {
-        "closed": False,
-        "ids": ["Q-1"],
-        "labels": {},
-        "escalation": {
-            "stage": "human",
-            "projections": [],
-            "analyst": None,
-            "human": None,
-            "needsHuman": needs_human,
-        },
-    }
-    write_json(os.path.join(run_dir, DOCUMENT), document)
-    wider = "a wider plan the run did not seal\n"
-    plan_path = os.path.join(base, "wider-plan.txt")
-    with open(plan_path, "w", encoding="utf-8") as handle:
-        handle.write(wider)
-    approval_path = os.path.join(base, "approval.json")
-    write_json(
-        approval_path,
-        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
-    )
-    status, output, error = machine_run(
-        run,
-        run_dir,
-        "decision-human",
-        "--scope",
-        "plan",
-        "--approval",
-        approval_path,
-        "--plan",
-        plan_path,
-        "--request-id",
-        "H-1",
-        "--expected-revision",
-        str(document["revision"]),
-    )
-    assert status == 0, (
-        "T202: the plan replacement exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
-    )
-    replaced = run_document(run_dir)
-    assert replaced["coverageDecision"]["status"] == "pending", (
-        "T202: the coverage record after the new plan bytes is "
-        + repr(replaced["coverageDecision"]["status"])
-    )
-    status, output, error = machine_run(
-        run,
-        run_dir,
-        *coverage_arguments("coverage-response-allow.json", "R-4", replaced["revision"]),
-    )
-    assert status == 0, (
-        "T202: the coverage of the replaced plan at "
-        + repr(replaced["state"])
-        + " exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
-    )
-    decided = run_document(run_dir)
-    record = decided["coverageDecision"]
-    assert record["status"] == "allowed", (
-        "T202: the coverage record of the replaced plan is " + repr(record["status"])
-    )
-    assert record["planSha256"] == hashlib.sha256(wider.encode("utf-8")).hexdigest(), (
-        "T202: the coverage record names the plan " + repr(record["planSha256"])
-    )
-    status, output, error = machine_run(
-        run,
-        run_dir,
-        "implement-start",
-        "--step",
-        "1",
-        "--request-id",
-        "R-5",
-        "--expected-revision",
-        str(decided["revision"]),
-    )
-    assert status == 0, (
-        "T202: implement-start after the coverage of the replaced plan exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
     )
 
 
@@ -1120,15 +899,16 @@ def test_the_analyst_refuses_the_coverage_outside_its_stage_and_an_unreadable_re
     )
 
 
-def test_the_coverage_the_analyst_left_open_opens_the_round_and_the_second_round_parks_it_resumable_by_a_person(
+def test_the_coverage_the_analyst_left_open_is_resolved_by_the_coordinator(
     run, tmp_path, monkeypatch
 ):
-    """atelier goal T241: the coverage the analyst left open opens the round and the second round parks it, resumable by a person"""
+    """atelier goal T241: the coverage the analyst left open is resolved by the coordinator"""
     clear_decision_environment(monkeypatch)
-    run_dir, _ = coverage_run(run, str(tmp_path))
+    base = str(tmp_path)
+    run_dir, _ = coverage_run(run, base)
     coverage_at_the_analyst(run, run_dir)
     status, output, error = coverage_analyst(
-        run, run_dir, "coverage-analyst-uncertain-verified.json", "R-4"
+        run, run_dir, "coverage-analyst-allow-unverified.json", "R-4"
     )
     assert status == 1, (
         "T241: the open analyst coverage exited "
@@ -1138,70 +918,41 @@ def test_the_coverage_the_analyst_left_open_opens_the_round_and_the_second_round
         + " and "
         + error
     )
-    assert printed_code(output) == "ANALYST_ROUND_PENDING", (
+    assert printed_code(output) == "DECISION_PENDING", (
         "T241: the open analyst coverage printed " + repr(printed_code(output))
     )
     document = run_document(run_dir)
     escalation = document["coverageDecision"]["escalation"]
-    assert escalation["stage"] == "analyst-round", (
+    assert escalation["stage"] == "resolution", (
         "T241: the open analyst coverage sits at " + repr(escalation["stage"])
     )
-    assert escalation["needsHuman"] is None, (
-        "T241: the open analyst coverage parked a person with " + repr(escalation["needsHuman"])
+    assert escalation["analyst"]["labels"] == {}, (
+        "T241: the open analyst coverage sealed " + repr(escalation["analyst"]["labels"])
     )
     assert document["coverageDecision"]["status"] == "pending", (
         "T241: the open analyst coverage closed the record to "
         + repr(document["coverageDecision"]["status"])
     )
-    status, output, error = coverage_analyst(
-        run, run_dir, "coverage-analyst-uncertain-verified-new.json", "R-5"
-    )
-    assert status == 1, (
-        "T241: the second analyst coverage exited "
-        + str(status)
-        + " printing "
-        + output
-        + " and "
-        + error
-    )
-    assert printed_code(output) == "DECISION_PENDING", (
-        "T241: the second analyst coverage printed " + repr(printed_code(output))
-    )
-    document = run_document(run_dir)
-    escalation = document["coverageDecision"]["escalation"]
-    assert escalation["stage"] == "human", (
-        "T241: the second analyst coverage sits at " + repr(escalation["stage"])
-    )
-    needs_human = escalation["needsHuman"]
-    assert needs_human["state"] == "NEEDS_HUMAN", (
-        "T241: the second analyst coverage records " + repr(needs_human["state"])
-    )
-    assert needs_human["scope"] == "coverage", (
-        "T241: the second analyst coverage covers " + repr(needs_human["scope"])
-    )
-    assert needs_human["questions"] == ["goal-coverage"], (
-        "T241: the second analyst coverage names " + repr(needs_human["questions"])
-    )
-    approval_path = os.path.join(str(tmp_path), "approval.json")
-    write_json(
-        approval_path,
-        {"requestId": needs_human["requestId"], "payloadSha256": needs_human["payloadSha256"]},
-    )
+    reason_path = os.path.join(base, "reason.txt")
+    with open(reason_path, "w", encoding="utf-8") as handle:
+        handle.write("the evidence of the coverage settles the question on its own terms\n")
     status, output, error = machine_run(
         run,
         run_dir,
-        "decision-human",
+        "decision-resolve",
         "--scope",
         "coverage",
-        "--approval",
-        approval_path,
+        "--label",
+        "allow",
+        "--reason",
+        reason_path,
         "--request-id",
         "H-1",
         "--expected-revision",
         str(document["revision"]),
     )
     assert status == 0, (
-        "T241: the person who resumes the coverage exited "
+        "T241: the coordinator who resolves the coverage exited "
         + str(status)
         + " printing "
         + output
@@ -1209,6 +960,6 @@ def test_the_coverage_the_analyst_left_open_opens_the_round_and_the_second_round
         + error
     )
     assert run_document(run_dir)["coverageDecision"]["status"] == "allowed", (
-        "T241: the person who resumes the coverage left it "
+        "T241: the coordinator who resolves the coverage left it "
         + repr(run_document(run_dir)["coverageDecision"]["status"])
     )

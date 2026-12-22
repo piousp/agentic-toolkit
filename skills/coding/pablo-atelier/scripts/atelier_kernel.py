@@ -32,7 +32,6 @@ from typing import (
 T = TypeVar("T")
 
 DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
-    "ANALYST_ROUND_PENDING",
     "ATTEMPT_BUDGET_EXHAUSTED",
     "ATTEMPT_IN_FLIGHT",
     "BASELINE_FAILED",
