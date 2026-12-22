@@ -78,6 +78,7 @@ from atelier_kernel import (
     evaluate_path_policy,
     RepoIdentity,
     RunRequest,
+    TICKET_KEYS,
     SubprocessCommandRunner,
     SubprocessGitRunner,
     Ticket,
@@ -143,7 +144,9 @@ RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "attempts",
     "planDecision",
     "attempt",
+    "sealedAttempts",
     "review",
+    "refactor",
     "pendingOperation",
     "verdict",
 )
@@ -224,18 +227,26 @@ COVERAGE_CRITERIA: Mapping[str, str] = {
     "deny": "deny when a success criterion of the goal has no step of the approved plan covering it",
 }
 
+REFACTOR_CRITERIA: Mapping[str, str] = {
+    "allow": "allow when this candidate is worth planning in this run",
+    "deny": "deny when this candidate stays out of the refactor plan of this run",
+}
+
 RUN_STATES: Tuple[str, ...] = (
     "initialized",
     "baselined",
     "implementation-open",
     "implementation-recorded",
     "guarded",
+    "refactor-open",
+    "refactor-dispatched",
     "review-open",
     "review-recorded",
     "review-clean",
     "repair-open",
     "repair-dispatched",
     "repair-recorded",
+    "fix-dispatched",
     "verified",
     "completed",
     "failed",
@@ -247,11 +258,46 @@ VERDICTS: Tuple[str, ...] = ("verified", "failed")
 
 TERMINAL_STATES: Tuple[str, ...] = ("completed", "failed")
 
-REPAIR_BUDGET: int = 2
+REVIEW_PASSES: int = 2
 
 PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
 
 REVIEW_DIR = "review"
+
+REFACTOR_DIR = "refactor"
+
+REFACTOR_KIND: str = "refactor"
+
+REFACTOR_CANDIDATES_FILE = "refactor-candidates.json"
+
+REFACTOR_SELECTION_FILE = "refactor-selection.json"
+
+REFACTOR_KEYS: Tuple[str, ...] = (
+    "dir",
+    "diffSpec",
+    "baseHead",
+    "candidates",
+    "decision",
+    "selection",
+    "planSha256",
+    "status",
+)
+
+REFACTOR_STATUSES: Tuple[str, ...] = ("open", "empty", "planned")
+
+REFACTOR_CANDIDATE_KEYS: Tuple[str, ...] = ("id", "category", "priority", "evidence")
+
+REFACTOR_PRIORITIES: Tuple[str, ...] = ("P1", "P2", "P3")
+
+REFACTOR_CANDIDATE_ID = re.compile(r"RF-\d+\Z")
+
+FIX_KIND: str = "fix"
+
+FIX_MANIFEST_KEYS: Tuple[str, ...] = ("runId", "resolvedFindings", "step")
+
+FIX_STEP_KEYS: Tuple[str, ...] = ("dispatch", "seam", "ticket")
+
+FINDING_IDENTITY_KEYS: Tuple[str, ...] = ("round", "id")
 
 REPORT_SECTIONS: Tuple[str, ...] = (
     "State and evidence",
@@ -441,7 +487,9 @@ def initial_document(
         "attempts": {name: 0 for name in ATTEMPT_COUNTER_KEYS},
         "planDecision": None,
         "attempt": None,
+        "sealedAttempts": {},
         "review": None,
+        "refactor": None,
         "pendingOperation": None,
         "verdict": None,
     }
@@ -758,6 +806,7 @@ def decision_pass(
     document: Mapping[str, Any],
     pass_number: int,
     response_file: Optional[str],
+    kind: str = PLAN_KIND,
 ) -> Union[Pass[DecisionPass], Failure]:
     """Return the admission of one pass: the environment, the budget, the config and the threshold."""
     environment = decision_environment(run_dir, document)
@@ -769,7 +818,7 @@ def decision_pass(
     config = config_from_environment(environment.value, response_file is not None)
     if isinstance(config, Failure):
         return config
-    threshold = threshold_for(config.value, PLAN_KIND)
+    threshold = threshold_for(config.value, kind)
     if isinstance(threshold, Failure):
         return threshold
     return Pass(DecisionPass(config.value, budget.value, threshold.value))
@@ -971,6 +1020,45 @@ def _validate_coverage_decision(
     _validate_escalation(value.get("escalation"), label + ".escalation", details)
 
 
+def _validate_refactor(value: Any, details: List[str]) -> None:
+    """Record every defect of the record the refactor stage of a run seals."""
+    if value is None:
+        return
+    if not _is_record(value):
+        details.append("refactor must be a JSON object or null")
+        return
+    for key in _unknown_fields(value, REFACTOR_KEYS):
+        details.append("refactor carries the unknown field: " + key)
+    for key in REFACTOR_KEYS:
+        if key not in value:
+            details.append("refactor is missing the field: " + key)
+    for key in ("dir", "diffSpec", "baseHead"):
+        entry = value.get(key)
+        if not isinstance(entry, str) or entry == "":
+            details.append("refactor." + key + " must be a non-empty string")
+    if value.get("status") not in REFACTOR_STATUSES:
+        details.append(
+            "refactor.status must be one of " + ", ".join(REFACTOR_STATUSES)
+        )
+    candidates = value.get("candidates")
+    if candidates is not None and not isinstance(candidates, list):
+        details.append("refactor.candidates must be an array or null")
+    elif isinstance(candidates, list):
+        for index, row in enumerate(candidates):
+            _validate_record(
+                row,
+                "refactor.candidates[" + str(index) + "]",
+                REFACTOR_CANDIDATE_KEYS,
+                details,
+            )
+    for key in ("decision", "selection"):
+        if value.get(key) is not None and not _is_record(value.get(key)):
+            details.append("refactor." + key + " must be a JSON object or null")
+    plan_sha256 = value.get("planSha256")
+    if plan_sha256 is not None and not _is_sha256(plan_sha256):
+        details.append("refactor.planSha256 must be null or a sha256 in lowercase hex")
+
+
 def validate_document(value: Any) -> List[str]:
     """Return every defect the run document carries, empty when the document is closed.
 
@@ -1062,6 +1150,14 @@ def validate_document(value: Any) -> List[str]:
     for key in ("planDecision", "attempt", "review", "pendingOperation"):
         if value.get(key) is not None and not _is_record(value.get(key)):
             details.append(key + " must be a JSON object or null")
+    sealed_attempts = value.get("sealedAttempts")
+    if not _is_record(sealed_attempts):
+        details.append("sealedAttempts must be a JSON object")
+    else:
+        for kind, record in sealed_attempts.items():
+            if not _is_record(record):
+                details.append("sealedAttempts." + str(kind) + " must be a JSON object")
+    _validate_refactor(value.get("refactor"), details)
     verdict = value.get("verdict")
     if verdict is not None and verdict not in VERDICTS:
         details.append("verdict must be null, verified or failed, got " + repr(verdict))
@@ -1462,6 +1558,19 @@ def repository_paths(value: Any) -> Tuple[str, ...]:
     return tuple(path for path in value if isinstance(path, str) and is_safe_repository_path(path))
 
 
+def declared_paths(value: Any, label: str) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the repository paths a declared path list holds, or the rejection that refuses it."""
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+        return Failure("TICKET_INVALID", label + " must be an array of strings")
+    paths = tuple(value)
+    if len(set(paths)) != len(paths):
+        return Failure("TICKET_INVALID", label + " must not repeat a path")
+    for path in paths:
+        if not is_safe_repository_path(path):
+            return Failure("TICKET_INVALID", label + " escapes the repository: " + path)
+    return Pass(paths)
+
+
 def sealed_plan_length(document: Mapping[str, Any]) -> int:
     """Return how many steps the sealed plan declares."""
     request = document.get("request")
@@ -1605,6 +1714,15 @@ def commit_transition(
     updated: Dict[str, Any] = dict(document)
     if updates is not None:
         updated.update(updates)
+        sealed = updates.get("attempt")
+        if (
+            _is_record(sealed)
+            and isinstance(sealed.get("kind"), str)
+            and bool(sealed.get("commitReceipt"))
+        ):
+            records = dict(document.get("sealedAttempts") or {})
+            records[sealed["kind"]] = sealed
+            updated["sealedAttempts"] = records
     receipt = build_receipt(
         request_id,
         payload_sha256,
@@ -1717,6 +1835,7 @@ def attempt_document(
         "seam": seam,
         "reportSha256s": [],
         "commitReceipt": None,
+        "commitHead": None,
         "diffSha256": None,
         "paths": [],
         "steps": steps,
@@ -2087,6 +2206,15 @@ def guard_evidence(name: str, receipt: GuardReceipt) -> Mapping[str, Any]:
     }
 
 
+def sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[str, Any]]:
+    """Return the attempt record the run sealed under one kind, or None."""
+    records = document.get("sealedAttempts")
+    if not _is_record(records):
+        return None
+    record = records.get(kind)
+    return record if _is_record(record) else None
+
+
 def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the reference a receipt makes to the attempt it names."""
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
@@ -2126,7 +2254,12 @@ def guard_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] not in ("implementation-recorded", "repair-recorded"):
+    if document["state"] not in (
+        "implementation-recorded",
+        "repair-recorded",
+        "refactor-dispatched",
+        "fix-dispatched",
+    ):
         return reject_transition(
             run_dir,
             document,
@@ -2134,7 +2267,7 @@ def guard_locked(
             payload_sha256,
             "guard",
             "INVALID_TRANSITION",
-            "the attempt is measured from implementation-recorded or repair-recorded, the run is "
+            "the attempt is measured from implementation-recorded, repair-recorded, refactor-dispatched or fix-dispatched, the run is "
             + document["state"],
             created_at,
         )
@@ -2198,9 +2331,578 @@ def guard_locked(
     )
 
 
+def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
+    """Return the candidate block the refactor cycle detected, or why it is not one."""
+    try:
+        rows = json.loads(text)
+    except ValueError as error:
+        return Failure(None, "the candidate block is not valid JSON: " + str(error))
+    if not isinstance(rows, list):
+        return Failure("TICKET_INVALID", "the candidate block is not a list")
+    seen: List[str] = []
+    sealed: List[Dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        if not _is_record(row):
+            return Failure(
+                "TICKET_INVALID", "the candidate " + str(index) + " is not a JSON object"
+            )
+        for key in REFACTOR_CANDIDATE_KEYS:
+            if key not in row:
+                return Failure(
+                    "TICKET_INVALID", "the candidate " + str(index) + " is missing " + key
+                )
+        if not REFACTOR_CANDIDATE_ID.match(str(row["id"])):
+            return Failure(
+                "TICKET_INVALID",
+                "the candidate "
+                + str(index)
+                + " carries the id "
+                + repr(row["id"])
+                + ", which is not RF-<n>",
+            )
+        if row["priority"] not in REFACTOR_PRIORITIES:
+            return Failure(
+                "TICKET_INVALID",
+                "the candidate "
+                + str(index)
+                + " carries the priority "
+                + repr(row["priority"])
+                + ", which is not P1, P2 or P3",
+            )
+        for key in ("category", "evidence"):
+            if not isinstance(row[key], str) or row[key] == "":
+                return Failure(
+                    "TICKET_INVALID",
+                    "the candidate " + str(index) + " carries an empty " + key,
+                )
+        if row["id"] in seen:
+            return Failure(
+                "TICKET_INVALID", "the candidate id " + str(row["id"]) + " appears twice"
+            )
+        seen.append(row["id"])
+        sealed.append({key: row[key] for key in REFACTOR_CANDIDATE_KEYS})
+    return Pass(sealed)
+
+
+def command_refactor_detect(
+    run_dir: str,
+    candidates_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the candidate block the refactor cycle detected, or close an empty stage."""
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_detect_locked(
+            directory, candidates_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def refactor_detect_locked(
+    run_dir: str,
+    candidates_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the candidate block under the lock, or return what stopped it."""
+    block = read_text(candidates_path, "the candidate block")
+    if isinstance(block, Refusal):
+        return refuse(block.code, block.detail)
+    payload_sha256 = request_payload(
+        "refactor-detect", {"candidatesSha256": sha256_hex(block.value)}
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        expected_revision,
+        "refactor-detect",
+        created_at,
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "refactor-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "INVALID_TRANSITION",
+            "the candidate block is sealed from refactor-open, the run is " + document["state"],
+            created_at,
+        )
+    stage = document["refactor"]
+    if not _is_record(stage):
+        return refuse("STORE_INCONSISTENT", "the open refactor stage carries no record")
+    if stage.get("candidates") is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "INVALID_TRANSITION",
+            "the refactor stage already sealed its candidate block",
+            created_at,
+        )
+    rows = candidate_rows(block.value)
+    if isinstance(rows, Failure):
+        if rows.code is None:
+            return refuse(None, rows.detail)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            rows.code,
+            rows.detail,
+            created_at,
+        )
+    sealed = dict(stage)
+    sealed["candidates"] = rows.value
+    if rows.value:
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-detect",
+            "refactor-open",
+            "advanced",
+            None,
+            None,
+            "the refactor stage sealed "
+            + str(len(rows.value))
+            + " candidate(s) over "
+            + stage["diffSpec"],
+            (),
+            created_at,
+            updates={"refactor": sealed},
+        )
+    sealed["status"] = "empty"
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-detect",
+        "guarded",
+        "advanced",
+        None,
+        None,
+        "the refactor stage closed on an empty candidate block",
+        (),
+        created_at,
+        updates={"refactor": sealed},
+    )
+
+
 def review_out_dir(run_dir: str) -> str:
     """Return the directory the reviews of one run write to, inside the run directory."""
     return os.path.join(os.path.realpath(run_dir), REVIEW_DIR)
+
+
+def refactor_closed(document: Mapping[str, Any]) -> bool:
+    """Return whether the refactor stage of a run is closed and its review may open."""
+    stage = document.get("refactor")
+    if not _is_record(stage):
+        return False
+    if stage.get("status") == "empty":
+        return True
+    attempt = sealed_attempt(document, "refactor")
+    return attempt is not None and bool(attempt.get("commitReceipt"))
+
+
+def refactor_dir(run_dir: str) -> str:
+    """Return the directory the refactor stage of one run writes to, inside the run directory."""
+    return os.path.join(os.path.realpath(run_dir), REFACTOR_DIR)
+
+
+def command_refactor_open(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the refactor stage of the run once, between the last commit and the review."""
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_open_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def refactor_open_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Seal the refactor stage under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    attempt = document["attempt"]
+    extra = {
+        "attempt": attempt.get("number") if _is_record(attempt) else None,
+        "baseHead": attempt.get("baseHead") if _is_record(attempt) else None,
+    }
+    payload_sha256 = request_payload("refactor-open", extra)
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-open", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "guarded":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens from guarded, the run is " + document["state"],
+            created_at,
+            attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
+        )
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
+    if document["refactor"] is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage of this run was already sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if document["attempts"]["review"] != 0:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens once, before any review round: "
+            + str(document["attempts"]["review"])
+            + " round(s) were already sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    sealed_steps = sealed_plan_length(document)
+    if document["attempts"]["implementation"] < sealed_steps:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens after every sealed step was committed: "
+            + str(document["attempts"]["implementation"])
+            + " of "
+            + str(sealed_steps)
+            + " steps were opened",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not attempt.get("commitReceipt"):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-open",
+            "INVALID_TRANSITION",
+            "the refactor stage opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    stage_dir = refactor_dir(run_dir)
+    os.makedirs(stage_dir, exist_ok=True)
+    stage = {
+        "dir": stage_dir,
+        "diffSpec": document["workspace"]["baseCommit"] + ".." + head,
+        "baseHead": head,
+        "candidates": None,
+        "decision": None,
+        "selection": None,
+        "planSha256": None,
+        "status": "open",
+    }
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-open",
+        "refactor-open",
+        "advanced",
+        None,
+        None,
+        "the refactor stage was opened over " + stage["diffSpec"],
+        (),
+        created_at,
+        updates={"refactor": stage},
+        attempt_ref=attempt_ref(attempt),
+    )
+
+
+def command_refactor_plan(
+    run_dir: str,
+    plan_path: str,
+    manifest_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the plan of the open refactor stage, or close it when it dispatches no step."""
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_plan_locked(
+            directory, plan_path, manifest_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def refactor_plan_locked(
+    run_dir: str,
+    plan_path: str,
+    manifest_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the refactor plan under the lock, or return the rejection that refuses it."""
+    plan = read_text(plan_path, "the refactor plan")
+    if isinstance(plan, Refusal):
+        return refuse(plan.code, plan.detail)
+    manifest_text: Optional[str] = None
+    if manifest_path is not None:
+        manifest = read_text(manifest_path, "the refactor manifest")
+        if isinstance(manifest, Refusal):
+            return refuse(manifest.code, manifest.detail)
+        manifest_text = manifest.value
+    payload_sha256 = request_payload(
+        "refactor-plan",
+        {
+            "planSha256": sha256_hex(plan.value),
+            "manifestSha256": None if manifest_text is None else sha256_hex(manifest_text),
+        },
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-plan", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if document["state"] != "refactor-open":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            "INVALID_TRANSITION",
+            "the refactor plan is sealed from refactor-open, the run is " + document["state"],
+            created_at,
+        )
+    stage = document["refactor"]
+    if not _is_record(stage):
+        return refuse("STORE_INCONSISTENT", "the open refactor stage carries no record")
+    decision = stage.get("decision")
+    selection = stage.get("selection")
+    if not (
+        _is_record(decision)
+        and decision.get("closed") is True
+        and _is_record(selection)
+        and selection.get("selected")
+    ):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            "INVALID_TRANSITION",
+            "the refactor plan is sealed once the seat closed the selection of the sealed candidate block",
+            created_at,
+        )
+    held = dict(stage)
+    held["planSha256"] = sha256_hex(plan.value)
+    if manifest_text is None:
+        held["status"] = "empty"
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            "guarded",
+            "advanced",
+            None,
+            None,
+            "the refactor plan dispatches no step, so the stage closed and the review admits the run",
+            (),
+            created_at,
+            updates={"refactor": held},
+        )
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    parsed = parse_run_request(
+        manifest_text,
+        plan.value.encode("utf-8"),
+        document["goalText"].encode("utf-8"),
+        RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
+    )
+    if isinstance(parsed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            parsed.code,
+            "the refactor manifest does not parse: " + parsed.detail,
+            created_at,
+        )
+    refactor = parsed.value
+    if refactor.runId != document["runId"]:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            "TICKET_INVALID",
+            "the refactor manifest belongs to the run " + refactor.runId,
+            created_at,
+        )
+    scope = plan_scope(document)
+    if isinstance(scope, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    for step in refactor.steps:
+        if dispatch_mode(step.dispatch) != REFACTOR_KIND:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                "TICKET_INVALID",
+                "the refactor dispatch is not a refactor dispatch: " + step.dispatch,
+                created_at,
+            )
+        contained = contain_step(
+            scope.value.allowedPaths,
+            scope.value.contextPaths,
+            step.ticket.allowedPaths,
+            step.ticket.check,
+            goal.value.check,
+        )
+        if not contained.ok:
+            blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                contained.code or "TICKET_OUTSIDE_GOAL",
+                "the refactor plan widens the sealed plan: "
+                + str(contained.reason)
+                + blamed,
+                created_at,
+                paths=contained.paths,
+            )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    if refactor.workspace.baseCommit != head:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            "WORKSPACE_MISMATCH",
+            "the refactor plan starts from " + refactor.workspace.baseCommit + ", HEAD is " + head,
+            created_at,
+        )
+    attempt = attempt_document(
+        REFACTOR_KIND,
+        1,
+        head,
+        refactor.steps[0].dispatch,
+        refactor.steps[0].seam,
+        [{"number": step.number, "ticket": ticket_document(step.ticket)} for step in refactor.steps],
+        created_at,
+        plan_sha256=sha256_hex(plan.value),
+        manifest_sha256=sha256_hex(manifest_text),
+    )
+    held["status"] = "planned"
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-plan",
+        "refactor-dispatched",
+        "advanced",
+        None,
+        None,
+        "the refactor plan was sealed before any step of it is dispatched",
+        tuple(path for step in refactor.steps for path in step.ticket.allowedPaths),
+        created_at,
+        updates={"attempt": attempt, "refactor": held},
+        attempt_ref={"kind": REFACTOR_KIND, "attempt": 1},
+    )
 
 
 def command_review_start(
@@ -2246,6 +2948,22 @@ def review_start_locked(
             created_at,
             attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
         )
+    if document["attempts"]["review"] >= REVIEW_PASSES:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the run reviews in at most "
+            + str(REVIEW_PASSES)
+            + " passes, and "
+            + str(document["attempts"]["review"])
+            + " were sealed",
+            created_at,
+            attempt_ref=attempt_ref(attempt) if _is_record(attempt) else None,
+        )
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
     sealed_steps = sealed_plan_length(document)
@@ -2274,6 +2992,18 @@ def review_start_locked(
             "review-start",
             "INVALID_TRANSITION",
             "the review opens after the last step was committed and the open attempt carries no commit receipt",
+            created_at,
+            attempt_ref=attempt_ref(attempt),
+        )
+    if not refactor_closed(document):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-start",
+            "INVALID_TRANSITION",
+            "the review opens once the refactor stage of the run is closed",
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
@@ -2628,7 +3358,7 @@ def declared_identities(resolved: Sequence[FindingIdentity]) -> Tuple[str, ...]:
 
 
 def unresolved_finding(
-    findings: Sequence[Any], resolved: Sequence[FindingIdentity]
+    findings: Sequence[Any], resolved: Sequence[FindingIdentity], declarer: str
 ) -> Optional[str]:
     """Return the prose of the first identity a declaration misses or names without a sealed finding."""
     sealed = finding_identities(findings)
@@ -2636,14 +3366,15 @@ def unresolved_finding(
     for identity in sealed:
         if identity not in declared:
             return (
-                "the repair manifest leaves the blocking finding "
+                declarer
+                + " leaves the blocking finding "
                 + identity
                 + " of the sealed review undeclared"
             )
     for identity in declared:
         if identity not in sealed:
             return (
-                "the repair manifest names " + identity + ", which no sealed review left blocking"
+                declarer + " names " + identity + ", which no sealed review left blocking"
             )
     return None
 
@@ -2983,28 +3714,6 @@ def review_record_locked(
             created_at,
             updates=updates,
         )
-    repairs = document["attempts"]["repair"]
-    if repairs >= REPAIR_BUDGET:
-        return commit_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "review-record",
-            "review-recorded",
-            "rejected",
-            "ATTEMPT_BUDGET_EXHAUSTED",
-            evidence.guard,
-            "the review of round "
-            + str(review["round"])
-            + " still blocks after "
-            + str(repairs)
-            + " repair cycle(s)",
-            evidence.paths,
-            created_at,
-            updates=updates,
-            status=1,
-        )
     return commit_transition(
         run_dir,
         document,
@@ -3017,7 +3726,12 @@ def review_record_locked(
         evidence.guard,
         "the review of round "
         + str(review["round"])
-        + " blocks and a repair cycle is required",
+        + " blocks"
+        + (
+            " and its single repair cycle is required"
+            if review["round"] == 1
+            else " after the single repair cycle, so the direct fix of its blocking findings is required"
+        ),
         evidence.paths,
         created_at,
         updates=updates,
@@ -3051,7 +3765,7 @@ def dispatch_mode(dispatch: str) -> Optional[str]:
 def command_repair_open(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
-    """Open one of the two repair cycles of the run."""
+    """Open the single repair cycle of the run."""
     return with_lock(
         run_dir,
         lambda directory: repair_open_locked(directory, request_id, expected_revision, created_at),
@@ -3077,6 +3791,30 @@ def repair_open_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
+    round_number = review.get("round") if _is_record(review) else None
+    if round_number != 1:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "INVALID_TRANSITION",
+            "a repair cycle follows the blocked first pass, the sealed review is round "
+            + str(round_number),
+            created_at,
+        )
+    if document["attempts"]["repair"] >= 1:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "repair-open",
+            "ATTEMPT_BUDGET_EXHAUSTED",
+            "the run already spent its single repair cycle",
+            created_at,
+        )
     if document["state"] != "review-recorded":
         return reject_transition(
             run_dir,
@@ -3086,21 +3824,6 @@ def repair_open_locked(
             "repair-open",
             "INVALID_TRANSITION",
             "a repair opens from review-recorded, the run is " + document["state"],
-            created_at,
-        )
-    if document["attempts"]["repair"] >= REPAIR_BUDGET:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "repair-open",
-            "ATTEMPT_BUDGET_EXHAUSTED",
-            "the run already spent "
-            + str(document["attempts"]["repair"])
-            + " of "
-            + str(REPAIR_BUDGET)
-            + " repair cycles",
             created_at,
         )
     attempts = dict(document["attempts"])
@@ -3281,7 +4004,9 @@ def repair_start_locked(
             )
     review = document["review"]
     left = review.get("findings") if _is_record(review) else None
-    unresolved = unresolved_finding(left if isinstance(left, list) else [], repair.resolvedFindings)
+    unresolved = unresolved_finding(
+        left if isinstance(left, list) else [], repair.resolvedFindings, "the repair manifest"
+    )
     if unresolved is not None:
         return reject_transition(
             run_dir,
@@ -3341,6 +4066,347 @@ def repair_start_locked(
         created_at,
         updates={"attempt": attempt},
         attempt_ref={"kind": "repair", "attempt": attempt["number"]},
+    )
+
+
+def fix_resolved_findings(value: Any) -> Union[Pass[Tuple[FindingIdentity, ...]], Failure]:
+    """Return the findings a fix manifest resolves, or the rejection that refuses its shape."""
+    if not isinstance(value, list):
+        return Failure(
+            "TICKET_INVALID", "the fix manifest resolvedFindings must be an array of JSON objects"
+        )
+    identities: List[FindingIdentity] = []
+    for row in value:
+        if not _is_record(row):
+            return Failure(
+                "TICKET_INVALID", "the fix manifest resolvedFindings row is not a JSON object"
+            )
+        unknown = _unknown_fields(row, FINDING_IDENTITY_KEYS)
+        if unknown:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings carries the unknown field: " + unknown[0]
+            )
+        round_number = row.get("round")
+        if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
+            return Failure(
+                "TICKET_INVALID", "resolvedFindings.round must be a positive integer"
+            )
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or identifier == "":
+            return Failure("TICKET_INVALID", "resolvedFindings.id must be a non-empty string")
+        identity = FindingIdentity(round_number, identifier)
+        if identity in identities:
+            return Failure(
+                "TICKET_INVALID",
+                "resolvedFindings repeats the finding "
+                + finding_identity(round_number, identifier),
+            )
+        identities.append(identity)
+    return Pass(tuple(identities))
+
+
+def fix_ticket(value: Any) -> Union[Pass[Ticket], Failure]:
+    """Return the ticket the fix step declares, or the rejection that refuses its shape."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "the fix manifest step.ticket is not a JSON object")
+    unknown = _unknown_fields(value, TICKET_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket carries the unknown field: " + unknown[0]
+        )
+    for key in ("id", "title", "objective", "testIntent"):
+        entry = value.get(key)
+        if not isinstance(entry, str) or entry == "":
+            return Failure(
+                "TICKET_INVALID", "the fix manifest step.ticket." + key + " must be a non-empty string"
+            )
+    allowed = declared_paths(
+        value.get("allowedPaths"), "the fix manifest step.ticket.allowedPaths"
+    )
+    if isinstance(allowed, Failure):
+        return allowed
+    if not allowed.value:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket names no allowed path"
+        )
+    context = declared_paths(
+        value.get("contextPaths"), "the fix manifest step.ticket.contextPaths"
+    )
+    if isinstance(context, Failure):
+        return context
+    check = parse_ticket_check(canonical_json(value.get("check")))
+    if isinstance(check, Failure):
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.ticket.check does not parse: " + check.detail
+        )
+    return Pass(
+        Ticket(
+            str(value["id"]),
+            str(value["title"]),
+            str(value["objective"]),
+            str(value["testIntent"]),
+            allowed.value,
+            context.value,
+            check.value,
+        )
+    )
+
+
+def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the closed fix manifest a direct fix is sealed with, or the rejection that refuses it."""
+    try:
+        raw = json.loads(text)
+    except ValueError as error:
+        return Failure("TICKET_INVALID", "the fix manifest is not valid JSON: " + str(error))
+    if not _is_record(raw):
+        return Failure("TICKET_INVALID", "the fix manifest is not a JSON object")
+    unknown = _unknown_fields(raw, FIX_MANIFEST_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest carries the unknown field: " + unknown[0]
+        )
+    for key in FIX_MANIFEST_KEYS:
+        if key not in raw:
+            return Failure("TICKET_INVALID", "the fix manifest is missing the field: " + key)
+    run_id = raw["runId"]
+    if not isinstance(run_id, str) or run_id == "":
+        return Failure("TICKET_INVALID", "the fix manifest runId must be a non-empty string")
+    resolved = fix_resolved_findings(raw["resolvedFindings"])
+    if isinstance(resolved, Failure):
+        return resolved
+    step = raw["step"]
+    if not _is_record(step):
+        return Failure("TICKET_INVALID", "the fix manifest step is not a JSON object")
+    unknown = _unknown_fields(step, FIX_STEP_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step carries the unknown field: " + unknown[0]
+        )
+    for key in FIX_STEP_KEYS:
+        if key not in step:
+            return Failure("TICKET_INVALID", "the fix manifest step is missing the field: " + key)
+    dispatch = step["dispatch"]
+    if not isinstance(dispatch, str) or dispatch == "":
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.dispatch must be a non-empty string"
+        )
+    seam = step["seam"]
+    if not isinstance(seam, str) or seam == "":
+        return Failure("TICKET_INVALID", "the fix manifest step.seam must be a non-empty string")
+    ticket = fix_ticket(step["ticket"])
+    if isinstance(ticket, Failure):
+        return ticket
+    return Pass(
+        {
+            "runId": run_id,
+            "resolved": resolved.value,
+            "dispatch": dispatch,
+            "seam": seam,
+            "ticket": ticket.value,
+        }
+    )
+
+
+def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
+    """Return the paths a direct fix may change: the union of the plan's and the refactor's sealed steps."""
+    scope = plan_scope(document)
+    if isinstance(scope, Failure):
+        return scope
+    allowed: List[Tuple[str, ...]] = [scope.value.allowedPaths]
+    context: List[Tuple[str, ...]] = [scope.value.contextPaths]
+    attempt = sealed_attempt(document, REFACTOR_KIND)
+    if attempt is not None:
+        ticket = attempt_ticket(attempt)
+        if isinstance(ticket, Failure):
+            return ticket
+        allowed.append(ticket.value.allowedPaths)
+        context.append(ticket.value.contextPaths)
+    return Pass(PlanScope(_union_paths(allowed), _union_paths(context)))
+
+
+def command_fix_start(
+    run_dir: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the direct fix of a blocked second pass before its step is dispatched."""
+    return with_lock(
+        run_dir,
+        lambda directory: fix_start_locked(
+            directory, manifest_path, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def fix_start_locked(
+    run_dir: str,
+    manifest_path: str,
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the direct fix under the lock, or return the rejection that refuses it."""
+    manifest = read_text(manifest_path, "the fix manifest")
+    if isinstance(manifest, Refusal):
+        return refuse(manifest.code, manifest.detail)
+    payload_sha256 = request_payload(
+        "fix-start", {"manifestSha256": sha256_hex(manifest.value)}
+    )
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "fix-start", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    review = document["review"]
+    round_number = review.get("round") if _is_record(review) else None
+    gate = review.get("gate") if _is_record(review) else None
+    if document["state"] != "review-recorded" or gate != "blocked" or round_number != 2:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "INVALID_TRANSITION",
+            "the direct fix follows the blocked second pass, the run is "
+            + document["state"]
+            + " at round "
+            + str(round_number)
+            + " with the gate "
+            + str(gate),
+            created_at,
+        )
+    parsed = parse_fix_manifest(manifest.value)
+    if isinstance(parsed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            parsed.code,
+            parsed.detail,
+            created_at,
+        )
+    fix = parsed.value
+    if fix["runId"] != document["runId"]:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            "the fix manifest belongs to the run " + fix["runId"],
+            created_at,
+        )
+    if dispatch_mode(fix["dispatch"]) != "tdd":
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            "the fix dispatch is not a tdd dispatch: " + fix["dispatch"],
+            created_at,
+        )
+    left = review.get("findings") if _is_record(review) else None
+    unresolved = unresolved_finding(
+        left if isinstance(left, list) else [], fix["resolved"], "the fix manifest"
+    )
+    if unresolved is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            "TICKET_INVALID",
+            unresolved,
+            created_at,
+        )
+    repo_dir = document["repo"]["dir"]
+    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
+    if head_result.status != 0:
+        return refuse(
+            "WORKSPACE_MISMATCH",
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
+        )
+    head = head_result.stdout.strip()
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return refuse(goal.code, goal.detail)
+    scope = fix_scope(document)
+    if isinstance(scope, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    ticket = fix["ticket"]
+    for label, area, forbidden in (
+        ("goal", goal.value.areaScope, goal.value.forbiddenPaths),
+        ("sealed plan and refactor", scope.value.allowedPaths, scope.value.contextPaths),
+    ):
+        contained = contain_step(
+            area, forbidden, ticket.allowedPaths, ticket.check, goal.value.check
+        )
+        if contained.ok:
+            continue
+        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "fix-start",
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            "the fix manifest leaves the " + label + ": " + str(contained.reason) + blamed,
+            created_at,
+            paths=contained.paths,
+        )
+    attempt = attempt_document(
+        FIX_KIND,
+        1,
+        head,
+        fix["dispatch"],
+        fix["seam"],
+        [{"number": 1, "ticket": ticket_document(ticket)}],
+        created_at,
+        manifest_sha256=sha256_hex(manifest.value),
+    )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "fix-start",
+        "fix-dispatched",
+        "advanced",
+        None,
+        None,
+        "the direct fix of the blocked second pass was sealed before its step is dispatched",
+        ticket.allowedPaths,
+        created_at,
+        updates={"attempt": attempt},
+        attempt_ref={"kind": FIX_KIND, "attempt": 1},
     )
 
 
@@ -4437,9 +5503,9 @@ def open_pr_body_path(run_dir: str, body_file: Any) -> Union[Pass[str], Failure]
 
 
 def names_run_store(body_file: str) -> bool:
-    """Return whether an open-pr body file names a root store file, a path under one or a path under review/."""
+    """Return whether an open-pr body file names a run store path: a store file, review/ or refactor/."""
     leading = os.path.normpath(body_file).lower().split(os.sep)[0]
-    return leading in STORE_FILES or leading == REVIEW_DIR
+    return leading in STORE_FILES or leading in (REVIEW_DIR, REFACTOR_DIR)
 
 
 def body_file_defect(body_file: Any) -> Optional[str]:
@@ -5112,6 +6178,221 @@ def coverage_state(
     )
 
 
+def refactor_question(row: Mapping[str, Any]) -> DecisionQuestion:
+    """Return the selection question of one sealed candidate row, written by code over the row."""
+    return DecisionQuestion(
+        str(row["id"])
+        + ": decide whether this candidate of the refactor block is worth planning in this run. category "
+        + str(row["category"])
+        + ", priority "
+        + str(row["priority"])
+        + ", evidence: "
+        + str(row["evidence"])
+        + ".",
+        dict(REFACTOR_CRITERIA),
+    )
+
+
+def refactor_candidates_text(rows: Sequence[Mapping[str, Any]]) -> str:
+    """Return the sealed candidate block as the canonical text of its sealed file."""
+    return canonical_json([dict(row) for row in rows]) + "\n"
+
+
+def refactor_candidates_file(rows: Sequence[Mapping[str, Any]]) -> DiffFile:
+    """Return the sealed candidate block as the one file the selection questions read."""
+    return DiffFile(REFACTOR_CANDIDATES_FILE, refactor_candidates_text(rows))
+
+
+def refactor_range_files(
+    diff_spec: str, git: GitRunner
+) -> Union[Pass[Tuple[DiffFile, ...]], Failure]:
+    """Return one diff file per file the committed range changed, or the rejection that names the git failure."""
+    listed = git_text(git, ("diff", "--name-only", "--no-ext-diff", diff_spec))
+    if isinstance(listed, Failure):
+        return listed
+    files: List[DiffFile] = []
+    for path in sorted(name for name in listed.value.split("\n") if name):
+        shown = git.run(
+            (
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                diff_spec,
+                "--",
+                path,
+            )
+        )
+        if shown.status == 0 and shown.stdout:
+            files.append(DiffFile(path, shown.stdout))
+    return Pass(tuple(files))
+
+
+def refactor_questions(
+    ids: Sequence[str], rows: Sequence[Mapping[str, Any]]
+) -> Dict[str, DecisionQuestion]:
+    """Return the questions of one pass, one per open candidate of the sealed block."""
+    sealed = {str(row["id"]): row for row in rows}
+    return {question_id: refactor_question(sealed[question_id]) for question_id in ids}
+
+
+def refactor_metadata(
+    document: Mapping[str, Any], diff_spec: str, pass_number: int
+) -> Mapping[str, Any]:
+    """Return the metadata of one selection projection, written by code before any byte of evidence."""
+    return {
+        "runId": document["runId"],
+        "state": document["state"],
+        "pass": pass_number,
+        "scope": REFACTOR_KIND,
+        "diff": diff_spec,
+        "evidence": {
+            "branch": str(document["repo"]["branch"]),
+            "head": str(document["repo"]["head"]),
+            "base": str(document["workspace"]["baseCommit"]),
+        },
+    }
+
+
+def refactor_state(
+    document: Mapping[str, Any],
+    diff_spec: str,
+    files: Tuple[DiffFile, ...],
+    budget: int,
+    questions: Mapping[str, DecisionQuestion],
+    pass_number: int,
+) -> Union[Pass[Any], Failure]:
+    """Return the state one pass of the selection sends, under the budget the run froze."""
+    return project_state(
+        ProjectionInput(refactor_metadata(document, diff_spec, pass_number), questions, files),
+        budget,
+    )
+
+
+def refactor_selection(ids: Sequence[str], labels: Mapping[str, str]) -> Dict[str, List[str]]:
+    """Return the partition the labels spell: the allowed rows and the denied ones, in sealed order."""
+    return {
+        "selected": [question_id for question_id in ids if labels.get(question_id) == "allow"],
+        "not_selected": [question_id for question_id in ids if labels.get(question_id) == "deny"],
+    }
+
+
+def write_refactor_selection(stage: Mapping[str, Any], selection: Mapping[str, Any]) -> None:
+    """Write the partition into the refactor directory, the file the cycle's select reads."""
+    write_text_atomic(
+        str(stage["dir"]),
+        REFACTOR_SELECTION_FILE,
+        json.dumps(dict(selection), ensure_ascii=False, indent=2) + "\n",
+    )
+
+
+def commit_refactor_selection(
+    run_dir: str,
+    document: Mapping[str, Any],
+    request_id: str,
+    payload_sha256: str,
+    requested: str,
+    held: Dict[str, Any],
+    selection: Mapping[str, Any],
+    created_at: str,
+    attempts: Optional[Mapping[str, Any]] = None,
+    decision: Optional[Mapping[str, Any]] = None,
+) -> Outcome:
+    """Seal a closed selection: nothing kept closes the stage and admits the review, anything kept leaves it open."""
+    held["selection"] = dict(selection)
+    write_refactor_selection(held, selection)
+    updates: Dict[str, Any] = {"refactor": held}
+    if attempts is not None:
+        updates["attempts"] = dict(attempts)
+    if not selection["selected"]:
+        held["status"] = "empty"
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            "guarded",
+            "advanced",
+            None,
+            None,
+            "the selection kept no candidate of the refactor block, so the stage closed and the review admits the run",
+            (),
+            created_at,
+            updates=updates,
+            decision=decision,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        requested,
+        document["state"],
+        "advanced",
+        None,
+        None,
+        "the selection of the refactor block kept "
+        + str(len(selection["selected"]))
+        + " of "
+        + str(len(held.get("candidates") or ()))
+        + " candidate(s)",
+        (),
+        created_at,
+        updates=updates,
+        decision=decision,
+    )
+
+
+def refactor_stage_decision(
+    document: Mapping[str, Any],
+) -> Tuple[Optional[Mapping[str, Any]], Optional[Mapping[str, Any]], Tuple[str, ...], List[Dict[str, Any]]]:
+    """Return the refactor stage, its decision, the ids of its sealed block and its rows."""
+    stage = document.get("refactor") if _is_record(document.get("refactor")) else None
+    decision = (
+        stage.get("decision")
+        if stage is not None and _is_record(stage.get("decision"))
+        else None
+    )
+    rows = (
+        [row for row in stage["candidates"] if _is_record(row)]
+        if stage is not None and isinstance(stage.get("candidates"), list)
+        else []
+    )
+    return stage, decision, tuple(str(row["id"]) for row in rows), rows
+
+
+def refactor_decision_refusal(
+    document: Mapping[str, Any],
+    stage: Optional[Mapping[str, Any]],
+    escalation: Mapping[str, Any],
+    pass_number: int,
+) -> Optional[Refusal]:
+    """Return what stops one pass of the selection before any call, or None when it may run."""
+    if document["state"] != "refactor-open":
+        return Refusal(
+            "INVALID_TRANSITION",
+            "the selection of the refactor block is decided while the stage is open, and the run is "
+            + document["state"],
+        )
+    if stage is None or not stage.get("candidates"):
+        return Refusal(
+            "INVALID_TRANSITION",
+            "the selection needs the sealed candidate block of the refactor stage",
+        )
+    expected = "pass-1" if pass_number == 1 else "pass-2"
+    if escalation.get("stage") != expected:
+        return Refusal(
+            "INVALID_TRANSITION",
+            "pass "
+            + str(pass_number)
+            + " of the selection is not open: it is at "
+            + str(escalation.get("stage")),
+        )
+    return None
+
+
 def coverage_decision_pending(document: Mapping[str, Any]) -> bool:
     """Return whether the run still owes the seat the coverage of its plan over its goal."""
     record = document.get("coverageDecision")
@@ -5665,6 +6946,7 @@ ANALYST_SCOPE_SUBJECTS: Mapping[str, str] = {
     "operation": "the operation",
     "coverage": "the coverage of the approved plan by the goal",
     "plan": "every plan question",
+    "refactor": "the selection of the refactor candidates",
 }
 
 
@@ -6459,6 +7741,244 @@ def coverage_decide_locked(
     )
 
 
+def command_refactor_decide(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record one decision pass over the selection of the sealed refactor candidates."""
+    if pass_number not in (1, 2):
+        return refuse(None, "--pass takes 1 or 2, got " + repr(pass_number))
+    return with_lock(
+        run_dir,
+        lambda directory: refactor_decide_locked(
+            directory, pass_number, response_file, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def refactor_decide_locked(
+    run_dir: str,
+    pass_number: int,
+    response_file: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Decide one pass of the refactor selection under the lock, or return what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    stage, decision, ids, rows = refactor_stage_decision(document)
+    response_sha256 = ""
+    if response_file is not None:
+        raw = read_bytes(response_file)
+        if not isinstance(raw, Refusal):
+            response_sha256 = sha256_hex(raw.value.decode("utf-8", "replace"))
+    payload_sha256 = request_payload(
+        "refactor-decide",
+        {"pass": pass_number, "candidates": list(ids), "responseSha256": response_sha256},
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-decide", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    refusal = refactor_decision_refusal(document, stage, escalation, pass_number)
+    if refusal is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-decide",
+            refusal.code,
+            refusal.detail,
+            created_at,
+        )
+    open_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    admitted = decision_pass(run_dir, document, pass_number, response_file, REFACTOR_KIND)
+    if isinstance(admitted, Failure):
+        return refuse(admitted.code, admitted.detail)
+    previous: Mapping[str, Any] = {}
+    if pass_number == 2:
+        previous = escalation["projections"][0] if escalation.get("projections") else {}
+        if not _is_record(previous):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-decide",
+                "INVALID_TRANSITION",
+                "the second pass needs the state of the first one",
+                created_at,
+            )
+    files = (refactor_candidates_file(rows),)
+    if pass_number == 2:
+        ranged = refactor_range_files(
+            str(stage["diffSpec"]), SubprocessGitRunner(document["repo"]["dir"])
+        )
+        if isinstance(ranged, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-decide",
+                ranged.code,
+                ranged.detail,
+                created_at,
+            )
+        files = files + ranged.value
+    questions = pass_questions(refactor_questions(open_ids, rows), previous, files, pass_number)
+    projected = refactor_state(
+        document, str(stage["diffSpec"]), files, admitted.value.budget, questions, pass_number
+    )
+    if isinstance(projected, Failure) and pass_number != 2:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-decide",
+            projected.code,
+            projected.detail,
+            created_at,
+        )
+    if pass_number == 2:
+        grown = second_pass_projection(previous, projected)
+        if isinstance(grown, SecondPassRefused):
+            stage_name = pass_two_stage(pass_number)
+            refused = dict(stage)
+            refused["decision"] = plan_decision_document(
+                ids,
+                settled,
+                False,
+                escalation_stage(escalation, stage_name, escalation["projections"]),
+            )
+            return commit_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-decide",
+                document["state"],
+                "rejected",
+                grown.code,
+                None,
+                second_pass_refused_reason(grown, stage_name),
+                (),
+                created_at,
+                updates={"refactor": refused},
+                status=1,
+            )
+        projection = grown.value
+    else:
+        projection = projection_document(projected.value)
+    built = build_request(
+        admitted.value.config.source,
+        admitted.value.config.model,
+        str(projection["state"]),
+        questions,
+        pass_number,
+    )
+    if isinstance(built, Failure):
+        return refuse(built.code, built.detail)
+    decided = decide(
+        built.value, admitted.value.threshold, decision_transport(response_file, admitted.value.config)
+    )
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    projections = list(escalation["projections"]) + [projection]
+    asked = tuple(questions)
+    held = dict(stage)
+    if isinstance(decided, Failure):
+        held["decision"] = plan_decision_document(
+            ids, settled, False, escalation_stage(escalation, pass_two_stage(pass_number), projections)
+        )
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-decide",
+            document["state"],
+            "rejected",
+            decided.code,
+            None,
+            "the output of pass "
+            + str(pass_number)
+            + " of the selection was not readable: "
+            + decided.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts, "refactor": held},
+            status=1,
+        )
+    evidence = decided.value
+    settled.update(
+        {question_id: label for question_id, label in evidence.labels.items() if label != "uncertain"}
+    )
+    unresolved = tuple(
+        question_id for question_id in asked if evidence.labels.get(question_id) == "uncertain"
+    )
+    closed = not unresolved
+    record = escalation_stage(
+        escalation, "authorized" if closed else pass_two_stage(pass_number), projections
+    )
+    held["decision"] = plan_decision_document(ids, settled, closed, record)
+    evidence_doc = evidence.as_document()
+    if closed:
+        return commit_refactor_selection(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-decide",
+            held,
+            refactor_selection(ids, settled),
+            created_at,
+            attempts=attempts,
+            decision=evidence_doc,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "refactor-decide",
+        document["state"],
+        "rejected",
+        "DECISION_PENDING",
+        None,
+        "pass "
+        + str(pass_number)
+        + " left "
+        + str(len(unresolved))
+        + " candidate(s) open and "
+        + record["stage"]
+        + " answers them",
+        (),
+        created_at,
+        updates={"attempts": attempts, "refactor": held},
+        status=1,
+        decision=evidence_doc,
+    )
+
+
 def command_plan_decide(
     run_dir: str,
     pass_number: int,
@@ -6711,8 +8231,8 @@ def command_decision_analyst(
     created_at: str,
 ) -> Outcome:
     """Record the recommendation of the analyst over the questions a scope holds open."""
-    if scope not in ("plan", "operation", "coverage"):
-        return refuse(None, "--scope takes plan, operation or coverage, got " + repr(scope))
+    if scope not in ("plan", "operation", "coverage", "refactor"):
+        return refuse(None, "--scope takes plan, operation, coverage or refactor, got " + repr(scope))
     return with_lock(
         run_dir,
         lambda directory: analyst_locked(
@@ -6742,6 +8262,8 @@ def analyst_locked(
         return analyst_operation(document, run_dir, recommendation, request_id, expected_revision, created_at)
     if scope == "coverage":
         return analyst_coverage(document, run_dir, recommendation, request_id, expected_revision, created_at)
+    if scope == "refactor":
+        return analyst_refactor(document, run_dir, recommendation, request_id, expected_revision, created_at)
     return analyst_plan(document, run_dir, recommendation, request_id, expected_revision, created_at)
 
 
@@ -7075,6 +8597,139 @@ def analyst_coverage(
     )
 
 
+def analyst_refactor(
+    document: Mapping[str, Any],
+    run_dir: str,
+    recommendation: Pass[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the analyst rows of the refactor selection the two passes left open."""
+    stage, decision, ids, sealed = refactor_stage_decision(document)
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    recommendation_sha256 = sha256_hex(recommendation.value)
+    payload_sha256 = request_payload(
+        "decision-analyst",
+        {
+            "scope": REFACTOR_KIND,
+            "candidates": list(ids),
+            "recommendationSha256": recommendation_sha256,
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-analyst", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    if stage is None or escalation.get("stage") not in (
+        "analyst",
+        ANALYST_ROUND_STAGE,
+    ) or not pending_ids:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            "INVALID_TRANSITION",
+            "no refactor candidate is open for an analyst: the selection is at "
+            + str(escalation.get("stage")),
+            created_at,
+        )
+    rows = read_recommendation(recommendation.value, pending_ids)
+    attempts = dict(document["attempts"])
+    attempts["decision"] += 1
+    if isinstance(rows, Failure):
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            document["state"],
+            "rejected",
+            rows.code,
+            None,
+            "the analyst recommendation is not readable: " + rows.detail,
+            (),
+            created_at,
+            updates={"attempts": attempts},
+            status=1,
+        )
+    labels = analyst_labels(rows.value)
+    analyst_doc = analyst_document(rows.value, labels, recommendation_sha256, created_at)
+    settled.update(
+        {question_id: label for question_id, label in labels.items() if label != "uncertain"}
+    )
+    unresolved = tuple(
+        question_id for question_id in pending_ids if labels.get(question_id) == "uncertain"
+    )
+    closed = not unresolved
+    stop = (
+        None
+        if closed
+        else analyst_unsettled(
+            REFACTOR_KIND,
+            escalation,
+            rows.value,
+            unresolved,
+            request_id,
+            sha256_hex(refactor_candidates_text(sealed)),
+            analyst_doc,
+            created_at,
+        )
+    )
+    record = escalation_stage(
+        escalation, "authorized" if stop is None else stop.stage, escalation["projections"]
+    )
+    record["analyst"] = analyst_doc
+    if stop is not None:
+        record["needsHuman"] = stop.needs_human
+    held = dict(stage)
+    held["decision"] = plan_decision_document(ids, settled, closed, record)
+    if closed:
+        return commit_refactor_selection(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-analyst",
+            held,
+            refactor_selection(ids, settled),
+            created_at,
+            attempts=attempts,
+            decision=analyst_doc,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-analyst",
+        document["state"],
+        "advanced" if closed else "rejected",
+        None if stop is None else stop.code,
+        None,
+        "the analyst answered the refactor candidates the two passes left open"
+        if stop is None
+        else stop.detail,
+        (),
+        created_at,
+        updates={"attempts": attempts, "refactor": held},
+        status=0 if closed else 1,
+        decision=analyst_doc,
+    )
+
+
 def analyst_plan(
     document: Mapping[str, Any],
     run_dir: str,
@@ -7197,8 +8852,8 @@ def command_decision_human(
     created_at: str,
 ) -> Outcome:
     """Record the escape a person signs after the run stopped for one."""
-    if scope not in ("plan", "operation", "coverage"):
-        return refuse(None, "--scope takes plan, operation or coverage, got " + repr(scope))
+    if scope not in ("plan", "operation", "coverage", "refactor"):
+        return refuse(None, "--scope takes plan, operation, coverage or refactor, got " + repr(scope))
     return with_lock(
         run_dir,
         lambda directory: human_locked(
@@ -7224,6 +8879,8 @@ def human_locked(
         return human_operation(run_dir, approval, request_id, expected_revision, created_at)
     if scope == "coverage":
         return human_coverage(run_dir, approval, plan_path, request_id, expected_revision, created_at)
+    if scope == "refactor":
+        return human_refactor(run_dir, approval, plan_path, request_id, expected_revision, created_at)
     return human_plan(run_dir, approval, plan_path, request_id, expected_revision, created_at)
 
 
@@ -7447,6 +9104,114 @@ def human_coverage(
         (),
         created_at,
         updates={"coverageDecision": updated},
+        decision=approval_doc,
+    )
+
+
+def human_refactor(
+    run_dir: str,
+    approval: Pass[str],
+    plan_path: Optional[str],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Record the person who closed the refactor selection the analyst did not settle."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    stage, decision, ids, _ = refactor_stage_decision(document)
+    escalation = (
+        decision["escalation"]
+        if decision is not None and _is_record(decision.get("escalation"))
+        else escalation_record()
+    )
+    settled = dict(decision.get("labels") or {}) if decision is not None else {}
+    pending_ids = tuple(question_id for question_id in ids if question_id not in settled)
+    new_plan: Optional[str] = None
+    if plan_path is not None:
+        plan = read_text(plan_path, "the approved plan")
+        if isinstance(plan, Refusal):
+            return refuse(plan.code, plan.detail)
+        new_plan = plan.value
+    payload_sha256 = request_payload(
+        "decision-human",
+        {
+            "scope": REFACTOR_KIND,
+            "candidates": list(ids),
+            "approvalSha256": sha256_hex(approval.value),
+            "planSha256": None if new_plan is None else sha256_hex(new_plan),
+        },
+    )
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "decision-human", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    needs_human = escalation.get("needsHuman")
+    if (
+        stage is None
+        or escalation.get("stage") != "human"
+        or not _is_record(needs_human)
+        or not pending_ids
+    ):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            "INVALID_TRANSITION",
+            "the selection of the refactor block does not wait for a person: it is at "
+            + str(escalation.get("stage")),
+            created_at,
+        )
+    if new_plan is not None:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            "INVALID_TRANSITION",
+            "the selection of the refactor block has no approved plan to widen",
+            created_at,
+        )
+    named = read_approval(approval.value, needs_human)
+    if isinstance(named, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "decision-human",
+            named.code,
+            named.detail,
+            created_at,
+        )
+    approval_doc = {
+        "source": "human",
+        "labels": {question_id: "allow" for question_id in pending_ids},
+        "approvalSha256": sha256_hex(approval.value),
+        "recordedAt": created_at,
+    }
+    settled.update(approval_doc["labels"])
+    record = escalation_stage(escalation, "authorized", escalation["projections"])
+    record["human"] = approval_doc
+    held = dict(stage)
+    held["decision"] = plan_decision_document(ids, settled, True, record)
+    return commit_refactor_selection(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "decision-human",
+        held,
+        refactor_selection(ids, settled),
+        created_at,
         decision=approval_doc,
     )
 
@@ -7733,6 +9498,7 @@ def operation_updates(
         if _is_record(attempt):
             sealed = dict(attempt)
             sealed["commitReceipt"] = request_id
+            sealed["commitHead"] = post.get("head")
             updates["attempt"] = sealed
         state = "guarded"
     elif isinstance(operation, Rebase):
@@ -8021,12 +9787,16 @@ def verify_admitted(document: Mapping[str, Any]) -> bool:
     """Return whether the run admits the final verification from the state it holds."""
     if document["state"] == "review-clean":
         return True
-    review = document["review"]
+    attempt = document.get("attempt")
+    review = document.get("review")
     return (
-        document["state"] == "review-recorded"
+        document["state"] == "guarded"
+        and _is_record(attempt)
+        and attempt.get("kind") == FIX_KIND
+        and bool(attempt.get("commitReceipt"))
         and _is_record(review)
         and review.get("gate") == "blocked"
-        and document["attempts"]["repair"] >= REPAIR_BUDGET
+        and review.get("round") == 2
     )
 
 
@@ -8054,7 +9824,7 @@ def verify_locked(
             payload_sha256,
             "verify",
             "INVALID_TRANSITION",
-            "the final verification follows a clean review or a spent repair budget, the run is "
+            "the final verification follows a clean review or a committed direct fix, the run is "
             + document["state"],
             created_at,
         )
@@ -8376,15 +10146,36 @@ def build_parser() -> argparse.ArgumentParser:
     implement_record.add_argument("--report", required=True, dest="report")
     guard = commands.add_parser("guard", help="measure the current attempt against its guards")
     guard.add_argument("--scope", required=True, dest="scope")
+    refactor_open = commands.add_parser(
+        "refactor-open", help="open the refactor stage of the run once"
+    )
+    refactor_detect = commands.add_parser(
+        "refactor-detect", help="seal the candidate block the refactor cycle detected"
+    )
+    refactor_detect.add_argument("--candidates", required=True, dest="candidates")
+    refactor_decide = commands.add_parser(
+        "refactor-decide", help="decide one pass of the refactor candidate selection"
+    )
+    refactor_decide.add_argument("--pass", required=True, type=int, dest="pass_number")
+    refactor_decide.add_argument("--response-file", required=False, dest="response_file")
+    refactor_plan = commands.add_parser(
+        "refactor-plan", help="seal the plan of the open refactor stage before its steps are dispatched"
+    )
+    refactor_plan.add_argument("--plan", required=True, dest="plan")
+    refactor_plan.add_argument("--manifest", required=False, dest="manifest")
     review_start = commands.add_parser("review-start", help="seal the next review of the run")
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work")
-    repair_open = commands.add_parser("repair-open", help="open one of the two repair cycles")
+    repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
     repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
     repair_start.add_argument("--plan", required=True, dest="plan")
     repair_start.add_argument("--manifest", required=True, dest="manifest")
     repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
     repair_record.add_argument("--reports", required=True, dest="reports")
+    fix_start = commands.add_parser(
+        "fix-start", help="seal the direct fix of a blocked second pass"
+    )
+    fix_start.add_argument("--manifest", required=True, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
@@ -8430,11 +10221,16 @@ def build_parser() -> argparse.ArgumentParser:
         implement_start,
         implement_record,
         guard,
+        refactor_open,
+        refactor_detect,
+        refactor_decide,
+        refactor_plan,
         review_start,
         review_record,
         repair_open,
         repair_start,
         repair_record,
+        fix_start,
         verify,
         complete,
         operation_open,
@@ -8502,6 +10298,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
+        elif arguments.command == "refactor-open":
+            outcome = command_refactor_open(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "refactor-detect":
+            outcome = command_refactor_detect(
+                arguments.run_dir,
+                arguments.candidates,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "refactor-decide":
+            outcome = command_refactor_decide(
+                arguments.run_dir,
+                arguments.pass_number,
+                arguments.response_file,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "refactor-plan":
+            outcome = command_refactor_plan(
+                arguments.run_dir,
+                arguments.plan,
+                arguments.manifest,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
         elif arguments.command == "review-start":
             outcome = command_review_start(
                 arguments.run_dir,
@@ -8537,6 +10366,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             outcome = command_repair_record(
                 arguments.run_dir,
                 arguments.reports,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "fix-start":
+            outcome = command_fix_start(
+                arguments.run_dir,
+                arguments.manifest,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

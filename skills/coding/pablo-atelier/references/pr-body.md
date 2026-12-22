@@ -23,11 +23,13 @@ The body carries ten mandatory sections in a fixed order:
 4. the objective check with its `argv`, `cwd`, `timeoutMs`, the outcome and the recorded tail of both
    streams of the advancing guard receipt;
 5. the sealed review with its verdict, its gate, the `items.json` hash and every severity count;
-6. `## pending blocking findings` when the gate blocks, and no section at all when it is clean, holding
-   `pending findings` with the count of the rows `review.findings` sealed, `none` when the review
-   sealed none, and one row per finding with its round, id, severity, location and title in the sealed
-   order;
-7. the two repair cycles or `none (0)` of their advancing receipts;
+6. `## blocking findings` when the gate blocks, and no section at all when it is clean, holding
+   `pending findings` and `repaired findings`, the count of the rows `review.findings` sealed under
+   the status the run holds and `0` under the other, `none` when the review sealed none, and one row
+   per finding with its round, id, severity, location, status and title in the sealed order: a row
+   reads `repaired` once the direct fix of the run committed, and `pending` while it did not;
+7. the single repair cycle and the direct fix or `none (0)` of their advancing receipts, with the
+   manifest hash and the paths of the attempt each one sealed;
 8. the decision-seat decisions with their source, model, pass, the probabilities the receipt carries,
    threshold, computed label and the request and response hashes;
 9. the final verification;

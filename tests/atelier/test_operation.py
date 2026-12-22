@@ -10,6 +10,8 @@ import sys
 import tempfile
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier import pr_body_helpers
+from atelier.test_workflow import refactor_closed
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -420,6 +422,7 @@ def verified_run(run, base, name, operations, remote=None, check_argv=("python3"
     assert status == 0, (
         "the verified fixture could not commit: " + str(status) + " " + repr(output) + " " + repr(error)
     )
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         "the verified fixture could not open its review: "
@@ -2009,6 +2012,7 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
         "T148: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     first = git(ctx["repo"], "rev-parse", "HEAD")
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, (
         "T148: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -2771,4 +2775,65 @@ def test_a_commit_message_that_holds_the_operation_id_without_its_marker_never_c
     assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
     assert resolved.value["status"] == "present" and resolved.value["head"] == head, (
         "T266: the marker commit is " + repr(resolved.value)
+    )
+
+
+def test_an_open_pr_body_file_may_not_sit_under_the_refactor_directory(run, tmp_path, monkeypatch):
+    """atelier operation T277: an open-pr body file may not sit under the refactor directory"""
+    operation_environment(monkeypatch)
+    for name in (
+        "refactor/body.md",
+        "refactor/refactor-state.json",
+        "./refactor/body.md",
+        "REFACTOR/body.md",
+        "refactor",
+    ):
+        refused = machine.parse_operation(
+            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+        )
+        assert isinstance(refused, machine.Failure), "T277: the contract parsed " + repr(name)
+        assert refused.code == "TOOL_REFUSED", (
+            "T277: " + repr(name) + " carries " + repr(refused.code)
+        )
+        assert name in refused.detail, "T277: " + repr(name) + " detail is " + repr(refused.detail)
+
+    base = str(tmp_path)
+    push, pull = published_operations()
+    gh_shim(base, monkeypatch)
+    ctx = published_run(run, base, "refactor-store", (push, pull))
+    stored = dict(pull)
+    stored["bodyFile"] = "refactor/body.md"
+    status, output, error = open_document_operation(
+        run, ctx, stored, "refactor-store.json", request_id="O-1"
+    )
+    assert status == 1, (
+        "T277: the refactor body file exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "TOOL_REFUSED", (
+        "T277: the refactor body file carries " + repr(code_of(output)) + " " + repr(output)
+    )
+    assert "refactor/body.md" in output, (
+        "T277: the refusal does not name the file: " + repr(output)
+    )
+
+    run_dir = pr_body_helpers.open_run(
+        pr_body_helpers.sealed_body_file("refactor/body.md"), os.path.join(base, "pr-body")
+    )
+    before = pr_body_helpers.store_of(run_dir)
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 2, (
+        "T277: pr-body over the refactor body file exited " + str(status) + ": " + repr(output)
+    )
+    refusal = json.loads(output)["error"]
+    assert refusal["code"] == "TICKET_INVALID", "T277: pr-body reports " + repr(refusal)
+    assert "refactor/body.md" in refusal["detail"], (
+        "T277: the pr-body refusal does not name the file: " + repr(refusal["detail"])
+    )
+    assert pr_body_helpers.store_of(run_dir) == before, (
+        "T277: the refused pr-body changed the run store"
     )

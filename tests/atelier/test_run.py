@@ -28,6 +28,7 @@ from atelier.test_workflow import (
     intent_step,
     plan_request,
     read_bytes,
+    refactor_closed,
     write_json,
 )
 
@@ -140,6 +141,7 @@ def commit_step(run, ctx, name="allow.json"):
 
 def review_clean(run, ctx, round_number=1):
     """Seal one review and record its fresh clean gate."""
+    refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
     assert status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(
@@ -192,6 +194,8 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
         "operation-open",
         "operation-decide",
         "operation-execute",
+        "refactor-open",
+        "refactor-detect",
         "review-start",
         "review-record",
     ], "T53: the receipts are " + repr(requested)
@@ -218,7 +222,7 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
     assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
         "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s"))
     )
-    gate = document["receipts"][10]["guard"]
+    gate = document["receipts"][12]["guard"]
     assert gate["name"] == "review-gate" and gate["status"] == "passed", (
         "T53: the review gate is " + repr(gate)
     )

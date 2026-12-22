@@ -1,0 +1,31 @@
+{
+  "runId": "run-workflow",
+  "resolvedFindings": [
+    {
+      "round": 2,
+      "id": "B1"
+    }
+  ],
+  "step": {
+    "dispatch": "mode: tdd",
+    "seam": "S6 workflow-transitions",
+    "ticket": {
+      "id": "T-FIX",
+      "title": "the direct fix of the second pass",
+      "objective": "close the blocking findings the second pass left",
+      "testIntent": "the fixed behaviour is covered",
+      "allowedPaths": [
+        "src"
+      ],
+      "contextPaths": [],
+      "check": {
+        "argv": [
+          "python3",
+          "-V"
+        ],
+        "cwd": ".",
+        "timeoutMs": 30000
+      }
+    }
+  }
+}

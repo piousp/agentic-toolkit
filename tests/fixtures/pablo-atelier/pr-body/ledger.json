@@ -149,7 +149,7 @@
   "receipts": [
     {
       "requestId": "R-1",
-      "payloadSha256": "d7b05ed8bf8d238f3e9294d7d58ba2a10935887bf43788d0a3d150612da35a0b",
+      "payloadSha256": "45637a8001a2c1a8e6f918da3fa2bb87374b5dcb56badac15698155930d1ecee",
       "revision": 1,
       "from": null,
       "requested": "init",
@@ -1247,6 +1247,56 @@
     "manifestSha256": "8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08",
     "openedAt": "2026-01-01T00:00:12Z"
   },
+  "sealedAttempts": {
+    "repair": {
+      "kind": "repair",
+      "number": 1,
+      "baseHead": "2222222222222222222222222222222222222222",
+      "dispatchSha256": "a43e43c07e2d32a7f11da379451bdf6751220c1b71842ce17b9499414ea0de4b",
+      "seam": "S12 pr-body-contract",
+      "reportSha256s": [
+        "68128218dfcde5fe86be70135b7f0334116671d14f2ee15129fc142e23cfe489"
+      ],
+      "commitReceipt": 18,
+      "diffSha256": "7ea10ca163e619c7118ed03ba6c8f254ddf469174d31d1b2ef62cc67c97981ca",
+      "paths": [
+        "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+        "tests/atelier/test_pr_body.py"
+      ],
+      "steps": [
+        {
+          "number": 1,
+          "ticket": {
+            "id": "PR-1",
+            "title": "the verified ledger becomes a bounded body",
+            "objective": "project a verified ledger into the pull request body behind a white list",
+            "testIntent": "seven cases pin the projection, its cuts and its refusals",
+            "allowedPaths": [
+              "skills/coding/pablo-atelier/scripts/atelier_pr_body.py",
+              "skills/coding/pablo-atelier/scripts/atelier_machine.py"
+            ],
+            "contextPaths": [
+              "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+            ],
+            "check": {
+              "argv": [
+                "python3",
+                "-m",
+                "pytest",
+                "tests/atelier/test_pr_body.py",
+                "-q"
+              ],
+              "cwd": ".",
+              "timeoutMs": 420000
+            }
+          }
+        }
+      ],
+      "planSha256": "b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8",
+      "manifestSha256": "8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08",
+      "openedAt": "2026-01-01T00:00:12Z"
+    }
+  },
   "review": {
     "objective": "2222222222222222222222222222222222222222..3333333333333333333333333333333333333333",
     "base": "1111111111111111111111111111111111111111",
@@ -1278,6 +1328,16 @@
     },
     "gate": "clean",
     "itemsSha256": "f27bd0c9e171bc22f1a136b629fc6b2ecf8288c0a1b47712f2c1e3e1bd825d9b"
+  },
+  "refactor": {
+    "dir": "/run/atelier/PR-1/refactor",
+    "diffSpec": "1111111111111111111111111111111111111111..2222222222222222222222222222222222222222",
+    "baseHead": "2222222222222222222222222222222222222222",
+    "candidates": [],
+    "decision": null,
+    "selection": null,
+    "planSha256": null,
+    "status": "empty"
   },
   "pendingOperation": null,
   "verdict": "verified"

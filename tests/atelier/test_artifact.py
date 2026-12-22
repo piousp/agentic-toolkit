@@ -23,7 +23,27 @@ DATED = "## 2026-12-15"
 ARTIFACT = "`skills/coding/pablo-atelier/"
 CHANGELOG_ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
 REPAIR = "### 9. Repair"
+REVIEW_HEADING = "### 8. Review"
 REPAIR_START_ROW = "| `M repair-start"
+CATALOG_SKILLS = ("pablo-atelier", "pablo-refactor")
+CHANGELOG_SELF = "CHANGELOG.md"
+REFACTOR_NEEDLES = (
+    "refactor-open",
+    "refactor-detect",
+    "refactor-decide",
+    "refactor-plan",
+    "fix-start",
+    "ATELIER_DECISION_THRESHOLD_REFACTOR",
+    "## blocking findings",
+    "the direct fix",
+)
+RETIRED_PROHIBITIONS = (
+    "third cycle",
+    "third repair cycle",
+    "refactor lane",
+    "two repair cycles",
+    "one of the two repair cycles",
+)
 GUARD_UNION_RULE = "the union of the paths its sealed steps declare"
 UNDOCUMENTED = "t60-synthetic-command"
 COMMAND_ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
@@ -47,6 +67,7 @@ NUMBERS = (
     "ATELIER_DECISION_THRESHOLD_REBASE",
     "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
     "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_THRESHOLD_REFACTOR",
     "ATELIER_DECISION_STATE_BYTES",
     "ATELIER_DECISION_STATE_BYTES_SECOND",
     "ATELIER_DECISION_TIMEOUT_SECONDS",
@@ -63,6 +84,7 @@ DEFAULTS = {
         "rebase": 0.93,
         "global-install": 0.93,
         "open-pr": 0.85,
+        "refactor": 0.7,
     },
     "timeoutSeconds": 120.0,
 }
@@ -126,12 +148,115 @@ def read_bytes(path):
         return handle.read()
 
 
-def check_repo_module():
-    """The repository checker, imported with its scripts directory on sys.path."""
+def script_module(name):
+    """The repository script `name`, imported with its scripts directory on sys.path."""
     directory = str(ROOT / "scripts")
     if directory not in sys.path:
         sys.path.insert(0, directory)
-    return importlib.import_module("check_repo")
+    return importlib.import_module(name)
+
+
+def check_repo_module():
+    """The repository checker, imported with its scripts directory on sys.path."""
+    return script_module("check_repo")
+
+
+def catalog_row(index, name):
+    """The cells of the catalog row of the skill `name`, or an empty list without one."""
+    for line in index.splitlines():
+        if line.startswith("| [`" + name + "`]"):
+            return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    return []
+
+
+def without_row(index, name):
+    """The catalog text with the row of the skill `name` removed."""
+    return "\n".join(
+        line for line in index.splitlines() if not line.startswith("| [`" + name + "`]")
+    )
+
+
+def catalog_mismatches(index):
+    """One line per published skill whose catalog row does not read its frontmatter summary."""
+    gen_index = script_module("gen_index")
+    check_repo = check_repo_module()
+    problems = []
+    for name in CATALOG_SKILLS:
+        path = os.path.join(str(ROOT), "skills", "coding", name, "SKILL.md")
+        fields, error = check_repo.parse_frontmatter(text_of(path))
+        if error is not None:
+            problems.append(name + " frontmatter does not parse: " + str(error))
+            continue
+        wanted = gen_index.summarize(fields or {})
+        cells = catalog_row(index, name)
+        if not cells:
+            problems.append("the catalog carries no row for " + name)
+        elif len(cells) < 3 or cells[2] != wanted:
+            problems.append("the catalog row of " + name + " does not read " + repr(wanted) + ": " + repr(cells))
+    return problems
+
+
+def newest_block(text):
+    """The lines under the newest dated heading of a changelog, or an empty list without one."""
+    lines = text.split("\n")
+    starts = [index for index, line in enumerate(lines) if line.startswith("## ")]
+    if not starts:
+        return []
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if line.startswith("## "):
+            break
+        block.append(line)
+    return block
+
+
+def changelog_range_problems(changelog, changed):
+    """One line per changed path that no entry of the newest changelog block names."""
+    check_changelog = script_module("check_changelog")
+    recorded = set()
+    for line in newest_block(changelog):
+        entry = check_changelog.ENTRY_RE.match(line)
+        if entry:
+            recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", entry.group(1)))
+    return [
+        "no entry of the newest changelog block names the changed path " + path
+        for path in changed
+        if path != CHANGELOG_SELF
+        and not any(
+            path == token or (token.endswith("/") and path.startswith(token))
+            for token in recorded
+        )
+    ]
+
+
+def range_base():
+    """The ref this checkout is compared against, or None when the repository carries none."""
+    for ref in ("main", "origin/main", "origin/HEAD"):
+        found = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True,
+            text=True,
+        )
+        if found.returncode == 0:
+            return ref
+    return None
+
+
+def range_changed_paths(base):
+    """The paths the working tree changes against the merge base of `base` and HEAD, or None."""
+    merged = subprocess.run(
+        ["git", "-C", str(ROOT), "merge-base", base, "HEAD"], capture_output=True, text=True
+    )
+    if merged.returncode != 0:
+        return None
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "--name-only", merged.stdout.strip()],
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode != 0:
+        return None
+    return [name for name in listed.stdout.split("\n") if name]
 
 
 def dated_block(text):
@@ -182,11 +307,34 @@ def flat(text):
     return " ".join(text.split())
 
 
+def section(text, heading):
+    """The section of `text` from `heading` to the next level-3 heading, whitespace collapsed."""
+    at = text.index(heading)
+    after = text.find("### ", at + len(heading))
+    return flat(text[at:after if after != -1 else len(text)])
+
+
 def repair_section(text):
     """The repair section of the runbook, whitespace collapsed."""
-    at = text.index(REPAIR)
-    after = text.find("### ", at + len(REPAIR))
-    return flat(text[at:after if after != -1 else len(text)])
+    return section(text, REPAIR)
+
+
+def refactor_contract_problems(skill_text, reference_texts):
+    """One line per way the runbook and its references fail to publish the refactor stage and the two passes."""
+    problems = []
+    body = flat(" ".join([skill_text] + list(reference_texts)))
+    for needle in REFACTOR_NEEDLES:
+        if flat(needle) not in body:
+            problems.append("the runbook does not publish " + repr(needle))
+    for retired in RETIRED_PROHIBITIONS:
+        if retired in body:
+            problems.append("the runbook still states " + repr(retired))
+    review = section(skill_text, REVIEW_HEADING)
+    if "refactor stage" not in review:
+        problems.append("the review section does not name the refactor stage it waits for")
+    if "two passes" not in review:
+        problems.append("the review section does not name the two passes of the review")
+    return problems
 
 
 def command_rows(text):
@@ -451,11 +599,16 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "implement-start",
         "implement-record",
         "guard --scope attempt",
+        "refactor-open",
+        "refactor-detect",
+        "refactor-decide",
+        "refactor-plan",
         "review-start",
         "review-record",
         "repair-open",
         "repair-start",
         "repair-record",
+        "fix-start",
         "verify",
         "complete",
         "operation-open",
@@ -467,13 +620,14 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "SYSTEMONE_API_KEY",
         "SYSTEMONE_MODEL",
         "ATELIER_DECISION_THRESHOLD",
+        "ATELIER_DECISION_THRESHOLD_REFACTOR",
         "ATELIER_DECISION_STATE_BYTES",
         "ATELIER_DECISION_STATE_BYTES_SECOND",
         "ATELIER_DECISION_TIMEOUT_SECONDS",
         "so a run that declares plan questions or an operation still needs them before the",
         "final verification 4 KiB, verdict 1 KiB",
         "pending 2 KiB",
-        "## pending blocking findings",
+        "## blocking findings",
         "ANALYST_ROUND_PENDING",
         "analyst-round",
         "and never a byte of its two streams",
@@ -633,6 +787,72 @@ def test_the_published_artifacts_describe_only_the_new_contract():
         "`schemaVersion` exactly `1` with an approval mark beside the plan hash."
     )
     assert contract_problems("a-mutant", mutant), "T195: the check stays green on the replaced contract"
+
+
+def test_the_runbook_publishes_the_refactor_stage_and_the_two_pass_review():
+    """atelier artifact T298: the runbook publishes the refactor stage and the two-pass review"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    reference_texts = [
+        text_of(path) for path in sorted(glob.glob(os.path.join(str(SKILL), "references", "*.md")))
+    ]
+    problems = refactor_contract_problems(skill_text, reference_texts)
+    assert not problems, "\n".join("T298: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the refactor-selection command removed",
+            skill_text.replace("refactor-decide", "decide"),
+            [text.replace("refactor-decide", "decide") for text in reference_texts],
+        ),
+        (
+            "the retired prohibition restored",
+            skill_text + "\n[DO NOT] open a refactor lane.\n",
+            reference_texts,
+        ),
+        (
+            "the review section without the refactor stage",
+            skill_text.replace("refactor stage", "stage"),
+            reference_texts,
+        ),
+    )
+    for label, mutated_skill, mutated_references in mutants:
+        assert refactor_contract_problems(mutated_skill, mutated_references), (
+            "T298: the check stays green with " + label
+        )
+
+
+def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contract():
+    """atelier artifact T299: the catalog and the changelog describe the new contract and name every changed path"""
+    index = text_of(os.path.join(str(ROOT), "skills", "README.md"))
+    changelog = text_of(os.path.join(str(ROOT), CHANGELOG_SELF))
+
+    problems = catalog_mismatches(index)
+    base = range_base()
+    assert base is not None, "T299: the repository carries no ref to read the changed range from"
+    changed = range_changed_paths(base)
+    assert changed is not None, "T299: the range of " + base + " cannot be read"
+    problems += changelog_range_problems(changelog, changed)
+    assert not problems, "\n".join("T299: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the catalog row of a published skill removed",
+            catalog_mismatches(without_row(index, "pablo-atelier")),
+        ),
+        (
+            "a changed path no entry names",
+            changelog_range_problems(changelog, changed + ["notes/unrecorded.md"]),
+        ),
+        (
+            "a changed path named only in the description of an entry",
+            changelog_range_problems(
+                "## 2099-01-01\n\n- `notes/other.md`: mentions `notes/unrecorded.md` in its description.\n",
+                ["notes/unrecorded.md"],
+            ),
+        ),
+    )
+    for label, found in mutants:
+        assert found, "T299: the check stays green with " + label
 
 
 def test_the_runbook_states_the_guard_measures_the_attempt_against_the_union_of_its_sealed_steps():

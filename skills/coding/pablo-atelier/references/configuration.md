@@ -17,6 +17,7 @@ ATELIER_DECISION_THRESHOLD_PUSH         a number between 0 and 1; 0.85 when it i
 ATELIER_DECISION_THRESHOLD_REBASE       a number between 0 and 1; 0.93 when it is absent
 ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL a number between 0 and 1; 0.93 when it is absent
 ATELIER_DECISION_THRESHOLD_OPEN_PR      a number between 0 and 1; 0.85 when it is absent
+ATELIER_DECISION_THRESHOLD_REFACTOR     a number between 0 and 1; 0.70 when it is absent
 ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass; 65536 when it is absent
 ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger; 131072 when it is absent
 ATELIER_DECISION_TIMEOUT_SECONDS    positive seconds; 120 when it is absent
@@ -25,12 +26,12 @@ ATELIER_DECISION_TIMEOUT_SECONDS    positive seconds; 120 when it is absent
 The three that belong to an account carry no default and stop the command with `TOOL_ENV_MISSING`
 when one is missing. The ones that do not are defaults this skill carries, so a fresh clone runs
 unconfigured and the environment only overrides them. `ATELIER_DECISION_THRESHOLD`, the single name the
-earlier contract used, is retired. A run whose environment sets `ATELIER_DECISION_THRESHOLD` is refused with `DECISION_INVALID` naming the seven per-family names, never ignored. A per-family value that is present
+earlier contract used, is retired. A run whose environment sets `ATELIER_DECISION_THRESHOLD` is refused with `DECISION_INVALID` naming the eight per-family names, never ignored. A per-family value that is present
 with a value the seat cannot read is refused the same way.
 
 ## The frozen config.json
 
-`init` freezes the seven thresholds, both budgets and the timeout in `<run-dir>/config.json`. Every later
+`init` freezes the eight thresholds, both budgets and the timeout in `<run-dir>/config.json`. Every later
 decision reads them from there and never from the environment at the moment of the
 action: the run cannot change its thresholds halfway. The base URL, the key and the model are resolved
 when a call is made. A call with `--response-file` needs none of them, because the file is the
@@ -38,10 +39,10 @@ whole boundary. A run that declares a plan question or an operation cannot be re
 configuration:
 
 ```json
-{"config": {"stateBytes": 65536, "stateBytesSecond": 131072, "thresholds": {"plan": 0.70, "commit": 0.70, "delete": 0.93, "push": 0.85, "rebase": 0.93, "global-install": 0.93, "open-pr": 0.85}, "timeoutSeconds": 120.0}}
+{"config": {"stateBytes": 65536, "stateBytesSecond": 131072, "thresholds": {"plan": 0.70, "commit": 0.70, "delete": 0.93, "push": 0.85, "rebase": 0.93, "global-install": 0.93, "open-pr": 0.85, "refactor": 0.70}, "timeoutSeconds": 120.0}}
 ```
 
-`init` writes only the seven-family shape. A `config.json` that carries a single `threshold` instead of `thresholds` still reads: it is normalized in memory to the seven families at that same number, the tamper check recomputes the hash over the bytes as they are stored, and every receipt names the family it applied. A file that carries both shapes, a `threshold` that is not a finite number, or a `sealed.config` of another shape is `STORE_INCONSISTENT`.
+`init` writes only the eight-family shape. A `config.json` that carries a single `threshold` instead of `thresholds` still reads: it is normalized in memory to the eight families at that same number, the tamper check recomputes the hash over the bytes as they are stored, and every receipt names the family it applied. A file that carries both shapes, a `threshold` that is not a finite number, or a `sealed.config` of another shape is `STORE_INCONSISTENT`.
 
 ## What a receipt records
 

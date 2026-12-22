@@ -3,15 +3,16 @@ name: pablo-atelier
 description: >-
   Drive one approved plan through a closed run: seal its goal and its run
   document, decide the coverage of the plan by the goal, dispatch the existing
-  agents step by step, review the committed range once, repair what the review
-  blocks, and close the run on its own branch behind objective guards. Use when
-  a plan is approved and it has to be implemented, resumed, reviewed or
-  verified, or when a run stopped at a decision nobody settled. Needs
-  `skill:pablo-code-review` for the review round and `skill:find-pi-session` to
-  resolve the session artifact directory, so install both. [DO NOT] use to
-  plan, to derive a ticket, to choose a phase, to refactor, or with no
-  approved goal.
-summary: "Executes one approved plan, step by step, in pi behind objective guards."
+  agents step by step, run the refactor stage once between the last committed
+  step and the review, review the committed range in two passes, repair what
+  the first pass blocks and fix directly what the second blocks, and close the
+  run on its own branch behind objective guards. Use when a plan is approved
+  and it has to be implemented, resumed, reviewed or verified, or when a run
+  stopped at a decision nobody settled. Needs `skill:pablo-code-review` for the
+  review round and `skill:find-pi-session` to resolve the session artifact
+  directory, so install both. [DO NOT] use to plan, to derive a ticket, to
+  choose a phase, or with no approved goal.
+summary: "Executes one approved plan in pi behind guards, with a refactor stage and a two-pass review."
 ---
 
 # pablo-atelier
@@ -81,6 +82,7 @@ that does not exist.
 |---|---|
 | `<run-dir>/run.json` | the run document, the only source of the run's state |
 | `<run-dir>/config.json` | the decision configuration `init` froze; a sibling of `run.json` |
+| `<run-dir>/refactor/` | the directory the refactor stage writes into |
 | `<run-dir>/review/` | the directory the review rounds write into |
 | `<run-dir>/run.lock` | the lock one writer holds |
 
@@ -123,17 +125,22 @@ the document.
 | `M implement-start --step N` | seal the N-th approved step and print its dispatch verbatim |
 | `M implement-record --step N --report FILE` | seal a closed implementation report for the open step N |
 | `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
-| `M review-start` | seal the round, the head and the objective of the next review, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
+| `M refactor-open` | open the refactor stage once, between the commit of the last sealed step and the review, sealing its directory and the selector of the committed range |
+| `M refactor-detect --candidates FILE` | seal the candidate block the refactor cycle detected over that selector; an empty block closes the stage and admits the review |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the selection of the sealed candidate block, one question per candidate row under the `refactor` threshold family; the partition the labels spell is written to `<run-dir>/refactor/refactor-selection.json`, and a selection that keeps nothing closes the stage |
+| `M refactor-plan --plan FILE [--manifest FILE]` | seal the plan of the open refactor stage once the seat closed the selection: with a manifest, seal one attempt of kind `refactor` over the steps of that manifest, every one of them a `mode: refactor` dispatch whose paths stay inside the union of the sealed plan's `allowedPaths` and whose check is the goal one, and dispatch them to `code-implementer` one per step; without a manifest the plan dispatches no step and the stage closes with its `planSha256` sealed |
+| `M review-start` | seal the round, the head and the objective of the next review, once the refactor stage of the run is closed, `<baseCommit>..<head>` in round 1 and `<previous sealed head>..<head>` after a repair whose blocking round left findings to confirm, the whole approved range when it left none, with the findings the round must confirm |
 | `M review-record --work DIR` | validate freshness and record the gate of that review |
-| `M repair-open` | open one of the two repair cycles |
+| `M repair-open` | open the single repair cycle, after the blocked first pass only |
 | `M repair-start --plan FILE --manifest FILE` | seal a contained repair plan whose manifest declares in `resolvedFindings` every blocking finding the sealed round left, refusing one that does not before any of its steps is dispatched |
 | `M repair-record --reports DIR` | seal exactly one report per step the repair plan sealed |
+| `M fix-start --manifest FILE` | seal the direct fix of a blocked second pass, whose closed manifest names in `resolvedFindings` every blocking finding the sealed round left, declares a `mode: tdd` dispatch and keeps its paths inside the union of the sealed plan and the refactor |
 | `M verify` | take the objective verification again and produce `verified` |
 | `M complete` | close the run on its branch, from `verified` with a clean tree |
 | `M operation-open --kind commit` / `--operation FILE` | validate one approved operation and freeze what the seat will see |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
-| `M decision-analyst --scope plan\|operation\|coverage --recommendation FILE` | record the analyst rows the passes left open |
-| `M decision-human --scope plan\|operation\|coverage --approval FILE [--plan FILE]` | record the escape a person signs |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor --recommendation FILE` | record the analyst rows the passes left open |
+| `M decision-human --scope plan\|operation\|coverage\|refactor --approval FILE [--plan FILE]` | record the escape a person signs |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
 | `M pr-body` | project the verified ledger into the pull request body and write it beside the run |
 
@@ -241,6 +248,13 @@ Dispatch one step per dispatch and pass no other override. Keep the report verba
 `Changed files`, `Flags and open questions` and `Not verified`, in that order, and one line stating
 the state it reached, `- Reached: DONE`. The script seals the report and never runs the agent again.
 
+The steps of the refactor plan are dispatched from the manifest that
+`M refactor-plan --plan FILE --manifest FILE` sealed, never from prose: every step of it is a dispatch
+in the refactor mode, handed to `code-implementer` with `mode: refactor` and one line confirming its
+seam as `seam confirmed: <seam>`, and the single attempt of kind `refactor` carries every step the
+refactor plan sealed. A refactor plan that dispatches no step closes the stage with only its
+`planSha256` sealed and no attempt.
+
 ### 6. Guards
 
 `M guard --scope attempt` measures the attempt: the diff, the paths it touches and the approved check.
@@ -268,10 +282,25 @@ the three commands takes the revision the previous receipt printed, never the on
 
 ### 8. Review
 
+The run refactors once before it reviews, between the commit of the last sealed step and
+`review-start`: `M refactor-open` opens the stage from `guarded` and seals its directory
+`<run-dir>/refactor/`, the selector `<baseCommit>..<head>` and the head it measured. The cycle that
+runs in that directory is the one `pablo-refactor` owns, and the machine seals only what it is handed:
+`M refactor-detect --candidates FILE` seals the candidate block the detection of the cycle returned,
+`M refactor-decide --pass 1|2 [--response-file FILE]` records one pass of the decision seat over that
+block, one `allow`/`deny` question per sealed candidate row in the `refactor` threshold family, and
+writes the partition the labels spell to `<run-dir>/refactor/refactor-selection.json`, and `M
+refactor-plan --plan FILE [--manifest FILE]` seals the plan of the stage once the selection is
+closed. An empty candidate block and a selection that keeps nothing each close the stage with
+`status: "empty"` and admit the review at once. The stage opens once per run and never after a
+repair: `review-start` refuses a run whose refactor stage is still open, and `refactor-open` refuses
+any run that is not `guarded`, that already sealed the stage, or that sealed a review round already.
+
 `M review-start` seals the round, the committed head and the objective of the next review, and
 registers the sealed output directory `<run-dir>/review/`. It is admitted from `guarded` only when
-every sealed step of the plan was opened and committed, so one plan takes one review round over the
-whole committed range. Round 1 reads the whole approved range,
+every sealed step of the plan was opened and committed and the refactor stage of the run is closed,
+so the run reviews its committed range in at most two passes, the whole approved range in round 1 and
+only the delta the single repair cycle left in round 2. Round 1 reads the whole approved range,
 `<baseCommit>..<head>`, and confirms nothing: `review.rangeBase` is the approved base, `review.base`
 keeps meaning the approved base, `review.confirms` is `[]` and no confirm input is written. A round
 after a repair whose blocking round left findings to confirm reads only the delta: its objective is
@@ -305,11 +334,13 @@ the round that left it.
 
 ### 9. Repair
 
-A gate carrying a `BLOCK`, `HIGH` or `MEDIUM` item, or a verdict other than `PASS`, blocks. Then, in
+A gate carrying a `BLOCK`, `HIGH` or `MEDIUM` item, or a verdict other than `PASS`, blocks. The run
+reviews in at most two passes and opens one repair cycle, after the blocked first pass only. Then, in
 this order:
 
-1. `M repair-open` opens one cycle and counts it. At most two cycles exist; a third is refused with
-   `ATTEMPT_BUDGET_EXHAUSTED`.
+1. `M repair-open` opens the single cycle and counts it. A second cycle is refused with
+   `ATTEMPT_BUDGET_EXHAUSTED`, and so is a cycle for any round that is not the first pass, with
+   `INVALID_TRANSITION`.
 2. Dispatch `code-planner` with the mechanical findings report of the round and the frozen scope, and
    let it write one repair plan.
 3. `M repair-start --plan FILE --manifest FILE` seals that raw plan and its manifest before any step
@@ -327,10 +358,19 @@ this order:
    blocking round left findings reads only the delta `<previous head>..<head>` and must answer those
    findings; a round whose blocking round left none reads the whole approved range and confirms nothing.
 
-After two repair cycles a gate that still blocks records the round at `review-recorded` with a rejected
-receipt and the code `ATTEMPT_BUDGET_EXHAUSTED`, the run keeps the rows it sealed at
-`review.findings`, and `M verify` admits that run, so the blocked gate closes the run and its findings
-reach the body. [DO NOT] open a third cycle, a second plan or a refactor lane.
+After the single repair cycle a gate that still blocks records the round at `review-recorded`, the run
+keeps the rows it sealed at `review.findings`, and the repair cycle is spent: [DO NOT] open a second
+cycle, a second plan or a third review pass. A blocked second pass hands over to the direct fix: `M
+fix-start --manifest FILE` seals the closed manifest of `runId`, `resolvedFindings` and one `step` as
+the attempt of kind `fix` number `1`, from `review-recorded` with the blocked second pass only. Its
+`resolvedFindings` names exactly the blocking findings that round left, as `{round, id}` rows, its
+dispatch is a `mode: tdd` dispatch, and its `allowedPaths` stay inside the union of the sealed plan
+and the refactor, inside the goal `areaScope`, off the `forbiddenPaths` and off every sealed
+`contextPaths`, with the goal `check`: a manifest that breaks either is refused with `TICKET_INVALID`
+or `TICKET_OUTSIDE_GOAL` before any step of it is dispatched. Hand the sealed dispatch to
+`code-implementer` once, take `M guard --scope attempt` from `fix-dispatched`, commit through the
+operation contract, and `M verify` then admits the `guarded` run whose direct fix carries its commit
+receipt beside the blocked second pass; `M complete` closes it from `verified`.
 
 ### 10. Verify and close
 
@@ -379,7 +419,8 @@ Read [references/operations.md](references/operations.md) before `operation-open
 | the approved check is red, absent or disagrees | `BASELINE_FAILED` at the baseline, `CHECK_FAILED` or `CHECK_DISAGREEMENT` later, `CHECK_TIMEOUT` on its timeout, `OBJECTIVE_RECHECK_FAILED` at the final recheck |
 | the seat denies an operation | `CONFIRMATION_DENIED`, the run `failed`, no effect |
 | the seat cannot be reached or its answer does not parse | `MODEL_UNAVAILABLE` or `MODEL_OUTPUT_INVALID` with the receipt committed, and the escalation moves on instead of guessing; an unreadable decision configuration is `DECISION_INVALID` |
-| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a third repair cycle; a gate still blocking after two repair cycles leaves the run at `review-recorded` with its sealed findings, and `verify` admits it |
+| the refactor stage is open, or the run already left it | `INVALID_TRANSITION` on `review-start` while the stage is open, and on a `refactor-open` that is not the first one of a `guarded` run before any review round |
+| a budget is spent | `ATTEMPT_BUDGET_EXHAUSTED` for a second repair cycle once the single cycle is spent; a second pass that still blocks leaves the run at `review-recorded` with its sealed findings, and no third review pass opens |
 | a question is unresolved | `ANALYST_ROUND_PENDING` while the one extra analyst round is open, `DECISION_PENDING` with the `needsHuman` block after that round or on an `Unverified` row; the run never blocks waiting for a person, and never authorizes itself |
 | the plan leaves the goal, or the goal is not projected | `TICKET_OUTSIDE_GOAL` with the reason and the paths that left it, or `GOAL_INVALID`, before any run artifact exists; a schema-1 request is `SCHEMA_UNSUPPORTED` |
 | the coverage of the plan by the goal is not sealed | `DECISION_PENDING` while the question is open, `CONFIRMATION_DENIED` after a denial or for another goal or plan, and no baseline and no step opens |

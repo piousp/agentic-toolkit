@@ -1,0 +1,20 @@
+{
+  "rows": [
+    {
+      "questionId": "RF-1",
+      "recommendation": "allow",
+      "verification": "Verified",
+      "evidence": "src/example.py:1 repeats the base of the run",
+      "rationale": "the duplicated line is inside the area the sealed plan already holds",
+      "notCovered": "nothing the plan of the run needs is left out"
+    },
+    {
+      "questionId": "RF-2",
+      "recommendation": "allow",
+      "verification": "Verified",
+      "evidence": "src/example.py:2 names nothing the plan reads",
+      "rationale": "the name is inside the area the sealed plan already holds",
+      "notCovered": "nothing the plan of the run needs is left out"
+    }
+  ]
+}

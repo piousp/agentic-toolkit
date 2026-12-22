@@ -7,18 +7,19 @@ description: >-
   ask that names a scope and wants its refactor candidates turned into a plan.
   Drives the refactor-planner agent in its two modes and records every
   transition with a state-machine script that seals the scope and the candidate
-  block and closes the plan only when its dispositions cover the sealed
-  selection exactly. Needs `skill:find-pi-session` to resolve the session
-  artifact directory, so install both. [DO NOT] use to apply a refactor, to
-  approve or execute plan steps, or when no scope can be declared.
+  block, takes the partition of that block from the decision seat under the
+  `refactor` threshold family, and closes the plan only when its dispositions
+  cover the sealed selection exactly. Needs `skill:find-pi-session` to resolve
+  the session artifact directory, so install both. [DO NOT] use to apply a
+  refactor, to approve or execute plan steps, or when no scope can be declared.
 summary: "Freeze, detect, select, plan: the driver of the refactor cycle."
 ---
 
 # pablo-refactor
 
 Drive one refactor cycle over one declared scope. Freeze the scope, seal the candidate block a
-detection run finds in it, record the partition a person draws over that block, and close the plan
-the agent writes from the selected rows. `refactor-planner` is dispatched twice, once in
+detection run finds in it, record the partition the decision seat decides over that block, and close
+the plan the agent writes from the selected rows. `refactor-planner` is dispatched twice, once in
 `mode: detect` and once in `mode: plan`; four transitions of the state machine sit around and
 between those two dispatches.
 
@@ -46,7 +47,7 @@ The machine walks `freeze`, `detect`, `select`, `plan`, in that order, and a dir
 | `none` | no file | no cycle has started in this directory |
 | `freeze` | `freeze` | the sealed scope, its mode and the four `conventions` facts |
 | `detect` | `detect` | the sealed candidate block and its seal |
-| `select` | `select` | the partition a person drew: both halves, every sealed id in one of them |
+| `select` | `select` | the partition the decision seat decided: both halves, every sealed id in one of them |
 | `plan` | `plan` | one disposition per selected candidate; the cycle is closed |
 
 Read it with `status`, or with `status --json` for the whole document, which is where the
@@ -57,8 +58,8 @@ A **state** is the machine's; a **mode** is the agent's. `refactor-planner` has 
 `mode: plan`; the machine has `freeze`, `detect`, `select` and `plan`. The two vocabularies never
 mix: a mode names a dispatch, a state names a recorded position.
 
-One cycle moves, in this order: `freeze`, the detection dispatch, `detect`, the human selection,
-`select`, the planning dispatch, `plan`.
+One cycle moves, in this order: `freeze`, the detection dispatch, `detect`, the selection the
+decision seat decides, `select`, the planning dispatch, `plan`.
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> status
@@ -142,23 +143,25 @@ An empty block is a result like any other: `detect` accepts it, and the cycle st
 
 ## select
 
-This is the human point of the cycle. Present the sealed candidate block as it came back, every
-`RF-n` with its category, its priority and its evidence, and wait for the person to choose. Choose
-nothing for them and read no silence as a choice.
+The decision seat decides the selection: the decision model that answers each question of the cycle
+under one frozen threshold family. Every sealed candidate row is one question, its id the `RF-n` of
+the row, under the threshold family `refactor`: `allow` when the candidate is worth planning in this
+run, `deny` when it stays out of the refactor plan of this run. The question carries the row as the
+seal holds it: its id, its category, its priority and its evidence. The partition is read off the
+labels and never off prose: `selected` holds every id labelled `allow`, `not_selected` every id
+labelled `deny`.
 
-A caller who stated the partition rule in advance has already chosen. When that rule exists, apply
-it, record the partition it produces, and say in the cycle's answer which rule drew it; the person
-remains the default for every cycle without one.
-
-Record the complete partition in `<artifacts-dir>/refactor-selection.json`: both halves, `selected`
-and `not_selected`, with every sealed id in exactly one of them.
+A question the seat leaves open travels through the escalation the caller runs, and the labels it
+settles into are the whole partition. Record the complete partition in
+`<artifacts-dir>/refactor-selection.json`: both halves, `selected` and `not_selected`, with every
+sealed id in exactly one of them.
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> select \
   --selection <artifacts-dir>/refactor-selection.json
 ```
 
-When the choice changes, rewrite the file with the new partition and run `select` again: it runs
+When the selection changes, rewrite the file with the new partition and run `select` again: it runs
 from `detect` or from `select`, so a revised partition needs no new cycle.
 
 ## plan
@@ -191,6 +194,14 @@ python3 scripts/refactor_machine.py <artifacts-dir> plan \
 
 Return the whole plan verbatim in the conversation, and never write it to disk. The machine records
 dispositions; the plan itself has one home, and that is the answer to the user.
+
+## In the atelier
+
+`pablo-atelier` is a caller that opens this cycle once per run, in `<run-dir>/refactor/`. It opens
+the stage between the commit of the last sealed step and `review-start`, and never after a repair.
+The four states of the machine run unchanged in that directory, the selection is the decision
+seat's under the `refactor` threshold family, and the stage's closure is its own committed attempt,
+not the run's open one.
 
 ## Rejections
 

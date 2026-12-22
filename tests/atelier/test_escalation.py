@@ -2384,3 +2384,324 @@ def test_a_plan_batch_the_analyst_left_open_opens_the_round_and_the_second_round
     assert document["state"] == "baselined", (
         "T242: the second plan round left the run in " + repr(document["state"])
     )
+
+
+def refactor_rows():
+    """The two candidate rows the refactor stage of an escalation case seals."""
+    return [
+        {
+            "id": "RF-1",
+            "category": "duplication",
+            "priority": "P1",
+            "evidence": "src/example.py:1 repeats the base of the run",
+        },
+        {
+            "id": "RF-2",
+            "category": "naming",
+            "priority": "P3",
+            "evidence": "src/example.py:2 names nothing the plan reads",
+        },
+    ]
+
+
+def committed_attempt(run, ctx, base, operation_id="C-1"):
+    """Commit the guarded attempt of an escalation run through the operation contract."""
+    open_commit(run, ctx, request_id=operation_id)
+    status, output, error = decide(
+        run,
+        ctx,
+        allowing(base, operation_id + "-allow.json", operation_id=operation_id),
+        "1",
+        operation_id + "-D",
+    )
+    assert status == 0, (
+        "operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = execute(run, ctx, request_id=operation_id + "-X")
+    assert status == 0, (
+        "operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def refactor_stage(run, ctx, rows, request_id="F"):
+    """Open the refactor stage of a committed run and seal the candidate block a case declares."""
+    status, output, error = change(
+        run, ctx["run"], "refactor-open", request_id=request_id + "-open"
+    )
+    assert status == 0, (
+        "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = os.path.join(ctx["base"], request_id + "-candidates.json")
+    write_json(path, rows)
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
+    )
+    assert status == 0, (
+        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return path
+
+
+def refactor_decide(run, ctx, name, pass_number, request_id):
+    """Decide one pass over the selection of the sealed refactor candidates."""
+    return change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        pass_number,
+        "--response-file",
+        name if os.path.isabs(name) else fixture(name),
+        request_id=request_id,
+    )
+
+
+def test_a_second_pass_of_the_selection_opens_over_the_files_the_range_changed(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T280: a second pass of the selection opens over the files the range changed"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    grows = committed_attempt(run, escalated_run(run, monkeypatch, base, "grows"), base)
+    refactor_stage(run, grows, refactor_rows())
+    status, output, error = refactor_decide(run, grows, "refactor-response-uncertain.json", "1", "F-3")
+    assert status == 1, (
+        "T280: the uncertain first pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T280: the uncertain first pass carries " + repr(code_of(output))
+    )
+    document = document_of(grows["run"])
+    stage = document["refactor"]
+    assert stage["decision"]["closed"] is False and stage["decision"]["labels"] == {}, (
+        "T280: the open selection reads " + repr(stage["decision"])
+    )
+    assert stage["decision"]["escalation"]["stage"] == "pass-2", (
+        "T280: the escalation is at " + repr(stage["decision"]["escalation"]["stage"])
+    )
+    first = stage["decision"]["escalation"]["projections"][0]
+    assert first["includedFiles"] == ["refactor-candidates.json"], (
+        "T280: the first pass read " + repr(first["includedFiles"])
+    )
+    status, output, error = refactor_decide(run, grows, "refactor-response-uncertain.json", "2", "F-4")
+    assert status == 1, (
+        "T280: the uncertain second pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T280: the uncertain second pass carries " + repr(code_of(output))
+    )
+    document = document_of(grows["run"])
+    escalation = document["refactor"]["decision"]["escalation"]
+    assert escalation["stage"] == "analyst", (
+        "T280: the two passes left the escalation at " + repr(escalation["stage"])
+    )
+    second = escalation["projections"][1]
+    assert sorted(second["includedFiles"]) == ["refactor-candidates.json", "src/example.py"], (
+        "T280: the second pass read " + repr(second["includedFiles"])
+    )
+    assert (
+        second["includedDiffBytes"] > first["includedDiffBytes"]
+        or len(second["includedFiles"]) > len(first["includedFiles"])
+    ), "T280: the second selection projection did not grow"
+
+    long_example = "\n".join(["def example():"] + ["    return " + str(index) for index in range(1, 400)]) + "\n"
+    capped = committed_attempt(
+        run,
+        escalated_run(
+            run,
+            monkeypatch,
+            base,
+            "capped",
+            first_bytes=4096,
+            second_bytes=5000,
+            example=long_example,
+        ),
+        base,
+        operation_id="C-2",
+    )
+    refactor_stage(run, capped, refactor_rows(), request_id="F-5")
+    status, output, error = refactor_decide(run, capped, "refactor-response-uncertain.json", "1", "F-6")
+    assert code_of(output) == "DECISION_PENDING", (
+        "T280: the capped first pass carries " + repr(code_of(output))
+    )
+    spent = document_of(capped["run"])["attempts"]["decision"]
+    # The response file does not exist: a call would have said so, so this refusal pays nothing.
+    status, output, error = refactor_decide(
+        run, capped, os.path.join(base, "no-such-selection-answer.json"), "2", "F-7"
+    )
+    assert status == 1, (
+        "T280: the second pass without growth exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "INVALID_TRANSITION", (
+        "T280: the second pass without growth carries " + repr(code_of(output))
+    )
+    assert "adds no evidence" in reason_of(output), (
+        "T280: the refusal reads " + repr(reason_of(output))
+    )
+    document = document_of(capped["run"])
+    assert document["attempts"]["decision"] == spent, (
+        "T280: the refused second pass spent " + repr(document["attempts"])
+    )
+    assert len(document["refactor"]["decision"]["escalation"]["projections"]) == 1, (
+        "T280: the refused second pass projected "
+        + repr(document["refactor"]["decision"]["escalation"]["projections"])
+    )
+    assert document["state"] == "refactor-open", (
+        "T280: the refusal left the run in " + repr(document["state"])
+    )
+
+
+def analyst_refactor(run, ctx, name, request_id):
+    """Record the analyst rows over the refactor candidates the two selection passes left open."""
+    return recommendation(run, ctx, "refactor", name, request_id)
+
+
+def test_an_analyst_row_settles_the_selection_and_an_unverified_one_parks_the_run(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T281: an analyst row settles the selection and an unverified one parks the run"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    settled = committed_attempt(run, escalated_run(run, monkeypatch, base, "settled"), base)
+    refactor_stage(run, settled, refactor_rows())
+    for pass_number, request_id in (("1", "F-3"), ("2", "F-4")):
+        status, output, error = refactor_decide(
+            run, settled, "refactor-response-uncertain.json", pass_number, request_id
+        )
+        assert code_of(output) == "DECISION_PENDING", (
+            "T281: the uncertain pass " + pass_number + " carries " + repr(code_of(output))
+        )
+    document = document_of(settled["run"])
+    assert document["refactor"]["decision"]["escalation"]["stage"] == "analyst", (
+        "T281: the two passes left the escalation at "
+        + repr(document["refactor"]["decision"]["escalation"]["stage"])
+    )
+    status, output, error = analyst_refactor(
+        run, settled, "refactor-analyst-allow-verified.json", "A-1"
+    )
+    assert status == 0, (
+        "T281: the verified analyst rows exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(settled["run"])
+    stage = document["refactor"]
+    assert stage["decision"]["closed"] is True, (
+        "T281: the verified rows left the selection open: " + repr(stage["decision"])
+    )
+    assert stage["decision"]["labels"] == {"RF-1": "allow", "RF-2": "allow"}, (
+        "T281: the verified rows settled " + repr(stage["decision"]["labels"])
+    )
+    assert stage["selection"] == {"selected": ["RF-1", "RF-2"], "not_selected": []}, (
+        "T281: the analyst settled the partition " + repr(stage["selection"])
+    )
+    assert document["state"] == "refactor-open", (
+        "T281: the settled selection left the run in " + repr(document["state"])
+    )
+    partition = os.path.join(settled["run"], "refactor", "refactor-selection.json")
+    assert json.load(open(partition, encoding="utf-8")) == stage["selection"], (
+        "T281: the refactor directory holds " + open(partition, encoding="utf-8").read()
+    )
+
+    parked = committed_attempt(
+        run, escalated_run(run, monkeypatch, base, "parked"), base, operation_id="C-3"
+    )
+    refactor_stage(run, parked, refactor_rows(), request_id="F-5")
+    for pass_number, request_id in (("1", "F-6"), ("2", "F-7")):
+        status, output, error = refactor_decide(
+            run, parked, "refactor-response-uncertain.json", pass_number, request_id
+        )
+        assert code_of(output) == "DECISION_PENDING", (
+            "T281: the parked pass " + pass_number + " carries " + repr(code_of(output))
+        )
+    status, output, error = analyst_refactor(
+        run, parked, "refactor-analyst-unverified.json", "A-2"
+    )
+    assert status == 1, (
+        "T281: the unverified analyst rows exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T281: the unverified analyst rows carry " + repr(code_of(output))
+    )
+    document = document_of(parked["run"])
+    escalation = document["refactor"]["decision"]["escalation"]
+    assert document["refactor"]["decision"]["closed"] is False, (
+        "T281: the unverified row closed the selection: " + repr(document["refactor"]["decision"])
+    )
+    assert escalation["stage"] == "human", (
+        "T281: the unverified row left the escalation at " + repr(escalation["stage"])
+    )
+    needs = escalation["needsHuman"]
+    assert needs is not None, "T281: the parked selection recorded no human condition"
+    assert needs["state"] == "NEEDS_HUMAN", (
+        "T281: the human condition is " + repr(needs["state"])
+    )
+    assert needs["scope"] == "refactor", "T281: the human condition names " + repr(needs["scope"])
+    assert needs["resumeCommand"] == "decision-human --scope refactor --approval FILE", (
+        "T281: the resume command reads " + repr(needs["resumeCommand"])
+    )
+    assert needs["questions"] == ["RF-1"], (
+        "T281: the parked selection names " + repr(needs["questions"])
+    )
+    approval = os.path.join(base, "refactor-approval.json")
+    write_json(approval, {"requestId": needs["requestId"], "payloadSha256": needs["payloadSha256"]})
+    status, output, error = human(run, parked, "refactor", approval, request_id="H-1")
+    assert status == 0, (
+        "T281: the human exit " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(parked["run"])
+    assert document["refactor"]["decision"]["closed"] is True, (
+        "T281: the human approval left the selection open: " + repr(document["refactor"]["decision"])
+    )
+    assert document["refactor"]["selection"] == {
+        "selected": ["RF-1", "RF-2"],
+        "not_selected": [],
+    }, "T281: the human approval settled " + repr(document["refactor"]["selection"])
+
+
+def test_the_second_selection_pass_is_refused_when_the_range_cannot_be_read(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T305: the second selection pass is refused when the range cannot be read"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    grows = committed_attempt(run, escalated_run(run, monkeypatch, base, "grows"), base)
+    refactor_stage(run, grows, refactor_rows())
+    status, output, error = refactor_decide(
+        run, grows, "refactor-response-uncertain.json", "1", "F-3"
+    )
+    assert status == 1, (
+        "T305: the uncertain first pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T305: the uncertain first pass carries " + repr(code_of(output))
+    )
+    before = document_of(grows["run"])
+    spent = before["attempts"]["decision"]
+    assert before["refactor"]["decision"]["escalation"]["stage"] == "pass-2", (
+        "T305: the uncertain first pass left the escalation at "
+        + repr(before["refactor"]["decision"]["escalation"]["stage"])
+    )
+    os.rename(os.path.join(grows["repo"], ".git"), os.path.join(grows["repo"], ".git-moved"))
+    status, output, error = refactor_decide(
+        run, grows, "refactor-response-uncertain.json", "2", "F-4"
+    )
+    assert status == 1, (
+        "T305: the unreadable second pass exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "WORKSPACE_MISMATCH", (
+        "T305: the unreadable second pass carries " + repr(code_of(output))
+    )
+    assert "git diff --name-only" in (reason_of(output) or ""), (
+        "T305: the refusal reason reads " + repr(reason_of(output))
+    )
+    document = document_of(grows["run"])
+    assert document["state"] == "refactor-open", (
+        "T305: the refusal left the run in " + repr(document["state"])
+    )
+    assert document["refactor"]["decision"]["escalation"]["stage"] == "pass-2", (
+        "T305: the refusal left the escalation at "
+        + repr(document["refactor"]["decision"]["escalation"]["stage"])
+    )
+    assert document["attempts"]["decision"] == spent, (
+        "T305: the refused second pass spent " + repr(document["attempts"])
+    )

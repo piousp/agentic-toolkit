@@ -1,10 +1,10 @@
 # pablo-refactor
 
 The driver of one refactor cycle. It declares a scope, seals it, has the refactor candidates in that
-scope detected, records which of them a person wants planned, and closes the plan. The plan comes
-back in the conversation; the script writes a single state file, and the driver also keeps, in the
-artifact directory, the documents each state needs: the diff, the conventions, the candidate block,
-the partition and the disposition manifest.
+scope detected, records which of them the decision seat selected for planning, and closes the plan.
+The plan comes back in the conversation; the script writes a single state file, and the driver also
+keeps, in the artifact directory, the documents each state needs: the diff, the conventions, the
+candidate block, the partition and the disposition manifest.
 
 The work of finding candidates and the work of planning from them belong to
 [`refactor-planner`](../../../agents/coding/refactor-planner/README.md), which runs in two modes.
@@ -40,18 +40,17 @@ Four transitions over one scope, in a fixed order, with the state recorded in
 flowchart LR
     n([none]) -->|freeze| F["freeze: scope sealed"]
     F -->|detect| D["detect: candidate block sealed"]
-    D -->|select| S["select: human partition"]
+    D -->|select| S["select: seat partition"]
     S -->|plan| P["plan: coverage exact, terminal"]
     D -.->|illegal: no registered selection| P
     F -.->|illegal: no sealed block| S
     S -.->|illegal: re-freeze needs a new cycle| D
-    classDef human fill:#fff3cd,stroke:#856404,stroke-width:2px
-    class S human
 ```
 
-`select` is the human point: the machine records the partition, but the person draws it, and no run
-of this cycle picks a candidate on their behalf. The dotted edges are the transitions the script
-refuses; each one prints its message and exits `1`, and no state changes.
+`select` is the decision seat's: one `allow`/`deny` question per sealed candidate row under the
+threshold family `refactor`, and the partition the labels spell is what the machine records. No run
+of this cycle picks a candidate on its own. The dotted edges are the transitions the script refuses;
+each one prints its message and exits `1`, and no state changes.
 
 | Attempted transition | Message the script prints | Exit |
 |---|---|---|
@@ -105,7 +104,8 @@ The artifact directory is the session directory, resolved once with
    Leaves the state in `detect`, holding the candidate block and its `candidates_seal`. An empty
    block is accepted and closes nothing: the cycle still walks on.
 
-3. **Select.** Show the sealed block to the person and wait. Write both halves of the partition into
+3. **Select.** Ask the decision seat, one `allow`/`deny` question per sealed candidate row under the
+   threshold family `refactor`, and write both halves of the partition its labels spell into
    `<artifacts-dir>/refactor-selection.json`, with every sealed id in exactly one of them.
 
    ```bash
@@ -148,7 +148,7 @@ also how a plan dispatch receives the `conventions` sealed at the freeze.
 - It never detects, plans, measures or applies a refactor. Those are the agent's runs and the
   executor's runs; the driver seals inputs, records transitions and relays outputs.
 - It never dispatches the agent before the transition that opens its run is registered.
-- It never picks a candidate at `select`, and never reads a presented block as an accepted one.
+- It never picks a candidate itself, and never reads a presented block as an accepted one.
 - It never restates the detection law or the planning law: no category rows, no thresholds, no
   filter rows, no plan steps, no seams are written here, because a second copy of a law goes stale
   the first time the law changes.
