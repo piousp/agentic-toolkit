@@ -387,6 +387,17 @@ def _state_text(
     )
 
 
+def _too_large(cause: str, budget_bytes: int) -> Failure:
+    """Return the refusal of a state the budget cannot hold, with what the caller does about it."""
+    return Failure(
+        "EVIDENCE_TOO_LARGE",
+        cause
+        + ", the budget is "
+        + str(budget_bytes)
+        + " bytes: reduce the evidence and repeat the same pass",
+    )
+
+
 def project_state(
     input: ProjectionInput, budget_bytes: int
 ) -> Union[Pass[Projection], Failure]:
@@ -394,7 +405,8 @@ def project_state(
 
     The files arrive in path order and each one enters whole or not at all, so
     the same diff and the same budget always spend the same bytes and no file is
-    ever cut inside a UTF-8 sequence.
+    ever cut inside a UTF-8 sequence. A state the budget cannot hold is a refusal
+    of the caller: the evidence is reduced and the same pass is asked again.
     """
     resolved = _read_questions(input.questions)
     if isinstance(resolved, Failure):
@@ -402,24 +414,12 @@ def project_state(
     ordered = tuple(sorted(input.diff, key=lambda item: item.path))
     fixed = _state_text(input.metadata, ordered, ())
     if byte_size(fixed) > budget_bytes:
-        return Failure(
-            "EVIDENCE_TOO_LARGE",
-            "the fixed metadata alone is "
-            + str(byte_size(fixed))
-            + " bytes, the budget is "
-            + str(budget_bytes)
-            + " bytes",
+        return _too_large(
+            "the fixed metadata alone is " + str(byte_size(fixed)) + " bytes", budget_bytes
         )
     questions_size = byte_size(canonical_json(_questions_document(resolved)))
     if questions_size > budget_bytes:
-        return Failure(
-            "EVIDENCE_TOO_LARGE",
-            "the questions alone are "
-            + str(questions_size)
-            + " bytes, the budget is "
-            + str(budget_bytes)
-            + " bytes",
-        )
+        return _too_large("the questions alone are " + str(questions_size) + " bytes", budget_bytes)
     included: Tuple[DiffFile, ...] = ()
     for item in ordered:
         candidate = included + (item,)

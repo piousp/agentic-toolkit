@@ -553,3 +553,35 @@ def test_a_receipt_records_the_vote_of_each_pass_and_no_uncertain():
     assert "uncertain" not in json.dumps(document), (
         "T5: the receipt carries an uncertain token: " + json.dumps(document)
     )
+
+
+def test_the_metadata_alone_over_the_budget_is_a_caller_refusal():
+    """atelier decision T14: the metadata alone over the budget is a caller refusal"""
+    criteria = {
+        "allow": "The step stays inside the approved paths.",
+        "deny": "The step leaves the approved paths.",
+    }
+    question = {
+        "q1": decision.DecisionQuestion(
+            instructions="Decide whether step 4 may land.", criteria=criteria
+        )
+    }
+    metadata = {"step": 4, "seam": "T14 caller refusal", "note": "x" * 900}
+    refused = decision.project_state(
+        decision.ProjectionInput(metadata=metadata, questions=question, diff=()), 100
+    )
+    assert isinstance(refused, decision.Failure), (
+        "T14: the over-budget metadata was projected anyway: " + repr(refused)
+    )
+    assert refused.code == "EVIDENCE_TOO_LARGE", (
+        "T14: the refusal carries " + repr(refused.code)
+    )
+    assert "the fixed metadata alone is " in refused.detail, (
+        "T14: the refusal names no byte count: " + repr(refused.detail)
+    )
+    assert "the budget is 100 bytes" in refused.detail, (
+        "T14: the refusal names no budget: " + repr(refused.detail)
+    )
+    assert "reduce the evidence and repeat the same pass" in refused.detail, (
+        "T14: the refusal names no caller exit: " + repr(refused.detail)
+    )

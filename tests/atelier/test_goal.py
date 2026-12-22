@@ -513,8 +513,10 @@ def test_baseline_and_implement_start_each_require_the_current_coverage_seal(
     )
 
 
-def test_the_second_coverage_pass_needs_strictly_more_evidence(run, tmp_path, monkeypatch):
-    """atelier goal T181: the second coverage pass needs strictly more evidence"""
+def test_the_second_coverage_pass_is_asked_over_the_same_evidence_with_the_first_vote(
+    run, tmp_path, monkeypatch
+):
+    """atelier goal T181: the second coverage pass is asked over the same evidence with the first vote"""
     clear_decision_environment(monkeypatch)
     run_dir, _ = coverage_run(run, str(tmp_path))
     status, output, error = machine_run(
@@ -539,35 +541,45 @@ def test_the_second_coverage_pass_needs_strictly_more_evidence(run, tmp_path, mo
         "T181: the open coverage question is at "
         + repr(first["coverageDecision"]["escalation"]["stage"])
     )
+    earlier = first["coverageDecision"]["escalation"]["projections"][0]
     status, output, error = machine_run(
         run,
         run_dir,
-        *coverage_arguments("coverage-response-uncertain.json", "R-3", first["revision"], 2),
+        *coverage_arguments("coverage-response-allow.json", "R-3", first["revision"], 2),
     )
-    assert status == 1, (
-        "T181: the second pass exited " + str(status) + " printing " + output + " and " + error
-    )
-    assert printed_code(output) == "INVALID_TRANSITION", (
-        "T181: a second pass over the same evidence printed " + repr(printed_code(output))
+    assert status == 0, (
+        "T181: the second pass over the same evidence exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
     )
     second = run_document(run_dir)
-    assert second["attempts"]["decision"] == 1, (
-        "T181: the refused second pass spent a decision attempt, the run counted "
+    assert second["attempts"]["decision"] == 2, (
+        "T181: the second pass spent "
         + str(second["attempts"]["decision"])
+        + " decision attempts"
     )
     escalation = second["coverageDecision"]["escalation"]
-    assert len(escalation["projections"]) == 1, (
-        "T181: the refused second pass recorded "
-        + str(len(escalation["projections"]))
-        + " projections"
+    assert len(escalation["projections"]) == 2, (
+        "T181: the two passes recorded " + str(len(escalation["projections"])) + " projections"
     )
-    assert escalation["stage"] == "analyst", (
-        "T181: the escalation after the refused second pass is at " + repr(escalation["stage"])
+    later = escalation["projections"][1]
+    assert later["includedFiles"] == earlier["includedFiles"], (
+        "T181: the second pass read other evidence: " + repr(later["includedFiles"])
+    )
+    instructions = later["questions"]["goal-coverage"]["instructions"]
+    assert "The first pass voted: allow 0.5." in instructions, (
+        "T181: the second coverage question reads " + repr(instructions)
+    )
+    assert second["coverageDecision"]["status"] == "allowed", (
+        "T181: the coverage record is " + repr(second["coverageDecision"]["status"])
     )
 
 
 def coverage_at_the_analyst(run, run_dir):
-    """The first pass left the coverage uncertain and the second one added no evidence."""
+    """The first pass left the coverage uncertain and the second one was never readable."""
     status, output, error = machine_run(
         run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
     )
@@ -578,11 +590,11 @@ def coverage_at_the_analyst(run, run_dir):
         run,
         run_dir,
         *coverage_arguments(
-            "coverage-response-uncertain.json", "R-3", run_document(run_dir)["revision"], 2
+            "escalation-response-invalid.json", "R-3", run_document(run_dir)["revision"], 2
         ),
     )
     assert status == 1, (
-        "the second pass exited " + str(status) + " printing " + output + " and " + error
+        "the unreadable second pass exited " + str(status) + " printing " + output + " and " + error
     )
     stage = run_document(run_dir)["coverageDecision"]["escalation"]["stage"]
     assert stage == "analyst", "the coverage question is at " + repr(stage)

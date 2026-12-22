@@ -619,3 +619,62 @@ def test_a_frozen_configuration_of_seven_families_is_refused_by_the_family_check
     assert "ATELIER_DECISION_THRESHOLD_REFACTOR" in detail, (
         "T271: the refusal detail reads " + repr(detail)
     )
+
+
+def test_a_budget_that_cannot_hold_the_evidence_mutates_nothing(run, tmp_path):
+    """atelier state T16: a budget that cannot hold the evidence mutates nothing"""
+    base = str(tmp_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = configured_run(
+        run,
+        run_dir,
+        "ATELIER_DECISION_STATE_BYTES",
+        "64",
+        *init_arguments(repo, request_path, plan_path, goal_path),
+    )
+    assert status == 0, (
+        "T16: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    before = document_of(run_dir)
+    status, output, error = configured_run(
+        run,
+        run_dir,
+        "ATELIER_DECISION_STATE_BYTES",
+        "64",
+        "coverage-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "coverage-response-allow.json"),
+        "--request-id",
+        "C-1",
+        "--expected-revision",
+        str(before["revision"]),
+    )
+    assert status == 2, (
+        "T16: the decision under a budget of 64 bytes exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    code, detail = refusal(output)
+    assert code == "EVIDENCE_TOO_LARGE", "T16: the refusal carries " + repr(code)
+    assert "64" in detail, "T16: the refusal names no budget: " + repr(detail)
+    assert "reduce the evidence and repeat the same pass" in detail, (
+        "T16: the refusal names no caller exit: " + repr(detail)
+    )
+    after = document_of(run_dir)
+    assert after["revision"] == before["revision"], (
+        "T16: the refusal left revision " + repr(after["revision"])
+    )
+    assert len(after["receipts"]) == len(before["receipts"]), (
+        "T16: the refusal appended a receipt: " + repr(after["receipts"][len(before["receipts"]):])
+    )
+    assert after["attempts"]["decision"] == before["attempts"]["decision"], (
+        "T16: the refusal spent the decision attempt: " + repr(after["attempts"])
+    )
+    assert after == before, "T16: the refusal mutated the run document"
