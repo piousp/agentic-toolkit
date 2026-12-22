@@ -694,3 +694,228 @@ def test_a_declared_area_or_forbidden_path_with_a_trailing_separator_contains_as
     assert crossed.paths == ("skills/coding/pablo-atelier/references/tests.md",), (
         "T268: the crossing blames " + repr(crossed.paths)
     )
+
+
+def plan_step_line(
+    number,
+    action="Do the step",
+    where="skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+    covers="R1",
+    depends="none",
+    seam="atelier_kernel module",
+    tests="T1",
+    verify="python3 -V",
+):
+    """Return one line of an atelier-steps block, with the grammar's separators."""
+    return (
+        str(number)
+        + ". "
+        + action
+        + " \u2014 where: "
+        + where
+        + " \u2014 covers: "
+        + covers
+        + " \u2014 depends on: "
+        + depends
+        + " \u2014 seam: "
+        + seam
+        + " \u2014 tests: "
+        + tests
+        + " \u2192 verify: "
+        + verify
+    )
+
+
+def plan_with_steps(*lines):
+    """Return a plan document that declares the given step lines in its atelier-steps block."""
+    return (
+        "# Approved plan\n"
+        "\n"
+        "The steps the plan declares sit in the fenced block below.\n"
+        "\n"
+        "```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+    )
+
+
+def test_a_fenced_step_line_yields_every_field_it_declares():
+    """atelier kernel T31: a fenced step line yields every field it declares"""
+    parse_plan_steps = getattr(kernel, "parse_plan_steps", None)
+    assert callable(parse_plan_steps), (
+        "T31: the kernel exposes no parse_plan_steps parser: " + repr(parse_plan_steps)
+    )
+    line = plan_step_line(
+        number=1,
+        action="Parse the plan's step lines and derive the step documents",
+        where="skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+        covers="R8",
+        depends="none",
+        seam="atelier_kernel module",
+        tests="T31,T32",
+        verify="python3 -m pytest tests/atelier/test_kernel.py -q",
+    )
+    accepted = parse_plan_steps(plan_with_steps(line))
+    assert isinstance(accepted, kernel.Pass), "T31: the one-line plan gave " + repr(accepted)
+    steps = accepted.value
+    assert len(steps) == 1, "T31: the one-line plan yielded " + repr(steps)
+    step = steps[0]
+    fields = (
+        ("number", step.number, 1),
+        ("dispatch", step.dispatch, line),
+        ("action", step.action, "Parse the plan's step lines and derive the step documents"),
+        ("where", step.where, "skills/coding/pablo-atelier/scripts/atelier_kernel.py"),
+        ("covers", step.covers, "R8"),
+        ("dependsOn", step.dependsOn, ()),
+        ("seam", step.seam, "atelier_kernel module"),
+        ("tests", tuple(step.tests), ("T31", "T32")),
+        ("verify", step.verify, "python3 -m pytest tests/atelier/test_kernel.py -q"),
+    )
+    for label, observed, expected in fields:
+        assert observed == expected, "T31: " + label + " is " + repr(observed)
+
+
+def test_a_plan_without_the_fence_or_with_a_gap_is_refused():
+    """atelier kernel T32: a plan without the fence or with a gap is refused"""
+    refused = (
+        (
+            "a plan with no fenced block",
+            "# Approved plan\n" "\n" "The plan declares its steps in prose only.\n",
+            "no atelier-steps fenced block",
+        ),
+        (
+            "a plan whose numbers run 1 and 3",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(3, "Do the third step"),
+            ),
+            "step 2 carries number 3",
+        ),
+    )
+    for label, text, defect in refused:
+        result = kernel.parse_plan_steps(text)
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T32: " + label + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T32: " + label + " reported " + repr(result.detail)
+
+
+def test_a_dependency_on_a_later_or_equal_step_is_refused():
+    """atelier kernel T33: a dependency on a later or equal step is refused"""
+    refused = (
+        (
+            "a step that depends on a later step",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(2, "Do the second step", depends="3"),
+            ),
+            "step 2 depends on step 3",
+        ),
+        (
+            "a step that depends on itself",
+            plan_with_steps(plan_step_line(1, "Do the first step", depends="1")),
+            "step 1 depends on step 1",
+        ),
+    )
+    for label, text, defect in refused:
+        result = kernel.parse_plan_steps(text)
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T33: " + label + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T33: " + label + " reported " + repr(result.detail)
+
+
+def test_the_same_plan_bytes_derive_the_same_dispatch_bytes():
+    """atelier kernel T34: the same plan bytes derive the same dispatch bytes"""
+    derive_steps = getattr(kernel, "derive_steps", None)
+    assert callable(derive_steps), (
+        "T34: the kernel exposes no derive_steps derivation: " + repr(derive_steps)
+    )
+    goal_check = kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
+    )
+    lines = (
+        plan_step_line(1, "Do the first step"),
+        plan_step_line(2, "Do the second step", depends="1", tests="T2,T3"),
+    )
+    declared = (
+        {
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
+            "contextPaths": [],
+        },
+        {
+            "allowedPaths": ["tests/atelier/test_kernel.py"],
+            "contextPaths": ["skills/coding/pablo-atelier/SKILL.md"],
+        },
+    )
+    text = plan_with_steps(*lines)
+    first = derive_steps(text, declared, goal_check)
+    second = derive_steps(text, declared, goal_check)
+    assert isinstance(first, kernel.Pass), "T34: the plan gave " + repr(first)
+    assert first.value == second.value, (
+        "T34: two derivations of the same plan bytes differ: " + repr((first.value, second.value))
+    )
+    assert json.dumps(first.value, sort_keys=True) == json.dumps(second.value, sort_keys=True), (
+        "T34: two derivations of the same plan bytes serialize differently: "
+        + json.dumps(first.value, sort_keys=True)
+    )
+    assert tuple(document["dispatch"] for document in first.value) == lines, (
+        "T34: the derived dispatches are "
+        + repr(tuple(document["dispatch"] for document in first.value))
+    )
+    assert tuple(document["number"] for document in first.value) == (1, 2), (
+        "T34: the derived numbers are "
+        + repr(tuple(document["number"] for document in first.value))
+    )
+    assert tuple(tuple(document["dependsOn"]) for document in first.value) == ((), (1,)), (
+        "T34: the derived dependencies are "
+        + repr(tuple(document["dependsOn"] for document in first.value))
+    )
+    assert first.value[0]["ticket"]["allowedPaths"] == [
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+    ], "T34: the first ticket allows " + repr(first.value[0]["ticket"]["allowedPaths"])
+    for document in first.value:
+        read_back = kernel.parse_ticket_check(json.dumps(document["ticket"]["check"]))
+        assert isinstance(read_back, kernel.Pass) and read_back.value == goal_check, (
+            "T34: the derived check of step "
+            + str(document["number"])
+            + " is "
+            + repr(read_back)
+        )
+
+
+def test_a_step_without_a_seam_or_without_tests_is_refused():
+    """atelier kernel T35: a step without a seam or without tests is refused"""
+    goal_check = kernel.TicketCheck(argv=("python3", "-V"), cwd=".", timeoutMs=30000)
+    no_seam = plan_with_steps(plan_step_line(1, "Do the first step", seam="none"))
+    refused = (
+        ("a step that declares no seam", no_seam, "step 1 declares seam: none"),
+        (
+            "a step that declares no tests",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(2, "Do the second step", depends="1", tests="none"),
+            ),
+            "step 2 declares tests: none",
+        ),
+    )
+    for label, text, defect in refused:
+        parsed = kernel.parse_plan_steps(text)
+        assert isinstance(parsed, kernel.Failure) and parsed.code == "TICKET_INVALID", (
+            "T35: " + label + " gave " + repr(parsed)
+        )
+        assert defect in parsed.detail, "T35: " + label + " reported " + repr(parsed.detail)
+    derived = kernel.derive_steps(
+        no_seam,
+        (
+            {
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
+                "contextPaths": [],
+            },
+        ),
+        goal_check,
+    )
+    assert isinstance(derived, kernel.Failure) and derived.code == "TICKET_INVALID", (
+        "T35: the derivation of the seamless plan gave " + repr(derived)
+    )
+    assert "step 1" in derived.detail, (
+        "T35: the derivation of the seamless plan reported " + repr(derived.detail)
+    )
