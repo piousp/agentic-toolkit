@@ -6,6 +6,10 @@ import os
 import sys
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.test_guards import marker_runs
+from atelier.test_operation import operation_environment
+from atelier.test_run import walked_run
+from atelier.test_workflow import change, document_of
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -1520,4 +1524,90 @@ def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is
     )
     assert valid["coverageDecision"]["status"] == "pending", (
         "T209: the valid document carries " + repr(valid["coverageDecision"]["status"])
+    )
+
+
+def test_verify_reuses_the_green_receipt_of_the_committed_tree(run, tmp_path, monkeypatch):
+    """atelier state T22: verify reuses the green receipt of the committed tree"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    marker = os.path.join(base, "check-runs.txt")
+    check_argv = (
+        "python3",
+        "-c",
+        "open(" + repr(marker) + ", 'a', encoding='utf-8').write('run\\n')",
+    )
+    ctx = walked_run(run, base, "reuse", check_argv=check_argv)
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T22: the walked run is " + repr(document["state"])
+    )
+    committed = document["attempt"]["commitHead"]
+    assert committed == git(ctx["repo"], "rev-parse", "HEAD"), (
+        "T22: the committed tree is " + repr(committed)
+    )
+    named = str(document["attempt"]["kind"]) + " attempt " + str(document["attempt"]["number"])
+
+    before = marker_runs(marker)
+    assert before >= 1, "T22: the approved check ran " + str(before) + " time(s) before verify"
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "T22: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    verified = json.loads(output)
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    assert entries["ticket-check"]["status"] == "passed", (
+        "T22: the verification guard is " + repr(entries["ticket-check"])
+    )
+    detail = entries["ticket-check"]["detail"]
+    assert "the green receipt of " in detail and named in detail, (
+        "T22: the verification guard names " + repr(detail)
+    )
+    after = marker_runs(marker)
+    assert after == before, (
+        "T22: verify ran the approved check " + str(after - before) + " more time(s)"
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T22: the verification left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_verify_runs_the_check_when_no_receipt_covers_the_committed_tree(
+    run, tmp_path, monkeypatch
+):
+    """atelier state T23: verify runs the check when no receipt covers the committed tree"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    marker = os.path.join(base, "check-runs.txt")
+    check_argv = (
+        "python3",
+        "-c",
+        "open(" + repr(marker) + ", 'a', encoding='utf-8').write('run\\n')",
+    )
+    ctx = walked_run(run, base, "fresh", check_argv=check_argv)
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T23: the walked run is " + repr(document["state"])
+    )
+    # Both records of the attempt carry the tree the guard measured before the
+    # commit: the head is the base of the attempt and the tree is not clean, so no
+    # receipt names the committed tree.
+    for sealed in (document["attempt"], document["sealedAttempts"]["implementation"]):
+        sealed["tree"]["head"] = sealed["tree"]["base"]
+        sealed["tree"]["clean"] = False
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    before = marker_runs(marker)
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "T23: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    after = marker_runs(marker)
+    assert after == before + 1, (
+        "T23: verify ran the approved check " + str(after - before) + " time(s) instead of once"
+    )
+    verified = json.loads(output)
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    assert entries["ticket-check"]["status"] == "passed", (
+        "T23: the verification guard is " + repr(entries["ticket-check"])
+    )
+    detail = entries["ticket-check"]["detail"]
+    assert "the green receipt of " not in detail and "finished with exit 0" in detail, (
+        "T23: the verification guard is " + repr(detail)
     )

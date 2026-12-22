@@ -85,8 +85,10 @@ from atelier_kernel import (
     SubprocessGitRunner,
     Ticket,
     TicketCheck,
+    TreeIdentity,
     WorkspaceInput,
     WorkspaceRecord,
+    check_receipt_applies,
     classify_check,
     evaluate_implementation,
     evaluate_workspace,
@@ -9324,6 +9326,70 @@ def operation_execute_locked(
     )
 
 
+def attempt_label(attempt: Mapping[str, Any], prefix: str) -> str:
+    """Return the name the receipt of one attempt is called by."""
+    return prefix + str(attempt.get("kind")) + " attempt " + str(attempt.get("number"))
+
+
+def green_check_receipts(
+    document: Mapping[str, Any],
+) -> Tuple[Tuple[str, Mapping[str, Any]], ...]:
+    """Return the tree receipt each attempt sealed, the oldest first, with the label it is named by."""
+    records = document.get("sealedAttempts")
+    receipts: List[Tuple[str, Mapping[str, Any]]] = []
+    if _is_record(records):
+        for kind in sorted(records):
+            sealed = records[kind]
+            tree = sealed.get("tree") if _is_record(sealed) else None
+            if _is_record(tree):
+                receipts.append((attempt_label(sealed, "the "), tree))
+    attempt = document.get("attempt")
+    tree = attempt.get("tree") if _is_record(attempt) else None
+    if _is_record(tree):
+        receipts.append((attempt_label(attempt, "the open "), tree))
+    return tuple(receipts)
+
+
+def committed_tree_identity(document: Mapping[str, Any]) -> Optional[TreeIdentity]:
+    """Return the identity of the committed tree, without measuring the tree again."""
+    attempt = document.get("attempt")
+    if not _is_record(attempt):
+        return None
+    tree = attempt.get("tree")
+    base = attempt.get("baseHead")
+    head = attempt.get("commitHead")
+    if not _is_record(tree) or not isinstance(base, str) or not isinstance(head, str):
+        return None
+    paths = tree.get("paths")
+    if not isinstance(paths, (list, tuple)):
+        return None
+    return TreeIdentity(
+        base, head, tree.get("diffSha256"), tuple(paths), tree.get("checkSha256"), True
+    )
+
+
+def reused_check_entry(document: Mapping[str, Any]) -> Optional[GuardCheckEntry]:
+    """Return the entry of the last green receipt that covers the committed tree, or None."""
+    identity = committed_tree_identity(document)
+    if identity is None:
+        return None
+    ticket = attempt_ticket(document["attempt"])
+    if isinstance(ticket, Failure):
+        return None
+    for label, sealed in reversed(green_check_receipts(document)):
+        if check_receipt_applies(identity, sealed):
+            return GuardCheckEntry(
+                "ticket-check",
+                "passed",
+                "the green receipt of "
+                + label
+                + " covers the committed tree, so "
+                + " ".join(ticket.value.check.argv)
+                + " did not run again",
+            )
+    return None
+
+
 def fresh_objective_check(
     document: Mapping[str, Any], runner: CommandRunner
 ) -> Union[Pass[GuardCheckEntry], Failure]:
@@ -9475,26 +9541,40 @@ def verify_locked(
             ),
             paths=blamed,
         )
-    checked = fresh_objective_check(document, SubprocessCommandRunner(repo_dir))
-    if isinstance(checked, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "verify",
-            checked.code,
-            checked.detail,
-            created_at,
-            guard=guard_evidence(
-                "verification",
-                GuardReceipt(
-                    "failed",
-                    (GuardCheckEntry("ticket-check", "failed", checked.code + ": " + checked.detail),),
+    entry = reused_check_entry(document)
+    if entry is None:
+        checked = fresh_objective_check(document, SubprocessCommandRunner(repo_dir))
+        if isinstance(checked, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                checked.code,
+                checked.detail,
+                created_at,
+                guard=guard_evidence(
+                    "verification",
+                    GuardReceipt(
+                        "failed",
+                        (
+                            GuardCheckEntry(
+                                "ticket-check", "failed", checked.code + ": " + checked.detail
+                            ),
+                        ),
+                    ),
                 ),
-            ),
+            )
+        entry = checked.value
+        detail = (
+            "the final verification repeated the containment and the approved check from a fresh run"
         )
-    entry = checked.value
+    else:
+        detail = (
+            "the final verification repeated the containment and reused the green receipt of the "
+            "committed tree"
+        )
     checks = (
         GuardCheckEntry(
             "path-policy",
@@ -9513,7 +9593,7 @@ def verify_locked(
         "advanced",
         None,
         guard_evidence("verification", GuardReceipt(entry.status, checks)),
-        "the final verification repeated the containment and the approved check from a fresh run",
+        detail,
         changed.value,
         created_at,
         updates={"verdict": "verified"},
