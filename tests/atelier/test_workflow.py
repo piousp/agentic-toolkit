@@ -175,8 +175,21 @@ def plan_request(plan_sha256, goal_sha256, head, steps, questions, run_id):
     }
 
 
-def open_plan(run, base, check_argv, area, questions, steps):
-    """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, its goal and the coverage that opens it."""
+def step_dependence(number, depends):
+    """The `depends on` field one step of a fixture plan declares: the chain before it, or the given one."""
+    if depends is None:
+        return "none" if number == 1 else str(number - 1)
+    return depends[number - 1]
+
+
+def step_dispatches(plan_bytes):
+    """The dispatch of every step one approved plan declares, in the order it declares them."""
+    inside = plan_bytes.decode("utf-8").split("```atelier-steps\n", 1)[1]
+    return [line for line in inside.split("```", 1)[0].split("\n") if line != ""]
+
+
+def open_plan(run, base, check_argv, area, questions, steps, depends=None):
+    """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
     repo = os.path.join(base, "repo")
     os.makedirs(repo)
     git(repo, "init", "-q")
@@ -190,7 +203,8 @@ def open_plan(run, base, check_argv, area, questions, steps):
     head = git(repo, "rev-parse", "HEAD")
     plan = approved_plan(
         *[
-            plan_step_line(number) for number, _ in enumerate(steps, start=1)
+            plan_step_line(number, depends=step_dependence(number, depends))
+            for number, _ in enumerate(steps, start=1)
         ]
     )
     plan_path = os.path.join(base, "approved-plan.md")
@@ -245,6 +259,7 @@ def open_plan(run, base, check_argv, area, questions, steps):
         "steps": sealed,
         "goalSha256": hashlib.sha256(goal).hexdigest(),
         "dispatch": derived_dispatch(plan),
+        "dispatches": step_dispatches(plan),
     }
     coverage_of(run, ctx)
     return ctx
@@ -5498,3 +5513,289 @@ def test_the_sealed_request_derives_the_dispatch_from_the_plan_bytes(run, tmp_pa
         "T38: the twin step carries " + repr(repeated["steps"][0])
     )
     assert output == line, "T38: the twin opening printed " + repr(output)
+
+
+def test_a_step_opens_only_after_every_dependency_is_committed(run, tmp_path):
+    """atelier workflow T39: a step opens only after every dependency is committed"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "1"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T39: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # The step that depends on step 1 never opens while that commit receipt is missing.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-1")
+    assert status == 1, "T39: the dependent step exited " + str(status) + ": " + repr(output)
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T39: the dependent step carries " + repr(printed_code(output))
+    )
+    assert "commit receipt of step 1" in json.loads(output)["reason"], (
+        "T39: the dependent step reasons " + repr(json.loads(output)["reason"])
+    )
+    assert document_of(ctx["run"])["attempts"]["implementation"] == 0, (
+        "T39: the refused step opened an attempt: " + repr(document_of(ctx["run"])["attempts"])
+    )
+
+    # Step 1 opens, is recorded, guarded and committed.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-2")
+    assert status == 0, "T39: the first step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        staged_report(ctx, 1),
+        request_id="I-3",
+    )
+    assert status == 0, "T39: the report of the first step exited " + str(status) + ": " + repr(output)
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, "T39: the guard of the first step exited " + str(status) + ": " + repr(output)
+    committed = commit_attempt(run, ctx, "WF-COMMIT-S1")
+
+    # With the commit receipt of its dependency sealed, the dependent step opens.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-4")
+    assert status == 0, "T39: the dependent step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert output == ctx["dispatches"][1], "T39: the dependent step printed " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["attempt"]["baseHead"] == committed, (
+        "T39: the dependent step measures from " + repr(document["attempt"]["baseHead"])
+    )
+    assert document["attempt"]["steps"][0]["number"] == 2, (
+        "T39: the dependent attempt sealed " + repr(document["attempt"]["steps"])
+    )
+    assert document["attempt"]["steps"][0]["dependsOn"] == [1], (
+        "T39: the dependent step carries " + repr(document["attempt"]["steps"][0])
+    )
+
+
+def test_two_independent_steps_open_in_the_same_turn(run, tmp_path):
+    """atelier workflow T40: two independent steps open in the same turn"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T40: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # The first step opens the attempt the run holds.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, "T40: the first step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert output == ctx["dispatches"][0], "T40: the first step printed " + repr(output)
+
+    # The second one opens on the same attempt: no dependency holds it back and its own dispatch is sealed.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
+    assert status == 0, "T40: the second step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert output == ctx["dispatches"][1], "T40: the second step printed " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["attempts"]["implementation"] == 1, (
+        "T40: the two steps opened " + repr(document["attempts"]["implementation"]) + " attempt(s)"
+    )
+    attempt = document["attempt"]
+    assert [row["number"] for row in attempt["steps"]] == [1, 2], (
+        "T40: the attempt seals " + repr(attempt["steps"])
+    )
+    assert [row["dispatchSha256"] for row in attempt["steps"]] == [
+        hashlib.sha256(line.encode("utf-8")).hexdigest() for line in ctx["dispatches"]
+    ], "T40: the sealed dispatches are " + repr(attempt["steps"])
+    assert [row["staging"]["report"] for row in attempt["steps"]] == [
+        staging_path(ctx, "step-1", "report.md"),
+        staging_path(ctx, "step-2", "report.md"),
+    ], "T40: the sealed report paths are " + repr(attempt["steps"])
+    assert document["state"] == "implementation-open", (
+        "T40: the two steps left " + repr(document["state"])
+    )
+
+
+def test_a_step_whose_paths_overlap_an_open_attempt_waits_for_another_batch(run, tmp_path):
+    """atelier workflow T41: a step whose paths overlap an open attempt waits for another batch"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src",), ("src",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T41: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+
+    # The first step opens the attempt and the second one overlaps the paths it sealed.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, "T41: the first step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
+    assert status == 1, "T41: the overlapping step exited " + str(status) + ": " + repr(output)
+    assert printed_code(output) == "STEP_OVERLAP", (
+        "T41: the overlapping step carries " + repr(printed_code(output))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", (
+        "T41: the refused step left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1], (
+        "T41: the refused step sealed " + repr(document["attempt"]["steps"])
+    )
+    assert document["attempts"]["implementation"] == 1, (
+        "T41: the refused step opened " + repr(document["attempts"]["implementation"]) + " attempt(s)"
+    )
+
+    # Its own batch takes it once the overlapping attempt is committed.
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        staged_report(ctx, 1),
+        request_id="I-3",
+    )
+    assert status == 0, "T41: the report of the first step exited " + str(status) + ": " + repr(output)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, "T41: the guard of the first step exited " + str(status) + ": " + repr(output)
+    commit_attempt(run, ctx, "WF-COMMIT-S1")
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-4")
+    assert status == 0, "T41: the second batch exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    document = document_of(ctx["run"])
+    assert [row["number"] for row in document["attempt"]["steps"]] == [2], (
+        "T41: the second batch sealed " + repr(document["attempt"]["steps"])
+    )
+
+
+def test_a_batch_attempt_commits_one_step_at_a_time(run, tmp_path):
+    """atelier workflow T42: a batch attempt commits one step at a time"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T42: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, "T42: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+
+    # Each step seals its own report where its opening staged it.
+    reports = []
+    for number in (1, 2):
+        staged = staged_report(ctx, number)
+        reports.append(hashlib.sha256(read_bytes(staged)).hexdigest())
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged,
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T42: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+    document = document_of(ctx["run"])
+    assert [row.get("reportSha256") for row in document["attempt"]["steps"]] == reports, (
+        "T42: the sealed report hashes are " + repr(document["attempt"]["steps"])
+    )
+    assert document["state"] == "implementation-recorded", (
+        "T42: the recorded batch left " + repr(document["state"])
+    )
+
+    # The guard measures the union of the paths the two steps declare.
+    for name in ("one.py", "two.py"):
+        with open(os.path.join(ctx["repo"], "src", name), "w", encoding="utf-8") as handle:
+            handle.write("def " + name[: -len(".py")] + "():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, "T42: the guard exited " + str(status) + ": " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["attempt"]["tree"]["paths"] == ["src/one.py", "src/two.py"], (
+        "T42: the guarded batch sealed " + repr(document["attempt"]["tree"])
+    )
+
+    # The first commit takes the paths of step 1 and nothing else.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", request_id="WF-COMMIT-S1"
+    )
+    assert status == 0, "T42: the commit of step 1 exited " + str(status) + ": " + repr(output)
+    first = git(ctx["repo"], "rev-parse", "HEAD")
+    assert git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", first) == "src/one.py", (
+        "T42: the first commit holds "
+        + repr(git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", first))
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert attempt["steps"][0]["commitReceipt"] == "WF-COMMIT-S1", (
+        "T42: the first receipt is " + repr(attempt["steps"][0])
+    )
+    assert attempt["steps"][0]["commitHead"] == first, (
+        "T42: the first head is " + repr(attempt["steps"][0])
+    )
+    assert attempt["steps"][1].get("commitReceipt") is None, (
+        "T42: the second step carries " + repr(attempt["steps"][1])
+    )
+    assert attempt.get("commitReceipt") is None, (
+        "T42: the half committed batch carries " + repr(attempt.get("commitReceipt"))
+    )
+    assert document["state"] == "guarded", "T42: the first commit left " + repr(document["state"])
+
+    # The second commit takes the rest of the batch and closes the attempt.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", request_id="WF-COMMIT-S2"
+    )
+    assert status == 0, "T42: the commit of step 2 exited " + str(status) + ": " + repr(output)
+    second = git(ctx["repo"], "rev-parse", "HEAD")
+    assert second != first, "T42: the second commit left the head at " + repr(second)
+    assert git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", second) == "src/two.py", (
+        "T42: the second commit holds "
+        + repr(git(ctx["repo"], "diff-tree", "--no-commit-id", "--name-only", "-r", second))
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert attempt["steps"][1]["commitReceipt"] == "WF-COMMIT-S2", (
+        "T42: the second receipt is " + repr(attempt["steps"][1])
+    )
+    assert attempt["steps"][1]["commitHead"] == second, (
+        "T42: the second head is " + repr(attempt["steps"][1])
+    )
+    assert attempt["commitReceipt"] == "WF-COMMIT-S2" and attempt["commitHead"] == second, (
+        "T42: the closed batch carries " + repr(attempt)
+    )
+    assert document["repo"]["head"] == second, (
+        "T42: the run head is " + repr(document["repo"]["head"])
+    )
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "2", (
+        "T42: the batch left "
+        + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
+        + " commits"
+    )

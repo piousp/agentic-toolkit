@@ -281,6 +281,8 @@ REVIEW_DIR = "review"
 
 REFACTOR_DIR = "refactor"
 
+IMPLEMENTATION_KIND: str = "implementation"
+
 REFACTOR_KIND: str = "refactor"
 
 REFACTOR_CANDIDATES_FILE = "refactor-candidates.json"
@@ -1622,6 +1624,49 @@ def current_step_number(document: Mapping[str, Any]) -> Optional[int]:
     return number
 
 
+def sealed_step_numbers(document: Mapping[str, Any]) -> Tuple[int, ...]:
+    """Return the number of every step the open attempt seals, in the order it sealed them."""
+    attempt = document.get("attempt")
+    steps = attempt.get("steps") if _is_record(attempt) else None
+    if not isinstance(steps, list):
+        return ()
+    return tuple(
+        row["number"] for row in steps if _is_record(row) and _is_integer(row.get("number"))
+    )
+
+
+def committed_step_numbers(document: Mapping[str, Any]) -> Tuple[int, ...]:
+    """Return the number of every step of the plan that carries its commit receipt."""
+    numbers: List[int] = []
+    for attempt in (sealed_attempt(document, IMPLEMENTATION_KIND), document.get("attempt")):
+        if not _is_record(attempt) or attempt.get("kind") != IMPLEMENTATION_KIND:
+            continue
+        steps = attempt.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for row in steps:
+            if not _is_record(row) or not row.get("commitReceipt"):
+                continue
+            number = row.get("number")
+            if _is_integer(number) and number not in numbers:
+                numbers.append(number)
+    return tuple(sorted(numbers))
+
+
+def step_allowed_paths(step: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the allowed paths one sealed step of the plan or of an attempt declares."""
+    ticket = step.get("ticket")
+    return repository_paths(ticket.get("allowedPaths") if _is_record(ticket) else None)
+
+
+def step_dependencies(step: Mapping[str, Any]) -> Tuple[int, ...]:
+    """Return the steps one sealed step of the plan declares it depends on."""
+    depends = step.get("dependsOn")
+    if not isinstance(depends, (list, tuple)):
+        return ()
+    return tuple(number for number in depends if _is_integer(number))
+
+
 def sealed_steps(
     document: Mapping[str, Any]
 ) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
@@ -1724,6 +1769,19 @@ def open_document(run_dir: str) -> Union[Pass[Dict[str, Any]], Outcome]:
     return Pass(current.value)
 
 
+def promoted_attempt(previous: Any, sealed: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the record the run seals, keeping the steps the record of its kind already committed."""
+    if not _is_record(previous):
+        return sealed
+    kept = previous.get("steps")
+    fresh = sealed.get("steps")
+    if not isinstance(kept, list) or not isinstance(fresh, list):
+        return sealed
+    numbers = set(row.get("number") for row in fresh if _is_record(row))
+    earlier = [row for row in kept if _is_record(row) and row.get("number") not in numbers]
+    return dict(sealed, steps=earlier + list(fresh))
+
+
 def commit_transition(
     run_dir: str,
     document: Mapping[str, Any],
@@ -1754,7 +1812,7 @@ def commit_transition(
             and bool(sealed.get("commitReceipt"))
         ):
             records = dict(document.get("sealedAttempts") or {})
-            records[sealed["kind"]] = sealed
+            records[sealed["kind"]] = promoted_attempt(records.get(sealed["kind"]), sealed)
             updated["sealedAttempts"] = records
     receipt = build_receipt(
         request_id,
@@ -1993,8 +2051,8 @@ def implement_start_locked(
                 request_id,
                 payload_sha256,
                 "implement-start",
-                "INVALID_TRANSITION",
-                stopped,
+                stopped.code,
+                stopped.detail,
                 created_at,
             )
         if plan_questions_pending(document):
@@ -2035,21 +2093,31 @@ def implement_start_locked(
             "HEAD is " + measured.value.head + ", step " + str(step_number) + " opens on " + expected_head,
             created_at,
         )
-    attempts = dict(document["attempts"])
-    attempts["implementation"] += 1
-    number = attempts["implementation"]
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
     report_path = staged_step_report(run_dir, step["number"])
     os.makedirs(os.path.dirname(report_path), exist_ok=True)
-    attempt = attempt_document(
-        "implementation",
-        number,
-        measured.value.head,
-        dispatch,
-        step["seam"],
-        [dict(attempt_step(step), staging={"report": report_path})],
-        created_at,
-    )
+    record = dict(attempt_step(step), staging={"report": report_path})
+    held = document.get("attempt")
+    if document["state"] in ("implementation-open", "implementation-recorded") and _is_record(held):
+        attempts = dict(document["attempts"])
+        number = held.get("number")
+        attempt = dict(held)
+        attempt["steps"] = list(held.get("steps") or []) + [record]
+        detail = "step " + str(step["number"]) + " was sealed in the attempt the run holds"
+    else:
+        attempts = dict(document["attempts"])
+        attempts["implementation"] += 1
+        number = attempts["implementation"]
+        attempt = attempt_document(
+            IMPLEMENTATION_KIND,
+            number,
+            measured.value.head,
+            dispatch,
+            step["seam"],
+            [record],
+            created_at,
+        )
+        detail = "step " + str(step["number"]) + " was opened and its dispatch sealed"
     commit_transition(
         run_dir,
         document,
@@ -2060,45 +2128,103 @@ def implement_start_locked(
         "advanced",
         None,
         None,
-        "step " + str(step["number"]) + " was opened and its dispatch sealed",
+        detail,
         repository_paths(ticket.get("allowedPaths")),
         created_at,
         updates={"attempts": attempts, "attempt": attempt},
-        attempt_ref={"kind": "implementation", "attempt": number},
+        attempt_ref={"kind": IMPLEMENTATION_KIND, "attempt": number},
     )
     return Outcome(0, dispatch)
 
 
-def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[str]:
-    """Return why the named step may not open now, or None when the loop edge admits it."""
-    if document["state"] not in ("baselined", "guarded"):
-        return (
-            "the implementation opens from baselined or guarded, the run is " + document["state"]
+def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[Failure]:
+    """Return why the named step may not open now, or None when the plan admits it."""
+    if document["state"] not in (
+        "baselined",
+        "guarded",
+        "implementation-open",
+        "implementation-recorded",
+    ):
+        return Failure(
+            "INVALID_TRANSITION",
+            "the implementation opens from baselined, guarded, implementation-open or "
+            "implementation-recorded, the run is "
+            + document["state"],
         )
-    expected = document["attempts"]["implementation"] + 1
-    if step_number != expected:
-        return (
-            "the sealed plan opens its steps in order: step "
-            + str(expected)
-            + " is the next one and the request names step "
-            + str(step_number)
-        )
-    if step_number > sealed_plan_length(document):
-        return (
+    if step_number < 1 or step_number > sealed_plan_length(document):
+        return Failure(
+            "INVALID_TRANSITION",
             "the sealed plan holds "
             + str(sealed_plan_length(document))
             + " steps and the request names step "
-            + str(step_number)
+            + str(step_number),
         )
-    previous = document.get("attempt")
-    if step_number > 1 and not (_is_record(previous) and previous.get("commitReceipt")):
-        return (
+    sealed = sealed_step(document, step_number)
+    if isinstance(sealed, Failure):
+        return Failure(sealed.code, sealed.detail)
+    step = sealed.value
+    if step_number in sealed_step_numbers(document):
+        return Failure(
+            "INVALID_TRANSITION",
             "step "
             + str(step_number)
-            + " opens after the commit receipt of step "
-            + str(step_number - 1)
-            + ", and the last attempt carries none"
+            + " is already sealed in the attempt the run holds",
         )
+    committed = committed_step_numbers(document)
+    if step_number in committed:
+        return Failure(
+            "INVALID_TRANSITION",
+            "step " + str(step_number) + " already carries its commit receipt",
+        )
+    missing = tuple(number for number in step_dependencies(step) if number not in committed)
+    if missing:
+        return Failure(
+            "INVALID_TRANSITION",
+            "step "
+            + str(step_number)
+            + " opens after the commit receipt of "
+            + ", ".join("step " + str(number) for number in missing)
+            + ", and the run carries none",
+        )
+    attempt = document.get("attempt")
+    if document["state"] in ("implementation-open", "implementation-recorded"):
+        overlap = overlapping_step(attempt, step)
+        if overlap is not None:
+            return Failure(
+                "STEP_OVERLAP",
+                "step "
+                + str(step_number)
+                + " declares the paths step "
+                + str(overlap.get("number"))
+                + " already sealed in the attempt, and the batch takes disjoint steps only",
+            )
+    elif _is_record(attempt) and not attempt.get("commitReceipt"):
+        return Failure(
+            "INVALID_TRANSITION",
+            "the attempt the run holds is guarded and carries no commit receipt yet, so no "
+            "step joins it",
+        )
+    return None
+
+
+def overlapping_step(
+    attempt: Any, step: Mapping[str, Any]
+) -> Optional[Mapping[str, Any]]:
+    """Return the step of the attempt whose sealed paths overlap the given step, or None."""
+    if not _is_record(attempt):
+        return None
+    steps = attempt.get("steps")
+    if not isinstance(steps, list):
+        return None
+    declared = step_allowed_paths(step)
+    for row in steps:
+        if not _is_record(row):
+            continue
+        other = step_allowed_paths(row)
+        if any(contained_in(path, other) for path in declared) or any(
+            contained_in(path, declared) for path in other
+        ):
+            return row
     return None
 
 
@@ -2182,7 +2308,7 @@ def implement_record_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] != "implementation-open":
+    if document["state"] not in ("implementation-open", "implementation-recorded"):
         return reject_transition(
             run_dir,
             document,
@@ -2190,13 +2316,14 @@ def implement_record_locked(
             payload_sha256,
             "implement-record",
             "INVALID_TRANSITION",
-            "the report is recorded from implementation-open, the run is " + document["state"],
+            "the report is recorded from implementation-open or implementation-recorded, the run is "
+            + document["state"],
             created_at,
         )
     attempt = document["attempt"]
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the open run carries no attempt")
-    if current_step_number(document) != step_number:
+    if step_number not in sealed_step_numbers(document):
         return reject_transition(
             run_dir,
             document,
@@ -2204,8 +2331,8 @@ def implement_record_locked(
             payload_sha256,
             "implement-record",
             "INVALID_TRANSITION",
-            "the open attempt seals step "
-            + str(current_step_number(document))
+            "the open attempt seals "
+            + ", ".join("step " + str(number) for number in sealed_step_numbers(document))
             + " and the report names step "
             + str(step_number),
             created_at,
@@ -2225,22 +2352,36 @@ def implement_record_locked(
         )
     sealed = dict(attempt)
     sealed["reportSha256s"] = list(attempt.get("reportSha256s", [])) + [report_sha256]
+    sealed["steps"] = [
+        dict(row, reportSha256=report_sha256)
+        if _is_record(row) and row.get("number") == step_number
+        else row
+        for row in attempt.get("steps") or []
+    ]
     return commit_transition(
         run_dir,
         document,
         request_id,
         payload_sha256,
         "implement-record",
-        "implementation-recorded",
+        "implementation-recorded" if attempt_reported(sealed) else "implementation-open",
         "advanced",
         None,
         None,
-        "the closed S7 report of the step was sealed with its hash",
+        "the closed S7 report of step " + str(step_number) + " was sealed with its hash",
         (),
         created_at,
         updates={"attempt": sealed},
         attempt_ref={"kind": attempt.get("kind"), "attempt": attempt.get("number")},
     )
+
+
+def attempt_reported(attempt: Mapping[str, Any]) -> bool:
+    """Return whether the attempt carries the sealed report of every step it holds."""
+    steps = attempt.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    return all(_is_record(row) and isinstance(row.get("reportSha256"), str) for row in steps)
 
 
 def step_ticket(document: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
@@ -2783,7 +2924,8 @@ def refactor_open_locked(
             attempt_ref=attempt_ref(attempt),
         )
     sealed_steps = sealed_plan_length(document)
-    if document["attempts"]["implementation"] < sealed_steps:
+    committed_steps = len(committed_step_numbers(document))
+    if committed_steps < sealed_steps:
         return reject_transition(
             run_dir,
             document,
@@ -2792,10 +2934,10 @@ def refactor_open_locked(
             "refactor-open",
             "INVALID_TRANSITION",
             "the refactor stage opens after every sealed step was committed: "
-            + str(document["attempts"]["implementation"])
+            + str(committed_steps)
             + " of "
             + str(sealed_steps)
-            + " steps were opened",
+            + " steps were committed",
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
@@ -3166,7 +3308,8 @@ def review_start_locked(
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the guarded run carries no attempt")
     sealed_steps = sealed_plan_length(document)
-    if document["attempts"]["implementation"] < sealed_steps:
+    committed_steps = len(committed_step_numbers(document))
+    if committed_steps < sealed_steps:
         return reject_transition(
             run_dir,
             document,
@@ -3175,10 +3318,10 @@ def review_start_locked(
             "review-start",
             "INVALID_TRANSITION",
             "the review opens after every sealed step was committed: "
-            + str(document["attempts"]["implementation"])
+            + str(committed_steps)
             + " of "
             + str(sealed_steps)
-            + " steps were opened",
+            + " steps were committed",
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
@@ -8942,16 +9085,19 @@ def commit_descriptor(title: str) -> str:
     return (cut[:space] if space > 0 else cut).strip()
 
 
-def commit_message(document: Mapping[str, Any], request_id: str) -> str:
+def commit_message(
+    document: Mapping[str, Any], request_id: str, number: Optional[int] = None
+) -> str:
     """Return the subject of the direct commit: its step, its descriptor and the request marker."""
-    sealed = sealed_step(document)
+    wanted = current_step_number(document) if number is None else number
+    sealed = sealed_step(document, wanted)
     action = ""
     if isinstance(sealed, Pass):
         entry = sealed.value.get("action")
         action = entry if isinstance(entry, str) else ""
     return (
         "atelier: step "
-        + str(current_step_number(document))
+        + str(wanted)
         + " "
         + (commit_descriptor(action) or "the approved step")
         + " ["
@@ -9008,9 +9154,14 @@ def remeasured_tree(
     ticket = attempt_ticket(attempt)
     if isinstance(ticket, Failure):
         return Failure(ticket.code, ticket.detail)
+    sealed = attempt.get("tree")
+    head = sealed.get("head") if _is_record(sealed) else None
     measured = evaluate_workspace(
         WorkspaceInput(
-            WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            WorkspaceRecord(
+                document["repo"]["branch"],
+                head if isinstance(head, str) else attempt["baseHead"],
+            ),
             attempt["baseHead"],
             BaselineEvidence(ticket.value.check.argv, Exit(0)),
         ),
@@ -9057,8 +9208,55 @@ def moved_tree_detail(
     return None
 
 
-def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
-    """Return the guard of the direct commit: the guarded state and the tree the attempt sealed."""
+def commit_step(
+    attempt: Mapping[str, Any], step_number: Optional[int]
+) -> Union[Pass[Optional[Mapping[str, Any]]], Failure]:
+    """Return the step of the attempt one commit takes, or the rejection that refuses it."""
+    steps = [row for row in attempt.get("steps") or [] if _is_record(row)]
+    if not steps:
+        return Failure("INVALID_TRANSITION", "the attempt sealed no step to commit")
+    if step_number is None:
+        if attempt.get("kind") != IMPLEMENTATION_KIND:
+            return Pass(None)
+        if len(steps) > 1:
+            return Failure(
+                "INVALID_TRANSITION",
+                "the attempt seals "
+                + str(len(steps))
+                + " steps and the commit names none: --step names the one it commits",
+            )
+        return Pass(steps[0])
+    for row in steps:
+        if row.get("number") != step_number:
+            continue
+        if row.get("commitReceipt"):
+            return Failure(
+                "INVALID_TRANSITION",
+                "step " + str(step_number) + " already carries its commit receipt",
+            )
+        return Pass(row)
+    return Failure(
+        "INVALID_TRANSITION",
+        "the attempt seals "
+        + ", ".join("step " + str(row.get("number")) for row in steps)
+        + " and the commit names step "
+        + str(step_number),
+    )
+
+
+def step_commit_paths(tree: Mapping[str, Any], step: Optional[Mapping[str, Any]]) -> Tuple[str, ...]:
+    """Return the measured paths one step of the attempt is committed on."""
+    paths = tuple(path for path in tree.get("paths") or [] if isinstance(path, str))
+    if step is None:
+        return paths
+    declared = step_allowed_paths(step)
+    return tuple(path for path in paths if contained_in(path, declared))
+
+
+def commit_guard(
+    document: Mapping[str, Any], git: GitRunner, step_number: Optional[int]
+) -> OperationGuard:
+    """Return the guard of the direct commit: the guarded state, the sealed tree and the step."""
     if document["state"] != "guarded":
         return operation_guard(
             (
@@ -9073,7 +9271,7 @@ def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
         )
     attempt = document["attempt"]
     tree = attempt.get("tree") if _is_record(attempt) else None
-    if not _is_record(tree) or current_step_number(document) is None:
+    if not _is_record(tree) or not sealed_step_numbers(document):
         return operation_guard(
             (
                 GuardCheckEntry(
@@ -9083,6 +9281,11 @@ def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
                 ),
             ),
             {},
+        )
+    step = commit_step(attempt, step_number)
+    if isinstance(step, Failure):
+        return operation_guard(
+            (GuardCheckEntry("step", "failed", step.code + ": " + step.detail),), {}
         )
     measured = remeasured_tree(document, git)
     if isinstance(measured, Failure):
@@ -9094,7 +9297,7 @@ def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
         return operation_guard(
             (GuardCheckEntry("tree", "failed", "WORKSPACE_MISMATCH: " + moved),), {}
         )
-    paths = tuple(measured.value["paths"])
+    paths = step_commit_paths(measured.value, step.value)
     if not paths:
         return operation_guard(
             (
@@ -9114,29 +9317,43 @@ def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
                 + " measured path(s) are the ones the guard sealed",
             ),
         ),
-        measured.value,
+        {
+            "paths": list(paths),
+            "tree": dict(measured.value),
+            "step": step.value.get("number") if step.value is not None else None,
+        },
     )
 
 
 def command_commit(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: Optional[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
-    """Commit the measured paths of the guarded attempt, without asking any model."""
+    """Commit the measured paths of one step of the guarded attempt, without asking any model."""
     return with_lock(
         run_dir,
-        lambda directory: commit_locked(directory, request_id, expected_revision, created_at),
+        lambda directory: commit_locked(
+            directory, step_number, request_id, expected_revision, created_at
+        ),
     )
 
 
 def commit_locked(
-    run_dir: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str,
+    step_number: Optional[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
 ) -> Outcome:
     """Commit one guarded attempt under the lock, or return the rejection that stops it."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    payload_sha256 = request_payload("commit", {})
+    payload_sha256 = request_payload("commit", {"step": step_number})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "commit", created_at
     )
@@ -9146,7 +9363,7 @@ def commit_locked(
         return Outcome(0, planned.value)
     repo_dir = document["repo"]["dir"]
     git = SubprocessGitRunner(repo_dir)
-    guard = commit_guard(document, git)
+    guard = commit_guard(document, git, step_number)
     guard_doc = guard_document(guard, "commit")
     attempt = document["attempt"] if _is_record(document["attempt"]) else {}
     reference = attempt_ref(attempt) if attempt else None
@@ -9165,7 +9382,9 @@ def commit_locked(
             paths=paths,
             attempt_ref=reference,
         )
-    committed = commit_paths(git, paths, commit_message(document, request_id))
+    committed = commit_paths(
+        git, paths, commit_message(document, request_id, guard.frozen.get("step"))
+    )
     if isinstance(committed, Failure):
         return reject_transition(
             run_dir,
@@ -9182,13 +9401,21 @@ def commit_locked(
         )
     head = committed.value
     status = repository_status(git)
-    tree = dict(guard.frozen)
+    tree = dict(guard.frozen.get("tree") or {})
     tree["head"] = head
     tree["clean"] = isinstance(status, Pass) and status.value == ""
+    step = guard.frozen.get("step")
     sealed = dict(attempt)
-    sealed["commitReceipt"] = request_id
-    sealed["commitHead"] = head
     sealed["tree"] = tree
+    sealed["steps"] = [
+        dict(row, commitReceipt=request_id, commitHead=head)
+        if _is_record(row) and (step is None or row.get("number") == step)
+        else row
+        for row in attempt.get("steps") or []
+    ]
+    if all(_is_record(row) and row.get("commitReceipt") for row in sealed["steps"]):
+        sealed["commitReceipt"] = request_id
+        sealed["commitHead"] = head
     repository = dict(document["repo"])
     repository["head"] = head
     return commit_transition(
@@ -10017,6 +10244,7 @@ def build_parser() -> argparse.ArgumentParser:
     commit_command = commands.add_parser(
         "commit", help="commit the measured paths of the guarded attempt without asking any model"
     )
+    commit_command.add_argument("--step", required=False, type=int, dest="step_number")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
         "operation-open", help="open one guarded operation and freeze what the seat sees"
@@ -10229,6 +10457,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "commit":
             outcome = command_commit(
                 arguments.run_dir,
+                arguments.step_number,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

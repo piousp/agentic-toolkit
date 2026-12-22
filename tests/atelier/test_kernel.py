@@ -10,9 +10,9 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary and its 30 codes"""
-    # The two families as they are specified apart from the module: the 30 domain
-    # codes, the three additions among them, and the 4 protocol codes.
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 31 codes"""
+    # The two families as they are specified apart from the module: the 31 domain
+    # codes, the four additions among them, and the 4 protocol codes.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
         "ATTEMPT_IN_FLIGHT",
@@ -39,6 +39,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "REVIEW_BLOCKED",
         "RUN_COMPLETED",
         "SCHEMA_UNSUPPORTED",
+        "STEP_OVERLAP",
         "TICKET_INVALID",
         "TICKET_OUTSIDE_GOAL",
         "TOOL_ENV_MISSING",

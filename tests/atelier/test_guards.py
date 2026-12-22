@@ -1,13 +1,21 @@
 """Cases for the objective guards of pablo-atelier."""
 
 import hashlib
+import json
 import os
 import time
 
 from atelier.helpers import git, script
 from atelier.test_operation import operation_environment
 from atelier.test_run import dispatched, guard_attempt, open_run, write_step
-from atelier.test_workflow import baseline_of, document_of
+from atelier.test_workflow import (
+    baseline_of,
+    change,
+    document_of,
+    open_plan,
+    printed_code,
+    staged_report,
+)
 
 kernel = script("atelier_kernel")
 
@@ -622,4 +630,75 @@ def test_the_attempt_check_runs_once_and_the_receipt_names_its_tree(run, tmp_pat
     )
     assert tree["clean"] is False, (
         "T18: the tree the uncommitted attempt was measured on is " + repr(tree["clean"])
+    )
+
+
+def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_path):
+    """atelier guards T43: the batch attempt is measured against the union of its steps"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T43: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T43: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T43: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+
+    # A change on a path the union covers never leaves the batch.
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 1\n")
+    outside = os.path.join(ctx["repo"], "src", "three.py")
+    with open(outside, "w", encoding="utf-8") as handle:
+        handle.write("def three():\n    return 3\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 1, "T43: the guard over the offender exited " + str(status) + ": " + repr(output)
+    assert printed_code(output) == "DIFF_OUTSIDE_PATHS", (
+        "T43: the offender carries " + repr(printed_code(output))
+    )
+    assert json.loads(output)["paths"] == ["src/three.py"], (
+        "T43: the offender blames " + repr(json.loads(output)["paths"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T43: the refused guard left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
+        "T43: the refused guard left the attempt sealing " + repr(document["attempt"]["steps"])
+    )
+
+    # Without the offender the same batch passes on the path of one of its two steps.
+    os.remove(outside)
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    assert status == 0, "T43: the union guard exited " + str(status) + ": " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["attempt"]["paths"] == ["src/one.py"], (
+        "T43: the union guard measured " + repr(document["attempt"]["paths"])
+    )
+    assert document["attempt"]["tree"]["paths"] == ["src/one.py"], (
+        "T43: the union guard sealed " + repr(document["attempt"]["tree"])
     )
