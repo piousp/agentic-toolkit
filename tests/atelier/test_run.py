@@ -6,13 +6,11 @@ import os
 
 from atelier.helpers import FIXTURES, git
 from atelier.test_operation import (
-    allowing,
     answer,
     code_of,
     commit,
     decide,
-    execute,
-    open_commit,
+    open_run as operation_open_run,
     operation_environment,
     response_file,
     review_work,
@@ -129,13 +127,9 @@ def guard_attempt(run, ctx, request_id="G-1"):
 
 
 def commit_step(run, ctx, name="allow.json"):
-    """The mandatory commit of the guarded attempt, allowed by a response file."""
-    status, output, error = open_commit(run, ctx, request_id="C-1")
-    assert status == 0, "operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = decide(run, ctx, "C-1", allowing(ctx["base"], name, "C-1"), request_id="C-2")
-    assert status == 0, "operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = execute(run, ctx, request_id="C-3")
-    assert status == 0, "operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    """Commit the measured paths of the guarded attempt, without asking any model."""
+    status, output, error = change(run, ctx["run"], "commit", request_id="C-1")
+    assert status == 0, "commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     return git(ctx["repo"], "rev-parse", "HEAD")
 
 
@@ -191,9 +185,7 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
         "implement-start",
         "implement-record",
         "guard",
-        "operation-open",
-        "operation-decide",
-        "operation-execute",
+        "commit",
         "refactor-open",
         "refactor-detect",
         "review-start",
@@ -208,23 +200,21 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
     assert document["approvedPlanSha256"] == ctx["planSha256"], (
         "T53: the run bound the plan " + repr(document["approvedPlanSha256"])
     )
-    executed = document["receipts"][8]
-    assert executed["operation"]["kind"] == "commit", (
-        "T53: the commit receipt is " + repr(executed["operation"])
+    executed = document["receipts"][6]
+    assert executed["requested"] == "commit" and executed["code"] is None, (
+        "T53: the commit receipt is " + repr(executed)
     )
-    assert executed["operation"]["status"] == "executed", (
-        "T53: the commit status is " + repr(executed["operation"]["status"])
+    assert executed["decision"] is None and executed["operation"] is None, (
+        "T53: the commit receipt carries " + repr(executed)
     )
-    assert document["receipts"][7]["decision"]["votes"] == {
-        "C-1": {"label": "allow", "probability": 0.95}
-    }, (
-        "T53: the commit vote is " + repr(document["receipts"][7]["decision"]["votes"])
+    assert executed["guard"]["name"] == "commit" and executed["guard"]["status"] == "passed", (
+        "T53: the commit guard is " + repr(executed["guard"])
     )
     assert executed["paths"] == ["src/example.py"], "T53: the committed paths are " + repr(executed["paths"])
     assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
         "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s"))
     )
-    gate = document["receipts"][12]["guard"]
+    gate = document["receipts"][10]["guard"]
     assert gate["name"] == "review-gate" and gate["status"] == "passed", (
         "T53: the review gate is " + repr(gate)
     )
@@ -399,17 +389,7 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
     resumed(committed, "T54: the second status read")
     for command, arguments, request_id in (
         ("guard", ("--scope", "attempt"), "G-1"),
-        (
-            "operation-open",
-            ("--kind", "commit"),
-            "C-1",
-        ),
-        (
-            "operation-decide",
-            ("--pass", "1", "--response-file", allowing(ctx["base"], "t54-allow.json", "C-1")),
-            "C-2",
-        ),
-        ("operation-execute", (), "C-3"),
+        ("commit", (), "C-1"),
     ):
         status, output, error = call(
             run,
@@ -516,30 +496,28 @@ def test_a_change_outside_the_approved_paths_never_reaches_a_successful_final_st
         document["attempts"]["review"]
     )
 
-    # The offender goes, the attempt passes its guards and the seat allows the mandatory commit.
+    # The offender goes and the attempt passes its guards, so the commit is admitted.
     os.remove(outside)
     status, output, error = guard_attempt(run, ctx, "G-2")
     assert status == 0, "T55: the clean guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = open_commit(run, ctx, request_id="C-1")
-    assert status == 0, "T55: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = decide(run, ctx, "C-1", allowing(ctx["base"], "t55-allow.json", "C-1"), request_id="C-2")
-    assert status == 0, "T55: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
 
-    # The offender comes back: the stored allow never commits it.
+    # The offender comes back: the commit never takes a tree the guard did not seal.
     write_outside(ctx)
-    status, output, error = execute(run, ctx, request_id="C-3")
-    assert status == 1, "T55: the execute over the offender exited " + str(status) + ": " + repr(output)
-    assert code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the allowed commit carries " + repr(code_of(output))
-    document = document_of(ctx["run"])
-    assert document["state"] == "guarded", "T55: the allowed commit left " + repr(document["state"])
-    assert document["pendingOperation"]["result"] is None, "T55: the allowed commit recorded " + repr(
-        document["pendingOperation"]["result"]
+    status, output, error = change(run, ctx["run"], "commit", request_id="C-1")
+    assert status == 1, "T55: the commit over the offender exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "WORKSPACE_MISMATCH", "T55: the commit over the offender carries " + repr(
+        code_of(output)
     )
-    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the allowed commit ran anyway"
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T55: the refused commit left " + repr(document["state"])
+    assert document["attempt"]["commitReceipt"] is None, "T55: the refused commit registered " + repr(
+        document["attempt"]["commitReceipt"]
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the refused commit ran anyway"
 
-    # With the offender gone the same approved commit runs once.
+    # With the offender gone the same commit runs once.
     os.remove(outside)
-    status, output, error = execute(run, ctx, request_id="C-4")
+    status, output, error = change(run, ctx["run"], "commit", request_id="C-2")
     assert status == 0, "T55: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     committed = git(ctx["repo"], "rev-parse", "HEAD")
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
@@ -614,7 +592,7 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
         ("guard", ("--scope", "attempt"), "T-1"),
         ("verify", (), "T-2"),
         ("complete", (), "T-3"),
-        ("operation-open", ("--kind", "commit"), "T-4"),
+        ("commit", (), "T-4"),
     ):
         before = document_of(ctx["run"])
         status, output, error = change(run, ctx["run"], command, *arguments, request_id=request_id)
@@ -649,25 +627,29 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
         )
 
     # A run that closed in failure refuses the same mutations, with its own verdict untouched.
-    failed = open_run(run, os.path.join(base, "failed"), run_id="run-failed")
+    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    failed = operation_open_run(
+        run,
+        os.path.join(base, "failed"),
+        allowed=("src", "notes.txt"),
+        operations=(removal,),
+    )
     status, output, error = baseline_of(run, failed)
     assert status == 0, "T56: the failed fixture baseline exited " + str(status) + ": " + repr(output)
-    dispatched(run, failed)
-    write_step(failed)
-    status, output, error = guard_attempt(run, failed)
-    assert status == 0, "T56: the failed fixture guard exited " + str(status) + ": " + repr(output) + " " + repr(
-        error
+    path = os.path.join(failed["base"], "delete.json")
+    write_json(path, removal)
+    status, output, error = change(
+        run, failed["run"], "operation-open", "--operation", path, request_id="O-1"
     )
-    status, output, error = open_commit(run, failed, request_id="C-1")
     assert status == 0, "T56: the failed fixture open exited " + str(status) + ": " + repr(output) + " " + repr(
         error
     )
     denial = response_file(
         failed["base"],
         "deny.json",
-        {"C-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))},
+        {"O-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))},
     )
-    status, output, error = decide(run, failed, "C-1", denial, request_id="C-2")
+    status, output, error = decide(run, failed, "O-1", denial, request_id="O-2")
     assert status == 1, "T56: the denial exited " + str(status) + ": " + repr(output) + " " + repr(error)
     document = document_of(failed["run"])
     assert document["state"] == "failed", "T56: the denial left " + repr(document["state"])

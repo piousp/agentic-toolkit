@@ -251,48 +251,10 @@ def baseline_of(run, ctx, request_id="B-1"):
     return change(run, ctx["run"], "baseline", request_id=request_id)
 
 
-def allowing(base, operation_id):
-    """The saved response of a seat that allows one guarded operation."""
-    path = os.path.join(base, "allow-" + operation_id + ".json")
-    write_json(
-        path,
-        {
-            "answers": {
-                operation_id: {
-                    "probabilities": {"allow": 0.95, "deny": 0.03, "uncertain": 0.02},
-                    "choice": "uncertain",
-                    "confidence": 0.5,
-                    "joint": 0.5,
-                }
-            }
-        },
-    )
-    return path
-
-
 def commit_attempt(run, ctx, operation_id):
-    """Open, allow and execute the mandatory commit of the measured attempt."""
-    status, output, error = change(
-        run, ctx["run"], "operation-open", "--kind", "commit", request_id=operation_id
-    )
-    assert status == 0, "operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "operation-decide",
-        "--pass",
-        "1",
-        "--response-file",
-        allowing(ctx["base"], operation_id),
-        request_id=operation_id + "-D",
-    )
-    assert status == 0, (
-        "operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = change(run, ctx["run"], "operation-execute", request_id=operation_id + "-X")
-    assert status == 0, (
-        "operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    """Commit the measured paths of the guarded attempt, without asking any model."""
+    status, output, error = change(run, ctx["run"], "commit", request_id=operation_id)
+    assert status == 0, "commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     return git(ctx["repo"], "rev-parse", "HEAD")
 
 
@@ -867,7 +829,7 @@ def test_a_fresh_pass_review_without_a_blocking_severity_leaves_the_review_clean
     assert document["review"]["counts"] == {
         name: 0 for name in ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT", "GAP", "QUESTION", "FYI")
     }, "T33: the review counts are " + repr(document["review"]["counts"])
-    assert document["attempts"] == {"implementation": 1, "repair": 0, "review": 1, "decision": 2}, (
+    assert document["attempts"] == {"implementation": 1, "repair": 0, "review": 1, "decision": 1}, (
         "T33: the clean review moved the counters to " + repr(document["attempts"])
     )
     assert document["verdict"] is None, "T33: the clean review closed the run as " + repr(document["verdict"])
@@ -1091,7 +1053,7 @@ def test_one_repair_gets_a_new_verdict_and_a_second_cycle_never_opens(run, tmp_p
             assert (
                 json.loads(output)["code"] == "INVALID_TRANSITION"
             ), "T36: the second repair cycle carries " + repr(json.loads(output)["code"])
-            assert document["attempts"] == {"implementation": 1, "repair": 1, "review": 2, "decision": 3}, (
+            assert document["attempts"] == {"implementation": 1, "repair": 1, "review": 2, "decision": 1}, (
                 "T36: the closed run holds the counters " + repr(document["attempts"])
             )
             assert document["verdict"] is None, (
@@ -2429,7 +2391,7 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
     # After the commit of the first step, the second one opens on an attempt of its own.
     committed = commit_attempt(run, ctx, "WF-COMMIT-S1")
     document = document_of(ctx["run"])
-    assert document["attempt"]["commitReceipt"] == "WF-COMMIT-S1-X", (
+    assert document["attempt"]["commitReceipt"] == "WF-COMMIT-S1", (
         "T187: the commit of the first step registered " + repr(document["attempt"]["commitReceipt"])
     )
     assert document["repo"]["head"] == committed, (
@@ -2494,7 +2456,7 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
         "implementation": 3,
         "repair": 0,
         "review": 0,
-        "decision": 4,
+        "decision": 1,
     }, "T187: the plan of three steps left the counters at " + repr(document["attempts"])
 
     # A fourth step is not in the sealed plan.
@@ -2688,7 +2650,7 @@ def test_one_review_round_covers_the_whole_plan_and_the_single_repair_spends_the
             assert json.loads(output)["code"] == "INVALID_TRANSITION", (
                 "T190: the second repair cycle carries " + repr(json.loads(output)["code"])
             )
-            assert document["attempts"] == {"implementation": 2, "repair": 1, "review": 2, "decision": 4}, (
+            assert document["attempts"] == {"implementation": 2, "repair": 1, "review": 2, "decision": 1}, (
                 "T190: the blocked second pass left the counters at " + repr(document["attempts"])
             )
             assert document["verdict"] is None, (
@@ -4627,7 +4589,7 @@ def test_the_run_keeps_the_sealed_attempt_of_every_kind_beside_the_open_one(run,
     )
     assert (
         implementation_attempt["kind"] == "implementation"
-        and implementation_attempt["commitReceipt"] == "WF-COMMIT-S1-X"
+        and implementation_attempt["commitReceipt"] == "WF-COMMIT-S1"
     ), "T300: the sealed implementation carries " + repr(implementation_attempt)
     repair_attempt = sealed.get("repair")
     assert isinstance(repair_attempt, dict), (
@@ -4635,11 +4597,11 @@ def test_the_run_keeps_the_sealed_attempt_of_every_kind_beside_the_open_one(run,
     )
     assert (
         repair_attempt["kind"] == "repair"
-        and repair_attempt["commitReceipt"] == "WF-COMMIT-R1-X"
+        and repair_attempt["commitReceipt"] == "WF-COMMIT-R1"
     ), "T300: the sealed repair carries " + repr(repair_attempt)
     assert (
         document["attempt"]["kind"] == "repair"
-        and document["attempt"]["commitReceipt"] == "WF-COMMIT-R1-X"
+        and document["attempt"]["commitReceipt"] == "WF-COMMIT-R1"
     ), "T300: the open attempt is " + repr(document["attempt"])
 
 
@@ -4720,7 +4682,7 @@ def test_the_sealed_implementation_keeps_the_committed_attempt_when_the_next_ste
         "T314: the run document keeps no sealed implementation attempt: " + repr(sealed)
     )
     assert (
-        sealed_implementation["commitReceipt"] == "WF-COMMIT-S1-X"
+        sealed_implementation["commitReceipt"] == "WF-COMMIT-S1"
         and sealed_implementation["commitHead"] == committed
     ), "T314: the sealed implementation carries " + repr(sealed_implementation)
     assert (
@@ -4753,7 +4715,7 @@ def test_the_sealed_implementation_keeps_the_committed_attempt_when_the_next_ste
     document = status_document(run, ctx)
     sealed = document["sealedAttempts"]["implementation"]
     assert (
-        sealed["commitReceipt"] == "WF-COMMIT-S2-X" and sealed["commitHead"] == second
+        sealed["commitReceipt"] == "WF-COMMIT-S2" and sealed["commitHead"] == second
     ), "T314: the sealed implementation carries " + repr(sealed)
 
 
@@ -4831,7 +4793,7 @@ def test_the_second_review_pass_opens_after_a_refactor_plan_that_dispatched_its_
     refactor_attempt = document["sealedAttempts"]["refactor"]
     assert (
         refactor_attempt["kind"] == "refactor"
-        and refactor_attempt["commitReceipt"] == "WF-COMMIT-F1-X"
+        and refactor_attempt["commitReceipt"] == "WF-COMMIT-F1"
     ), "T303: the sealed refactor carries " + repr(refactor_attempt)
     assert document["attempt"]["kind"] == "repair", (
         "T303: the open attempt is " + repr(document["attempt"])

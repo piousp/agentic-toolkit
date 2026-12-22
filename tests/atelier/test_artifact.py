@@ -1054,7 +1054,7 @@ def test_init_always_freezes_the_configuration_including_with_an_empty_decision_
         objective="freeze the four code defaults at init",
         intent="the environment names no decision variable",
         seam="S5 configuration",
-        operations=[{"kind": "commit", "operationId": "O-1", "message": "record the change"}],
+        operations=[{"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}],
     )
 
     status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)

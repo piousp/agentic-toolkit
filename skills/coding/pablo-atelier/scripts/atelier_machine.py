@@ -80,13 +80,16 @@ from atelier_kernel import (
     RepoIdentity,
     RunRequest,
     TICKET_KEYS,
+    TREE_IDENTITY_FIELDS,
     SubprocessCommandRunner,
     SubprocessGitRunner,
     Ticket,
     TicketCheck,
+    WorkspaceInput,
     WorkspaceRecord,
     classify_check,
     evaluate_implementation,
+    evaluate_workspace,
     contain_step,
     finding_identity,
     is_safe_repository_path,
@@ -287,6 +290,9 @@ REFACTOR_CANDIDATE_KEYS: Tuple[str, ...] = ("id", "category", "priority", "evide
 REFACTOR_PRIORITIES: Tuple[str, ...] = ("P1", "P2", "P3")
 
 REFACTOR_CANDIDATE_ID = re.compile(r"RF-\d+\Z")
+
+COMMIT_DESCRIPTOR_MAX_BYTES: int = 60
+
 
 FIX_KIND: str = "fix"
 
@@ -4534,7 +4540,6 @@ def repair_record_locked(
 
 
 OPERATION_KINDS: Tuple[str, ...] = (
-    "commit",
     "delete",
     "push",
     "rebase",
@@ -4543,7 +4548,6 @@ OPERATION_KINDS: Tuple[str, ...] = (
 )
 
 OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
-    "commit": ("kind", "operationId", "message"),
     "delete": ("kind", "operationId", "paths"),
     "push": ("kind", "operationId", "remote"),
     "rebase": ("kind", "operationId", "baseRef"),
@@ -4561,15 +4565,6 @@ PATH_PATTERN = re.compile(r"[*?\[\]]")
 GLOB_MARKERS: Tuple[str, ...] = ("*", "?", "[")
 
 INSTALL_FORBIDDEN: Tuple[str, ...] = ("uninstall", "remove", "rm", "un", "update", "install-script")
-
-
-@dataclass(frozen=True)
-class Commit:
-    """The mandatory commit of the run branch: the range every review reads."""
-
-    operationId: str
-    message: str
-    kind = "commit"
 
 
 @dataclass(frozen=True)
@@ -4619,13 +4614,11 @@ class OpenPr:
     kind = "open-pr"
 
 
-Operation = Union[Commit, Delete, Push, Rebase, GlobalInstall, OpenPr]
+Operation = Union[Delete, Push, Rebase, GlobalInstall, OpenPr]
 
 
 def operation_document(operation: Operation) -> Dict[str, Any]:
     """Return the document form of one operation, the shape the request and the receipt carry."""
-    if isinstance(operation, Commit):
-        return {"kind": "commit", "operationId": operation.operationId, "message": operation.message}
     if isinstance(operation, Delete):
         return {"kind": "delete", "operationId": operation.operationId, "paths": list(operation.paths)}
     if isinstance(operation, Push):
@@ -4692,11 +4685,6 @@ def parse_operation(raw: Any) -> Union[Pass[Operation], Failure]:
     identifier = _read_operation_text(raw, "operationId")
     if isinstance(identifier, Failure):
         return identifier
-    if kind == "commit":
-        message = _read_operation_text(raw, "message")
-        if isinstance(message, Failure):
-            return message
-        return Pass(Commit(identifier.value, message.value))
     if kind == "delete":
         paths = raw.get("paths")
         if not isinstance(paths, list) or not paths:
@@ -4775,10 +4763,10 @@ def operation_guard(
     return OperationGuard(False, code or "WORKSPACE_MISMATCH", detail or failed.detail, entries, frozen)
 
 
-def guard_document(guard: OperationGuard) -> Mapping[str, Any]:
-    """Return the guard a receipt carries for one operation."""
+def guard_document(guard: OperationGuard, name: str = "operation") -> Mapping[str, Any]:
+    """Return the guard a receipt carries for one guarded transition."""
     return guard_evidence(
-        "operation", GuardReceipt("passed" if guard.ok else "failed", guard.checks)
+        name, GuardReceipt("passed" if guard.ok else "failed", guard.checks)
     )
 
 
@@ -4821,21 +4809,36 @@ def staged_paths(git: GitRunner) -> Union[Pass[Tuple[str, ...]], Failure]:
     return Pass(tuple(path for path in read.value.split("\n") if path))
 
 
+def check_fingerprint_parts(argv: Tuple[str, ...], cwd: str, status: str, code: Optional[str]) -> str:
+    """Return the fingerprint of one classified check, from the fields it is classified by."""
+    return sha256_hex(
+        canonical_json(
+            {
+                "argv": list(argv),
+                "cwd": cwd,
+                "status": status,
+                "code": code,
+            }
+        )
+    )
+
+
 def check_fingerprint(receipt: Optional[CheckReceipt]) -> str:
     """Return the fingerprint of one check receipt, or an empty text when none ran."""
     if receipt is None:
         return ""
     classified = classify_check(receipt)
-    return sha256_hex(
-        canonical_json(
-            {
-                "argv": list(receipt.argv),
-                "cwd": receipt.cwd,
-                "status": classified.entry.status,
-                "code": classified.error.code if classified.error else None,
-            }
-        )
+    return check_fingerprint_parts(
+        receipt.argv,
+        receipt.cwd,
+        classified.entry.status,
+        classified.error.code if classified.error else None,
     )
+
+
+def sealed_check_fingerprint(check: TicketCheck, repo_dir: str) -> str:
+    """Return the fingerprint of a check the guard sealed green, without running it again."""
+    return check_fingerprint_parts(check.argv, repo_dir, "passed", None)
 
 
 def frozen_evidence(
@@ -4923,41 +4926,6 @@ def implementation_evidence(
             "head": head,
         }
     )
-
-
-def guard_commit(
-    document: Mapping[str, Any], operation: Operation, git: GitRunner, runner: CommandRunner
-) -> OperationGuard:
-    """Return the guard of the mandatory commit: the run branch, its base and the measured attempt."""
-    if document["state"] != "guarded":
-        return operation_guard(
-            (GuardCheckEntry("state", "failed", "INVALID_TRANSITION: the commit runs from guarded, the run is " + document["state"]),),
-            {},
-        )
-    measured = implementation_evidence(document, git, runner)
-    if isinstance(measured, Failure):
-        return operation_guard(
-            (GuardCheckEntry("evidence", "failed", measured.code + ": " + measured.detail),), {}
-        )
-    evidence = measured.value
-    if not evidence["ok"]:
-        return operation_guard(evidence["checks"], {})
-    status = repository_status(git)
-    if isinstance(status, Failure):
-        return operation_guard(
-            (GuardCheckEntry("workspace", "failed", status.code + ": " + status.detail),), {}
-        )
-    frozen = frozen_evidence(
-        document,
-        evidence["branch"],
-        evidence["head"],
-        evidence["head"],
-        evidence["paths"],
-        evidence["diffSha256"],
-        evidence["checkSha256"],
-        status.value == "",
-    )
-    return operation_guard(evidence["checks"], frozen)
 
 
 def guard_delete(
@@ -5869,8 +5837,6 @@ def guard_operation(
     runner: CommandRunner,
 ) -> OperationGuard:
     """Return the guard of one operation, before any decision and again before executing it."""
-    if isinstance(operation, Commit):
-        return guard_commit(document, operation, git, runner)
     if isinstance(operation, Delete):
         return guard_delete(document, operation, git, runner)
     if isinstance(operation, Push):
@@ -5889,8 +5855,6 @@ def guard_operation(
 
 def operation_action(operation: Operation) -> str:
     """Return the exact action of one operation, in the words the seat reads."""
-    if isinstance(operation, Commit):
-        return "commit the measured paths of the attempt on the run branch with the message " + operation.message
     if isinstance(operation, Delete):
         return "remove exactly the tracked files " + ", ".join(operation.paths)
     if isinstance(operation, Push):
@@ -5928,11 +5892,6 @@ def operation_question(
 
 def operation_facts(operation: Operation, frozen: Mapping[str, Any]) -> Tuple[str, ...]:
     """Return what the question of one operation says beyond the action and the guard."""
-    if isinstance(operation, Commit):
-        return (
-            "measured paths: " + ", ".join(str(path) for path in frozen.get("paths", ())),
-            "their diff travels in the state",
-        )
     if isinstance(operation, OpenPr):
         return (
             "the pull request body is the file " + operation.bodyFile,
@@ -5950,33 +5909,7 @@ def operation_diff(
         if isinstance(body, str) and body != "":
             return (DiffFile(operation.bodyFile, body),)
         return ()
-    if not isinstance(operation, Commit):
-        return ()
-    base = str(frozen.get("base", ""))
-    files: List[DiffFile] = []
-    for path in frozen.get("paths", ()):
-        tracked = git.run(("ls-files", "--", path))
-        if tracked.status == 0 and tracked.stdout.strip():
-            result = git.run(
-                ("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base, "--", path)
-            )
-        else:
-            result = git.run(
-                (
-                    "-c",
-                    "core.quotePath=false",
-                    "diff",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-index",
-                    "--",
-                    DEV_NULL,
-                    path,
-                )
-            )
-        if result.stdout:
-            files.append(DiffFile(path, result.stdout))
-    return tuple(files)
+    return ()
 
 
 def operation_metadata(
@@ -6568,11 +6501,6 @@ def operation_evidence(
     return block
 
 
-def commit_message(operation_id: str, title: Optional[str]) -> str:
-    """Return the commit message, which carries the operation id a crash is reconciled by."""
-    return "atelier: " + (title or "the approved step") + " [" + operation_id + "]"
-
-
 def command_operation_open(
     run_dir: str,
     kind: Optional[str],
@@ -6584,20 +6512,23 @@ def command_operation_open(
     """Open one guarded operation, freeze what the seat will see and register it."""
     if (kind is None) == (operation_path is None):
         return refuse(None, "operation-open takes exactly one of --kind and --operation")
-    if kind is not None and kind != "commit":
-        return refuse(None, "--kind takes commit, got " + repr(kind))
+    if kind is not None:
+        return refuse(
+            None,
+            "--kind opens no operation: the commit runs as its own command and the rest are opened by --operation, got "
+            + repr(kind),
+        )
     return with_lock(
         run_dir,
         lambda directory: operation_open_locked(
-            directory, kind, operation_path, request_id, expected_revision, created_at
+            directory, operation_path, request_id, expected_revision, created_at
         ),
     )
 
 
 def operation_open_locked(
     run_dir: str,
-    kind: Optional[str],
-    operation_path: Optional[str],
+    operation_path: str,
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -6607,28 +6538,14 @@ def operation_open_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    supplied: Any = None
-    if operation_path is not None:
-        text = read_text(operation_path, "the operation")
-        if isinstance(text, Refusal):
-            return refuse(text.code, text.detail)
-        try:
-            supplied = json.loads(text.value)
-        except ValueError:
-            return refuse(None, "the operation is not valid JSON")
-        extra: Mapping[str, Any] = {"operationSha256": sha256_hex(text.value)}
-    else:
-        sealed = sealed_step(document)
-        title = None
-        if isinstance(sealed, Pass) and _is_record(sealed.value["ticket"]):
-            entry = sealed.value["ticket"].get("title")
-            title = entry if isinstance(entry, str) else None
-        supplied = {
-            "kind": "commit",
-            "operationId": request_id,
-            "message": commit_message(request_id, title),
-        }
-        extra = {"kind": "commit", "operationId": request_id, "message": supplied["message"]}
+    text = read_text(operation_path, "the operation")
+    if isinstance(text, Refusal):
+        return refuse(text.code, text.detail)
+    try:
+        supplied: Any = json.loads(text.value)
+    except ValueError:
+        return refuse(None, "the operation is not valid JSON")
+    extra: Mapping[str, Any] = {"operationSha256": sha256_hex(text.value)}
     payload_sha256 = request_payload("operation-open", extra)
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "operation-open", created_at
@@ -6637,7 +6554,7 @@ def operation_open_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    approved = parse_operation(supplied) if kind is not None else approved_operation(document, supplied)
+    approved = approved_operation(document, supplied)
     if isinstance(approved, Failure):
         return reject_transition(
             run_dir, document, request_id, payload_sha256, "operation-open",
@@ -8837,55 +8754,280 @@ def analyst_plan(
     )
 
 
-def probe_commit(
-    document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
-) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Return what the post-state of a commit says: its one commit, its absence, or nothing readable."""
-    marker = "[" + operation.operationId + "]"
-    found = git.run(("log", "--fixed-strings", "--grep=" + marker, "--format=%H"))
-    if found.status != 0:
-        return Failure("WORKSPACE_MISMATCH", "git log exited " + str(found.status) + ": " + found.stderr.strip())
-    commits = [line for line in found.stdout.split("\n") if line]
-    if not commits:
-        return Pass({"status": "absent", "head": None})
-    exact: List[str] = []
-    for commit in commits:
-        subject = git.run(("log", "-1", "--format=%s", commit))
-        if subject.status != 0:
-            return Failure(
-                "WORKSPACE_MISMATCH",
-                "git log exited " + str(subject.status) + ": " + subject.stderr.strip(),
-            )
-        if subject.stdout.strip().endswith(" " + marker):
-            exact.append(commit)
-    if not exact:
-        return Pass({"status": "absent", "head": None})
-    if len(exact) > 1:
-        return Pass({"status": "unknown", "head": exact[0], "count": len(exact)})
-    commit = exact[0]
-    parent = git.run(("rev-parse", commit + "^"))
-    if parent.status != 0:
-        return Pass({"status": "unknown", "head": commit})
-    if parent.stdout.strip() != frozen.get("base"):
-        return Pass({"status": "unknown", "head": commit})
-    touched = git_text(git, ("show", "--pretty=format:", "--name-only", commit))
-    if isinstance(touched, Failure):
-        return touched
-    named = tuple(path for path in touched.value.split("\n") if path)
-    if tuple(sorted(named)) != tuple(sorted(frozen.get("paths", ()))):
-        return Pass({"status": "unknown", "head": commit})
+def commit_descriptor(title: str) -> str:
+    """Return the descriptor of a commit subject, cut to sixty bytes at a word boundary."""
+    encoded = title.encode("utf-8")
+    if len(encoded) <= COMMIT_DESCRIPTOR_MAX_BYTES:
+        return title
+    cut = encoded[:COMMIT_DESCRIPTOR_MAX_BYTES].decode("utf-8", errors="ignore")
+    space = cut.rfind(" ")
+    return (cut[:space] if space > 0 else cut).strip()
+
+
+def commit_message(document: Mapping[str, Any], request_id: str) -> str:
+    """Return the subject of the direct commit: its step, its descriptor and the request marker."""
+    sealed = sealed_step(document)
+    title = ""
+    if isinstance(sealed, Pass) and _is_record(sealed.value.get("ticket")):
+        entry = sealed.value["ticket"].get("title")
+        title = entry if isinstance(entry, str) else ""
+    return (
+        "atelier: step "
+        + str(current_step_number(document))
+        + " "
+        + (commit_descriptor(title) or "the approved step")
+        + " ["
+        + request_id
+        + "]"
+    )
+
+
+def commit_paths(
+    git: GitRunner, paths: Tuple[str, ...], message: str
+) -> Union[Pass[str], Failure]:
+    """Prepare exactly the measured paths and commit them once on the run branch."""
+    staged = staged_paths(git)
+    if isinstance(staged, Failure):
+        return staged
+    foreign = tuple(path for path in staged.value if path not in paths)
+    if foreign:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the index holds paths the attempt did not measure: " + ", ".join(foreign),
+        )
+    added = git.run(("add", "--") + paths)
+    if added.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH", "git add exited " + str(added.status) + ": " + added.stderr.strip()
+        )
+    prepared = staged_paths(git)
+    if isinstance(prepared, Failure):
+        return prepared
+    if tuple(sorted(prepared.value)) != tuple(sorted(paths)):
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "the prepared paths are "
+            + ", ".join(prepared.value)
+            + " and the measured ones are "
+            + ", ".join(paths),
+        )
+    committed = git.run(("commit", "-q", "-m", message, "--") + paths)
+    if committed.status != 0:
+        return Failure(
+            "WORKSPACE_MISMATCH",
+            "git commit exited " + str(committed.status) + ": " + committed.stderr.strip(),
+        )
+    return repository_head(git)
+
+
+def remeasured_tree(
+    document: Mapping[str, Any], git: GitRunner
+) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return the identity of the tree of the open attempt, measured again without its check."""
+    attempt = document["attempt"]
+    if not _is_record(attempt):
+        return Failure("STORE_INCONSISTENT", "the run carries no attempt to measure")
+    ticket = attempt_ticket(attempt)
+    if isinstance(ticket, Failure):
+        return Failure(ticket.code, ticket.detail)
+    measured = evaluate_workspace(
+        WorkspaceInput(
+            WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            attempt["baseHead"],
+            BaselineEvidence(ticket.value.check.argv, Exit(0)),
+        ),
+        git,
+    )
+    if not measured.ok:
+        error = measured.error[0]
+        return Failure(error.code, error.detail)
     status = repository_status(git)
     if isinstance(status, Failure):
         return status
-    if status.value != "":
-        return Pass({"status": "unknown", "head": commit})
+    evidence = measured.value
     return Pass(
         {
-            "status": "present",
-            "head": commit,
-            "parent": parent.stdout.strip(),
-            "paths": list(frozen.get("paths", ())),
+            "base": attempt["baseHead"],
+            "head": evidence.head,
+            "diffSha256": sha256_hex(evidence.patch),
+            "paths": list(sorted(set(evidence.changedFiles) | set(evidence.untrackedFiles))),
+            "checkSha256": sealed_check_fingerprint(ticket.value.check, document["repo"]["dir"]),
+            "clean": status.value == "",
         }
+    )
+
+
+def moved_tree_detail(
+    sealed: Mapping[str, Any], measured: Mapping[str, Any]
+) -> Optional[str]:
+    """Return the field the measured tree no longer matches, or None when it is the sealed one."""
+    for field in TREE_IDENTITY_FIELDS:
+        left = sealed.get(field)
+        right = measured.get(field)
+        if field == "paths":
+            left = list(left) if isinstance(left, (list, tuple)) else left
+            right = list(right) if isinstance(right, (list, tuple)) else right
+        if left != right:
+            return (
+                "the tree is not the one the guard sealed: "
+                + field
+                + " is "
+                + repr(right)
+                + " and the attempt sealed "
+                + repr(left)
+            )
+    return None
+
+
+def commit_guard(document: Mapping[str, Any], git: GitRunner) -> OperationGuard:
+    """Return the guard of the direct commit: the guarded state and the tree the attempt sealed."""
+    if document["state"] != "guarded":
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "state",
+                    "failed",
+                    "INVALID_TRANSITION: the commit runs from guarded, the run is "
+                    + document["state"],
+                ),
+            ),
+            {},
+        )
+    attempt = document["attempt"]
+    tree = attempt.get("tree") if _is_record(attempt) else None
+    if not _is_record(tree) or current_step_number(document) is None:
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "tree",
+                    "failed",
+                    "INVALID_TRANSITION: the attempt sealed no tree to commit",
+                ),
+            ),
+            {},
+        )
+    measured = remeasured_tree(document, git)
+    if isinstance(measured, Failure):
+        return operation_guard(
+            (GuardCheckEntry("tree", "failed", measured.code + ": " + measured.detail),), {}
+        )
+    moved = moved_tree_detail(tree, measured.value)
+    if moved is not None:
+        return operation_guard(
+            (GuardCheckEntry("tree", "failed", "WORKSPACE_MISMATCH: " + moved),), {}
+        )
+    paths = tuple(measured.value["paths"])
+    if not paths:
+        return operation_guard(
+            (
+                GuardCheckEntry(
+                    "tree", "failed", "EMPTY_DIFF: the attempt measured no path to commit"
+                ),
+            ),
+            {},
+        )
+    return operation_guard(
+        (
+            GuardCheckEntry("state", "passed", "the run is guarded"),
+            GuardCheckEntry(
+                "tree",
+                "passed",
+                str(len(paths))
+                + " measured path(s) are the ones the guard sealed",
+            ),
+        ),
+        measured.value,
+    )
+
+
+def command_commit(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Commit the measured paths of the guarded attempt, without asking any model."""
+    return with_lock(
+        run_dir,
+        lambda directory: commit_locked(directory, request_id, expected_revision, created_at),
+    )
+
+
+def commit_locked(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Outcome:
+    """Commit one guarded attempt under the lock, or return the rejection that stops it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    payload_sha256 = request_payload("commit", {})
+    planned = plan_mutation(
+        run_dir, document, request_id, payload_sha256, expected_revision, "commit", created_at
+    )
+    if isinstance(planned, Outcome):
+        return planned
+    if planned.value is not None:
+        return Outcome(0, planned.value)
+    repo_dir = document["repo"]["dir"]
+    git = SubprocessGitRunner(repo_dir)
+    guard = commit_guard(document, git)
+    guard_doc = guard_document(guard, "commit")
+    attempt = document["attempt"] if _is_record(document["attempt"]) else {}
+    reference = attempt_ref(attempt) if attempt else None
+    paths = tuple(guard.frozen.get("paths", ()))
+    if not guard.ok:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "commit",
+            guard.code or "WORKSPACE_MISMATCH",
+            guard.detail,
+            created_at,
+            guard=guard_doc,
+            paths=paths,
+            attempt_ref=reference,
+        )
+    committed = commit_paths(git, paths, commit_message(document, request_id))
+    if isinstance(committed, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "commit",
+            committed.code,
+            committed.detail,
+            created_at,
+            guard=guard_doc,
+            paths=paths,
+            attempt_ref=reference,
+        )
+    head = committed.value
+    status = repository_status(git)
+    tree = dict(guard.frozen)
+    tree["head"] = head
+    tree["clean"] = isinstance(status, Pass) and status.value == ""
+    sealed = dict(attempt)
+    sealed["commitReceipt"] = request_id
+    sealed["commitHead"] = head
+    sealed["tree"] = tree
+    repository = dict(document["repo"])
+    repository["head"] = head
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "commit",
+        "guarded",
+        "advanced",
+        None,
+        guard_doc,
+        "the measured paths of the attempt are committed on the run branch",
+        paths,
+        created_at,
+        updates={"repo": repository, "attempt": sealed},
+        attempt_ref=reference,
     )
 
 
@@ -8897,8 +9039,6 @@ def probe_operation(
     runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return the post-state of one operation, never a guess: present, absent or unknown."""
-    if isinstance(operation, Commit):
-        return probe_commit(document, operation, frozen, git)
     if isinstance(operation, Delete):
         return probe_delete(document, operation, frozen, git)
     if isinstance(operation, Push):
@@ -8915,48 +9055,6 @@ def probe_operation(
     )
 
 
-def effect_commit(
-    document: Mapping[str, Any], operation: Commit, frozen: Mapping[str, Any], git: GitRunner
-) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Prepare exactly the measured paths and commit them once on the run branch."""
-    paths = tuple(frozen.get("paths", ()))
-    if not paths:
-        return Failure("EMPTY_DIFF", "the attempt measured no path to commit")
-    staged = staged_paths(git)
-    if isinstance(staged, Failure):
-        return staged
-    foreign = tuple(path for path in staged.value if path not in paths)
-    if foreign:
-        return Failure(
-            "WORKSPACE_MISMATCH",
-            "the index holds paths the attempt did not measure: " + ", ".join(foreign),
-        )
-    added = git.run(("add", "--") + paths)
-    if added.status != 0:
-        return Failure("WORKSPACE_MISMATCH", "git add exited " + str(added.status) + ": " + added.stderr.strip())
-    prepared = staged_paths(git)
-    if isinstance(prepared, Failure):
-        return prepared
-    if tuple(sorted(prepared.value)) != tuple(sorted(paths)):
-        return Failure(
-            "WORKSPACE_MISMATCH",
-            "the prepared paths are "
-            + ", ".join(prepared.value)
-            + " and the measured ones are "
-            + ", ".join(paths),
-        )
-    committed = git.run(("commit", "-q", "-m", operation.message, "--") + paths)
-    if committed.status != 0:
-        return Failure(
-            "WORKSPACE_MISMATCH",
-            "git commit exited " + str(committed.status) + ": " + committed.stderr.strip(),
-        )
-    head = repository_head(git)
-    if isinstance(head, Failure):
-        return head
-    return Pass({"head": head.value, "command": ["git", "commit", "-m", operation.message]})
-
-
 def effect_operation(
     run_dir: str,
     document: Mapping[str, Any],
@@ -8966,8 +9064,6 @@ def effect_operation(
     runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Run the effect of one operation exactly once."""
-    if isinstance(operation, Commit):
-        return effect_commit(document, operation, frozen, git)
     if isinstance(operation, Delete):
         return effect_delete(document, operation, frozen, git)
     if isinstance(operation, Push):
@@ -8989,19 +9085,7 @@ def operation_updates(
     """Return the state and the fields one executed operation leaves in the document."""
     updates: Dict[str, Any] = {}
     state = document["state"]
-    if isinstance(operation, Commit):
-        repository = dict(document["repo"])
-        if post.get("head"):
-            repository["head"] = post["head"]
-        updates["repo"] = repository
-        attempt = document["attempt"]
-        if _is_record(attempt):
-            sealed = dict(attempt)
-            sealed["commitReceipt"] = request_id
-            sealed["commitHead"] = post.get("head")
-            updates["attempt"] = sealed
-        state = "guarded"
-    elif isinstance(operation, Rebase):
+    if isinstance(operation, Rebase):
         repository = dict(document["repo"])
         if post.get("head"):
             repository["head"] = post["head"]
@@ -9674,6 +9758,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fix_start.add_argument("--manifest", required=True, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
+    commit_command = commands.add_parser(
+        "commit", help="commit the measured paths of the guarded attempt without asking any model"
+    )
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
         "operation-open", help="open one guarded operation and freeze what the seat sees"
@@ -9729,6 +9816,7 @@ def build_parser() -> argparse.ArgumentParser:
         repair_record,
         fix_start,
         verify,
+        commit_command,
         complete,
         operation_open,
         operation_decide,
@@ -9877,6 +9965,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         elif arguments.command == "verify":
             outcome = command_verify(
+                arguments.run_dir,
+                arguments.request_id,
+                arguments.expected_revision,
+                created_at,
+            )
+        elif arguments.command == "commit":
+            outcome = command_commit(
                 arguments.run_dir,
                 arguments.request_id,
                 arguments.expected_revision,
