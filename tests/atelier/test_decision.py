@@ -165,8 +165,8 @@ def test_the_request_uses_the_choice_contract_and_the_response_file_touches_no_e
     )
 
 
-def test_the_label_is_the_highest_probability_never_the_returned_choice():
-    """atelier decision T16: the label is the highest probability, never the returned choice"""
+def test_the_vote_is_the_higher_probability_never_the_returned_choice():
+    """atelier decision T16: the vote is the higher probability, never the returned choice"""
     questions = {
         "q1": decision.DecisionQuestion(
             instructions="Decide whether the step may sign its evidence.",
@@ -184,8 +184,8 @@ def test_the_label_is_the_highest_probability_never_the_returned_choice():
         "T16: the saved answer was refused: " + repr(decided)
     )
     evidence = decided.value
-    assert evidence.labels == {"q1": "allow"}, (
-        "T16: the label is " + repr(evidence.labels) + " and the returned choice was deny"
+    assert evidence.votes == {"q1": decision.Vote("allow", 0.8)}, (
+        "T16: the vote is " + repr(evidence.votes) + " and the returned choice was deny"
     )
     assert evidence.returnedChoices == {"q1": "deny"}, (
         "T16: the returned choice is " + repr(evidence.returnedChoices)
@@ -196,10 +196,10 @@ def test_the_label_is_the_highest_probability_never_the_returned_choice():
     assert evidence.threshold == 0.80, "T16: the threshold is " + repr(evidence.threshold)
 
 
-def test_a_maximum_below_the_threshold_or_an_exact_tie_at_the_top_is_uncertain():
-    """atelier decision T17: a maximum below the threshold or an exact tie at the top is uncertain"""
+def test_a_maximum_below_the_threshold_keeps_its_vote_and_an_exact_tie_is_a_tie():
+    """atelier decision T17: a maximum below the threshold keeps its vote and an exact tie is a tie"""
 
-    def label_of(name, threshold):
+    def vote_of(name, threshold):
         questions = {
             "q1": decision.DecisionQuestion(
                 instructions="Decide whether the step may sign its evidence.",
@@ -216,19 +216,23 @@ def test_a_maximum_below_the_threshold_or_an_exact_tie_at_the_top_is_uncertain()
         assert isinstance(decided, decision.Pass), (
             "T17: the saved answer was refused: " + repr(decided)
         )
-        return decided.value.labels["q1"]
+        return decided.value.votes["q1"]
 
-    # A maximum that does not reach the threshold never wins by being the least
-    # improbable: .79 under .80 asks again.
-    below = label_of("decision-response-below-threshold.json", 0.80)
-    assert below == "uncertain", "T17: a maximum of .79 under .80 is " + repr(below)
+    # A maximum that does not reach the threshold is the vote of that pass all the
+    # same: .79 under .80 votes allow, and the threshold is read by the aggregate.
+    below = vote_of("decision-response-below-threshold.json", 0.80)
+    assert below == decision.Vote("allow", 0.79), (
+        "T17: a maximum of .79 under .80 votes " + repr(below)
+    )
 
-    # An exact tie at the top is the conservative label, whether it sits under the
-    # threshold or the threshold would let the alphabetically first label win.
-    tied = label_of("decision-response-tie.json", 0.80)
-    assert tied == "uncertain", "T17: a .45/.45 tie under .80 is " + repr(tied)
-    tied_above = label_of("decision-response-tie.json", 0.40)
-    assert tied_above == "uncertain", "T17: a .45/.45 tie over .40 is " + repr(tied_above)
+    # An exact tie at the top is a tie, whether it sits under the threshold or the
+    # threshold would let the alphabetically first label reach it.
+    tied = vote_of("decision-response-tie.json", 0.80)
+    assert tied == decision.Vote("tie", 0.45), "T17: a .45/.45 tie under .80 votes " + repr(tied)
+    tied_above = vote_of("decision-response-tie.json", 0.40)
+    assert tied_above == decision.Vote("tie", 0.45), (
+        "T17: a .45/.45 tie over .40 votes " + repr(tied_above)
+    )
 
 
 def test_a_decisive_deny_is_still_a_denial():
@@ -250,8 +254,8 @@ def test_a_decisive_deny_is_still_a_denial():
         "T18: the saved answer was refused: " + repr(decided)
     )
     evidence = decided.value
-    assert evidence.labels == {"q1": "deny"}, (
-        "T18: the label is " + repr(evidence.labels) + " and the returned choice was allow"
+    assert evidence.votes == {"q1": decision.Vote("deny", 0.9)}, (
+        "T18: the vote is " + repr(evidence.votes) + " and the returned choice was allow"
     )
     assert evidence.returnedChoices == {"q1": "allow"}, (
         "T18: the returned choice is " + repr(evidence.returnedChoices)
@@ -302,8 +306,8 @@ def test_a_malformed_response_wins_the_new_closed_code():
         )
 
 
-def test_confidence_and_joint_never_move_the_label_and_every_metadata_survives():
-    """atelier decision T20: confidence and joint never move the label and every metadata survives"""
+def test_confidence_and_joint_never_move_the_vote_and_every_metadata_survives():
+    """atelier decision T20: confidence and joint never move the vote and every metadata survives"""
     questions = {
         "q1": decision.DecisionQuestion(
             instructions="Decide whether the step may sign its evidence.",
@@ -324,9 +328,9 @@ def test_confidence_and_joint_never_move_the_label_and_every_metadata_survives()
     evidence = decided.value
 
     # The choice says deny, confidence and joint say deny, and the probabilities, which
-    # do not sum to one, say allow: only the probabilities and the threshold decide.
-    assert evidence.labels == {"q1": "allow"}, (
-        "T20: the label is " + repr(evidence.labels) + " while confidence and joint say deny"
+    # do not sum to one, say allow: only the probabilities decide the vote.
+    assert evidence.votes == {"q1": decision.Vote("allow", 0.7)}, (
+        "T20: the vote is " + repr(evidence.votes) + " while confidence and joint say deny"
     )
 
     document = evidence.as_document()
@@ -340,7 +344,7 @@ def test_confidence_and_joint_never_move_the_label_and_every_metadata_survives()
         "returnedChoices",
         "threshold",
         "thresholdKind",
-        "labels",
+        "votes",
         "confidence",
         "joint",
         "usage",
@@ -372,7 +376,9 @@ def test_confidence_and_joint_never_move_the_label_and_every_metadata_survives()
     assert document["thresholdKind"] == "commit", (
         "T20: the threshold family is " + repr(document.get("thresholdKind"))
     )
-    assert document["labels"] == {"q1": "allow"}, "T20: the labels are " + repr(document["labels"])
+    assert document["votes"] == {"q1": {"label": "allow", "probability": 0.7}}, (
+        "T20: the votes are " + repr(document["votes"])
+    )
     assert document["confidence"] == {"q1": {"allow": 0.02, "deny": 0.97, "uncertain": 0.01}}, (
         "T20: the confidence is " + repr(document["confidence"])
     )
@@ -430,8 +436,8 @@ def test_the_seat_is_asked_two_options_and_a_third_criterion_is_refused():
     )
 
 
-def test_the_abstention_is_the_maximum_under_the_threshold_never_a_third_probability():
-    """atelier decision T153: the abstention is the maximum under the threshold, never a third probability"""
+def test_the_vote_is_the_higher_of_the_two_probabilities_never_a_third():
+    """atelier decision T153: the vote is the higher of the two probabilities, never a third"""
 
     def votes_of(probabilities):
         """Return the two votes one answer was read as, or stop when it was refused."""
@@ -440,32 +446,32 @@ def test_the_abstention_is_the_maximum_under_the_threshold_never_a_third_probabi
         assert isinstance(read, decision.Pass), "T153: the answer was refused: " + repr(read)
         return read.value.answers["q1"].probabilities
 
-    # A maximum that does not reach the threshold asks again, and a third number the
-    # seat also returned neither decides nor travels.
+    # A maximum that does not reach the threshold is the vote of the pass all the same,
+    # and a third number the seat also returned neither decides nor travels.
     under = votes_of({"allow": 0.6, "deny": 0.4, "uncertain": 0.9})
     assert under == {"allow": 0.6, "deny": 0.4}, "T153: the ballot read " + repr(under)
-    assert decision.label_for(under, 0.70) == "uncertain", (
-        "T153: a maximum of .6 under .70 is " + repr(decision.label_for(under, 0.70))
+    assert decision.vote_for(under, 0.70) == decision.Vote("allow", 0.6), (
+        "T153: a maximum of .6 under .70 votes " + repr(decision.vote_for(under, 0.70))
     )
 
-    # A third probability never decides: the seat scores allow and deny, and the
-    # abstention is computed from those two numbers.
+    # A third probability never decides: the seat scores allow and deny, and the vote
+    # is computed from those two numbers.
     over = votes_of({"allow": 0.9, "deny": 0.05, "uncertain": 0.99})
     assert over == {"allow": 0.9, "deny": 0.05}, "T153: the ballot read " + repr(over)
-    assert decision.label_for(over, 0.70) == "allow", (
-        "T153: a .99 third probability made the label " + repr(decision.label_for(over, 0.70))
+    assert decision.vote_for(over, 0.70) == decision.Vote("allow", 0.9), (
+        "T153: a .99 third probability made the vote " + repr(decision.vote_for(over, 0.70))
     )
 
     # A vote the seat leaves out reads as zero, so the vote it returned decides alone.
     half = votes_of({"allow": 0.9})
     assert half == {"allow": 0.9, "deny": 0.0}, "T153: a missing vote read as " + repr(half)
-    assert decision.label_for(half, 0.70) == "allow", (
-        "T153: a lone allow is " + repr(decision.label_for(half, 0.70))
+    assert decision.vote_for(half, 0.70) == decision.Vote("allow", 0.9), (
+        "T153: a lone allow votes " + repr(decision.vote_for(half, 0.70))
     )
 
     tied = votes_of({"allow": 0.45, "deny": 0.45})
-    assert decision.label_for(tied, 0.40) == "uncertain", (
-        "T153: a .45/.45 tie over .40 is " + repr(decision.label_for(tied, 0.40))
+    assert decision.vote_for(tied, 0.40) == decision.Vote("tie", 0.45), (
+        "T153: a .45/.45 tie over .40 votes " + repr(decision.vote_for(tied, 0.40))
     )
 
     # An answer that scores neither vote is refused, and the refusal names both.
@@ -480,4 +486,70 @@ def test_the_abstention_is_the_maximum_under_the_threshold_never_a_third_probabi
     )
     assert neither.detail == "the answer for q1 scores neither allow nor deny", (
         "T153: the refusal of an answer that scores neither vote says " + repr(neither.detail)
+    )
+
+
+def test_a_vote_is_the_higher_probability_or_a_tie():
+    """atelier decision T1: a vote is the higher probability or a tie"""
+    allowed = decision.vote_for({"allow": 0.8, "deny": 0.1}, 0.80)
+    assert allowed == decision.Vote("allow", 0.8), (
+        "T1: an .8 allow against a .1 deny votes " + repr(allowed)
+    )
+    tied = decision.vote_for({"allow": 0.45, "deny": 0.45}, 0.80)
+    assert tied == decision.Vote("tie", 0.45), "T1: a .45/.45 tie votes " + repr(tied)
+
+
+def test_one_vote_over_the_threshold_settles_the_question():
+    """atelier decision T2: one vote over the threshold settles the question"""
+    pending = decision.aggregate([decision.Vote("allow", 0.79)], 0.80)
+    assert pending == "pending", "T2: a .79 allow under .80 leaves " + repr(pending)
+    denied = decision.aggregate([decision.Vote("deny", 0.95)], 0.80)
+    assert denied == "deny", "T2: a .95 deny under .80 settles the question " + repr(denied)
+
+
+def test_two_allows_settle_the_question_below_the_threshold():
+    """atelier decision T3: two allows settle the question below the threshold"""
+    settled = decision.aggregate(
+        [decision.Vote("allow", 0.60), decision.Vote("allow", 0.55)], 0.70
+    )
+    assert settled == "allow", "T3: two allows under .70 settle " + repr(settled)
+
+
+def test_two_denies_below_the_threshold_and_a_split_go_to_the_coordinator():
+    """atelier decision T4: two denies below the threshold and a split go to the coordinator"""
+    denied = decision.aggregate(
+        [decision.Vote("deny", 0.60), decision.Vote("deny", 0.55)], 0.70
+    )
+    assert denied == "escalate", "T4: two denies under .70 settle " + repr(denied)
+    split = decision.aggregate(
+        [decision.Vote("allow", 0.60), decision.Vote("deny", 0.55)], 0.70
+    )
+    assert split == "escalate", "T4: a split under .70 settles " + repr(split)
+    tied = decision.aggregate([decision.Vote("tie", 0.45), decision.Vote("allow", 0.60)], 0.70)
+    assert tied == "escalate", "T4: a tie beside an allow settles " + repr(tied)
+
+
+def test_a_receipt_records_the_vote_of_each_pass_and_no_uncertain():
+    """atelier decision T5: a receipt records the vote of each pass and no uncertain"""
+    questions = {
+        "q1": decision.DecisionQuestion(
+            instructions="Decide whether the step may sign its evidence.",
+            criteria={
+                "allow": "The step stays inside the approved paths.",
+                "deny": "The step leaves the approved paths.",
+            },
+        )
+    }
+    built = decision.build_request("response-file", None, "{\"step\": 3}", questions)
+    assert isinstance(built, decision.Pass), "T5: the request was refused: " + repr(built)
+    transport = decision.ResponseFileTransport(str(FIXTURES / "decision-response-allow.json"))
+    decided = decision.decide(built.value, decision.Threshold("commit", 0.80), transport)
+    assert isinstance(decided, decision.Pass), "T5: the saved answer was refused: " + repr(decided)
+    document = decided.value.as_document()
+    assert "votes" in document, "T5: the receipt carries " + repr(sorted(document))
+    assert document["votes"] == {"q1": {"label": "allow", "probability": 0.8}}, (
+        "T5: the votes of the pass are " + repr(document["votes"])
+    )
+    assert "uncertain" not in json.dumps(document), (
+        "T5: the receipt carries an uncertain token: " + json.dumps(document)
     )

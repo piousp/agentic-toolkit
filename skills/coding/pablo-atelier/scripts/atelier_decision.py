@@ -5,7 +5,7 @@ The state the seat reads is projected by code: canonical JSON, no credential of
 any kind, and a diff cut by whole files under a byte budget each pass declares
 for itself.
 
-The label a decision produces is derived by code from the probabilities the
+The vote a decision produces is derived by code from the probabilities the
 model returns. The choice, confidence and joint fields a response also carries
 are kept as opaque evidence: this module reads them, and never decides with
 them. Each question family has its own threshold, declared here as a default and
@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -35,7 +35,7 @@ from atelier_kernel import (  # noqa: E402
     sha256_hex,
 )
 
-LABELS: Tuple[str, ...] = ("allow", "deny", "uncertain")
+VOTES: Tuple[str, ...] = ("allow", "deny", "tie")
 
 VOTE_LABELS: Tuple[str, ...] = ("allow", "deny")
 
@@ -667,7 +667,7 @@ class DecisionAnswer:
     """One answer as it came back: the probabilities code reads, next to the choice.
 
     The choice, confidence and joint fields are kept as they arrived and are
-    never read by the label: they are the seat's own opinion, not its evidence.
+    never read by the vote: they are the seat's own opinion, not its evidence.
     """
 
     probabilities: Mapping[str, float]
@@ -729,30 +729,65 @@ def read_response(
     )
 
 
-def label_for(probabilities: Mapping[str, float], threshold: float) -> str:
-    """Return the label the frozen threshold decides from the votes alone.
+@dataclass(frozen=True)
+class Vote:
+    """One pass's vote on one question: the label it cast and the probability it carries."""
 
-    The seat is asked to score allow and deny and nothing else: an exact tie at
-    the top of those two is `uncertain`, and so is a maximum below the threshold:
-    the conservative label is the one that asks again. A vote whose probability
-    equals the threshold decides, and the order the seat returns its votes in, and
-    the choice it returns next to them, decide nothing.
+    label: str
+    probability: float
+
+    def as_document(self) -> Mapping[str, Any]:
+        """Return the vote as the document a receipt carries."""
+        return {"label": self.label, "probability": self.probability}
+
+
+def vote_for(probabilities: Mapping[str, float], threshold: float) -> Vote:
+    """Return the vote one answer casts: the higher of its two probabilities, or a tie.
+
+    An exact tie between the two is `tie`, and it carries the probability both of
+    them reached. A maximum under the threshold is the vote of that pass all the
+    same: the threshold is read with every vote of the question in hand, never
+    here, and the order the seat returns its votes in decides nothing.
     """
-    ranked = sorted(VOTE_LABELS, key=lambda label: probabilities[label], reverse=True)
-    top = probabilities[ranked[0]]
-    if top == probabilities[ranked[1]]:
-        return "uncertain"
-    if top < threshold:
-        return "uncertain"
-    return ranked[0]
+    allow = probabilities["allow"]
+    deny = probabilities["deny"]
+    if allow == deny:
+        return Vote("tie", allow)
+    return Vote("allow", allow) if allow > deny else Vote("deny", deny)
+
+
+def aggregate(votes: Sequence[Vote], threshold: float) -> str:
+    """Return what the votes of one question settle: allow, deny, escalate or pending.
+
+    A vote whose probability equals the threshold decides, so one pass that reaches
+    it settles the question alone, and two allows settle it together even under the
+    threshold. Two denies under the threshold, a split and any tie go to the
+    coordinator, and a lone vote under the threshold leaves the question pending
+    until the other pass has voted. The order the votes arrive in decides nothing.
+    """
+    labels = [vote.label for vote in votes]
+    reaching = {
+        vote.label
+        for vote in votes
+        if vote.label in VOTE_LABELS and vote.probability >= threshold
+    }
+    if "allow" in reaching or labels.count("allow") >= 2:
+        return "allow"
+    if "deny" in reaching:
+        return "deny"
+    if "tie" in labels or labels.count("deny") >= 2:
+        return "escalate"
+    if "allow" in labels and "deny" in labels:
+        return "escalate"
+    return "pending"
 
 
 @dataclass(frozen=True)
 class DecisionEvidence:
     """What one decision leaves behind.
 
-    The label set is the only field code derived; the probabilities it derived
-    it from, the choices the seat named, and the confidence, joint, usage, cost
+    The votes are the only field code derived; the probabilities they were cast
+    from, the choices the seat named, and the confidence, joint, usage, cost
     and energy blocks it returned are recorded exactly as they arrived, so a
     receipt can be audited later without asking the seat again. The projection
     the seat read travels with them, with the hash of what it sent and with the
@@ -766,7 +801,7 @@ class DecisionEvidence:
     responseSha256: str
     threshold: float
     thresholdKind: str
-    labels: Mapping[str, str]
+    votes: Mapping[str, Vote]
     probabilities: Mapping[str, Mapping[str, float]]
     returnedChoices: Mapping[str, Optional[str]]
     confidence: Mapping[str, Any]
@@ -796,7 +831,10 @@ class DecisionEvidence:
             "returnedChoices": dict(self.returnedChoices),
             "threshold": self.threshold,
             "thresholdKind": self.thresholdKind,
-            "labels": dict(self.labels),
+            "votes": {
+                question_id: vote.as_document()
+                for question_id, vote in self.votes.items()
+            },
             "confidence": dict(self.confidence),
             "joint": dict(self.joint),
             "usage": self.usage,
@@ -826,14 +864,14 @@ def decide(
         return response
     answers = response.value.answers
     probabilities: Dict[str, Mapping[str, float]] = {}
-    labels: Dict[str, str] = {}
+    votes: Dict[str, Vote] = {}
     returned_choices: Dict[str, Optional[str]] = {}
     confidence: Dict[str, Any] = {}
     joint: Dict[str, Any] = {}
     for question_id in request.questions:
         answer = answers[question_id]
         probabilities[question_id] = answer.probabilities
-        labels[question_id] = label_for(answer.probabilities, value)
+        votes[question_id] = vote_for(answer.probabilities, value)
         returned_choices[question_id] = answer.returnedChoice
         confidence[question_id] = answer.confidence
         joint[question_id] = answer.joint
@@ -846,7 +884,7 @@ def decide(
             responseSha256=sha256_hex(response_text),
             threshold=value,
             thresholdKind=checked.value.kind,
-            labels=labels,
+            votes=votes,
             probabilities=probabilities,
             returnedChoices=returned_choices,
             confidence=confidence,
