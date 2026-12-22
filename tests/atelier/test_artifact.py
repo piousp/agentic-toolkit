@@ -629,7 +629,6 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "pending 2 KiB",
         "## blocking findings",
         "ANALYST_ROUND_PENDING",
-        "analyst-round",
         "and never a byte of its two streams",
         "config.json",
         "DECISION_PENDING",

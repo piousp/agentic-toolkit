@@ -19,7 +19,7 @@ ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL a number between 0 and 1; 0.93 when it
 ATELIER_DECISION_THRESHOLD_OPEN_PR      a number between 0 and 1; 0.85 when it is absent
 ATELIER_DECISION_THRESHOLD_REFACTOR     a number between 0 and 1; 0.70 when it is absent
 ATELIER_DECISION_STATE_BYTES        the byte budget of the first pass; 65536 when it is absent
-ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass, strictly larger; 131072 when it is absent
+ATELIER_DECISION_STATE_BYTES_SECOND the byte budget of the second pass; 131072 when it is absent
 ATELIER_DECISION_TIMEOUT_SECONDS    positive seconds; 120 when it is absent
 ```
 
