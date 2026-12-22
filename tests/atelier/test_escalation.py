@@ -93,7 +93,7 @@ def request_document(
 ):
     """The run request the escalation cases seal: one approved plan bound to one goal, one step and one workspace."""
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -101,18 +101,8 @@ def request_document(
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": "T-1",
-                    "title": "decision escalation",
-                    "objective": "close the escalation of one question",
-                    "testIntent": "an unverified row never authorizes",
-                    "allowedPaths": list(allowed),
-                    "contextPaths": list(context),
-                    "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
-                },
-                "dispatch": "mode: tdd",
-                "seam": "S8 decision-escalation",
+                "allowedPaths": list(allowed),
+                "contextPaths": list(context),
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -1636,7 +1626,20 @@ def test_the_plan_question_carries_the_area_the_branch_the_base_and_the_step_and
         "runId": "run-t158",
         "state": "baselined",
         "approvedPlanSha256": "d" * 64,
-        "request": {"steps": [{"number": 3, "ticket": {}, "dispatch": "mode: tdd", "seam": "S8"}]},
+        "approvedPlanText": (
+            "# Approved plan\n\nThe plan declares three steps.\n\n```atelier-steps\n"
+            + "\n".join(
+                str(number)
+                + ". Close the escalation of one question \u2014 where: src"
+                + " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S8 decision-escalation"
+                + " \u2014 tests: T1 \u2192 verify: python3 -V"
+                for number in (1, 2, 3)
+            )
+            + "\n```\n"
+        ),
+        "goalText": goal_bytes(("src",)).decode("utf-8"),
+        "request": {"steps": [{"allowedPaths": ["src"], "contextPaths": []}] * 3},
+        "attempt": {"steps": [{"number": 3}]},
         "repo": {"branch": "run-branch", "head": "1" * 40},
         "workspace": {"baseCommit": BASE},
     }

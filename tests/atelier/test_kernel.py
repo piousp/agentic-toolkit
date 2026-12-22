@@ -456,29 +456,33 @@ def test_a_step_whose_path_contains_a_forbidden_path_is_outside_the_goal():
     )
 
 
-def test_the_run_request_at_schema_two_binds_the_plan_to_the_goal():
-    """atelier kernel T170: the run request at schema two binds the plan to the goal"""
+def test_the_run_request_at_schema_three_binds_the_plan_to_the_goal():
+    """atelier kernel T170: the run request at schema three binds the plan to the goal"""
     assert tuple(kernel.APPROVED_PLAN_KEYS) == ("sha256", "goalSha256"), (
         "T170: the approved plan keys are " + repr(tuple(kernel.APPROVED_PLAN_KEYS))
     )
     assert "steps" in kernel.RUN_REQUEST_KEYS, (
         "T170: the request keys are " + repr(tuple(kernel.RUN_REQUEST_KEYS))
     )
+    assert kernel.SCHEMA_VERSION == 3, "T170: the schema version is " + repr(kernel.SCHEMA_VERSION)
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
     accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
     assert isinstance(accepted, kernel.Pass), "T170: the valid request gave " + repr(accepted)
     request = accepted.value
-    assert request.schemaVersion == 2, "T170: schemaVersion is " + repr(request.schemaVersion)
+    assert request.schemaVersion == 3, "T170: schemaVersion is " + repr(request.schemaVersion)
     assert request.approvedPlan == kernel.ApprovedPlan(
         sha256=hashlib.sha256(plan).hexdigest(),
         goalSha256=hashlib.sha256(goal).hexdigest(),
     ), "T170: approvedPlan is " + repr(request.approvedPlan)
     numbers = tuple(step.number for step in request.steps)
-    assert numbers == (1, 2), "T170: the sealed steps are " + repr(numbers)
-    assert request.steps[1].seam == "S3 run-request", (
-        "T170: the second step seam is " + repr(request.steps[1].seam)
+    assert numbers == (1,), "T170: the sealed steps are " + repr(numbers)
+    assert request.steps[0].seam == "S1 goal-projection", (
+        "T170: the first step seam is " + repr(request.steps[0].seam)
+    )
+    assert request.steps[0].dispatch in plan.decode("utf-8"), (
+        "T170: the dispatch is " + repr(request.steps[0].dispatch)
     )
     # The goal hash is the half of the seal the plan bytes cannot prove on their own.
     wrong = json.loads(fixture("request-valid.json"))
@@ -489,8 +493,8 @@ def test_the_run_request_at_schema_two_binds_the_plan_to_the_goal():
     )
 
 
-def test_a_request_carrying_schema_one_or_an_approval_is_refused():
-    """atelier kernel T171: a request carrying schema one or an approval is refused"""
+def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
+    """atelier kernel T171: a request carrying an older schema or an approval is refused"""
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
@@ -499,10 +503,10 @@ def test_a_request_carrying_schema_one_or_an_approval_is_refused():
         "T171: a schema-1 request gave " + repr(schema_one)
     )
     approval = kernel.parse_run_request(fixture("request-schema-2.json"), plan, goal, identity)
-    assert isinstance(approval, kernel.Failure) and approval.code == "GOAL_INVALID", (
+    assert isinstance(approval, kernel.Failure) and approval.code == "SCHEMA_UNSUPPORTED", (
         "T171: a request carrying an approval gave " + repr(approval)
     )
-    assert "approval" in approval.detail, (
+    assert "schemaVersion must be exactly 3" in approval.detail, (
         "T171: the approval refusal is " + repr(approval.detail)
     )
     # Every step is measured against the goal area, its forbidden paths and its check.
@@ -521,47 +525,64 @@ def test_a_request_carrying_schema_one_or_an_approval_is_refused():
             ["skills/coding/pablo-atelier/SKILL.md"],
             "pathForbidden",
         ),
-        (
-            "a step with another check",
-            1,
-            "check",
-            {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
-            "checkMismatch",
-        ),
     ):
         manifest = json.loads(fixture("request-valid.json"))
-        manifest["steps"][index]["ticket"][field] = value
+        manifest["steps"][index][field] = value
         refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_OUTSIDE_GOAL", (
             "T171: " + name + " gave " + repr(refused)
         )
         assert reason in refused.detail, "T171: " + name + " reported " + repr(refused.detail)
+    # A step that declares a check of its own is refused: the check is the goal's.
+    declared = json.loads(fixture("request-valid.json"))
+    declared["steps"][0]["check"] = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    refused = kernel.parse_run_request(json.dumps(declared), plan, goal, identity)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T171: a step declaring its own check gave " + repr(refused)
+    )
+    assert "step 1 carries the unknown field: check" in refused.detail, (
+        "T171: the declared check reported " + repr(refused.detail)
+    )
 
 
-def test_the_sealed_steps_are_numbered_one_to_n_in_order():
-    """atelier kernel T198: the steps a request seals are numbered 1..N in order"""
-    plan = fixture("plan.txt").encode("utf-8")
+def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_request():
+    """atelier kernel T198: the steps of a request are numbered by the plan and never by the request"""
+    plan = (
+        "# Approved plan\n\nThe plan declares two steps.\n\n```atelier-steps\n"
+        + "\n".join(
+            str(number)
+            + ". Close the step "
+            + str(number)
+            + " \u2014 where: skills/coding/pablo-atelier/scripts"
+            + " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S1 goal-projection"
+            + " \u2014 tests: T1 \u2192 verify: python3 -V"
+            for number in (1, 2)
+        )
+        + "\n```\n"
+    ).encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
-    assert isinstance(accepted, kernel.Pass), "T198: the unchanged request gave " + repr(accepted)
+    base = json.loads(fixture("request-valid.json"))
+    base["approvedPlan"]["sha256"] = hashlib.sha256(plan).hexdigest()
+    base["steps"] = [
+        {"allowedPaths": ["skills/coding/pablo-atelier/scripts"], "contextPaths": []}
+    ] * 2
+    accepted = kernel.parse_run_request(json.dumps(base), plan, goal, identity)
+    assert isinstance(accepted, kernel.Pass), "T198: the two-step request gave " + repr(accepted)
+    assert tuple(step.number for step in accepted.value.steps) == (1, 2), (
+        "T198: the derived steps are " + repr(tuple(step.number for step in accepted.value.steps))
+    )
     for name, index, number in (
         ("a first step that is numbered three", 0, 3),
         ("a second step that is numbered one", 1, 1),
     ):
-        manifest = json.loads(fixture("request-valid.json"))
+        manifest = json.loads(json.dumps(base))
         manifest["steps"][index]["number"] = number
         refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
             "T198: " + name + " gave " + repr(refused)
         )
-        assert refused.detail == (
-            "the steps are numbered 1..2 in order, and step "
-            + str(index + 1)
-            + " carries number "
-            + str(number)
-        ), "T198: " + name + " reported " + repr(refused.detail)
-        assert "numbered 1.." in refused.detail, (
+        assert refused.detail == "step " + str(index + 1) + " carries the unknown field: number", (
             "T198: " + name + " reported " + repr(refused.detail)
         )
 

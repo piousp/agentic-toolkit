@@ -14,7 +14,7 @@ from atelier.test_workflow import change, document_of
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
 decision = script("atelier_decision")
-SCHEMA_TWO = 2
+SCHEMA_THREE = 3
 
 
 def machine_run(run, run_dir, *args):
@@ -105,7 +105,7 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
     if goal_bytes is None:
         goal_bytes = goal_document(check).encode("utf-8")
     return {
-        "schemaVersion": SCHEMA_TWO,
+        "schemaVersion": SCHEMA_THREE,
         "runId": "run-fixture",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -113,18 +113,8 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": "T-5",
-                    "title": "run document",
-                    "objective": "close the run document",
-                    "testIntent": "a corrupt document is refused",
-                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                    "contextPaths": [],
-                    "check": check,
-                },
-                "dispatch": "mode: tdd",
-                "seam": "S5 run-document",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -195,7 +185,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     assert sorted(document) == sorted(document_keys), (
         "T25: the document carries " + repr(sorted(document))
     )
-    assert document["schemaVersion"] == SCHEMA_TWO, (
+    assert document["schemaVersion"] == SCHEMA_THREE, (
         "T25: schemaVersion is " + repr(document["schemaVersion"])
     )
     assert document["runId"] == "run-fixture", "T25: runId is " + repr(document["runId"])
@@ -391,7 +381,17 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     repo, head = base_repo(base)
     plan_path, approved_bytes = approved_plan(base)
     goal_path, goal_bytes = approved_goal(base)
-    other_bytes = b"# Another approved plan\n\nA second plan that was approved later.\n"
+    other_bytes = (
+        "# Another approved plan\n"
+        "\n"
+        "A second plan that was approved later.\n"
+        "\n"
+        "```atelier-steps\n"
+        "1. Close the second approved plan \u2014 where: skills/coding/pablo-atelier/scripts"
+        " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S5 run-document"
+        " \u2014 tests: T1 \u2192 verify: python3 -V\n"
+        "```\n"
+    ).encode("utf-8")
     other_plan = os.path.join(base, "plan-other.txt")
     with open(other_plan, "wb") as handle:
         handle.write(other_bytes)
@@ -930,7 +930,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
     plan_path, plan_bytes = approved_plan(base)
     goal_path, goal_bytes = approved_goal(base)
     manifest = {
-        "schemaVersion": SCHEMA_TWO,
+        "schemaVersion": SCHEMA_THREE,
         "runId": "run-thresholds",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -938,18 +938,8 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": "T-159",
-                    "title": "thresholds per family",
-                    "objective": "freeze one threshold per family at init",
-                    "testIntent": "the eight defaults are frozen and a bad value is refused",
-                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                    "contextPaths": [],
-                    "check": DEFAULT_CHECK,
-                },
-                "dispatch": "mode: tdd",
-                "seam": "S5 configuration",
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -1280,7 +1270,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         with open(goal_path, "wb") as handle:
             handle.write(goal_bytes)
         manifest = {
-            "schemaVersion": 2,
+            "schemaVersion": SCHEMA_THREE,
             "runId": "run-goal-guard",
             "approvedPlan": {
                 "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -1288,18 +1278,8 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
             },
             "steps": [
                 {
-                    "number": 1,
-                    "ticket": {
-                        "id": "T-173",
-                        "title": "run admission",
-                        "objective": "admit no run whose goal or step is out of line",
-                        "testIntent": "an invalid goal or a step outside it creates no run",
-                        "allowedPaths": [allowed],
-                        "contextPaths": [],
-                        "check": check,
-                    },
-                    "dispatch": "mode: tdd",
-                    "seam": "S4 run-admission",
+                    "allowedPaths": [allowed],
+                    "contextPaths": [],
                 }
             ],
             "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -1416,7 +1396,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     assert sorted(document) == sorted(document_keys), (
         "T172: the document carries " + repr(sorted(document))
     )
-    assert document["schemaVersion"] == SCHEMA_TWO, (
+    assert document["schemaVersion"] == SCHEMA_THREE, (
         "T172: schemaVersion is " + repr(document["schemaVersion"])
     )
     assert "approval" not in document and "approvedAt" not in document, (

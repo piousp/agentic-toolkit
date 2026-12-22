@@ -62,6 +62,7 @@ from atelier_kernel import (
     DOMAIN_REJECTION_CODES,
     PROTOCOL_ERROR_CODES,
     DEV_NULL,
+    SCHEMA_VERSION,
     BaselineEvidence,
     CheckReceipt,
     CommandRequest,
@@ -90,6 +91,7 @@ from atelier_kernel import (
     WorkspaceRecord,
     check_receipt_applies,
     classify_check,
+    derive_steps,
     evaluate_implementation,
     evaluate_workspace,
     contain_step,
@@ -101,6 +103,7 @@ from atelier_kernel import (
     parse_ticket_check,
     run_check,
     sha256_hex,
+    ticket_document,
 )
 from atelier_pr_body import (
     EvidenceBundle,
@@ -141,8 +144,6 @@ INIT_PAYLOAD_KEYS: Tuple[str, ...] = (
 LOCK_FILE = "run.lock"
 
 STORE_FILES: Tuple[str, ...] = (DOCUMENT_FILE, CONFIG_FILE, LOCK_FILE)
-
-SCHEMA_VERSION = 2
 
 RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "schemaVersion",
@@ -319,7 +320,7 @@ FIX_KIND: str = "fix"
 
 FIX_MANIFEST_KEYS: Tuple[str, ...] = ("runId", "resolvedFindings", "step")
 
-FIX_STEP_KEYS: Tuple[str, ...] = ("dispatch", "seam", "ticket")
+FIX_STEP_KEYS: Tuple[str, ...] = ("dispatch", "seam", "allowedPaths", "contextPaths")
 
 FINDING_IDENTITY_KEYS: Tuple[str, ...] = ("round", "id")
 
@@ -1624,22 +1625,23 @@ def current_step_number(document: Mapping[str, Any]) -> Optional[int]:
 def sealed_steps(
     document: Mapping[str, Any]
 ) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
-    """Return every sealed step of the plan, in the order the sealed request declares them."""
+    """Return every step the sealed plan derives from its own bytes, in the order it declares them."""
     request = document.get("request")
-    steps = request.get("steps") if _is_record(request) else None
-    if not isinstance(steps, list) or not steps:
+    declared = request.get("steps") if _is_record(request) else None
+    if not isinstance(declared, list) or not declared:
         return Failure("STORE_INCONSISTENT", "the sealed request carries no step")
-    rows: List[Mapping[str, Any]] = []
-    for row in steps:
-        if not _is_record(row):
-            return Failure(
-                "STORE_INCONSISTENT", "the sealed request carries a step that is not a record"
-            )
-        for key in ("number", "ticket", "dispatch", "seam"):
-            if key not in row:
-                return Failure("STORE_INCONSISTENT", "the sealed step is missing: " + key)
-        rows.append(row)
-    return Pass(tuple(rows))
+    plan_text = document.get("approvedPlanText")
+    if not isinstance(plan_text, str):
+        return Failure("STORE_INCONSISTENT", "the run document carries no approved plan text")
+    check = approved_check(document)
+    if isinstance(check, Failure):
+        return check
+    derived = derive_steps(plan_text, declared, check.value)
+    if isinstance(derived, Failure):
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed plan does not derive its steps: " + derived.detail
+        )
+    return Pass(tuple(derived.value))
 
 
 @dataclass(frozen=True)
@@ -1881,6 +1883,21 @@ def staged_step_report(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
 
 
+def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
+    """Return one sealed step of an attempt: the fields the plan derives and its ticket."""
+    dispatch = step.get("dispatch") if isinstance(step.get("dispatch"), str) else ""
+    depends = step.get("dependsOn")
+    return {
+        "number": step.get("number"),
+        "dispatch": dispatch,
+        "dispatchSha256": sha256_hex(dispatch),
+        "seam": step.get("seam"),
+        "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
+        "verify": step.get("verify"),
+        "ticket": step.get("ticket"),
+    }
+
+
 def staging_path(run_dir: str, *parts: str) -> str:
     """Return the absolute path the staging directory of one run reserves for an artifact."""
     return os.path.abspath(os.path.join(run_dir, STAGING_DIR, *parts))
@@ -2030,13 +2047,7 @@ def implement_start_locked(
         measured.value.head,
         dispatch,
         step["seam"],
-        [
-            {
-                "number": step["number"],
-                "ticket": ticket,
-                "staging": {"report": report_path},
-            }
-        ],
+        [dict(attempt_step(step), staging={"report": report_path})],
         created_at,
     )
     commit_transition(
@@ -2245,8 +2256,11 @@ def read_ticket_document(value: Any) -> Union[Pass[Ticket], Failure]:
     if not _is_record(value):
         return Failure("STORE_INCONSISTENT", "the sealed step carries no ticket")
     ticket = value
-    if not _is_record(ticket):
-        return Failure("STORE_INCONSISTENT", "the sealed step carries no ticket")
+    unknown = _unknown_fields(ticket, TICKET_KEYS)
+    if unknown:
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed ticket carries the unknown field: " + unknown[0]
+        )
     check = parse_ticket_check(canonical_json(ticket.get("check")))
     if isinstance(check, Failure):
         return Failure("STORE_INCONSISTENT", "the sealed check does not parse: " + check.detail)
@@ -2255,10 +2269,6 @@ def read_ticket_document(value: Any) -> Union[Pass[Ticket], Failure]:
         return Failure("STORE_INCONSISTENT", "the sealed ticket names no allowed path")
     return Pass(
         Ticket(
-            str(ticket.get("id", "")),
-            str(ticket.get("title", "")),
-            str(ticket.get("objective", "")),
-            str(ticket.get("testIntent", "")),
             allowed,
             repository_paths(ticket.get("contextPaths")),
             check.value,
@@ -2294,10 +2304,6 @@ def attempt_ticket(attempt: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
     first = tickets[0]
     return Pass(
         Ticket(
-            first.id,
-            first.title,
-            first.objective,
-            first.testIntent,
             _union_paths([ticket.allowedPaths for ticket in tickets]),
             _union_paths([ticket.contextPaths for ticket in tickets]),
             first.check,
@@ -3074,7 +3080,7 @@ def refactor_plan_locked(
         head,
         refactor.steps[0].dispatch,
         refactor.steps[0].seam,
-        [{"number": step.number, "ticket": ticket_document(step.ticket)} for step in refactor.steps],
+        [attempt_step(step.document()) for step in refactor.steps],
         created_at,
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest_text),
@@ -3930,22 +3936,6 @@ def review_record_locked(
         updates=updates,
     )
 
-def ticket_document(ticket: Ticket) -> Dict[str, Any]:
-    """Return the sealed form of a ticket, the shape the run request carries."""
-    return {
-        "id": ticket.id,
-        "title": ticket.title,
-        "objective": ticket.objective,
-        "testIntent": ticket.testIntent,
-        "allowedPaths": list(ticket.allowedPaths),
-        "contextPaths": list(ticket.contextPaths),
-        "check": {
-            "argv": list(ticket.check.argv),
-            "cwd": ticket.check.cwd,
-            "timeoutMs": ticket.check.timeoutMs,
-        },
-    }
-
 
 def dispatch_mode(dispatch: str) -> Optional[str]:
     """Return the mode a sealed dispatch declares, or None when it declares none."""
@@ -4147,9 +4137,9 @@ def repair_start_locked(
             "the repair manifest belongs to the run " + repair.runId,
             created_at,
         )
-    sealed = document["request"].get("steps")
-    if not isinstance(sealed, list) or not all(_is_record(step) for step in sealed):
-        return refuse("STORE_INCONSISTENT", "the sealed request carries no steps")
+    sealed = sealed_steps(document)
+    if isinstance(sealed, Failure):
+        return refuse(sealed.code, sealed.detail)
     for repaired in repair.steps:
         if dispatch_mode(repaired.dispatch) != "tdd":
             return reject_transition(
@@ -4163,7 +4153,7 @@ def repair_start_locked(
                 created_at,
             )
         destination = next(
-            (step for step in sealed if step.get("number") == repaired.number), None
+            (step for step in sealed.value if step.get("number") == repaired.number), None
         )
         if destination is None:
             return reject_transition(
@@ -4254,10 +4244,7 @@ def repair_start_locked(
         head,
         repair.steps[0].dispatch,
         repair.steps[0].seam,
-        [
-            {"number": step.number, "ticket": ticket_document(step.ticket)}
-            for step in repair.steps
-        ],
+        [attempt_step(step.document()) for step in repair.steps],
         created_at,
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest.value),
@@ -4316,51 +4303,14 @@ def fix_resolved_findings(value: Any) -> Union[Pass[Tuple[FindingIdentity, ...]]
     return Pass(tuple(identities))
 
 
-def fix_ticket(value: Any) -> Union[Pass[Ticket], Failure]:
-    """Return the ticket the fix step declares, or the rejection that refuses its shape."""
-    if not _is_record(value):
-        return Failure("TICKET_INVALID", "the fix manifest step.ticket is not a JSON object")
-    unknown = _unknown_fields(value, TICKET_KEYS)
-    if unknown:
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step.ticket carries the unknown field: " + unknown[0]
-        )
-    for key in ("id", "title", "objective", "testIntent"):
-        entry = value.get(key)
-        if not isinstance(entry, str) or entry == "":
-            return Failure(
-                "TICKET_INVALID", "the fix manifest step.ticket." + key + " must be a non-empty string"
-            )
-    allowed = declared_paths(
-        value.get("allowedPaths"), "the fix manifest step.ticket.allowedPaths"
-    )
+def fix_paths(value: Any) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the paths one fix step declares, or the rejection that refuses its shape."""
+    allowed = declared_paths(value.get("allowedPaths"), "the fix manifest step.allowedPaths")
     if isinstance(allowed, Failure):
         return allowed
     if not allowed.value:
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step.ticket names no allowed path"
-        )
-    context = declared_paths(
-        value.get("contextPaths"), "the fix manifest step.ticket.contextPaths"
-    )
-    if isinstance(context, Failure):
-        return context
-    check = parse_ticket_check(canonical_json(value.get("check")))
-    if isinstance(check, Failure):
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step.ticket.check does not parse: " + check.detail
-        )
-    return Pass(
-        Ticket(
-            str(value["id"]),
-            str(value["title"]),
-            str(value["objective"]),
-            str(value["testIntent"]),
-            allowed.value,
-            context.value,
-            check.value,
-        )
-    )
+        return Failure("TICKET_INVALID", "the fix manifest step names no allowed path")
+    return allowed
 
 
 def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
@@ -4404,16 +4354,20 @@ def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
     seam = step["seam"]
     if not isinstance(seam, str) or seam == "":
         return Failure("TICKET_INVALID", "the fix manifest step.seam must be a non-empty string")
-    ticket = fix_ticket(step["ticket"])
-    if isinstance(ticket, Failure):
-        return ticket
+    allowed = fix_paths(step)
+    if isinstance(allowed, Failure):
+        return allowed
+    context = declared_paths(step.get("contextPaths"), "the fix manifest step.contextPaths")
+    if isinstance(context, Failure):
+        return context
     return Pass(
         {
             "runId": run_id,
             "resolved": resolved.value,
             "dispatch": dispatch,
             "seam": seam,
-            "ticket": ticket.value,
+            "allowedPaths": allowed.value,
+            "contextPaths": context.value,
         }
     )
 
@@ -4577,7 +4531,7 @@ def fix_start_locked(
             scope.detail,
             created_at,
         )
-    ticket = fix["ticket"]
+    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], goal.value.check)
     for label, area, forbidden in (
         ("goal", goal.value.areaScope, goal.value.forbiddenPaths),
         ("sealed plan and refactor", scope.value.allowedPaths, scope.value.contextPaths),
@@ -4605,7 +4559,16 @@ def fix_start_locked(
         head,
         fix["dispatch"],
         fix["seam"],
-        [{"number": 1, "ticket": ticket_document(ticket)}],
+        [
+            attempt_step(
+                {
+                    "number": 1,
+                    "dispatch": fix["dispatch"],
+                    "seam": fix["seam"],
+                    "ticket": ticket_document(ticket),
+                }
+            )
+        ],
         created_at,
         manifest_sha256=sha256_hex(manifest.value),
     )
@@ -8982,15 +8945,15 @@ def commit_descriptor(title: str) -> str:
 def commit_message(document: Mapping[str, Any], request_id: str) -> str:
     """Return the subject of the direct commit: its step, its descriptor and the request marker."""
     sealed = sealed_step(document)
-    title = ""
-    if isinstance(sealed, Pass) and _is_record(sealed.value.get("ticket")):
-        entry = sealed.value["ticket"].get("title")
-        title = entry if isinstance(entry, str) else ""
+    action = ""
+    if isinstance(sealed, Pass):
+        entry = sealed.value.get("action")
+        action = entry if isinstance(entry, str) else ""
     return (
         "atelier: step "
         + str(current_step_number(document))
         + " "
-        + (commit_descriptor(title) or "the approved step")
+        + (commit_descriptor(action) or "the approved step")
         + " ["
         + request_id
         + "]"

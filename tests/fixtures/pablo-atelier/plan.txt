@@ -5,3 +5,9 @@ One step closes the kernel vocabulary and the shapes the run parses.
 ## Contratos
 
 The approved plan text is the one the run binds by the sha256 of its bytes.
+
+## Steps
+
+```atelier-steps
+1. Close the kernel vocabulary and the shapes the run parses — where: skills/coding/pablo-atelier/scripts/atelier_kernel.py — covers: R1 — depends on: none — seam: S1 goal-projection — tests: T1 → verify: python3 -m pytest tests/atelier/test_kernel.py -q
+```

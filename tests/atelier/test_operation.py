@@ -173,7 +173,7 @@ def request_document(
     if goal is None:
         goal = goal_bytes(area, check_argv)
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -181,18 +181,8 @@ def request_document(
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": "T-1",
-                    "title": "guarded operations",
-                    "objective": "close the guarded operations",
-                    "testIntent": "a red guard stops the operation",
-                    "allowedPaths": list(allowed),
-                    "contextPaths": list(context),
-                    "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
-                },
-                "dispatch": dispatch,
-                "seam": seam,
+                "allowedPaths": list(allowed),
+                "contextPaths": list(context),
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -1765,13 +1755,16 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
     base = "2" * 40
     run_dir = os.path.join(str(tmp_path), "run")
     os.makedirs(run_dir)
+    goal = goal_bytes(("src",), ("python3", "-V"))
     document = {
         "state": "verified",
         "repo": {"dir": run_dir, "branch": "run-branch", "head": head},
         "workspace": {"baseCommit": base},
+        "approvedPlanText": read_bytes(str(FIXTURES / "plan.txt")).decode("utf-8"),
+        "goalText": goal.decode("utf-8"),
         "receipts": [{"operation": {"operationId": "O-P", "kind": "push", "status": "executed"}}],
         "request": request_document(
-            "0" * 64,
+            hashlib.sha256(read_bytes(str(FIXTURES / "plan.txt"))).hexdigest(),
             base,
             ("python3", "-V"),
             ("src",),
@@ -1779,6 +1772,7 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
             "mode: tdd",
             "S12 pr-body-contract",
             "run-operation",
+            goal=goal,
         ),
     }
     answers = {
@@ -2751,7 +2745,7 @@ def test_the_commit_asks_no_model_and_ends_with_its_marker(run, tmp_path, monkey
         receipt["decision"]
     )
     subject = git(ctx["repo"], "log", "-1", "--format=%s")
-    assert subject == "atelier: step 1 guarded operations [C-1]", (
+    assert subject == "atelier: step 1 Close the kernel vocabulary and the shapes the run parses [C-1]", (
         "T19: the subject is " + repr(subject)
     )
     assert subject.endswith(" [C-1]"), "T19: the subject is " + repr(subject)

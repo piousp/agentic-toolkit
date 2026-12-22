@@ -1,36 +1,16 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "runId": "run-fixture",
   "approvedPlan": {
-    "sha256": "8407c68353ca9a7961866bcfd5aaa6bb97efdc07fe4afc2f5449e2e69979ef0a",
+    "sha256": "e56703000d57202f8843d3f2553c7923e23642cd5c376ca499c6f433c2c4c4e7",
     "goalSha256": "a5c5d08727fcce9b804606bb1d56d7fb0e0dd9530f7af2994fdb965ec0b81690"
   },
   "steps": [
     {
-      "number": 1,
-      "ticket": {
-        "id": "T-1",
-        "title": "kernel",
-        "objective": "close the kernel vocabulary",
-        "testIntent": "a path outside the repository is refused",
-        "allowedPaths": [
-          "skills/coding/pablo-atelier/scripts"
-        ],
-        "contextPaths": [],
-        "check": {
-          "argv": [
-            "python3",
-            "-m",
-            "pytest",
-            "tests/atelier",
-            "-q"
-          ],
-          "cwd": ".",
-          "timeoutMs": 300000
-        }
-      },
-      "dispatch": "mode: tdd",
-      "seam": "S1 goal-projection"
+      "allowedPaths": [
+        "skills/coding/pablo-atelier/scripts"
+      ],
+      "contextPaths": []
     }
   ],
   "workspace": {

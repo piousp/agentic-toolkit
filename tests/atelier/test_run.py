@@ -21,6 +21,7 @@ from atelier.test_workflow import (
     call,
     change,
     coverage_of,
+    derived_dispatch,
     document_of,
     goal_bytes,
     intent_step,
@@ -53,7 +54,7 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
-    sealed = [intent_step(1, allowed, check_argv, seam="S9 offline-run")]
+    sealed = [intent_step(1, allowed)]
     manifest = plan_request(plan_sha256, hashlib.sha256(goal).hexdigest(), head, sealed, (), run_id)
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
@@ -85,7 +86,7 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
         "run": run_dir,
         "head": head,
         "planSha256": plan_sha256,
-        "dispatch": sealed[0]["dispatch"],
+        "dispatch": derived_dispatch(read_bytes(plan_path)),
     }
     coverage_of(run, ctx, "CV-1")
     return ctx
@@ -157,6 +158,97 @@ def walked_run(run, base, name="run", check_argv=("python3", "-V")):
     commit_step(run, ctx, name + "-allow.json")
     review_clean(run, ctx)
     return ctx
+
+
+def schema_step_line(number=1, seam="S9 run-schema", tests="T36"):
+    """One line of an atelier-steps block, with the grammar's separators."""
+    return (
+        str(number)
+        + ". Close the run request of the step \u2014 where: src"
+        + " \u2014 covers: R8"
+        + " \u2014 depends on: none"
+        + " \u2014 seam: "
+        + seam
+        + " \u2014 tests: "
+        + tests
+        + " \u2192 verify: python3 -m pytest tests/atelier/test_run.py -q"
+    )
+
+
+def schema_plan(line=None):
+    """The bytes of a plan document that declares one step line in its atelier-steps block."""
+    return (
+        "# Approved plan\n"
+        "\n"
+        "The step the run opens sits in the fenced block below.\n"
+        "\n"
+        "```atelier-steps\n" + (line or schema_step_line()) + "\n```\n"
+    ).encode("utf-8")
+
+
+def schema_init(run, base, version, steps, line=None):
+    """One init of a one-step plan and its run request, at the schema and the steps the case hands it."""
+    repo = os.path.join(base, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    write_text(os.path.join(repo, "notes.txt"), "the base of the run\n")
+    git(repo, "add", "notes.txt")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    head = git(repo, "rev-parse", "HEAD")
+    plan = schema_plan(line)
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(("src",), ("python3", "-V"))
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    write_json(
+        os.path.join(base, "request.json"),
+        {
+            "schemaVersion": version,
+            "runId": "run-schema",
+            "approvedPlan": {
+                "sha256": hashlib.sha256(plan).hexdigest(),
+                "goalSha256": hashlib.sha256(goal).hexdigest(),
+            },
+            "steps": steps,
+            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "planQuestions": [],
+            "operations": [],
+        },
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        os.path.join(base, "request.json"),
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    return status, output, error, run_dir
+
+
+def refusal_of(output):
+    """The error document one refused init printed."""
+    try:
+        return json.loads(output)["error"]
+    except (ValueError, KeyError, TypeError):
+        return {"code": None, "detail": "no error document in " + repr(output)}
 
 
 def completed_run(run, base, name="run"):
@@ -679,3 +771,71 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
     assert git(failed["repo"], "rev-parse", "HEAD") == failed["head"], (
         "T56: the failed run committed after its denial"
     )
+
+
+def test_a_schema_two_request_is_refused_and_a_schema_three_request_derives_its_steps(run, tmp_path):
+    """atelier run T36: a schema-two request is refused and a schema-three request derives its steps"""
+    declared = [{"allowedPaths": ["src"], "contextPaths": []}]
+
+    # A manifest of the schema the run request carried before names its own steps.
+    status, output, error, _ = schema_init(run, os.path.join(str(tmp_path), "two"), 2, declared)
+    assert status == 2, (
+        "T36: the schema-two request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    refusal = refusal_of(output)
+    assert refusal["code"] == "SCHEMA_UNSUPPORTED", "T36: the schema-two request refused with " + repr(refusal)
+    assert "schemaVersion must be exactly 3" in refusal["detail"], (
+        "T36: the schema-two refusal is " + repr(refusal["detail"])
+    )
+
+    # A manifest at schema three hands over the two path lists of every step and nothing else.
+    status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), "three"), 3, declared)
+    assert status == 0, (
+        "T36: the schema-three request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["schemaVersion"] == 3, "T36: the run document is at schema " + repr(
+        document["schemaVersion"]
+    )
+    assert document["state"] == "initialized", "T36: the opened run is " + repr(document["state"])
+    assert document["request"]["steps"] == declared, (
+        "T36: the sealed request carries " + repr(document["request"]["steps"])
+    )
+
+    # The steps the run derives are the plan's own: a request that hands over another number of
+    # path documents than the fenced block declares is refused.
+    status, output, error, _ = schema_init(
+        run, os.path.join(str(tmp_path), "count"), 3, declared + declared
+    )
+    assert status == 2, (
+        "T36: the miscounted request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    refusal = refusal_of(output)
+    assert refusal["code"] == "TICKET_INVALID", "T36: the miscounted request refused with " + repr(refusal)
+    assert refusal["detail"] == "the plan declares 1 steps and 2 path documents are handed over", (
+        "T36: the miscounted refusal is " + repr(refusal["detail"])
+    )
+
+
+def test_a_manifest_that_transcribes_a_derived_field_is_refused(run, tmp_path):
+    """atelier run T37: a manifest that transcribes a derived field is refused"""
+    for label, field, value in (
+        ("dispatch", "dispatch", "mode: tdd"),
+        ("number", "number", 1),
+        ("ticket", "ticket", {"allowedPaths": ["src"], "contextPaths": []}),
+    ):
+        steps = [{"allowedPaths": ["src"], "contextPaths": [], field: value}]
+        status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), label), 3, steps)
+        assert status == 2, (
+            "T37: the step carrying " + field + " exited " + str(status) + " printing " + repr(output)
+        )
+        refusal = refusal_of(output)
+        assert refusal["code"] == "TICKET_INVALID", (
+            "T37: the step carrying " + field + " refused with " + repr(refusal)
+        )
+        assert refusal["detail"] == "step 1 carries the unknown field: " + field, (
+            "T37: the step carrying " + field + " reported " + repr(refusal["detail"])
+        )
+        assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+            "T37: the refused request of " + field + " sealed a run document"
+        )

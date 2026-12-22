@@ -394,10 +394,6 @@ def test_a_valid_attempt_leaves_complete_evidence_and_an_exact_receipt(tmp_path)
 
     def ticket_with(check):
         return kernel.Ticket(
-            id="t13",
-            title="the guard slice",
-            objective="read the workspace",
-            testIntent="one check",
             allowedPaths=("notes.txt", "draft.txt"),
             contextPaths=(),
             check=check,
@@ -518,10 +514,6 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
         timeoutMs=60000,
     )
     ticket = kernel.Ticket(
-        id="t14",
-        title="the objective recheck",
-        objective="report the current run of the check",
-        testIntent="one check that reads the workspace",
         allowedPaths=("state.txt",),
         contextPaths=(),
         check=check_of_ticket,

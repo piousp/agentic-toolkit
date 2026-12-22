@@ -100,19 +100,13 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
 )
 RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
 APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
-STEP_KEYS: Tuple[str, ...] = ("number", "ticket", "dispatch", "seam")
-TICKET_KEYS: Tuple[str, ...] = (
-    "id",
-    "title",
-    "objective",
-    "testIntent",
-    "allowedPaths",
-    "contextPaths",
-    "check",
-)
+STEP_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths")
+TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
 GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "successCriteria")
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
+
+SCHEMA_VERSION: int = 3
 
 
 def is_safe_repository_path(path: str) -> bool:
@@ -208,10 +202,6 @@ def parse_ticket_check(raw: str) -> Pass[TicketCheck] | Failure:
 class Ticket:
     """The step ticket: what it may touch and the check that proves it."""
 
-    id: str
-    title: str
-    objective: str
-    testIntent: str
     allowedPaths: Tuple[str, ...]
     contextPaths: Tuple[str, ...]
     check: TicketCheck
@@ -227,12 +217,27 @@ class ApprovedPlan:
 
 @dataclass(frozen=True)
 class ApprovedStep:
-    """One step of the approved plan, with the dispatch and the seam it was approved with."""
+    """One step the approved plan derives, with the dispatch and the seam it was approved with."""
 
     number: int
-    ticket: Ticket
+    action: str
     dispatch: str
     seam: str
+    dependsOn: Tuple[int, ...]
+    verify: str
+    ticket: Ticket
+
+    def document(self) -> Mapping[str, Any]:
+        """Return the step as the document the step line of the approved plan derives."""
+        return derived_step_document(
+            number=self.number,
+            action=self.action,
+            dispatch=self.dispatch,
+            seam=self.seam,
+            dependsOn=self.dependsOn,
+            verify=self.verify,
+            ticket=self.ticket,
+        )
 
 
 @dataclass(frozen=True)
@@ -547,23 +552,51 @@ def _derived_check(check: TicketCheck) -> Mapping[str, Any]:
     return {"argv": list(check.argv), "cwd": check.cwd, "timeoutMs": check.timeoutMs}
 
 
+def ticket_document(ticket: Ticket) -> Mapping[str, Any]:
+    """Return the sealed form of a ticket: its two path lists and the check that proves the step."""
+    return {
+        "allowedPaths": list(ticket.allowedPaths),
+        "contextPaths": list(ticket.contextPaths),
+        "check": _derived_check(ticket.check),
+    }
+
+
+def derived_step_document(
+    number: int,
+    action: str,
+    dispatch: str,
+    seam: str,
+    dependsOn: Sequence[int],
+    verify: str,
+    ticket: Ticket,
+) -> Mapping[str, Any]:
+    """Return one derived step: the fields its plan line declares and the ticket it is approved with."""
+    return {
+        "number": number,
+        "action": action,
+        "dispatch": dispatch,
+        "seam": seam,
+        "dependsOn": list(dependsOn),
+        "verify": verify,
+        "ticket": ticket_document(ticket),
+    }
+
+
 def _derived_ticket(
     number: int, declared: Any, goal_check: TicketCheck
-) -> Union[Mapping[str, Any], Failure]:
-    """Return the ticket document of one derived step: its paths and the goal check."""
+) -> Union[Ticket, Failure]:
+    """Return the ticket of one derived step: its declared paths and the check of the goal."""
     label = "step " + str(number)
     if not isinstance(declared, Mapping):
         return Failure("TICKET_INVALID", label + " carries no declared paths document")
     details: List[str] = []
+    for key in _unknown_fields(declared, STEP_KEYS):
+        details.append(label + " carries the unknown field: " + key)
     allowed = _read_paths(declared, "allowedPaths", label, details, allow_empty=False)
     context = _read_paths(declared, "contextPaths", label, details, allow_empty=True)
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    return {
-        "allowedPaths": list(allowed),
-        "contextPaths": list(context),
-        "check": _derived_check(goal_check),
-    }
+    return Ticket(allowed, context, goal_check)
 
 
 def derive_steps(
@@ -589,14 +622,15 @@ def derive_steps(
         if isinstance(ticket, Failure):
             return ticket
         documents.append(
-            {
-                "number": step.number,
-                "dispatch": step.dispatch,
-                "seam": step.seam,
-                "dependsOn": list(step.dependsOn),
-                "verify": step.verify,
-                "ticket": ticket,
-            }
+            derived_step_document(
+                number=step.number,
+                action=step.action,
+                dispatch=step.dispatch,
+                seam=step.seam,
+                dependsOn=step.dependsOn,
+                verify=step.verify,
+                ticket=ticket,
+            )
         )
     return Pass(tuple(documents))
 
@@ -623,69 +657,51 @@ def _read_approved_plan(
     return ApprovedPlan(declared, declared_goal)
 
 
-def _read_ticket(value: Any) -> Union[Ticket, Failure]:
-    """Return the step ticket a request carries."""
-    if not _is_record(value):
-        return Failure("TICKET_INVALID", "step.ticket must be a JSON object")
-    details: List[str] = []
-    for key in _unknown_fields(value, TICKET_KEYS):
-        details.append("step.ticket carries the unknown field: " + key)
-    ticket_id = _read_non_empty_string(value, "id", "step.ticket", details)
-    title = _read_non_empty_string(value, "title", "step.ticket", details)
-    objective = _read_non_empty_string(value, "objective", "step.ticket", details)
-    test_intent = _read_non_empty_string(value, "testIntent", "step.ticket", details)
-    allowed = _read_paths(value, "allowedPaths", "step.ticket", details, allow_empty=False)
-    context = _read_paths(value, "contextPaths", "step.ticket", details, allow_empty=True)
-    check = _read_check(value.get("check"), "step.ticket.check", details)
-    if details:
-        return Failure("TICKET_INVALID", "; ".join(details))
-    return Ticket(ticket_id, title, objective, test_intent, allowed, context, check)
-
-
-def _read_approved_step(value: Any) -> Union[ApprovedStep, Failure]:
-    """Return the step a request names, with the dispatch and seam it was approved with."""
-    if not _is_record(value):
-        return Failure("TICKET_INVALID", "step must be a JSON object")
-    details: List[str] = []
-    for key in _unknown_fields(value, STEP_KEYS):
-        details.append("step carries the unknown field: " + key)
-    number = value.get("number")
-    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
-        number = None
-        details.append("step.number must be a positive integer")
-    dispatch = _read_non_empty_string(value, "dispatch", "step", details)
-    seam = _read_non_empty_string(value, "seam", "step", details)
-    ticket = _read_ticket(value.get("ticket"))
-    if isinstance(ticket, Failure):
-        details.append(ticket.detail)
-    if details:
-        return Failure("TICKET_INVALID", "; ".join(details))
-    return ApprovedStep(number, ticket, dispatch, seam)
-
-
-def _read_approved_steps(value: Any) -> Union[Tuple[ApprovedStep, ...], Failure]:
-    """Return the steps a request seals, in the order the plan names them."""
+def _read_declared_steps(value: Any) -> Union[Tuple[Mapping[str, Any], ...], Failure]:
+    """Return the path documents a request hands over, one per step of the approved plan."""
     if not isinstance(value, list):
         return Failure("TICKET_INVALID", "steps must be an array of JSON objects")
     if value == []:
         return Failure("TICKET_INVALID", "steps must not be empty")
-    steps: List[ApprovedStep] = []
     for position, row in enumerate(value, start=1):
-        step = _read_approved_step(row)
-        if isinstance(step, Failure):
-            return step
-        if step.number != position:
+        if not _is_record(row):
             return Failure(
-                "TICKET_INVALID",
-                "the steps are numbered 1.."
-                + str(len(value))
-                + " in order, and step "
-                + str(position)
-                + " carries number "
-                + str(step.number),
+                "TICKET_INVALID", "step " + str(position) + " must be a JSON object"
             )
-        steps.append(step)
-    return tuple(steps)
+    return tuple(value)
+
+
+def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
+    """Return one derived step document as the step the request seals."""
+    ticket = document["ticket"]
+    check = ticket["check"]
+    return ApprovedStep(
+        number=document["number"],
+        action=document["action"],
+        dispatch=document["dispatch"],
+        seam=document["seam"],
+        dependsOn=tuple(document["dependsOn"]),
+        verify=document["verify"],
+        ticket=Ticket(
+            tuple(ticket["allowedPaths"]),
+            tuple(ticket["contextPaths"]),
+            TicketCheck(tuple(check["argv"]), check["cwd"], check["timeoutMs"]),
+        ),
+    )
+
+
+def _derived_steps(
+    approved_plan_bytes: bytes, declared: Sequence[Mapping[str, Any]], goal_check: TicketCheck
+) -> Union[Pass[Tuple[ApprovedStep, ...]], Failure]:
+    """Return the steps the approved plan derives from its own bytes and the declared paths."""
+    try:
+        plan_text = approved_plan_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return Failure("TICKET_INVALID", "the approved plan is not UTF-8")
+    derived = derive_steps(plan_text, declared, goal_check)
+    if isinstance(derived, Failure):
+        return derived
+    return Pass(tuple(_approved_step(document) for document in derived.value))
 
 
 def _read_workspace(value: Any, identity: RepoIdentity) -> Union[Workspace, Failure]:
@@ -804,10 +820,13 @@ def parse_run_request(
         return Failure("TICKET_INVALID", "the run request is not valid JSON")
     if not _is_record(parsed):
         return Failure("TICKET_INVALID", "the run request is not a JSON object")
-    if parsed.get("schemaVersion") != 2:
+    if parsed.get("schemaVersion") != SCHEMA_VERSION:
         return Failure(
             "SCHEMA_UNSUPPORTED",
-            "schemaVersion must be exactly 2, got " + repr(parsed.get("schemaVersion")),
+            "schemaVersion must be exactly "
+            + str(SCHEMA_VERSION)
+            + ", got "
+            + repr(parsed.get("schemaVersion")),
         )
     details: List[str] = []
     for key in _unknown_fields(parsed, RUN_REQUEST_KEYS):
@@ -818,9 +837,9 @@ def parse_run_request(
     plan = _read_approved_plan(parsed.get("approvedPlan"), approved_plan_bytes, goal_bytes)
     if isinstance(plan, Failure):
         return plan
-    steps = _read_approved_steps(parsed.get("steps"))
-    if isinstance(steps, Failure):
-        return steps
+    declared = _read_declared_steps(parsed.get("steps"))
+    if isinstance(declared, Failure):
+        return declared
     workspace = _read_workspace(parsed.get("workspace"), identity)
     if isinstance(workspace, Failure):
         return workspace
@@ -839,10 +858,15 @@ def parse_run_request(
     goal = _goal_of(goal_bytes)
     if isinstance(goal, Failure):
         return goal
-    outside = _contain_sealed_steps(steps, goal)
+    steps = _derived_steps(approved_plan_bytes, declared, goal.check)
+    if isinstance(steps, Failure):
+        return steps
+    outside = _contain_sealed_steps(steps.value, goal)
     if outside is not None:
         return outside
-    return Pass(RunRequest(2, run_id, plan, steps, workspace, questions, operations, resolved))
+    return Pass(
+        RunRequest(SCHEMA_VERSION, run_id, plan, steps.value, workspace, questions, operations, resolved)
+    )
 
 
 @dataclass(frozen=True)
