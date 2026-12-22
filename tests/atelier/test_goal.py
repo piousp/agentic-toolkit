@@ -601,7 +601,11 @@ def coverage_at_the_analyst(run, run_dir):
 
 
 def coverage_analyst(run, run_dir, recommendation_name, request_id):
-    """Record the recommendation of the analyst over the coverage question."""
+    """Record the recommendation of the analyst over the coverage question, staged for its scope."""
+    staged = os.path.join(run_dir, "staging", "analyst", "coverage.json")
+    os.makedirs(os.path.dirname(staged), exist_ok=True)
+    with open(staged, "wb") as handle:
+        handle.write((FIXTURES / recommendation_name).read_bytes())
     return machine_run(
         run,
         run_dir,
@@ -609,7 +613,7 @@ def coverage_analyst(run, run_dir, recommendation_name, request_id):
         "--scope",
         "coverage",
         "--recommendation",
-        str(FIXTURES / recommendation_name),
+        staged,
         "--request-id",
         request_id,
         "--expected-revision",

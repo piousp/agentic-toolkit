@@ -11,7 +11,7 @@ import tempfile
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier import pr_body_helpers
-from atelier.test_workflow import refactor_closed, staged_report
+from atelier.test_workflow import refactor_closed, staged_json, staged_repair_plan, staged_report
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -1921,14 +1921,15 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     assert status == 0, (
         "T148: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    manifest = os.path.join(base, "repair-manifest.json")
-    write_json(manifest, repair_document(ctx, [{"round": 1, "id": "M1"}]))
+    manifest = staged_json(
+        ctx, repair_document(ctx, [{"round": 1, "id": "M1"}]), "repair", "manifest.json"
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",

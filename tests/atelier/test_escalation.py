@@ -346,7 +346,11 @@ def decide(run, ctx, name, pass_number, request_id):
 
 
 def recommendation(run, ctx, scope, name, request_id):
-    """Record the recommendation of the analyst over one scope."""
+    """Record the recommendation of the analyst over one scope, staged where the scope reserves it."""
+    staged = os.path.join(ctx["run"], "staging", "analyst", scope + ".json")
+    os.makedirs(os.path.dirname(staged), exist_ok=True)
+    with open(staged, "wb") as handle:
+        handle.write(read_bytes(fixture(name)))
     return change(
         run,
         ctx["run"],
@@ -354,7 +358,7 @@ def recommendation(run, ctx, scope, name, request_id):
         "--scope",
         scope,
         "--recommendation",
-        fixture(name),
+        staged,
         request_id=request_id,
     )
 
@@ -2043,7 +2047,8 @@ def refactor_stage(run, ctx, rows, request_id="F"):
     assert status == 0, (
         "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    path = os.path.join(ctx["base"], request_id + "-candidates.json")
+    path = os.path.join(ctx["run"], "staging", "refactor", "candidates.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     write_json(path, rows)
     status, output, error = change(
         run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
@@ -2942,4 +2947,95 @@ def test_pass_two_reformulates_the_question_with_the_first_votes(run, tmp_path, 
     ]["instructions"], "T15: the second question repeats the first one"
     assert json.loads(output)["decision"]["requestSha256"] != first_request, (
         "T15: the two receipts carry the same request hash " + repr(first_request)
+    )
+
+
+def test_the_analyst_recommendation_path_is_derived_from_the_scope(run, tmp_path, monkeypatch):
+    """atelier escalation T30: the analyst recommendation path is derived from the scope"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    capped = {
+        "src/alpha.py": "def alpha():\n    return 1\n",
+        "src/beta.py": "def beta():\n    return 2\n",
+    }
+    ctx = open_run(
+        run, monkeypatch, base, "analyst-derived", 4096, 200000, files=capped, questions=("Q-1", "Q-2")
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T30: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("escalation-plan-unresolved.json"),
+        request_id="P-1",
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T30: the unresolved batch carries " + repr(code_of(output))
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "2",
+        "--response-file",
+        os.path.join(base, "no-such-answer.json"),
+        request_id="P-2",
+    )
+    assert document_of(ctx["run"])["planDecision"]["escalation"]["stage"] == "analyst", (
+        "T30: the refused second pass leaves the escalation at "
+        + repr(document_of(ctx["run"])["planDecision"]["escalation"]["stage"])
+    )
+    rows = {"rows": [analyst_row("Q-1", "src/example.py:1", "allow", "Verified")]}
+    staged = os.path.join(ctx["run"], "staging", "analyst", "plan.json")
+    os.makedirs(os.path.dirname(staged), exist_ok=True)
+    write_json(staged, rows)
+    elsewhere = os.path.join(base, "elsewhere", "plan.json")
+    os.makedirs(os.path.dirname(elsewhere), exist_ok=True)
+    write_json(elsewhere, rows)
+    before = revision_of(ctx["run"])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "decision-analyst",
+        "--scope",
+        "plan",
+        "--recommendation",
+        elsewhere,
+        request_id="A-1",
+    )
+    assert status == 2, (
+        "T30: the recommendation outside the derived path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "STAGING_PATH_MISMATCH", (
+        "T30: the recommendation outside the derived path carries " + repr(output)
+    )
+    assert revision_of(ctx["run"]) == before, (
+        "T30: the refused recommendation moved the revision to " + repr(revision_of(ctx["run"]))
+    )
+    status, output, error = change(
+        run, ctx["run"], "decision-analyst", "--scope", "plan", request_id="A-2"
+    )
+    assert status == 0, (
+        "T30: the derived recommendation path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    labels = document_of(ctx["run"])["planDecision"]["labels"]
+    assert labels == {"Q-1": "allow", "Q-2": "allow"}, (
+        "T30: the derived recommendation sealed " + repr(labels)
     )

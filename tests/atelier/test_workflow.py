@@ -260,10 +260,46 @@ def commit_attempt(run, ctx, operation_id):
 
 def staged_report(ctx, step=1, name="workflow-report-done.md"):
     """Write one report fixture at the path the opening transition staged, and return it."""
-    path = os.path.join(ctx["run"], "staging", "step-" + str(step), "report.md")
+    path = staging_path(ctx, "step-" + str(step), "report.md")
     with open(path, "wb") as handle:
         handle.write(read_bytes(str(FIXTURES / name)))
     return path
+
+
+def staging_path(ctx, *parts):
+    """The path the staging directory of one run reserves for an artifact."""
+    return os.path.join(ctx["run"], "staging", *parts)
+
+
+def staged_copy(ctx, source, *parts):
+    """Copy one document where the staging directory of a run reserves it, and return the path."""
+    path = staging_path(ctx, *parts)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copyfile(source, path)
+    return path
+
+
+def staged_json(ctx, document, *parts):
+    """Write one JSON document where the staging directory of a run reserves it, and return the path."""
+    path = staging_path(ctx, *parts)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_json(path, document)
+    return path
+
+
+def staged_repair_plan(ctx):
+    """Copy the repair plan fixture where the repair cycle stages it, and return the path."""
+    return staged_copy(ctx, str(FIXTURES / "workflow-repair-plan.md"), "repair", "plan.md")
+
+
+def staged_refactor_plan(ctx):
+    """Copy the refactor plan fixture where the refactor stage stages it, and return the path."""
+    return staged_copy(ctx, str(FIXTURES / "workflow-refactor-plan.md"), "refactor", "plan.md")
+
+
+def staged_fix_manifest(ctx, name="fix-manifest.json"):
+    """Copy one fix manifest fixture where the direct fix stages it, and return the path."""
+    return staged_copy(ctx, str(FIXTURES / name), "fix", "manifest.json")
 
 
 def implementation(run, ctx, report="workflow-report-done.md", step=1):
@@ -360,11 +396,9 @@ def committed_run(run, base):
     return ctx
 
 
-def candidates_file(ctx, name, rows):
-    """Write one candidate block of the refactor stage and return its path."""
-    path = os.path.join(ctx["base"], name)
-    write_json(path, rows)
-    return path
+def candidates_file(ctx, rows):
+    """Write one candidate block of the refactor stage where the stage stages it and return it."""
+    return staged_json(ctx, rows, "refactor", "candidates.json")
 
 
 def status_document(run, ctx):
@@ -382,7 +416,7 @@ def refactor_closed(run, ctx, request_id="F"):
     assert status == 0, (
         "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    path = candidates_file(ctx, request_id + "-candidates.json", [])
+    path = candidates_file(ctx, [])
     status, output, error = change(
         run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
     )
@@ -394,7 +428,6 @@ def refactor_closed(run, ctx, request_id="F"):
 def repair_manifest(
     run,
     ctx,
-    path,
     plan_fixture="workflow-repair-plan.md",
     allowed=("src",),
     check_argv=("python3", "-V"),
@@ -426,8 +459,7 @@ def repair_manifest(
             for finding in sealed.get("findings") or []
         ]
     document["resolvedFindings"] = resolved
-    write_json(path, document)
-    return path
+    return staged_json(ctx, document, "repair", "manifest.json")
 
 
 def repair_reports(base, count=1, name="workflow-report-done.md"):
@@ -443,13 +475,13 @@ def repair_reports(base, count=1, name="workflow-report-done.md"):
 
 def repair_commit(run, ctx, base, round_number):
     """Seal the open repair cycle, record its report, pass the guards and commit it."""
-    manifest = repair_manifest(run, ctx, os.path.join(base, "repair-manifest-" + str(round_number) + ".json"))
+    manifest = repair_manifest(run, ctx)
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-" + str(round_number),
@@ -532,7 +564,7 @@ def two_step_plan_commits(run, base, label):
     return ctx
 
 
-def two_step_repair_sealed(run, ctx, base, label, manifest_name, declared):
+def two_step_repair_sealed(run, ctx, base, label, declared):
     """One blocking round over the two committed steps and a repair manifest sealing both."""
     refactor_closed(run, ctx)
     status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
@@ -546,15 +578,13 @@ def two_step_repair_sealed(run, ctx, base, label, manifest_name, declared):
     )
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, label + ": repair-open exited " + str(status) + ": " + repr(output)
-    manifest = repair_manifest(
-        run, ctx, os.path.join(base, manifest_name), numbers=(1, 2), declared=declared
-    )
+    manifest = repair_manifest(run, ctx, numbers=(1, 2), declared=declared)
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -1114,11 +1144,11 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     assert status == 0, "T37: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T37: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    plan = str(FIXTURES / "workflow-repair-plan.md")
+    plan = staged_repair_plan(ctx)
     sealed_implementation = document_of(ctx["run"])["attempt"]
 
     # A path outside the approved step is refused before anything is dispatched.
-    outside = repair_manifest(run, ctx, os.path.join(base, "outside.json"), allowed=("src", "docs/notes.md"))
+    outside = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"))
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", outside, request_id="Q-1"
     )
@@ -1138,7 +1168,6 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     changed = repair_manifest(
         run,
         ctx,
-        os.path.join(base, "check.json"),
         check_argv=("python3", "-c", "import sys; sys.exit(0)"),
     )
     status, output, error = change(
@@ -1153,7 +1182,7 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     )
 
     # A repair is never a refactor lane.
-    refactor = repair_manifest(run, ctx, os.path.join(base, "refactor.json"), dispatch="mode: refactor")
+    refactor = repair_manifest(run, ctx, dispatch="mode: refactor")
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", refactor, request_id="Q-3"
     )
@@ -1167,7 +1196,7 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     )
 
     # A contained TDD plan is sealed before its step is dispatched.
-    contained = repair_manifest(run, ctx, os.path.join(base, "contained.json"))
+    contained = repair_manifest(run, ctx)
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", contained, request_id="Q-4"
     )
@@ -1365,13 +1394,13 @@ def test_a_repair_manifest_that_does_not_name_a_blocking_finding_is_refused_befo
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T130: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     sealed_attempt = document_of(ctx["run"])["attempt"]
-    undeclared = repair_manifest(run, ctx, os.path.join(base, "undeclared.json"), resolved=[])
+    undeclared = repair_manifest(run, ctx, resolved=[])
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         undeclared,
         request_id="Q-1",
@@ -1404,14 +1433,14 @@ def test_a_manifest_that_names_a_finding_no_sealed_review_left_blocking_is_refus
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T131: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     sealed_attempt = document_of(ctx["run"])["attempt"]
-    plan = str(FIXTURES / "workflow-repair-plan.md")
+    plan = staged_repair_plan(ctx)
     refused = (
         ("the unknown id", [{"round": 1, "id": "H9"}], "r1:M1"),
         ("the right id of another round", [{"round": 2, "id": "M1"}], "r1:M1"),
         ("the unknown finding beside the sealed one", [{"round": 1, "id": "M1"}, {"round": 1, "id": "H9"}], "r1:H9"),
     )
     for index, (name, rows, blamed) in enumerate(refused):
-        manifest = repair_manifest(run, ctx, os.path.join(base, "named-" + str(index) + ".json"), resolved=rows)
+        manifest = repair_manifest(run, ctx, resolved=rows)
         status, output, error = change(
             run, ctx["run"], "repair-start", "--plan", plan, "--manifest", manifest, request_id="Q-" + str(index)
         )
@@ -1443,13 +1472,13 @@ def test_a_manifest_naming_every_blocking_finding_is_sealed(run, tmp_path):
     )
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T132: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    manifest = repair_manifest(run, ctx, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    manifest = repair_manifest(run, ctx, resolved=[{"round": 1, "id": "M1"}])
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -1663,7 +1692,6 @@ def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_wi
 ):
     """atelier workflow T139: repair-start reads an absent findings list as none and ignores a row with no usable round or id"""
     base = str(tmp_path)
-    plan = str(FIXTURES / "workflow-repair-plan.md")
 
     # A sealed review left by the version before the findings list: no key, no finding.
     absent = review_ready(run, os.path.join(base, "absent"), items="workflow-items-medium.json")
@@ -1675,9 +1703,9 @@ def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_wi
     document = document_of(absent["run"])
     document["review"].pop("findings")
     write_json(os.path.join(absent["run"], "run.json"), document)
-    named = repair_manifest(run, absent, os.path.join(base, "named.json"), resolved=[{"round": 1, "id": "M1"}])
+    named = repair_manifest(run, absent, resolved=[{"round": 1, "id": "M1"}])
     status, output, error = change(
-        run, absent["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-1"
+        run, absent["run"], "repair-start", "--plan", staged_repair_plan(absent), "--manifest", named, request_id="Q-1"
     )
     assert status == 1, "T139: the undeclared absent repair exited " + str(status) + ": " + repr(output)
     receipt = json.loads(output)
@@ -1688,9 +1716,9 @@ def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_wi
     assert document_of(absent["run"])["state"] == "repair-open", (
         "T139: the absent repair left " + repr(document_of(absent["run"])["state"])
     )
-    empty = repair_manifest(run, absent, os.path.join(base, "empty.json"), resolved=[])
+    empty = repair_manifest(run, absent, resolved=[])
     status, output, error = change(
-        run, absent["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-2"
+        run, absent["run"], "repair-start", "--plan", staged_repair_plan(absent), "--manifest", empty, request_id="Q-2"
     )
     assert status == 0, (
         "T139: the empty absent repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -1718,9 +1746,16 @@ def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_wi
         {"round": 1, "id": "M1"},
     ]
     write_json(os.path.join(malformed["run"], "run.json"), document)
-    empty = repair_manifest(run, malformed, os.path.join(base, "malformed-empty.json"), resolved=[])
+    empty = repair_manifest(run, malformed, resolved=[])
     status, output, error = change(
-        run, malformed["run"], "repair-start", "--plan", plan, "--manifest", empty, request_id="Q-1"
+        run,
+        malformed["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(malformed),
+        "--manifest",
+        empty,
+        request_id="Q-1",
     )
     assert status == 1, "T139: the undeclared malformed repair exited " + str(status) + ": " + repr(output)
     receipt = json.loads(output)
@@ -1728,11 +1763,9 @@ def test_repair_start_reads_an_absent_findings_list_as_none_and_ignores_a_row_wi
     assert (
         receipt["reason"] == "the repair manifest leaves the blocking finding r1:M1 of the sealed review undeclared"
     ), "T139: the malformed repair reasons " + repr(receipt["reason"])
-    named = repair_manifest(
-        run, malformed, os.path.join(base, "malformed-named.json"), resolved=[{"round": 1, "id": "M1"}]
-    )
+    named = repair_manifest(run, malformed, resolved=[{"round": 1, "id": "M1"}])
     status, output, error = change(
-        run, malformed["run"], "repair-start", "--plan", plan, "--manifest", named, request_id="Q-2"
+        run, malformed["run"], "repair-start", "--plan", staged_repair_plan(malformed), "--manifest", named, request_id="Q-2"
     )
     assert status == 0, (
         "T139: the declared malformed repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -1754,10 +1787,8 @@ def test_a_repair_manifest_that_widens_the_area_and_leaves_its_finding_undeclare
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T141: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     sealed_attempt = document_of(ctx["run"])["attempt"]
-    plan = str(FIXTURES / "workflow-repair-plan.md")
-    widened = repair_manifest(
-        run, ctx, os.path.join(base, "widened.json"), allowed=("src", "docs/notes.md"), resolved=[]
-    )
+    plan = staged_repair_plan(ctx)
+    widened = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"), resolved=[])
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", widened, request_id="Q-1"
     )
@@ -2248,11 +2279,10 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
 
-    def repair_manifest(name, outside, repair_check):
-        """The repair manifest of the one sealed step, with the paths and check the case asks for."""
-        path = os.path.join(base, name)
-        write_json(
-            path,
+    def repair_manifest(outside, repair_check):
+        """The repair manifest of the one sealed step, staged where the repair cycle reserves it."""
+        return staged_json(
+            {"run": run_dir},
             {
                 "schemaVersion": 2,
                 "runId": run_id,
@@ -2263,17 +2293,18 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
                 "operations": [],
                 "resolvedFindings": [],
             },
+            "repair",
+            "manifest.json",
         )
-        return path
 
     # A repair inside the goal area that writes a goal forbidden path.
-    forbidden_manifest = repair_manifest("forbidden.json", forbidden, check)
+    forbidden_manifest = repair_manifest(forbidden, check)
     status, output, error = change(
         run,
         run_dir,
         "repair-start",
         "--plan",
-        repair_plan,
+        staged_repair_plan({"run": run_dir}),
         "--manifest",
         forbidden_manifest,
         request_id="Q-1",
@@ -2293,7 +2324,6 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
 
     # A repair inside the sealed step area whose check is not the goal check.
     changed_manifest = repair_manifest(
-        "changed.json",
         step_area + "/atelier_kernel.py",
         {"argv": ["python3", "-W", "error", "-V"], "cwd": ".", "timeoutMs": 30000},
     )
@@ -2302,7 +2332,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        repair_plan,
+        staged_repair_plan({"run": run_dir}),
         "--manifest",
         changed_manifest,
         request_id="Q-2",
@@ -2321,13 +2351,13 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     )
 
     # A repair contained by the goal and by the goal check, but leaving its sealed step.
-    widened_manifest = repair_manifest("widened.json", area + "/other.py", check)
+    widened_manifest = repair_manifest(area + "/other.py", check)
     status, output, error = change(
         run,
         run_dir,
         "repair-start",
         "--plan",
-        repair_plan,
+        staged_repair_plan({"run": run_dir}),
         "--manifest",
         widened_manifest,
         request_id="Q-3",
@@ -2695,13 +2725,13 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     assert status == 0, "T191: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
 
     # The manifest names both steps of the plan and repair-start seals both of them.
-    manifest = repair_manifest(run, ctx, os.path.join(base, "two-steps.json"), numbers=(1, 2))
+    manifest = repair_manifest(run, ctx, numbers=(1, 2))
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -2969,13 +2999,13 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     assert status == 0, "T212: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T212: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    manifest = repair_manifest(run, ctx, os.path.join(base, "three-steps.json"), numbers=(1, 2, 3))
+    manifest = repair_manifest(run, ctx, numbers=(1, 2, 3))
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -3328,7 +3358,6 @@ def test_a_multi_step_repair_guard_measures_the_diff_against_the_union_of_its_se
         ctx,
         base,
         "T262",
-        "union.json",
         declared=(
             (("src/one.py",), ()),
             (("src/two.py",), ("notes.txt",)),
@@ -3415,7 +3444,6 @@ def test_the_guard_refuses_a_repair_attempt_whose_later_sealed_step_names_no_all
         ctx,
         base,
         "T264",
-        "sealed-paths.json",
         declared=(
             (("src/one.py",), ()),
             (("src/two.py",), ()),
@@ -3494,7 +3522,7 @@ def test_an_empty_candidate_block_closes_the_refactor_stage_and_admits_the_revie
     assert status == 0, (
         "T273: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    path = candidates_file(ctx, "refactor-candidates.json", [])
+    path = candidates_file(ctx, [])
     status, output, error = change(
         run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
     )
@@ -3596,7 +3624,7 @@ def test_the_refactor_stage_opens_once_between_the_last_committed_step_and_the_r
     assert stage["dir"] and stage["diffSpec"] and stage["baseHead"], (
         "T275: the stage sealed " + repr(stage)
     )
-    path = candidates_file(ctx, "refactor-candidates.json", [])
+    path = candidates_file(ctx, [])
     status, output, error = change(
         run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
     )
@@ -3665,7 +3693,7 @@ def test_the_review_refuses_to_open_before_the_refactor_stage_closed(run, tmp_pa
             "evidence": "src/example.py:1 repeats the base of the run",
         }
     ]
-    path = candidates_file(opened, "refactor-candidates.json", rows)
+    path = candidates_file(opened, rows)
     status, output, error = change(
         run, opened["run"], "refactor-detect", "--candidates", path, request_id="F-2"
     )
@@ -3729,7 +3757,7 @@ def refactor_sealed(run, ctx, rows, request_id="F"):
     assert status == 0, (
         "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    path = candidates_file(ctx, request_id + "-candidates.json", rows)
+    path = candidates_file(ctx, rows)
     status, output, error = change(
         run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
     )
@@ -3911,7 +3939,6 @@ def refactor_selected(run, ctx, request_id="F"):
 def refactor_manifest(
     run,
     ctx,
-    path,
     plan_fixture="workflow-refactor-plan.md",
     allowed=("src",),
     check_argv=("python3", "-V"),
@@ -3919,10 +3946,10 @@ def refactor_manifest(
     number=1,
     context=(),
 ):
-    """A refactor manifest of the shape the run request has, based on the head the plan starts from."""
+    """A refactor manifest of the shape the run request has, staged where the stage reserves it."""
     plan = read_bytes(str(FIXTURES / plan_fixture))
-    write_json(
-        path,
+    return staged_json(
+        ctx,
         plan_request(
             hashlib.sha256(plan).hexdigest(),
             ctx["goalSha256"],
@@ -3931,18 +3958,17 @@ def refactor_manifest(
             (),
             "run-workflow",
         ),
+        "refactor",
+        "manifest.json",
     )
-    return path
 
 
 def test_a_refactor_plan_seals_its_steps_in_the_refactor_mode_only(run, tmp_path):
     """atelier workflow T283: a refactor plan seals its steps in the refactor mode only"""
     ctx = committed_run(run, str(tmp_path))
     refactor_selected(run, ctx)
-    plan = str(FIXTURES / "workflow-refactor-plan.md")
-    tdd = refactor_manifest(
-        run, ctx, os.path.join(ctx["base"], "refactor-tdd.json"), dispatch="mode: tdd"
-    )
+    plan = staged_refactor_plan(ctx)
+    tdd = refactor_manifest(run, ctx, dispatch="mode: tdd")
     status, output, error = change(
         run, ctx["run"], "refactor-plan", "--plan", plan, "--manifest", tdd, request_id="F-4"
     )
@@ -3964,7 +3990,7 @@ def test_a_refactor_plan_seals_its_steps_in_the_refactor_mode_only(run, tmp_path
         + " with "
         + repr(document["attempt"])
     )
-    refactoring = refactor_manifest(run, ctx, os.path.join(ctx["base"], "refactor-mode.json"))
+    refactoring = refactor_manifest(run, ctx)
     status, output, error = change(
         run,
         ctx["run"],
@@ -4010,15 +4036,13 @@ def test_a_refactor_step_outside_the_union_of_the_sealed_plan_steps_is_refused(r
     assert status == 0, "T284: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     ctx["commit"] = implementation(run, ctx)
     refactor_selected(run, ctx)
-    manifest = refactor_manifest(
-        run, ctx, os.path.join(base, "refactor-other.json"), allowed=("other/x.py",)
-    )
+    manifest = refactor_manifest(run, ctx, allowed=("other/x.py",))
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-plan",
         "--plan",
-        str(FIXTURES / "workflow-refactor-plan.md"),
+        staged_refactor_plan(ctx),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4070,15 +4094,13 @@ def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_
     assert status == 0, "T285: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     ctx["commit"] = implementation(run, ctx)
     refactor_selected(run, ctx)
-    manifest = refactor_manifest(
-        run, ctx, os.path.join(base, "refactor-forbidden.json"), allowed=("src/sealed.py",)
-    )
+    manifest = refactor_manifest(run, ctx, allowed=("src/sealed.py",))
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-plan",
         "--plan",
-        str(FIXTURES / "workflow-refactor-plan.md"),
+        staged_refactor_plan(ctx),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4114,13 +4136,13 @@ def test_the_refactor_attempt_is_guarded_and_its_commit_admits_the_review(run, t
     """atelier workflow T286: the refactor attempt is guarded and its commit admits the review"""
     ctx = committed_run(run, str(tmp_path))
     refactor_selected(run, ctx)
-    manifest = refactor_manifest(run, ctx, os.path.join(ctx["base"], "refactor-mode.json"))
+    manifest = refactor_manifest(run, ctx)
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-plan",
         "--plan",
-        str(FIXTURES / "workflow-refactor-plan.md"),
+        staged_refactor_plan(ctx),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4177,7 +4199,7 @@ def test_a_refactor_plan_that_dispatches_no_step_closes_the_stage(run, tmp_path)
     """atelier workflow T287: a refactor plan that dispatches no step closes the stage"""
     ctx = committed_run(run, str(tmp_path))
     refactor_selected(run, ctx)
-    plan = str(FIXTURES / "workflow-refactor-plan.md")
+    plan = staged_refactor_plan(ctx)
     status, output, error = change(run, ctx["run"], "refactor-plan", "--plan", plan, request_id="F-4")
     assert status == 0, (
         "T287: the stepless refactor plan exited "
@@ -4218,22 +4240,21 @@ def test_a_refactor_plan_that_dispatches_no_step_closes_the_stage(run, tmp_path)
 def fix_manifest(
     run,
     ctx,
-    path,
     allowed=("src",),
     dispatch="mode: tdd",
     resolved=None,
     check_argv=("python3", "-V"),
     context=(),
 ):
-    """A closed fix manifest naming the blocking findings of the second pass and one tdd step."""
+    """A closed fix manifest naming the blocking findings of the second pass, staged where the fix reserves it."""
     document = document_of(ctx["run"])
     findings = (document["review"] or {}).get("findings") or []
     if resolved is None:
         resolved = [
             {"round": finding["round"], "id": finding["id"]} for finding in findings
         ]
-    write_json(
-        path,
+    return staged_json(
+        ctx,
         {
             "runId": document["runId"],
             "resolvedFindings": resolved,
@@ -4251,8 +4272,9 @@ def fix_manifest(
                 },
             },
         },
+        "fix",
+        "manifest.json",
     )
-    return path
 
 
 def fix_blocked_second_pass(run, base):
@@ -4281,7 +4303,7 @@ def test_the_fix_manifest_names_every_blocking_finding_of_the_second_pass(run, t
         + " at round "
         + repr(document["review"]["round"])
     )
-    omitted = fix_manifest(run, ctx, os.path.join(base, "fix-omitted.json"), resolved=[])
+    omitted = fix_manifest(run, ctx, resolved=[])
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", omitted, request_id="K-1"
     )
@@ -4307,7 +4329,7 @@ def test_the_fix_manifest_names_every_blocking_finding_of_the_second_pass(run, t
         + " with "
         + repr(after["attempt"]["kind"])
     )
-    named = str(FIXTURES / "fix-manifest.json")
+    named = staged_fix_manifest(ctx)
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", named, request_id="K-2"
     )
@@ -4358,9 +4380,7 @@ def test_the_fix_manifest_may_only_name_paths_the_sealed_plan_and_the_refactor_a
         + " "
         + repr(error)
     )
-    outside = fix_manifest(
-        run, ctx, os.path.join(base, "fix-outside.json"), allowed=("other/x.py",)
-    )
+    outside = fix_manifest(run, ctx, allowed=("other/x.py",))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", outside, request_id="K-1"
     )
@@ -4381,9 +4401,7 @@ def test_the_fix_manifest_may_only_name_paths_the_sealed_plan_and_the_refactor_a
         + " with the attempt "
         + repr(after["attempt"]["kind"])
     )
-    inside = fix_manifest(
-        run, ctx, os.path.join(base, "fix-inside.json"), allowed=("refactor/y.py",)
-    )
+    inside = fix_manifest(run, ctx, allowed=("refactor/y.py",))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", inside, request_id="K-2"
     )
@@ -4405,9 +4423,7 @@ def test_the_fix_dispatch_is_a_tdd_dispatch_and_its_guard_measures_the_fix_attem
     """atelier workflow T292: the fix dispatch is a tdd dispatch and its guard measures the fix attempt"""
     base = str(tmp_path)
     ctx = fix_blocked_second_pass(run, base)
-    refactoring = fix_manifest(
-        run, ctx, os.path.join(base, "fix-refactor.json"), dispatch="mode: refactor"
-    )
+    refactoring = fix_manifest(run, ctx, dispatch="mode: refactor")
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", refactoring, request_id="K-1"
     )
@@ -4424,7 +4440,7 @@ def test_the_fix_dispatch_is_a_tdd_dispatch_and_its_guard_measures_the_fix_attem
         + " with the attempt "
         + repr(after["attempt"]["kind"])
     )
-    fixing = str(FIXTURES / "fix-manifest.json")
+    fixing = staged_fix_manifest(ctx)
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", fixing, request_id="K-2"
     )
@@ -4464,7 +4480,7 @@ def test_a_committed_direct_fix_admits_the_verification_and_the_run_closes(run, 
         ctx["run"],
         "fix-start",
         "--manifest",
-        str(FIXTURES / "fix-manifest.json"),
+        staged_fix_manifest(ctx),
         request_id="K-1",
     )
     assert status == 0, (
@@ -4515,7 +4531,7 @@ def test_a_direct_fix_that_did_not_commit_does_not_admit_the_verification(run, t
         ctx["run"],
         "fix-start",
         "--manifest",
-        str(FIXTURES / "fix-manifest.json"),
+        staged_fix_manifest(ctx),
         request_id="K-1",
     )
     assert status == 0, (
@@ -4731,13 +4747,13 @@ def test_the_second_review_pass_opens_after_a_refactor_plan_that_dispatched_its_
     base = str(tmp_path)
     ctx = committed_run(run, base)
     refactor_selected(run, ctx)
-    manifest = refactor_manifest(run, ctx, os.path.join(base, "refactor-mode.json"))
+    manifest = refactor_manifest(run, ctx)
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-plan",
         "--plan",
-        str(FIXTURES / "workflow-refactor-plan.md"),
+        staged_refactor_plan(ctx),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4810,15 +4826,13 @@ def test_the_direct_fix_stays_off_the_context_paths_the_refactor_sealed(run, tmp
     base = str(tmp_path)
     ctx = committed_run(run, base)
     refactor_selected(run, ctx)
-    manifest = refactor_manifest(
-        run, ctx, os.path.join(base, "refactor-context.json"), context=("src/protected.py",)
-    )
+    manifest = refactor_manifest(run, ctx, context=("src/protected.py",))
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-plan",
         "--plan",
-        str(FIXTURES / "workflow-refactor-plan.md"),
+        staged_refactor_plan(ctx),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4854,9 +4868,7 @@ def test_the_direct_fix_stays_off_the_context_paths_the_refactor_sealed(run, tmp
         and blocked["review"]["round"] == 2
         and blocked["review"]["gate"] == "blocked"
     ), "T304: the blocked second pass left the run in " + repr(blocked["review"])
-    protected = fix_manifest(
-        run, ctx, os.path.join(base, "fix-protected.json"), allowed=("src/protected.py",)
-    )
+    protected = fix_manifest(run, ctx, allowed=("src/protected.py",))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", protected, request_id="K-1"
     )
@@ -4879,9 +4891,7 @@ def test_the_direct_fix_stays_off_the_context_paths_the_refactor_sealed(run, tmp
     assert after["state"] == "review-recorded", (
         "T304: the refused fix left the run in " + repr(after["state"])
     )
-    example = fix_manifest(
-        run, ctx, os.path.join(base, "fix-example.json"), allowed=("src/example.py",)
-    )
+    example = fix_manifest(run, ctx, allowed=("src/example.py",))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", example, request_id="K-2"
     )
@@ -4914,7 +4924,6 @@ def test_a_fix_manifest_that_declares_a_path_the_repository_cannot_hold_is_refus
     escaping = fix_manifest(
         run,
         ctx,
-        os.path.join(base, "fix-escaping.json"),
         allowed=("src/example.py", "../escape.py"),
     )
     status, output, error = change(
@@ -4942,9 +4951,7 @@ def test_a_fix_manifest_that_declares_a_path_the_repository_cannot_hold_is_refus
         + " with "
         + repr(list(after["sealedAttempts"]))
     )
-    typed = fix_manifest(
-        run, ctx, os.path.join(base, "fix-typed.json"), allowed=("src/example.py", 7)
-    )
+    typed = fix_manifest(run, ctx, allowed=("src/example.py", 7))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", typed, request_id="K-2"
     )
@@ -4970,9 +4977,7 @@ def test_a_fix_manifest_that_declares_a_path_the_repository_cannot_hold_is_refus
         + " with "
         + repr(list(again["sealedAttempts"]))
     )
-    healthy = fix_manifest(
-        run, ctx, os.path.join(base, "fix-healthy.json"), allowed=("src/example.py",)
-    )
+    healthy = fix_manifest(run, ctx, allowed=("src/example.py",))
     status, output, error = change(
         run, ctx["run"], "fix-start", "--manifest", healthy, request_id="K-3"
     )
@@ -5002,7 +5007,7 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
         ctx["run"],
         "fix-start",
         "--manifest",
-        str(FIXTURES / "fix-manifest.json"),
+        staged_fix_manifest(ctx),
         request_id="K-1",
     )
     assert status == 0, (
@@ -5054,7 +5059,7 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
         read_bytes(str(FIXTURES / "workflow-repair-plan.md"))
     ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
     assert "repair 1 manifest sha256: " + hashlib.sha256(
-        read_bytes(os.path.join(base, "repair-manifest-1.json"))
+        read_bytes(staging_path(ctx, "repair", "manifest.json"))
     ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
     assert "repair 1 paths: src/example.py" in repairs, (
         "T309: the repairs section is " + repr(repairs)
@@ -5172,4 +5177,217 @@ def test_the_sealed_report_path_seals_the_report(run, tmp_path):
     ], "T28: the sealed reports are " + repr(document["attempt"]["reportSha256s"])
     assert document["state"] == "implementation-recorded", (
         "T28: the sealed report left the run in " + repr(document["state"])
+    )
+
+
+def test_each_planner_artifact_outside_its_sealed_staging_path_is_refused(run, tmp_path):
+    """atelier workflow T29: each planner artifact outside its sealed staging path is refused"""
+    base = str(tmp_path)
+    elsewhere = os.path.join(base, "elsewhere")
+    os.makedirs(elsewhere)
+
+    def refused(label, run_dir, *arguments, request_id):
+        """Refuse one artifact the request places outside the path its stage sealed."""
+        before = document_of(run_dir)
+        status, output, error = change(run, run_dir, *arguments, request_id=request_id)
+        assert status == 2, (
+            "T29: the "
+            + label
+            + " outside its sealed staging path exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+        assert json.loads(output)["error"]["code"] == "STAGING_PATH_MISMATCH", (
+            "T29: the " + label + " outside its sealed staging path carries " + repr(output)
+        )
+        after = document_of(run_dir)
+        assert after["revision"] == before["revision"] and after["state"] == before["state"], (
+            "T29: the refused "
+            + label
+            + " left the run at revision "
+            + repr(after["revision"])
+            + " in "
+            + repr(after["state"])
+        )
+
+    # repair-start reads the plan the repair cycle sealed.
+    repaired = review_ready(run, os.path.join(base, "repair"), items="workflow-items-medium.json")
+    status, output, error = change(
+        run,
+        repaired["run"],
+        "review-record",
+        "--work",
+        review_work(repaired, 1, repaired["items"]),
+        request_id="W-1",
+    )
+    assert status == 0, (
+        "T29: the blocking repair round exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, repaired["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T29: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    plan = os.path.join(elsewhere, "repair-plan.md")
+    shutil.copyfile(str(FIXTURES / "workflow-repair-plan.md"), plan)
+    manifest = repair_manifest(run, repaired)
+    refused(
+        "repair plan",
+        repaired["run"],
+        "repair-start",
+        "--plan",
+        plan,
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+
+    # fix-start reads the manifest the direct fix sealed.
+    fixed = fix_blocked_second_pass(run, os.path.join(base, "fix"))
+    sealed = fix_manifest(run, fixed)
+    fixing = os.path.join(elsewhere, "fix-manifest.json")
+    shutil.copyfile(sealed, fixing)
+    refused("fix manifest", fixed["run"], "fix-start", "--manifest", fixing, request_id="K-1")
+
+    # refactor-detect reads the candidate block the refactor stage sealed.
+    opened = committed_run(run, os.path.join(base, "detect"))
+    status, output, error = change(run, opened["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T29: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    block = os.path.join(elsewhere, "refactor-candidates.json")
+    write_json(block, candidate_rows())
+    refused(
+        "candidate block",
+        opened["run"],
+        "refactor-detect",
+        "--candidates",
+        block,
+        request_id="F-2",
+    )
+
+    # refactor-plan reads the plan the refactor stage sealed.
+    planned = committed_run(run, os.path.join(base, "plan"))
+    refactor_selected(run, planned)
+    refactoring = os.path.join(elsewhere, "refactor-plan.md")
+    shutil.copyfile(str(FIXTURES / "workflow-refactor-plan.md"), refactoring)
+    refactor = refactor_manifest(run, planned)
+    refused(
+        "refactor plan",
+        planned["run"],
+        "refactor-plan",
+        "--plan",
+        refactoring,
+        "--manifest",
+        refactor,
+        request_id="F-4",
+    )
+
+
+def candidate_block(findings):
+    """The validated candidate block the refactor agent writes, with the findings it carries."""
+    return (
+        "## Refactor Candidates: run-branch\n"
+        "\n"
+        "### Scope\n"
+        "- Diff: git diff | Base: absent\n"
+        "- Files in scope: 1 | Context files read (1-hop): 0\n"
+        "- Coverage: complete\n"
+        "- Out of language scope: (none)\n"
+        "\n"
+        "### Findings\n"
+        + findings
+        + "\n"
+        "### Unresolved (needs out-of-scope evidence)\n"
+        "- (none)\n"
+        "\n"
+        "### Filtered out\n"
+        "- (none)\n"
+        "\n"
+        "### Summary: 2 candidates (1 P1, 0 P2, 1 P3), 0 unresolved, 0 filtered out\n"
+    )
+
+
+def test_refactor_detect_reads_the_validated_markdown_candidate_block(run, tmp_path):
+    """atelier workflow TR3: refactor-detect reads the validated markdown candidate block"""
+    base = str(tmp_path)
+    ctx = committed_run(run, os.path.join(base, "block"))
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "TR3: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    findings = (
+        "\n"
+        "#### [RF-1] A2 weak encapsulation: P1\n"
+        "- Evidence: `src/example.py:1` hands out the list it holds without a copy (1 occurrence)\n"
+        "- Anchored in scope: `src/example.py:1` (line in a changed hunk)\n"
+        "- Gate: passes; closest row N4 doesn't apply because the evidence line is inside the diff\n"
+        "- Refactor direction: hand the caller a copy of the internal list\n"
+        "\n"
+        "#### [RF-2] A1 missing or misplaced abstractions: P3\n"
+        "- Evidence: `src/example.py:2` walks the tree twice (2 occurrences)\n"
+        "- Anchored in scope: `src/example.py:2` (line in a changed hunk)\n"
+        "- Gate: passes; closest row N2 doesn't apply because both walks accept the same paths\n"
+        "- Refactor direction: reuse the existing walk helper\n"
+    )
+    block = staging_path(ctx, "refactor", "candidates.json")
+    os.makedirs(os.path.dirname(block), exist_ok=True)
+    with open(block, "w", encoding="utf-8") as handle:
+        handle.write(candidate_block(findings))
+    status, output, error = change(run, ctx["run"], "refactor-detect", request_id="F-2")
+    assert status == 0, (
+        "TR3: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    stage = status_document(run, ctx)["refactor"]
+    assert stage["candidates"] == [
+        {
+            "id": "RF-1",
+            "category": "A2 weak encapsulation",
+            "priority": "P1",
+            "evidence": "`src/example.py:1` hands out the list it holds without a copy (1 occurrence)",
+        },
+        {
+            "id": "RF-2",
+            "category": "A1 missing or misplaced abstractions",
+            "priority": "P3",
+            "evidence": "`src/example.py:2` walks the tree twice (2 occurrences)",
+        },
+    ], "TR3: the block sealed " + repr(stage["candidates"])
+    assert stage["status"] == "open", "TR3: the block left the stage " + repr(stage["status"])
+
+    # An empty block is a valid result and closes the stage.
+    empty = committed_run(run, os.path.join(base, "empty"))
+    status, output, error = change(run, empty["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "TR3: the second refactor-open exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    blank = staging_path(empty, "refactor", "candidates.json")
+    os.makedirs(os.path.dirname(blank), exist_ok=True)
+    with open(blank, "w", encoding="utf-8") as handle:
+        handle.write(candidate_block("- (none)\n"))
+    status, output, error = change(run, empty["run"], "refactor-detect", request_id="F-2")
+    assert status == 0, (
+        "TR3: the empty block exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, empty)
+    assert document["refactor"]["candidates"] == [], (
+        "TR3: the empty block sealed " + repr(document["refactor"]["candidates"])
+    )
+    assert document["state"] == "guarded" and document["refactor"]["status"] == "empty", (
+        "TR3: the empty block left the run in "
+        + repr(document["state"])
+        + " with the stage "
+        + repr(document["refactor"]["status"])
     )

@@ -112,7 +112,15 @@ DOCUMENT_FILE = "run.json"
 
 STAGING_DIR = "staging"
 
+ANALYST_STAGING = "analyst"
+
 STAGED_REPORT_FILE = "report.md"
+
+STAGED_PLAN_FILE = "plan.md"
+
+STAGED_MANIFEST_FILE = "manifest.json"
+
+STAGED_CANDIDATES_FILE = "candidates.json"
 
 CONFIG_FILE = "config.json"
 
@@ -282,12 +290,15 @@ REFACTOR_KEYS: Tuple[str, ...] = (
     "dir",
     "diffSpec",
     "baseHead",
+    "staging",
     "candidates",
     "decision",
     "selection",
     "planSha256",
     "status",
 )
+
+REFACTOR_STAGING_KEYS: Tuple[str, ...] = ("candidates", "plan", "manifest")
 
 REFACTOR_STATUSES: Tuple[str, ...] = ("open", "empty", "planned")
 
@@ -296,6 +307,10 @@ REFACTOR_CANDIDATE_KEYS: Tuple[str, ...] = ("id", "category", "priority", "evide
 REFACTOR_PRIORITIES: Tuple[str, ...] = ("P1", "P2", "P3")
 
 REFACTOR_CANDIDATE_ID = re.compile(r"RF-\d+\Z")
+
+CANDIDATE_HEADING = re.compile(r"####\s+(?:\[(?P<id>[^\]]*)\]\s*)?(?P<title>.*)\Z")
+
+CANDIDATE_EVIDENCE = "- Evidence:"
 
 COMMIT_DESCRIPTOR_MAX_BYTES: int = 60
 
@@ -1044,6 +1059,14 @@ def _validate_refactor(value: Any, details: List[str]) -> None:
         entry = value.get(key)
         if not isinstance(entry, str) or entry == "":
             details.append("refactor." + key + " must be a non-empty string")
+    staging = value.get("staging")
+    if not _is_record(staging):
+        details.append("refactor.staging must be a JSON object")
+    else:
+        for key in REFACTOR_STAGING_KEYS:
+            entry = staging.get(key)
+            if not isinstance(entry, str) or entry == "":
+                details.append("refactor.staging." + key + " must be a non-empty string")
     if value.get("status") not in REFACTOR_STATUSES:
         details.append(
             "refactor.status must be one of " + ", ".join(REFACTOR_STATUSES)
@@ -1855,9 +1878,38 @@ def attempt_document(
 
 def staged_step_report(run_dir: str, step_number: int) -> str:
     """Return the absolute path the named step stages its implementation report at."""
-    return os.path.abspath(
-        os.path.join(run_dir, STAGING_DIR, "step-" + str(step_number), STAGED_REPORT_FILE)
-    )
+    return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
+
+
+def staging_path(run_dir: str, *parts: str) -> str:
+    """Return the absolute path the staging directory of one run reserves for an artifact."""
+    return os.path.abspath(os.path.join(run_dir, STAGING_DIR, *parts))
+
+
+def sealed_staged_path(record: Any, *keys: str) -> Optional[str]:
+    """Return the path a sealed record reserves under the keys, or None when it reserves none."""
+    current = record
+    for key in keys:
+        if not _is_record(current):
+            return None
+        current = current.get(key)
+    if isinstance(current, str) and current != "":
+        return current
+    return None
+
+
+def staged_read_path(
+    requested: Optional[str], staged: str, label: str
+) -> Union[Pass[str], Failure]:
+    """Return the path one staged artifact is read from, refusing a request that names another."""
+    if requested is None:
+        return Pass(staged)
+    if os.path.abspath(requested) != os.path.abspath(staged):
+        return Failure(
+            "STAGING_PATH_MISMATCH",
+            "the " + label + " is staged at " + staged + " and the request names " + requested,
+        )
+    return Pass(requested)
 
 
 def command_implement_start(
@@ -2400,14 +2452,62 @@ def guard_locked(
     )
 
 
-def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
-    """Return the candidate block the refactor cycle detected, or why it is not one."""
+def candidate_json_rows(text: str) -> Union[Pass[List[Any]], Failure]:
+    """Return the rows of a candidate block written as JSON, or why it is not one."""
     try:
         rows = json.loads(text)
     except ValueError as error:
         return Failure(None, "the candidate block is not valid JSON: " + str(error))
     if not isinstance(rows, list):
         return Failure("TICKET_INVALID", "the candidate block is not a list")
+    return Pass(rows)
+
+
+def candidate_block_rows(text: str) -> List[Dict[str, Any]]:
+    """Return one row per finding heading of the candidate block the refactor agent writes."""
+    rows: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+    for line in text.splitlines():
+        heading = CANDIDATE_HEADING.match(line)
+        if heading:
+            current = {
+                "id": heading["id"] or "",
+                "category": "",
+                "priority": "",
+                "evidence": "",
+                "title": heading["title"].strip(),
+            }
+            rows.append(current)
+            continue
+        if line.startswith("## ") or line.startswith("### "):
+            current = None
+            continue
+        if current is not None and line.strip().startswith(CANDIDATE_EVIDENCE):
+            current["evidence"] = line.strip()[len(CANDIDATE_EVIDENCE) :].strip()
+    sealed: List[Dict[str, Any]] = []
+    for row in rows:
+        title = row["title"]
+        category, separator, priority = title.rpartition(":")
+        sealed.append(
+            {
+                "id": row["id"],
+                "category": category.strip() if separator else title,
+                "priority": priority.strip() if separator else "",
+                "evidence": row["evidence"],
+            }
+        )
+    return sealed
+
+
+def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
+    """Return the candidate block the refactor cycle detected, or why it is not one."""
+    if text.lstrip().startswith("["):
+        detected = candidate_json_rows(text)
+    else:
+        detected = Pass(candidate_block_rows(text))
+    if isinstance(detected, Failure):
+        return detected
+    rows = detected.value
     seen: List[str] = []
     sealed: List[Dict[str, Any]] = []
     for index, row in enumerate(rows):
@@ -2455,7 +2555,7 @@ def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
 
 def command_refactor_detect(
     run_dir: str,
-    candidates_path: str,
+    candidates_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -2471,22 +2571,28 @@ def command_refactor_detect(
 
 def refactor_detect_locked(
     run_dir: str,
-    candidates_path: str,
+    candidates_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Seal the candidate block under the lock, or return what stopped it."""
-    block = read_text(candidates_path, "the candidate block")
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    staged = sealed_staged_path(document["refactor"], "staging", "candidates")
+    if staged is None:
+        return refuse("STORE_INCONSISTENT", "the refactor stage sealed no candidate block path")
+    selected = staged_read_path(candidates_path, staged, "candidate block")
+    if isinstance(selected, Failure):
+        return refuse(selected.code, selected.detail)
+    block = read_text(selected.value, "the candidate block")
     if isinstance(block, Refusal):
         return refuse(block.code, block.detail)
     payload_sha256 = request_payload(
         "refactor-detect", {"candidatesSha256": sha256_hex(block.value)}
     )
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
     planned = plan_mutation(
         run_dir,
         document,
@@ -2712,10 +2818,17 @@ def refactor_open_locked(
     head = head_result.stdout.strip()
     stage_dir = refactor_dir(run_dir)
     os.makedirs(stage_dir, exist_ok=True)
+    staged = {
+        "candidates": staging_path(run_dir, "refactor", STAGED_CANDIDATES_FILE),
+        "plan": staging_path(run_dir, "refactor", STAGED_PLAN_FILE),
+        "manifest": staging_path(run_dir, "refactor", STAGED_MANIFEST_FILE),
+    }
+    os.makedirs(os.path.dirname(staged["candidates"]), exist_ok=True)
     stage = {
         "dir": stage_dir,
         "diffSpec": document["workspace"]["baseCommit"] + ".." + head,
         "baseHead": head,
+        "staging": staged,
         "candidates": None,
         "decision": None,
         "selection": None,
@@ -2742,7 +2855,7 @@ def refactor_open_locked(
 
 def command_refactor_plan(
     run_dir: str,
-    plan_path: str,
+    plan_path: Optional[str],
     manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
@@ -2759,19 +2872,34 @@ def command_refactor_plan(
 
 def refactor_plan_locked(
     run_dir: str,
-    plan_path: str,
+    plan_path: Optional[str],
     manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Seal the refactor plan under the lock, or return the rejection that refuses it."""
-    plan = read_text(plan_path, "the refactor plan")
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    stage = document["refactor"]
+    staged_plan = sealed_staged_path(stage, "staging", "plan")
+    staged_manifest = sealed_staged_path(stage, "staging", "manifest")
+    if staged_plan is None or staged_manifest is None:
+        return refuse("STORE_INCONSISTENT", "the refactor stage sealed no plan path")
+    chosen_plan = staged_read_path(plan_path, staged_plan, "refactor plan")
+    if isinstance(chosen_plan, Failure):
+        return refuse(chosen_plan.code, chosen_plan.detail)
+    plan = read_text(chosen_plan.value, "the refactor plan")
     if isinstance(plan, Refusal):
         return refuse(plan.code, plan.detail)
     manifest_text: Optional[str] = None
     if manifest_path is not None:
-        manifest = read_text(manifest_path, "the refactor manifest")
+        chosen_manifest = staged_read_path(manifest_path, staged_manifest, "refactor manifest")
+        if isinstance(chosen_manifest, Failure):
+            return refuse(chosen_manifest.code, chosen_manifest.detail)
+        manifest = read_text(chosen_manifest.value, "the refactor manifest")
         if isinstance(manifest, Refusal):
             return refuse(manifest.code, manifest.detail)
         manifest_text = manifest.value
@@ -2782,10 +2910,6 @@ def refactor_plan_locked(
             "manifestSha256": None if manifest_text is None else sha256_hex(manifest_text),
         },
     )
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "refactor-plan", created_at
     )
@@ -3897,6 +4021,14 @@ def repair_open_locked(
         )
     attempts = dict(document["attempts"])
     attempts["repair"] += 1
+    staged = {
+        "plan": staging_path(run_dir, "repair", STAGED_PLAN_FILE),
+        "manifest": staging_path(run_dir, "repair", STAGED_MANIFEST_FILE),
+    }
+    os.makedirs(os.path.dirname(staged["plan"]), exist_ok=True)
+    sealed_review = dict(review)
+    kept = sealed_review.get("staging")
+    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, repair=staged)
     return commit_transition(
         run_dir,
         document,
@@ -3910,14 +4042,14 @@ def repair_open_locked(
         "the repair cycle " + str(attempts["repair"]) + " was opened",
         (),
         created_at,
-        updates={"attempts": attempts},
+        updates={"attempts": attempts, "review": sealed_review},
     )
 
 
 def command_repair_start(
     run_dir: str,
-    plan_path: str,
-    manifest_path: str,
+    plan_path: Optional[str],
+    manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -3933,27 +4065,37 @@ def command_repair_start(
 
 def repair_start_locked(
     run_dir: str,
-    plan_path: str,
-    manifest_path: str,
+    plan_path: Optional[str],
+    manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Seal the repair plan under the lock, or return the rejection that refuses it."""
-    plan = read_text(plan_path, "the repair plan")
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    staged_plan = sealed_staged_path(document["review"], "staging", "repair", "plan")
+    staged_manifest = sealed_staged_path(document["review"], "staging", "repair", "manifest")
+    if staged_plan is None or staged_manifest is None:
+        return refuse("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
+    chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
+    if isinstance(chosen_plan, Failure):
+        return refuse(chosen_plan.code, chosen_plan.detail)
+    chosen_manifest = staged_read_path(manifest_path, staged_manifest, "repair manifest")
+    if isinstance(chosen_manifest, Failure):
+        return refuse(chosen_manifest.code, chosen_manifest.detail)
+    plan = read_text(chosen_plan.value, "the repair plan")
     if isinstance(plan, Refusal):
         return refuse(plan.code, plan.detail)
-    manifest = read_text(manifest_path, "the repair manifest")
+    manifest = read_text(chosen_manifest.value, "the repair manifest")
     if isinstance(manifest, Refusal):
         return refuse(manifest.code, manifest.detail)
     payload_sha256 = request_payload(
         "repair-start",
         {"planSha256": sha256_hex(plan.value), "manifestSha256": sha256_hex(manifest.value)},
     )
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "repair-start", created_at
     )
@@ -4295,7 +4437,7 @@ def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
 
 def command_fix_start(
     run_dir: str,
-    manifest_path: str,
+    manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -4311,22 +4453,29 @@ def command_fix_start(
 
 def fix_start_locked(
     run_dir: str,
-    manifest_path: str,
+    manifest_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Seal the direct fix under the lock, or return the rejection that refuses it."""
-    manifest = read_text(manifest_path, "the fix manifest")
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    review = document["review"]
+    staged_manifest = sealed_staged_path(review, "staging", "fixManifest")
+    if staged_manifest is None:
+        staged_manifest = staging_path(run_dir, "fix", STAGED_MANIFEST_FILE)
+    chosen = staged_read_path(manifest_path, staged_manifest, "fix manifest")
+    if isinstance(chosen, Failure):
+        return refuse(chosen.code, chosen.detail)
+    manifest = read_text(chosen.value, "the fix manifest")
     if isinstance(manifest, Refusal):
         return refuse(manifest.code, manifest.detail)
     payload_sha256 = request_payload(
         "fix-start", {"manifestSha256": sha256_hex(manifest.value)}
     )
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "fix-start", created_at
     )
@@ -4334,7 +4483,6 @@ def fix_start_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    review = document["review"]
     round_number = review.get("round") if _is_record(review) else None
     gate = review.get("gate") if _is_record(review) else None
     if document["state"] != "review-recorded" or gate != "blocked" or round_number != 2:
@@ -4461,6 +4609,9 @@ def fix_start_locked(
         created_at,
         manifest_sha256=sha256_hex(manifest.value),
     )
+    sealed_review = dict(review)
+    kept = sealed_review.get("staging")
+    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, fixManifest=staged_manifest)
     return commit_transition(
         run_dir,
         document,
@@ -4474,7 +4625,7 @@ def fix_start_locked(
         "the direct fix of the blocked second pass was sealed before its step is dispatched",
         ticket.allowedPaths,
         created_at,
-        updates={"attempt": attempt},
+        updates={"attempt": attempt, "review": sealed_review},
         attempt_ref={"kind": FIX_KIND, "attempt": 1},
     )
 
@@ -8262,7 +8413,7 @@ def decision_resolve_locked(
 def command_decision_analyst(
     run_dir: str,
     scope: str,
-    recommendation_path: str,
+    recommendation_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -8281,13 +8432,20 @@ def command_decision_analyst(
 def analyst_locked(
     run_dir: str,
     scope: str,
-    recommendation_path: str,
+    recommendation_path: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
     """Record one analyst recommendation under the lock, or return what stopped it."""
-    recommendation = read_text(recommendation_path, "the analyst recommendation")
+    selected = staged_read_path(
+        recommendation_path,
+        staging_path(run_dir, ANALYST_STAGING, scope + ".json"),
+        "analyst recommendation of the " + scope + " scope",
+    )
+    if isinstance(selected, Failure):
+        return refuse(selected.code, selected.detail)
+    recommendation = read_text(selected.value, "the analyst recommendation")
     if isinstance(recommendation, Refusal):
         return refuse(recommendation.code, recommendation.detail)
     recommendation_sha256 = sha256_hex(recommendation.value)
@@ -9868,7 +10026,7 @@ def build_parser() -> argparse.ArgumentParser:
     refactor_detect = commands.add_parser(
         "refactor-detect", help="seal the candidate block the refactor cycle detected"
     )
-    refactor_detect.add_argument("--candidates", required=True, dest="candidates")
+    refactor_detect.add_argument("--candidates", required=False, dest="candidates")
     refactor_decide = commands.add_parser(
         "refactor-decide", help="decide one pass of the refactor candidate selection"
     )
@@ -9877,21 +10035,21 @@ def build_parser() -> argparse.ArgumentParser:
     refactor_plan = commands.add_parser(
         "refactor-plan", help="seal the plan of the open refactor stage before its steps are dispatched"
     )
-    refactor_plan.add_argument("--plan", required=True, dest="plan")
+    refactor_plan.add_argument("--plan", required=False, dest="plan")
     refactor_plan.add_argument("--manifest", required=False, dest="manifest")
     review_start = commands.add_parser("review-start", help="seal the next review of the run")
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work")
     repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
     repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
-    repair_start.add_argument("--plan", required=True, dest="plan")
-    repair_start.add_argument("--manifest", required=True, dest="manifest")
+    repair_start.add_argument("--plan", required=False, dest="plan")
+    repair_start.add_argument("--manifest", required=False, dest="manifest")
     repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
     repair_record.add_argument("--reports", required=True, dest="reports")
     fix_start = commands.add_parser(
         "fix-start", help="seal the direct fix of a blocked second pass"
     )
-    fix_start.add_argument("--manifest", required=True, dest="manifest")
+    fix_start.add_argument("--manifest", required=False, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
     commit_command = commands.add_parser(
         "commit", help="commit the measured paths of the guarded attempt without asking any model"
@@ -9927,7 +10085,7 @@ def build_parser() -> argparse.ArgumentParser:
         "decision-analyst", help="record the recommendation of the analyst"
     )
     decision_analyst.add_argument("--scope", required=True, dest="scope")
-    decision_analyst.add_argument("--recommendation", required=True, dest="recommendation")
+    decision_analyst.add_argument("--recommendation", required=False, dest="recommendation")
     commands.add_parser(
         "pr-body", help="project the verified ledger into the body of its pull request"
     )

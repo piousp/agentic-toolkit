@@ -1331,6 +1331,11 @@
     "dir": "/run/atelier/PR-1/refactor",
     "diffSpec": "1111111111111111111111111111111111111111..2222222222222222222222222222222222222222",
     "baseHead": "2222222222222222222222222222222222222222",
+    "staging": {
+      "candidates": "/run/atelier/PR-1/staging/refactor/candidates.json",
+      "plan": "/run/atelier/PR-1/staging/refactor/plan.md",
+      "manifest": "/run/atelier/PR-1/staging/refactor/manifest.json"
+    },
     "candidates": [],
     "decision": null,
     "selection": null,
