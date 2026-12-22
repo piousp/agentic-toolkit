@@ -23,7 +23,8 @@ the plan the agent writes from the selected rows. `refactor-planner` is dispatch
 `mode: detect` and once in `mode: plan`; four transitions of the state machine sit around and
 between those two dispatches.
 
-The cycle returns the consolidated plan verbatim in the conversation. The plan is the deliverable.
+The cycle keeps the validated candidate block and the validated plan the agent wrote in the artifact
+directory. Those files are the deliverable.
 
 ## Session artifact directory
 
@@ -119,15 +120,19 @@ selector:
   area: { mode: area, granularity: <function|class|module|repository>, targets: [<target>], sealed: <the seal freeze printed> }
 references: <the directory resolved above>
 repo: <the tree the agent reads>
+validate: <the command that validates the candidate block, its last argument the draft path>
 ```
 
 Exactly one selector branch, its `sealed` value as printed, and no other field that defines scope.
 
-Transcribe every `RF-n` row of the returned candidate block into
-`<artifacts-dir>/refactor-candidates.json`: a list of objects with four fields, `id`, `category`,
-`priority` and `evidence`. Copy the id, the category, the priority and the evidence as the report
-wrote them, one string of evidence per row. Invent no row, drop no row, reword no field: the seal
-covers the text you transcribe.
+The `validate:` line is what puts the block on disk: its last argument is the draft path
+`<artifacts-dir>/refactor-candidates.md`, which sits outside the repository of the cycle. The agent
+writes the complete markdown block there, corrects the lines the command's exit `1` names until the
+command passes, and answers with the single line `candidates: <path>; validate: ok`. The validated
+block is that file, so there is no row to transcribe: the machine reads the markdown block as it
+stands, and the seal covers its bytes. The command is the caller's parser for that block, written
+into the line verbatim: this driver writes no validator of its own, and a dispatch with no
+`validate:` line leaves no file for `detect` to read.
 
 The block is not a function of the seal: two runs over the same sealed scope can return a different
 set of rows, because a cue is a starting point and the judgement is the run's. Present the block as
@@ -136,7 +141,7 @@ sealed block instead of running detection again.
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> detect \
-  --candidates <artifacts-dir>/refactor-candidates.json
+  --candidates <artifacts-dir>/refactor-candidates.md
 ```
 
 An empty block is a result like any other: `detect` accepts it, and the cycle still runs to `plan`.
@@ -178,22 +183,26 @@ selector:
 candidates: <the selected RF-n rows, verbatim>
 conventions: <the four facts status --json returns>
 repo: <the tree the agent reads>
+validate: <the command that validates the plan, its last argument the draft path>
 ```
 
 `conventions` travels because this driver froze them; the agent plans without them when a caller
 invokes it directly, marking each fact it would have named `[UNVERIFIED]`.
 
-Extract the plan's disposition manifest into `<artifacts-dir>/refactor-dispositions.json`: one row
-per selected candidate, carrying the `id`, the `category` and the `priority` copied from the sealed
-block and its `disposition`, `dispatched` or `deferred`.
+Here too `validate:` is what puts the draft on disk: its last argument is the draft path
+`<artifacts-dir>/refactor-plan.md`, outside the repository of the cycle. The agent writes the
+complete plan there, `## PLAN` then `## TECHNICAL` with the candidate disposition table, corrects it
+until the command passes, and answers with the single line `plan: <path>; validate: ok`. The machine
+reads the disposition of every selected candidate off that table, so there is no manifest to
+extract and no row to copy:
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> plan \
-  --dispositions <artifacts-dir>/refactor-dispositions.json
+  --plan <artifacts-dir>/refactor-plan.md
 ```
 
-Return the whole plan verbatim in the conversation, and never write it to disk. The machine records
-dispositions; the plan itself has one home, and that is the answer to the user.
+The validated plan file is the plan the cycle closes: the machine records the dispositions its table
+spells, and the plan itself has one home, that file.
 
 ## In the atelier
 
@@ -201,7 +210,8 @@ dispositions; the plan itself has one home, and that is the answer to the user.
 the stage between the commit of the last sealed step and `review-start`, and never after a repair.
 The four states of the machine run unchanged in that directory, the selection is the decision
 seat's under the `refactor` threshold family, and the stage's closure is its own committed attempt,
-not the run's open one.
+not the run's open one. The draft path each dispatch names is the sealed staging path of the run,
+outside the repository it edits.
 
 ## Rejections
 
