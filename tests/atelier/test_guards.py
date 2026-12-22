@@ -5,6 +5,9 @@ import os
 import time
 
 from atelier.helpers import git, script
+from atelier.test_operation import operation_environment
+from atelier.test_run import dispatched, guard_attempt, open_run, write_step
+from atelier.test_workflow import baseline_of, document_of
 
 kernel = script("atelier_kernel")
 
@@ -557,3 +560,74 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
         isinstance(green.value.check.outcome, kernel.Exit)
         and green.value.check.outcome.code == 0
     ), "T14: the green receipt outcome is " + repr(green.value.check.outcome)
+
+
+def marker_runs(path):
+    """Return how many times the check of one case appended its marker."""
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8") as handle:
+        return len(handle.read().splitlines())
+
+
+def test_the_attempt_check_runs_once_and_the_receipt_names_its_tree(run, tmp_path, monkeypatch):
+    """atelier guards T18: the attempt check runs once and the receipt names its tree"""
+    operation_environment(monkeypatch)
+    size = 64
+    marker = os.path.join(str(tmp_path), "check-runs.txt")
+    check_argv = (
+        "python3",
+        "-c",
+        "open(" + repr(marker) + ", 'a', encoding='utf-8').write('run\\n')",
+    )
+    ctx = open_run(run, str(tmp_path), check_argv=check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T18: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    dispatched(run, ctx)
+    write_step(ctx)
+
+    # The guard of the attempt runs the approved check once, so the marker of the
+    # check counts one more run and no more than one.
+    before = marker_runs(marker)
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 0, (
+        "T18: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    after = marker_runs(marker)
+    assert after == before + 1, (
+        "T18: the guard ran the check " + str(after - before) + " times instead of once"
+    )
+
+    # The receipt of the attempt names the tree the check measured, so a later
+    # step reuses the receipt of an unchanged tree without running it again.
+    attempt = document_of(ctx["run"])["attempt"]
+    tree = attempt.get("tree")
+    assert isinstance(tree, dict), "T18: the attempt sealed " + repr(tree)
+    assert tuple(tree) == (
+        "base",
+        "head",
+        "diffSha256",
+        "paths",
+        "checkSha256",
+        "clean",
+    ), "T18: the sealed tree carries " + repr(tuple(tree))
+    assert tree["base"] == attempt["baseHead"] == ctx["head"], (
+        "T18: the sealed base is " + repr(tree["base"]) + " over " + repr(attempt["baseHead"])
+    )
+    assert tree["head"] == attempt["baseHead"], (
+        "T18: the sealed head is " + repr(tree["head"])
+    )
+    assert tree["paths"] == ["src/example.py"], (
+        "T18: the sealed paths are " + repr(tree["paths"])
+    )
+    assert isinstance(tree["diffSha256"], str) and len(tree["diffSha256"]) == size, (
+        "T18: the sealed diff hash is " + repr(tree["diffSha256"])
+    )
+    assert isinstance(tree["checkSha256"], str) and len(tree["checkSha256"]) == size, (
+        "T18: the sealed check hash is " + repr(tree["checkSha256"])
+    )
+    assert tree["clean"] is False, (
+        "T18: the tree the uncommitted attempt was measured on is " + repr(tree["clean"])
+    )

@@ -1588,3 +1588,42 @@ def recheck_objective(ticket: Ticket, runner: CommandRunner) -> GuardResult[Obje
         return GuardResult(False, None, checked.error)
     classified = classify_check(checked.value)
     return GuardResult(True, ObjectiveRecheck(classified.entry.status, checked.value))
+
+
+@dataclass(frozen=True)
+class TreeIdentity:
+    """The tree one check receipt was measured on: its commits, its diff, its paths and its check."""
+
+    base: str
+    head: str
+    diffSha256: Optional[str]
+    paths: Tuple[str, ...]
+    checkSha256: Optional[str]
+    clean: bool
+
+
+TREE_IDENTITY_FIELDS: Tuple[str, ...] = (
+    "base",
+    "head",
+    "diffSha256",
+    "paths",
+    "checkSha256",
+    "clean",
+)
+
+
+def check_receipt_applies(identity: TreeIdentity, sealed: Mapping[str, Any]) -> bool:
+    """Return whether the receipt a call sealed was measured on the tree this identity names."""
+    if any(field not in sealed for field in TREE_IDENTITY_FIELDS):
+        return False
+    paths = sealed["paths"]
+    if not isinstance(paths, (list, tuple)):
+        return False
+    return (
+        sealed["base"] == identity.base
+        and sealed["head"] == identity.head
+        and sealed["diffSha256"] == identity.diffSha256
+        and tuple(paths) == tuple(identity.paths)
+        and sealed["checkSha256"] == identity.checkSha256
+        and sealed["clean"] == identity.clean
+    )

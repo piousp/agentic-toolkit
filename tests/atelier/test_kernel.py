@@ -610,6 +610,60 @@ def test_the_steps_of_a_request_are_a_non_empty_array():
         )
 
 
+def test_the_receipt_applies_only_to_the_tree_it_measured():
+    """atelier kernel T17: the receipt applies only to the tree it measured"""
+    identity_type = getattr(kernel, "TreeIdentity", None)
+    applies = getattr(kernel, "check_receipt_applies", None)
+    assert identity_type is not None, "T17: the kernel exposes no TreeIdentity: " + repr(identity_type)
+    assert callable(applies), "T17: the kernel exposes no check_receipt_applies: " + repr(applies)
+    assert identity_type.__dataclass_params__.frozen is True, (
+        "T17: the tree identity is not frozen: " + repr(identity_type.__dataclass_params__)
+    )
+    # One tree and the receipt the guard sealed beside it: the same base, head,
+    # paths and check are the same tree.
+    identity = identity_type(
+        base="a" * 40,
+        head="1" * 40,
+        diffSha256="d" * 64,
+        paths=("src/example.py", "tests/atelier/test_kernel.py"),
+        checkSha256="c" * 64,
+        clean=False,
+    )
+    sealed = {
+        "base": "a" * 40,
+        "head": "1" * 40,
+        "diffSha256": "d" * 64,
+        "paths": ["src/example.py", "tests/atelier/test_kernel.py"],
+        "checkSha256": "c" * 64,
+        "clean": False,
+    }
+    assert applies(identity, sealed) is True, (
+        "T17: the tree the receipt measured was refused: " + repr(applies(identity, sealed))
+    )
+    # One commit, one path, one check or the cleanliness of the tree differing is
+    # another tree, and the receipt of the first one never applies to it.
+    for label, changed in (
+        ("another base", {"base": "b" * 40}),
+        ("another head", {"head": "2" * 40}),
+        ("another diff", {"diffSha256": "e" * 64}),
+        ("another check", {"checkSha256": "f" * 64}),
+        ("one path fewer", {"paths": ["src/example.py"]}),
+        (
+            "one path more",
+            {"paths": ["src/example.py", "tests/atelier/test_kernel.py", "notes.txt"]},
+        ),
+        ("a path only renamed", {"paths": ["src/other.py", "tests/atelier/test_kernel.py"]}),
+        ("a clean tree", {"clean": True}),
+        ("a base that is absent", {"base": None}),
+        ("paths that are absent", {"paths": None}),
+    ):
+        other = dict(sealed)
+        other.update(changed)
+        assert applies(identity, other) is False, (
+            "T17: " + label + " was accepted as the tree the receipt measured: " + repr(other)
+        )
+
+
 def test_a_declared_area_or_forbidden_path_with_a_trailing_separator_contains_as_without_one():
     """atelier kernel T268: a declared area or forbidden path with a trailing separator contains as without one"""
 

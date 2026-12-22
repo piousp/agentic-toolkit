@@ -2281,10 +2281,11 @@ def guard_locked(
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
     repo_dir = document["repo"]["dir"]
+    git_runner = SubprocessGitRunner(repo_dir)
     outcome = evaluate_implementation(
         ImplementationInput(
             ticket=ticket.value,
-            git=SubprocessGitRunner(repo_dir),
+            git=git_runner,
             runner=SubprocessCommandRunner(repo_dir),
             recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
@@ -2311,9 +2312,18 @@ def guard_locked(
         )
     diff = outcome.evidence.diff
     files = diff.files if diff is not None else ()
+    status = repository_status(git_runner)
     sealed = dict(attempt)
     sealed["diffSha256"] = diff.sha256 if diff is not None else None
     sealed["paths"] = list(files)
+    sealed["tree"] = {
+        "base": attempt["baseHead"],
+        "head": attempt["baseHead"],
+        "diffSha256": diff.sha256 if diff is not None else None,
+        "paths": list(files),
+        "checkSha256": check_fingerprint(outcome.evidence.ticketCheck),
+        "clean": isinstance(status, Pass) and status.value == "",
+    }
     return commit_transition(
         run_dir,
         document,
