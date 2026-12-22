@@ -4693,6 +4693,70 @@ def test_the_commit_pins_the_head_it_produced_on_the_attempt_it_closed(run, tmp_
     )
 
 
+def test_the_sealed_implementation_keeps_the_committed_attempt_when_the_next_step_opens(
+    run, tmp_path
+):
+    """atelier workflow T314: the sealed implementation keeps the record of its commit when the next step opens"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T314: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    committed = implementation(run, ctx, step=1)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "2", request_id="I-1-2"
+    )
+    assert status == 0, (
+        "T314: the second step exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    sealed = document.get("sealedAttempts")
+    assert isinstance(sealed, dict), (
+        "T314: the run document carries no sealed attempts: " + repr(sealed)
+    )
+    sealed_implementation = sealed.get("implementation")
+    assert isinstance(sealed_implementation, dict), (
+        "T314: the run document keeps no sealed implementation attempt: " + repr(sealed)
+    )
+    assert (
+        sealed_implementation["commitReceipt"] == "WF-COMMIT-S1-X"
+        and sealed_implementation["commitHead"] == committed
+    ), "T314: the sealed implementation carries " + repr(sealed_implementation)
+    assert (
+        document["attempt"]["kind"] == "implementation"
+        and document["attempt"]["number"] == 2
+        and document["attempt"]["commitReceipt"] is None
+    ), "T314: the open attempt is " + repr(document["attempt"])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "2",
+        "--report",
+        str(FIXTURES / "workflow-report-done.md"),
+        request_id="I-2-2",
+    )
+    assert status == 0, (
+        "T314: the second report exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 2\n")
+    status, output, error = change(
+        run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1-2"
+    )
+    assert status == 0, (
+        "T314: the second guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    second = commit_attempt(run, ctx, "WF-COMMIT-S2")
+    document = status_document(run, ctx)
+    sealed = document["sealedAttempts"]["implementation"]
+    assert (
+        sealed["commitReceipt"] == "WF-COMMIT-S2-X" and sealed["commitHead"] == second
+    ), "T314: the sealed implementation carries " + repr(sealed)
+
+
 def test_the_second_review_pass_opens_after_a_refactor_plan_that_dispatched_its_step_and_the_single_repair_cycle(
     run, tmp_path
 ):

@@ -1715,7 +1715,11 @@ def commit_transition(
     if updates is not None:
         updated.update(updates)
         sealed = updates.get("attempt")
-        if _is_record(sealed) and isinstance(sealed.get("kind"), str):
+        if (
+            _is_record(sealed)
+            and isinstance(sealed.get("kind"), str)
+            and bool(sealed.get("commitReceipt"))
+        ):
             records = dict(document.get("sealedAttempts") or {})
             records[sealed["kind"]] = sealed
             updated["sealedAttempts"] = records
