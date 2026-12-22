@@ -429,7 +429,7 @@ def test_a_slot_the_executor_stops_reading_is_reported(tmp_path):
     executor = copy_agent(tmp_path, "code-implementer", "executor")
     prompt = executor / "AGENT.md"
     prompt.write_text(
-        prompt.read_text(encoding="utf-8").replace(" — tests: <T1,T2>", ""), encoding="utf-8"
+        prompt.read_text(encoding="utf-8").replace(" — tests: <T1,T2|none>", ""), encoding="utf-8"
     )
 
     found = planner_problems(agent, executor)

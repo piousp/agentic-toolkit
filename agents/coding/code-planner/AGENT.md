@@ -136,10 +136,19 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DI
 - **Coverage:** one line pairing every Rk with the steps whose `covers` cite it, in the form `Coverage: R1 → 2,4; R2 → none`. An Rk with no step moves to Out of scope with its reason, and the coordinator reads this line before dispatching.
 - **Out of scope**, and the **Persistence note** when it applies.
 - **Conventions**, when the dispatch froze them: `test_framework`, `test_layout_naming`, `source_layout_naming` and `full_suite_command`, each with its `path:line`. Read them as facts when the dispatch carries them; when it does not, state the one you read from the repository with its `path:line`.
-- **Steps:** block 5, in execution order, with the complete format `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`.
-- `depends on:` names the step whose writes this one assumes: the coordinator runs that step first, and it counts as done when its `verify:` passed.
-- `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer. A step with no test line carries `seam: none` and is not dispatchable to an implementer.
-- `tests:` names the test lines this step carries, by their `T<n>` ids in the test plan; every id must exist there, and a step with `tests: none` is not dispatchable.
+- **Steps:** block 5, in execution order, in exactly one fenced block whose info string is `atelier-steps`, one step per line and never wrapped:
+
+```atelier-steps
+N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
+```
+
+- The block is the declaration: `init` rejects a plan carrying no `atelier-steps` block, more than one, an unterminated fence or a line that leaves the grammar, as `TICKET_INVALID`. Steps are numbered `1..N` densely in execution order, the number is the position of the line, and no slot value carries `—` or `→`.
+- `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`; `where:` names the file the step writes, as `path:line`; `covers:` names the plan criterion or requirement the step covers, as one token `Rk`.
+- `depends on:` names the earlier steps whose writes this one assumes: the coordinator runs them first, and a step counts as done when its `verify:` passed. Several earlier steps are separated by a comma, `none` when the step assumes none; a step that names itself or a later step is `TICKET_INVALID`.
+- `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer; `tests:` names the test lines the step carries, by their `T<n>` ids in the test plan, every id existing there.
+- `seam: none` and `tests: none` are not dispatchable: `init` rejects either as `TICKET_INVALID` naming the step, so a plan handed to a run carries no `none` in those two slots.
+- `verify:` is prose: one observable check and its expected result. The check a run executes is the goal's, never parsed out of `verify:`.
+- `init` derives each step document from the block: `number` is the position of the line, `seam` and `dependsOn` are their slots, `dispatch` is the line verbatim, and `check` is the goal's check. `allowedPaths` and `contextPaths` are not derived from the plan: they travel in the manifest, schema 3, as `steps: [{allowedPaths, contextPaths}]` in the plan order, one entry per step.
 - Every step of this plan is dispatched `mode: tdd`, and the coordinator adds that line to the dispatch. A restructure whose behavior stays the same is not planned here: `refactor-planner` plans it. A step that cannot run red then green belongs in Out of scope with that reason.
 
 **TECHNICAL** — how and why:
