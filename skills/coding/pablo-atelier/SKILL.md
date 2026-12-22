@@ -41,7 +41,8 @@ A run edits existing files without confirming each one. That authority comes fro
 exemption and is a prerequisite of the run, never something this skill grants.
 
 Before the first command, read both harness prompt mirrors at the repository root,
-`harness/PROMPT.md` and `harness/PROMPT.es.md`, and check that each carries its two labeled bullets:
+`harness/PROMPT.md` and `harness/PROMPT.es.md`, and check that each carries its three labeled
+bullets:
 
 - the approved-run bullet, labeled `**Approved run:**` in the English mirror and
   `**Corrida aprobada:**` in the Spanish one: an approved plan whose `allowedPaths` are recorded
@@ -49,12 +50,16 @@ Before the first command, read both harness prompt mirrors at the repository roo
 - the irreversible-operations bullet, labeled `**Irreversible operations in a run:**` and
   `**Operaciones irreversibles en corrida:**`: push, merge, rebase, deleting files and installing
   global packages are authorized by the decision seat under the run's guards and only for the exact
-  operation a receipt names, and a global uninstall always needs explicit human authorization.
+  operation a receipt names, and a global uninstall always needs explicit human authorization;
+- the run-staging-writes bullet, labeled `**Run staging writes:**` and
+  `**Escrituras de staging en corrida:**`: a dispatch may direct an agent to write one artifact to
+  the path it names inside the run's staging directory, outside the repository the run edits, and
+  that write alone is authorized by the run.
 
-When one of the two bullets is missing from one of the two mirrors, stop before any other command:
-report `HUMAN_APPROVAL_REQUIRED` and edit nothing, because without the exemption a run may not change
-an existing file unattended. [NEVER] edit the two prompts: they are the harness's, and a run does not
-widen its own authority.
+When one of the three bullets is missing from one of the two mirrors, stop before any other
+command: report `HUMAN_APPROVAL_REQUIRED` and edit nothing, because without the exemption a run may
+not change an existing file unattended. [NEVER] edit the two prompts: they are the harness's, and a
+run does not widen its own authority.
 
 This contract carries no merge. A run ends at a pull request in draft, and the merge waits for an
 independent code review and a person.
