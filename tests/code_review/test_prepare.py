@@ -1,5 +1,6 @@
 """Cases for `prepare` of skills/coding/pablo-code-review/scripts/code_review.py."""
 
+import json
 import shutil
 
 from code_review.helpers import (
@@ -101,6 +102,42 @@ def test_the_round_writes_one_dispatch_file_per_reporting_agent_and_none_for_ref
 
     assert got == ["code-qa.txt", "code-reviewer.txt", "tests-reviewer.txt"], f"dispatch holds {got}"
     assert not (dispatch / "refactor-planner.txt").exists(), f"dispatch holds {got}"
+
+
+def prior_round_report(out_dir, slug, head):
+    """The report of a round 1 at `head`, split into its machinery file, so prepare opens the next round."""
+    report = out_dir / f"{slug}-r1.md"
+    report.write_text(f"---\nhead_sha: {json.dumps(head)}\nround: 1\n---\n# Verdict: PASS\n", encoding="utf-8")
+    report.with_suffix(".items.json").write_text(
+        json.dumps({"schema": "pablo-code-review/round/v1", "round": 1, "items": [], "prior": []}),
+        encoding="utf-8",
+    )
+    return report
+
+
+def test_round_one_dispatches_the_three_reviewers_and_a_delta_round_dispatches_only_code_reviewer(
+    run, repo_copy, tmp_path
+):
+    """pablo-code-review prepare: round one dispatches the three reviewers and a delta round dispatches only code-reviewer"""
+    repo = repo_copy()
+    out = tmp_path / "rounds-out"
+    out.mkdir()
+    first = code_review(run, "prepare", "main..feature", "--out-dir", out, cwd=repo)
+    one = out / "widget-main..feature-r1.work"
+    prior_round_report(out, "widget-main..feature", git(repo, "rev-parse", "main").strip())
+    second = code_review(run, "prepare", "main..feature", "--out-dir", out, cwd=repo)
+    two = out / "widget-main..feature-r2.work"
+
+    assert first.code == 0, str(first)
+    assert manifest_field(one, "agents") == list(AGENTS), f"round 1 agents {manifest_field(one, 'agents')}, {first}"
+    got = sorted(path.name for path in (one / "dispatch").iterdir())
+    assert got == ["code-qa.txt", "code-reviewer.txt", "tests-reviewer.txt"], f"round 1 dispatch holds {got}"
+    assert second.code == 0, str(second)
+    assert manifest_field(two, "agents") == ["code-reviewer"], (
+        f"round 2 agents {manifest_field(two, 'agents')}, {second}"
+    )
+    got = sorted(path.name for path in (two / "dispatch").iterdir())
+    assert got == ["code-reviewer.txt"], f"round 2 dispatch holds {got}"
 
 
 def test_the_manifest_carries_no_references_key_and_no_detect_files_count(prepared_round):
