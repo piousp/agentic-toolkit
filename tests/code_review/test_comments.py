@@ -18,6 +18,8 @@ from support.cli import run_script
 from support.paths import ROOT
 from support.trees import copy_tree
 
+pytestmark = pytest.mark.in_process
+
 GH = FIXTURES / "gh"
 PIPELINE = FIXTURES / "pipeline"
 WORK = PIPELINE / "acme-widget-pr12-r1.work"

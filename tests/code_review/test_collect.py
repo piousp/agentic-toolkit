@@ -3,6 +3,8 @@
 import json
 import shutil
 
+import pytest
+
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
@@ -13,6 +15,8 @@ from code_review.helpers import (
     output,
     record,
 )
+
+pytestmark = pytest.mark.in_process
 
 PIPELINE = FIXTURES / "pipeline" / "acme-widget-pr12-r1.work"
 CR_REPORTS = REPORTS / "code-reviewer"

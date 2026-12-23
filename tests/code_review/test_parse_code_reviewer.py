@@ -20,6 +20,8 @@ from code_review.helpers import (
 )
 from support.paths import ROOT
 
+pytestmark = pytest.mark.in_process
+
 CR_REPORTS = REPORTS / "code-reviewer"
 TR_REPORTS = REPORTS / "tests-reviewer"
 AGENT_DOC = ROOT / "agents" / "coding" / "code-reviewer" / "AGENT.md"

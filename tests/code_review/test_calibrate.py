@@ -3,10 +3,17 @@
 import json
 import re
 import shutil
+import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from code_review.helpers import FIXTURES, document, output
+from support.cli import script
 from support.paths import ROOT
+
+pytestmark = pytest.mark.in_process
 
 CALIBRATE = ROOT / "skills" / "coding" / "pablo-code-review" / "scripts" / "calibrate_severity.py"
 CAL_FIX = FIXTURES / "severity" / "calibration"
@@ -15,6 +22,8 @@ B_WORK = CAL_FIX / "b.work"
 CAL_LABELS = "f1=BLOCK,f2=MEDIUM,f3=LOW,f4=LOW,f5=BLOCK"
 CAL_AGENTS_LABELS = "f1=HIGH,f2=MEDIUM,f3=MEDIUM,f4=LOW,f5=BLOCK,f6=NIT"
 SCALE = ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")
+
+script(CALIBRATE)
 
 
 def calibrate(run, *args):
@@ -517,3 +526,21 @@ def test_answers_of_another_request_are_refused_the_reversed_ones_against_the_re
         "exit 1, stdout '', stderr "
         "'calibrate: answers.reversed.json: answers another request; rerun the codemode script'"
     ), summary(other_reversed)
+
+
+def test_the_calibrate_cases_dispatch_their_script_in_this_process(run, tmp_path, monkeypatch):
+    """T17 a call of this module dispatches calibrate_severity.py inside this process."""
+    spawned = []
+    original = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        spawned.append(list(argv))
+        return original(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    out = tmp_path / "all"
+    result = sheet(run, out, "--size", "6", "--seed", "1")
+    names = [Path(part).name for one in spawned for part in one]
+
+    assert result.code == 0, str(result)
+    assert CALIBRATE.name not in names, f"spawned {len(spawned)} times: {spawned}"

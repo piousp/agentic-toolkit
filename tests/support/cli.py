@@ -1,13 +1,18 @@
-"""Helpers for the cases that run the repository's scripts as subprocesses."""
+"""Helpers for the cases that run and import the repository's scripts."""
 
+import importlib.util
 import io
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
+
+_IMPORTED: dict[Path, ModuleType] = {}
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,41 @@ def run_script(argv, *, cwd=None, env=None, tmp=None, timeout=120, in_process=Fa
     if in_process:
         return _run_in_process(argv, environment, cwd, timeout)
     return _run_subprocess(argv, environment, cwd, timeout)
+
+
+def script(path):
+    """Import the script at path once and return its module."""
+    resolved = Path(path).resolve()
+    if resolved in _IMPORTED:
+        return _IMPORTED[resolved]
+    directory = str(resolved.parent)
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    name = f"{resolved.stem}_script"
+    spec = importlib.util.spec_from_file_location(name, resolved)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    with _siblings(module, resolved):
+        spec.loader.exec_module(module)
+    _IMPORTED[resolved] = module
+    return module
+
+
+@contextmanager
+def _siblings(module, resolved):
+    """Give the import of one script the names of its siblings, as a child process sees them."""
+    shared = {path.stem: imported for path, imported in _IMPORTED.items() if path.parent == resolved.parent}
+    shared[resolved.stem] = module
+    previous = {stem: sys.modules.get(stem) for stem in shared}
+    sys.modules.update(shared)
+    try:
+        yield
+    finally:
+        for stem, before in previous.items():
+            if before is None:
+                sys.modules.pop(stem, None)
+            else:
+                sys.modules[stem] = before
 
 
 def _environment(env, tmp):
@@ -81,6 +121,8 @@ def _run_in_process(argv, environment, cwd, timeout):
     with (
         _environ(environment),
         _directory(cwd),
+        _argv(argv),
+        _tempdir_cache(),
         _deadline(timeout, argv),
         redirect_stdout(out),
         redirect_stderr(err),
@@ -121,6 +163,28 @@ def _directory(cwd):
 
 
 @contextmanager
+def _argv(argv):
+    """Give the call the argv a child script sees and restore the runner's."""
+    previous = sys.argv
+    sys.argv = list(argv[1:])
+    try:
+        yield
+    finally:
+        sys.argv = previous
+
+
+@contextmanager
+def _tempdir_cache():
+    """Clear the cached temp dir for the call and restore it afterwards."""
+    previous = tempfile.tempdir
+    tempfile.tempdir = None
+    try:
+        yield
+    finally:
+        tempfile.tempdir = previous
+
+
+@contextmanager
 def _deadline(timeout, argv):
     """Fail the call with the timeout message when it outlives timeout."""
     alarm = getattr(signal, "SIGALRM", None)
@@ -152,14 +216,24 @@ def _status(value, err):
 
 def _module_of(argv, cwd):
     """Return the imported module whose file is argv[1]."""
-    script = Path(argv[1])
-    if not script.is_absolute():
-        script = Path(cwd or ".") / script
-    module = sys.modules.get(script.stem)
-    assert module is not None and getattr(module, "__file__", None), (
-        f"{argv[1]} is not an imported module: {list(argv)}"
-    )
-    assert Path(module.__file__).resolve() == script.resolve(), (
-        f"{argv[1]} is not the script of module {script.stem}: {list(argv)}"
-    )
+    path = Path(argv[1])
+    if not path.is_absolute():
+        path = Path(cwd or ".") / path
+    module = _imported_by_file(path)
+    assert module is not None, f"{argv[1]} is not an imported module: {list(argv)}"
     return module
+
+
+def _imported_by_file(script):
+    """Return the module sys.modules holds for the file at script, or none."""
+    resolved = script.resolve()
+    if resolved in _IMPORTED:
+        return _IMPORTED[resolved]
+    for module in list(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if path is None or Path(path).name != resolved.name:
+            continue
+        if Path(path).resolve() == resolved:
+            _IMPORTED[resolved] = module
+            return module
+    return None

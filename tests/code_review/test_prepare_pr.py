@@ -24,6 +24,8 @@ from code_review.helpers import (
 )
 from support.trees import copy_tree
 
+pytestmark = pytest.mark.in_process
+
 GH = FIXTURES / "gh"
 ROUNDS = FIXTURES / "rounds"
 CACHE = "pablo-code-review"
@@ -432,3 +434,21 @@ def test_a_pr_whose_head_moved_opens_the_next_round_with_the_prior_items(run, tm
 
     assert result.code == 0, str(result)
     assert got == "2 12", f"round and prior {got!r}, want '2 12'\n{result}"
+
+
+def test_the_pr_prepare_cases_dispatch_the_cli_in_this_process(run, tmp_path, pull, monkeypatch):
+    """T16 a call of this module dispatches code_review.py inside this process."""
+    spawned = []
+    original = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        spawned.append([str(part) for part in argv])
+        return original(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    out_dir = tmp_path / "process-out"
+    result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain_dir(tmp_path))
+    named = [one for one in spawned if any(CODE_REVIEW.name in part for part in one)]
+
+    assert result.code == 0, str(result)
+    assert not named, f"the case spawned the CLI: {named}"

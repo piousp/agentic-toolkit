@@ -14,6 +14,8 @@ from code_review.helpers import (
     record,
 )
 
+pytestmark = pytest.mark.in_process
+
 TR_REPORTS = REPORTS / "tests-reviewer"
 
 SUITE_RULE = (

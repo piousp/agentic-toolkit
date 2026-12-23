@@ -17,6 +17,8 @@ from code_review.helpers import AGENTS, CODE_REVIEW, FIXTURES, SCRIPTS, add_hist
 from support.cli import Result, run_script
 from support.paths import ROOT
 
+pytestmark = pytest.mark.in_process
+
 PIPELINE = FIXTURES / "pipeline"
 PIPE = PIPELINE / "acme-widget-pr12-r1.work"
 MERGE = PIPELINE / "merge.json"

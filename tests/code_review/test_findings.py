@@ -2,6 +2,8 @@
 
 import shutil
 
+import pytest
+
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
@@ -9,6 +11,8 @@ from code_review.helpers import (
     code_review,
     output,
 )
+
+pytestmark = pytest.mark.in_process
 
 PIPELINE = FIXTURES / "pipeline"
 WORK = PIPELINE / "acme-widget-pr12-r1.work"

@@ -4,11 +4,13 @@ import os
 
 import pytest
 
-from code_review.helpers import GH_BIN, SCRIPTS, Round, argv, range_repo, scratch_dir
-from support.cli import run_script
+from code_review.helpers import CODE_REVIEW, GH_BIN, SCRIPTS, Round, argv, range_repo, scratch_dir
+from support.cli import run_script, script
 from support.trees import copy_tree
 
 ROUND_NAME = "widget-main..feature-r1.work"
+
+script(CODE_REVIEW)
 
 
 @pytest.fixture(scope="session")

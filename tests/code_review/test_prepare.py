@@ -3,6 +3,8 @@
 import json
 import shutil
 
+import pytest
+
 from code_review.helpers import (
     AGENTS,
     CODE_REVIEW,
@@ -17,6 +19,8 @@ from code_review.helpers import (
     realpath,
 )
 from support.trees import copy_tree
+
+pytestmark = pytest.mark.in_process
 
 # The cases build remotes with credentials in them; the `@` is spelled apart so no
 # address-shaped string is written into the repository.

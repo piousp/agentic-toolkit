@@ -9,6 +9,8 @@ from code_review.helpers import code_review, output
 from support.agent_docs import QA, TR, bullet, section
 from support.paths import ROOT
 
+pytestmark = pytest.mark.in_process
+
 QA_REFS = ROOT / "agents" / "coding" / "code-qa" / "references"
 QA_FILES = tuple(
     QA_REFS / name

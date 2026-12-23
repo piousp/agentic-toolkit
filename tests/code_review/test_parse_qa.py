@@ -15,6 +15,8 @@ from code_review.helpers import (
     without_lines,
 )
 
+pytestmark = pytest.mark.in_process
+
 # The failure scenario the valid report wraps over three lines.
 JOINED_SCENARIO = (
     "an order with subtotal 20.00 and a 25.00 discount code reaches applyDiscount; "

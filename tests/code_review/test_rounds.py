@@ -22,6 +22,8 @@ from code_review.helpers import (
     output,
 )
 
+pytestmark = pytest.mark.in_process
+
 PIPELINE = FIXTURES / "pipeline"
 WORK = PIPELINE / "acme-widget-pr12-r1.work"
 MERGE = PIPELINE / "merge.json"
