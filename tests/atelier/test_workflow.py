@@ -385,6 +385,83 @@ def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
     return ctx
 
 
+def open_repository_plan(run, base, check_argv, steps, area=("src",)):
+    """Two repositories on their run branches, an approved step per declared repository and paths, and the coverage that opens the run."""
+    repos = {}
+    heads = {}
+    for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b")):
+        repos[name], heads[name] = repository_at(base, name, branch)
+    plan = approved_plan(
+        *[
+            plan_step_line(
+                number,
+                action="open a step of its own repository",
+                covers="R3",
+                where="src/example.py",
+                depends="none",
+                tests="T12",
+            )
+            for number, _ in enumerate(steps, start=1)
+        ]
+    )
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(area, check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal).hexdigest(),
+        heads["repo-a"],
+        [
+            intent_step(number, paths, repo=name)
+            for number, (name, paths) in enumerate(steps, start=1)
+        ],
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": heads["repo-a"]},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": heads["repo-b"]},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repos["repo-a"],
+        "--repo",
+        repos["repo-b"],
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the repository plan could not be opened: "
+        + str(status)
+        + " "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    ctx = {"base": base, "run": run_dir, "repos": repos, "heads": heads}
+    coverage_of(run, ctx)
+    return ctx
+
+
 def baseline_of(run, ctx, request_id="B-1"):
     """Measure the approved check of an initialized run."""
     return change(run, ctx["run"], "baseline", request_id=request_id)
@@ -5978,4 +6055,166 @@ def test_a_red_baseline_in_any_repository_stops_the_run_before_a_step_opens(run,
     )
     assert document_of(ctx["run"])["state"] == "initialized", (
         "T11: implement-start left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_a_step_opens_on_the_registered_head_of_its_own_repository(run, tmp_path):
+    """atelier workflow T12: the base of an attempt is each repository's head"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src/a",)), ("repo-b", ("src/b",)), ("repo-b", ("src/c",))],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # repo-a commits ahead of the base the run registered for it.
+    with open(os.path.join(ctx["repos"]["repo-a"], "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("ahead of the base\n")
+    git(ctx["repos"]["repo-a"], "add", "notes.txt")
+    git(
+        ctx["repos"]["repo-a"],
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "ahead",
+    )
+    ahead = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    assert ahead != ctx["heads"]["repo-a"], "T12: repo-a left its base at " + repr(ahead)
+
+    # The step of repo-b opens on its own registered head and the attempt seals both bases.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-1")
+    assert status == 0, (
+        "T12: the step of repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert attempt.get("baseHeads") == {
+        "repo-a": ahead,
+        "repo-b": ctx["heads"]["repo-b"],
+    }, "T12: the attempt sealed " + repr(attempt.get("baseHeads"))
+    assert [row["number"] for row in attempt["steps"]] == [2], (
+        "T12: the attempt sealed " + repr(attempt["steps"])
+    )
+
+    # Moving repo-b off its registered head stops the next step of repo-b.
+    with open(os.path.join(ctx["repos"]["repo-b"], "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("off the registered head\n")
+    git(ctx["repos"]["repo-b"], "add", "notes.txt")
+    git(
+        ctx["repos"]["repo-b"],
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "moved",
+    )
+    moved = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "3", request_id="I-2")
+    assert status == 1, (
+        "T12: the moved repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "WORKSPACE_MISMATCH", (
+        "T12: the moved repo-b carries " + repr(printed_code(output))
+    )
+    assert moved in json.loads(output)["reason"], (
+        "T12: the refusal of the moved repo-b reasons " + repr(json.loads(output)["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", (
+        "T12: the refused step left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [2], (
+        "T12: the refused step sealed " + repr(document["attempt"]["steps"])
+    )
+
+
+def test_two_steps_of_different_repositories_share_one_attempt_without_overlapping(run, tmp_path):
+    """atelier workflow T13: overlap is judged inside one repository"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("src",)), ("repo-a", ("src/x",))],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T13: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # The step of repo-a and the step of repo-b declare the same paths and share the attempt.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T13: the step of repo-a exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
+    assert status == 0, (
+        "T13: the step of repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert [row["number"] for row in attempt["steps"]] == [1, 2], (
+        "T13: the attempt sealed " + repr(attempt["steps"])
+    )
+    assert [row["repo"] for row in attempt["steps"]] == ["repo-a", "repo-b"], (
+        "T13: the attempt sealed " + repr(attempt["steps"])
+    )
+    assert document["attempts"]["implementation"] == 1, (
+        "T13: the two steps opened " + repr(document["attempts"]["implementation"]) + " attempt(s)"
+    )
+
+    # A second step of repo-a overlapping the one repo-a sealed waits for another batch.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "3", request_id="I-3")
+    assert status == 1, (
+        "T13: the overlapping step exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "STEP_OVERLAP", (
+        "T13: the overlapping step carries " + repr(printed_code(output))
+    )
+    assert "step 1" in json.loads(output)["reason"], (
+        "T13: the overlap reasons " + repr(json.loads(output)["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", (
+        "T13: the refused step left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
+        "T13: the refused step sealed " + repr(document["attempt"]["steps"])
     )

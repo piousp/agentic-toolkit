@@ -1847,6 +1847,14 @@ def plan_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
     return Pass(PlanScope(allowed.value, context.value))
 
 
+def step_repository(step: Mapping[str, Any]) -> Union[Pass[str], Failure]:
+    """Return the repository one sealed step belongs to, or the rejection of a step that names none."""
+    repo = step.get("repo")
+    if not isinstance(repo, str) or repo == "":
+        return Failure("STORE_INCONSISTENT", "the sealed step names no repository")
+    return Pass(repo)
+
+
 def sealed_step(
     document: Mapping[str, Any], number: Optional[int] = None
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
@@ -2053,6 +2061,7 @@ def attempt_document(
     seam: str,
     steps: List[Dict[str, Any]],
     created_at: str,
+    base_heads: Mapping[str, str],
     plan_sha256: Optional[str] = None,
     manifest_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -2061,6 +2070,7 @@ def attempt_document(
         "kind": kind,
         "number": number,
         "baseHead": base_head,
+        "baseHeads": dict(base_heads),
         "dispatchSha256": sha256_hex(dispatch),
         "seam": seam,
         "reportSha256s": [],
@@ -2086,6 +2096,7 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
     depends = step.get("dependsOn")
     return {
         "number": step.get("number"),
+        "repo": step.get("repo"),
         "dispatch": dispatch,
         "dispatchSha256": sha256_hex(dispatch),
         "seam": step.get("seam"),
@@ -2212,20 +2223,22 @@ def implement_start_locked(
     dispatch = step["dispatch"]
     if replay:
         return Outcome(0, dispatch)
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
-    repo_dir = repo["dir"]
-    measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
-    if isinstance(measured, Refusal):
-        return refuse(measured.code, measured.detail)
-    expected_head = (
-        workspace["baseCommit"]
-        if step_number == 1
-        else str(repo["head"])
-    )
-    if measured.value.head != expected_head:
+    named = step_repository(step)
+    if isinstance(named, Failure):
+        return refuse(named.code, named.detail)
+    repo = repository_named(document, named.value)
+    if isinstance(repo, Failure):
+        return refuse(repo.code, repo.detail)
+    base_heads: Dict[str, str] = {}
+    for declared in repositories(document):
+        directory = str(declared["dir"])
+        measured = measure_repository(directory, SubprocessGitRunner(directory))
+        if isinstance(measured, Refusal):
+            return refuse(measured.code, measured.detail)
+        base_heads[str(declared.get("name"))] = measured.value.head
+    expected_head = str(repo.value["head"])
+    opening_head = base_heads.get(named.value)
+    if opening_head != expected_head:
         return reject_transition(
             run_dir,
             document,
@@ -2233,7 +2246,12 @@ def implement_start_locked(
             payload_sha256,
             "implement-start",
             "WORKSPACE_MISMATCH",
-            "HEAD is " + measured.value.head + ", step " + str(step_number) + " opens on " + expected_head,
+            "HEAD is "
+            + str(opening_head)
+            + ", step "
+            + str(step_number)
+            + " opens on "
+            + expected_head,
             created_at,
         )
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
@@ -2254,11 +2272,12 @@ def implement_start_locked(
         attempt = attempt_document(
             IMPLEMENTATION_KIND,
             number,
-            measured.value.head,
+            str(opening_head),
             dispatch,
             step["seam"],
             [record],
             created_at,
+            base_heads,
         )
         detail = "step " + str(step["number"]) + " was opened and its dispatch sealed"
     commit_transition(
@@ -2353,15 +2372,16 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
 def overlapping_step(
     attempt: Any, step: Mapping[str, Any]
 ) -> Optional[Mapping[str, Any]]:
-    """Return the step of the attempt whose sealed paths overlap the given step, or None."""
+    """Return the step of the same repository whose sealed paths overlap the given step, or None."""
     if not _is_record(attempt):
         return None
     steps = attempt.get("steps")
     if not isinstance(steps, list):
         return None
+    repo = step.get("repo")
     declared = step_allowed_paths(step)
     for row in steps:
-        if not _is_record(row):
+        if not _is_record(row) or row.get("repo") != repo:
             continue
         other = step_allowed_paths(row)
         if any(contained_in(path, other) for path in declared) or any(
@@ -3378,6 +3398,7 @@ def refactor_plan_locked(
         refactor.steps[0].seam,
         [attempt_step(step.document()) for step in refactor.steps],
         created_at,
+        {str(repo["name"]): head},
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest_text),
     )
@@ -4554,6 +4575,7 @@ def repair_start_locked(
         repair.steps[0].seam,
         [attempt_step(step.document()) for step in repair.steps],
         created_at,
+        {str(repo["name"]): head},
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest.value),
     )
@@ -4881,6 +4903,7 @@ def fix_start_locked(
             )
         ],
         created_at,
+        {str(sole.value["name"]): head},
         manifest_sha256=sha256_hex(manifest.value),
     )
     sealed_review = dict(review)
