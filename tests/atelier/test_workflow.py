@@ -6786,3 +6786,296 @@ def test_a_refactor_manifest_names_the_workspaces_it_runs_on(run, tmp_path):
     assert document["attempt"]["kind"] == "implementation", (
         "T25: the refused refactor manifest dispatched " + repr(document["attempt"])
     )
+
+
+def pair_review_ready(run, base, check_argv=("python3", "-V")):
+    """A committed run of two repositories whose refactor stage sealed an empty candidate block."""
+    ctx = refactor_pair_committed(run, base, check_argv)
+    refactor_closed(run, ctx, request_id="F-9")
+    return ctx
+
+
+def test_review_start_seals_the_committed_range_of_every_declared_repository(run, tmp_path):
+    """atelier workflow T26: the review seals one objective per declared repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    head_b = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T26: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T26: the review-start left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    review_dir = os.path.join(os.path.realpath(ctx["run"]), "review")
+    assert review.get("targets") == [
+        {
+            "repo": "repo-a",
+            "base": ctx["heads"]["repo-a"],
+            "rangeBase": ctx["heads"]["repo-a"],
+            "head": head_a,
+            "objective": ctx["heads"]["repo-a"] + ".." + head_a,
+            "outDir": os.path.join(review_dir, "repo-a"),
+        },
+        {
+            "repo": "repo-b",
+            "base": ctx["heads"]["repo-b"],
+            "rangeBase": ctx["heads"]["repo-b"],
+            "head": head_b,
+            "objective": ctx["heads"]["repo-b"] + ".." + head_b,
+            "outDir": os.path.join(review_dir, "repo-b"),
+        },
+    ], "T26: the review sealed the targets " + repr(review.get("targets"))
+    assert review["round"] == 1, "T26: the review sealed the round " + repr(review.get("round"))
+
+
+def pair_review_work(ctx, name, round_number, items):
+    """The work dir one code-review round leaves for one repository of a pair run."""
+    head = git(ctx["repos"][name], "rev-parse", "HEAD")
+    base = ctx["heads"][name]
+    slug = name + "-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", name, slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repos"][name],
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        base + ".." + head,
+    )
+    with open(os.path.join(work, "diff.patch"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(patch)
+    write_json(os.path.join(work, "items.json"), items)
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": name},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
+def review_item(identifier, severity, path, title):
+    """One row of an item list: the id, the severity, where the review found it and its title."""
+    anchor = {"path": path, "start": 1, "end": 2}
+    return {
+        "id": identifier,
+        "severity": severity,
+        "title": title,
+        "location": anchor,
+        "locations": [anchor],
+        "sources": ["code-reviewer"],
+        "members": [],
+        "merge_reason": None,
+    }
+
+
+def review_items(rows):
+    """One item list of a review round, carrying the given items and the counts they leave."""
+    document = read_json(str(FIXTURES / "workflow-items-clean.json"))
+    counts = {name: 0 for name in document["counts"]}
+    for row in rows:
+        counts[row["severity"]] += 1
+    document["counts"] = counts
+    document["items"] = rows
+    return document
+
+
+def test_review_record_aggregates_the_items_of_every_repository_into_one_gate(run, tmp_path):
+    """atelier workflow T27: the review gate aggregates the items of every repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T27: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work_a = pair_review_work(
+        ctx,
+        "repo-a",
+        1,
+        review_items(
+            [
+                review_item("A1", "LOW", "src/x.py", "the low item of repo-a"),
+                review_item("A2", "NIT", "src/x.py", "the nit item of repo-a"),
+            ]
+        ),
+    )
+    work_b = pair_review_work(
+        ctx,
+        "repo-b",
+        1,
+        review_items([review_item("B1", "LOW", "lib/y.py", "the low item of repo-b")]),
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 0, (
+        "T27: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T27: the clean aggregate left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    assert review["gate"] == "clean", "T27: the aggregate sealed the gate " + repr(review["gate"])
+    assert review["verdict"] == "PASS", (
+        "T27: the aggregate sealed the verdict " + repr(review["verdict"])
+    )
+    assert review["counts"] == {
+        "BLOCK": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 2,
+        "NIT": 1,
+        "GAP": 0,
+        "QUESTION": 0,
+        "FYI": 0,
+    }, "T27: the aggregate sealed the counts " + repr(review["counts"])
+    assert review["workDirs"] == [
+        {
+            "repo": name,
+            "dir": os.path.realpath(work),
+            "itemsSha256": hashlib.sha256(read_bytes(os.path.join(work, "items.json"))).hexdigest(),
+        }
+        for name, work in (("repo-a", work_a), ("repo-b", work_b))
+    ], "T27: the aggregate sealed the work dirs " + repr(review["workDirs"])
+    assert review["findings"] == [], (
+        "T27: the clean aggregate sealed the findings " + repr(review["findings"])
+    )
+
+
+def test_a_review_work_dir_whose_manifest_names_another_repository_target_is_blocked(run, tmp_path):
+    """atelier workflow T28: each review work dir answers its own repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T28: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work_a = pair_review_work(ctx, "repo-a", 1, review_items([]))
+    work_b = pair_review_work(ctx, "repo-b", 1, review_items([]))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    manifest_path = os.path.join(work_b, "manifest.json")
+    manifest = read_json(manifest_path)
+    manifest["target"]["text"] = ctx["heads"]["repo-a"] + ".." + head_a
+    write_json(manifest_path, manifest)
+
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 1, (
+        "T28: the review of a work dir naming another repository exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T28: the review of a work dir naming another repository carries " + repr(receipt["code"])
+    )
+    assert "repo-b" in receipt["reason"], (
+        "T28: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T28: the refused review left the run in " + repr(document["state"])
+    )
+
+
+def test_a_run_of_one_repository_keeps_one_range_one_commit_per_step_and_one_receipt(
+    run, tmp_path
+):
+    """atelier workflow T29: the single-repository run is unchanged"""
+    ctx = two_step_plan_commits(run, str(tmp_path), "T29")
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T29: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, [])
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
+    )
+    assert status == 0, (
+        "T29: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T29: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    review = document["review"]
+    assert review["objective"] == ctx["head"] + ".." + head, (
+        "T29: the review of one repository sealed the objective " + repr(review.get("objective"))
+    )
+    assert (
+        review["base"] == ctx["head"]
+        and review["rangeBase"] == ctx["head"]
+        and review["head"] == head
+    ), "T29: the review of one repository sealed the range " + repr(review)
+    assert "targets" not in review, (
+        "T29: the review of one repository sealed the targets " + repr(review.get("targets"))
+    )
+    assert "workDirs" not in review, (
+        "T29: the review of one repository sealed the work dirs " + repr(review.get("workDirs"))
+    )
+    assert review["outDir"] == os.path.join(os.path.realpath(ctx["run"]), "review"), (
+        "T29: the review of one repository sealed the directory " + repr(review.get("outDir"))
+    )
+    work = review_work(ctx, 1, "workflow-items-clean.json", head=head)
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 0, (
+        "T29: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T29: the clean review of one repository left the run in " + repr(document["state"])
+    )
+    assert document["review"]["workDir"] == os.path.realpath(work), (
+        "T29: the review of one repository sealed the work dir "
+        + repr(document["review"]["workDir"])
+    )
+    assert document["review"]["gate"] == "clean", (
+        "T29: the review of one repository sealed the gate " + repr(document["review"]["gate"])
+    )
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "2", (
+        "T29: the run committed "
+        + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
+        + " commits for its two steps"
+    )
+    assert [row["requestId"] for row in document["receipts"] if row["requested"] == "commit"] == [
+        "WF-COMMIT-S1",
+        "WF-COMMIT-S2",
+    ], "T29: the run committed with the receipts " + repr(
+        [row["requestId"] for row in document["receipts"] if row["requested"] == "commit"]
+    )
+    assert document["attempt"]["commitReceipts"] == [
+        {
+            "repo": "repo",
+            "requestId": "WF-COMMIT-S2",
+            "paths": ["src/two.py"],
+            "head": head,
+        }
+    ], "T29: the last commit of the run carries " + repr(document["attempt"]["commitReceipts"])
+    status, output, error = change(run, ctx["run"], "verify", request_id="Y-1")
+    assert status == 0, (
+        "T29: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T29: the verification of one repository left the run in "
+        + repr(document_of(ctx["run"])["state"])
+    )

@@ -3171,6 +3171,26 @@ def review_out_dir(run_dir: str) -> str:
     return os.path.join(os.path.realpath(run_dir), REVIEW_DIR)
 
 
+def sealed_target_head(sealed: Optional[Mapping[str, Any]], name: str) -> Optional[str]:
+    """Return the head the previous round reviewed one repository at, or None when it names none."""
+    if sealed is None:
+        return None
+    targets = sealed.get("targets")
+    if isinstance(targets, list):
+        for target in targets:
+            if _is_record(target) and target.get("repo") == name:
+                head = target.get("head")
+                return head if isinstance(head, str) else None
+        return None
+    head = sealed.get("head")
+    return head if isinstance(head, str) else None
+
+
+def review_targets_text(targets: Sequence[Mapping[str, Any]]) -> str:
+    """Return the objectives a sealed review covers, as one text for its receipts."""
+    return ", ".join(str(target.get("objective")) for target in targets)
+
+
 def refactor_closed(document: Mapping[str, Any]) -> bool:
     """Return whether the refactor stage of a run is closed and its review may open."""
     stage = document.get("refactor")
@@ -3633,10 +3653,10 @@ def review_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
+    declared = repositories(document)
+    if not declared:
+        return refuse("STORE_INCONSISTENT", "the run declares no repository")
+    several = len(declared) > 1
     attempt = document["attempt"]
     extra = {
         "attempt": attempt.get("number") if _is_record(attempt) else None,
@@ -3722,63 +3742,84 @@ def review_start_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
-    repo_dir = repo["dir"]
-    git = SubprocessGitRunner(repo_dir)
-    status = git.run(("status", "--porcelain", "--untracked-files=all"))
-    if status.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git status exited " + str(status.status) + ": " + status.stderr.strip(),
-        )
-    if status.stdout.strip() != "":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "review-start",
-            "WORKSPACE_MISMATCH",
-            "the review reads a committed range and the attempt still has changes: "
-            + status.stdout.strip(),
-            created_at,
-            paths=repository_paths(status.stdout.strip().split("\n")),
-            attempt_ref=attempt_ref(attempt),
-        )
-    head_result = git.run(("rev-parse", "HEAD"))
-    if head_result.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited "
-            + str(head_result.status)
-            + ": "
-            + head_result.stderr.strip(),
-        )
-    head = head_result.stdout.strip()
-    if head == attempt["baseHead"]:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "review-start",
-            "WORKSPACE_MISMATCH",
-            "HEAD is still the base of the attempt at " + head + ", so no commit is there to review",
-            created_at,
-            attempt_ref=attempt_ref(attempt),
-        )
-    base = workspace["baseCommit"]
     attempts = dict(document["attempts"])
     attempts["review"] += 1
     round_number = attempts["review"]
     previous = document.get("review")
     sealed_before = previous if _is_record(previous) else None
     confirms = finding_rows(sealed_before.get("findings")) if sealed_before is not None else ()
-    range_base = str(sealed_before.get("head") or base) if confirms else base
-    review = {
-        "objective": range_base + ".." + head,
-        "base": base,
-        "rangeBase": range_base,
-        "head": head,
+    targets: List[Dict[str, Any]] = []
+    for repo in declared:
+        name = str(repo.get("name"))
+        workspace = workspace_of(document, name)
+        if isinstance(workspace, Failure):
+            return refuse(workspace.code, workspace.detail)
+        directory = str(repo["dir"])
+        git = SubprocessGitRunner(directory)
+        prefix = name + ": " if several else ""
+        status = git.run(("status", "--porcelain", "--untracked-files=all"))
+        if status.status != 0:
+            return refuse(
+                "WORKSPACE_MISMATCH",
+                prefix + "git status exited " + str(status.status) + ": " + status.stderr.strip(),
+            )
+        if status.stdout.strip() != "":
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "review-start",
+                "WORKSPACE_MISMATCH",
+                prefix
+                + "the review reads a committed range and the attempt still has changes: "
+                + status.stdout.strip(),
+                created_at,
+                paths=repository_paths(status.stdout.strip().split("\n")),
+                attempt_ref=attempt_ref(attempt),
+            )
+        head_result = git.run(("rev-parse", "HEAD"))
+        if head_result.status != 0:
+            return refuse(
+                "WORKSPACE_MISMATCH",
+                prefix
+                + "git rev-parse HEAD exited "
+                + str(head_result.status)
+                + ": "
+                + head_result.stderr.strip(),
+            )
+        head = head_result.stdout.strip()
+        if head == attempt_base_head(attempt, name):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "review-start",
+                "WORKSPACE_MISMATCH",
+                prefix
+                + "HEAD is still the base of the attempt at "
+                + head
+                + ", so no commit is there to review",
+                created_at,
+                attempt_ref=attempt_ref(attempt),
+            )
+        base = workspace.value["baseCommit"]
+        range_base = (sealed_target_head(sealed_before, name) or base) if confirms else base
+        target_out_dir = (
+            os.path.join(review_out_dir(run_dir), name) if several else review_out_dir(run_dir)
+        )
+        targets.append(
+            {
+                "repo": name,
+                "base": base,
+                "rangeBase": range_base,
+                "head": head,
+                "objective": range_base + ".." + head,
+                "outDir": target_out_dir,
+            }
+        )
+    review: Dict[str, Any] = {
         "round": round_number,
         "confirms": [finding_document(finding) for finding in confirms],
         "findings": [],
@@ -3789,6 +3830,21 @@ def review_start_locked(
         "gate": None,
         "itemsSha256": None,
     }
+    if several:
+        review["targets"] = targets
+        review["workDirs"] = []
+        review["objective"] = None
+        review["base"] = None
+        review["rangeBase"] = None
+        review["head"] = None
+        sealed_at = "over " + review_targets_text(targets)
+    else:
+        single = targets[0]
+        review["objective"] = single["objective"]
+        review["base"] = single["base"]
+        review["rangeBase"] = single["rangeBase"]
+        review["head"] = single["head"]
+        sealed_at = "at " + str(single["head"]) + " over " + str(single["objective"])
     if confirms:
         os.makedirs(review["outDir"], exist_ok=True)
         write_text_atomic(
@@ -3806,12 +3862,7 @@ def review_start_locked(
         "advanced",
         None,
         None,
-        "the review of round "
-        + str(round_number)
-        + " was sealed at "
-        + head
-        + " over "
-        + review["objective"],
+        "the review of round " + str(round_number) + " was sealed " + sealed_at,
         (),
         created_at,
         updates={"attempts": attempts, "review": review},
@@ -4240,15 +4291,25 @@ def items_gate(raw: Any, round_number: int, expected: Sequence[Any]) -> Union[Pa
 def review_evidence(
     document: Mapping[str, Any], work: str, git: GitRunner
 ) -> Union[Pass[ReviewEvidence], Failure]:
-    """Return the gate of the review in a work dir, or the rejection that keeps it from counting.
-
-    Freshness is objective: the work dir sits inside the sealed output directory, the
-    manifest names the sealed objective and head, and the diff it carries is the diff of
-    the sealed range as the repository holds it now.
-    """
+    """Return the gate of the review in a work dir, or the rejection that keeps it from counting."""
     sealed = document.get("review")
     if not _is_record(sealed):
         return Failure("STORE_INCONSISTENT", "the run carries no sealed review")
+    return target_review_evidence(sealed, sealed, work, git)
+
+
+def target_review_evidence(
+    sealed: Mapping[str, Any],
+    target: Mapping[str, Any],
+    work: str,
+    git: GitRunner,
+) -> Union[Pass[ReviewEvidence], Failure]:
+    """Return the gate one work dir leaves for its own target, or why it does not count.
+
+    Freshness is objective: the work dir sits inside the sealed output directory, the
+    manifest names the objective and the head of its own target, and the diff it carries
+    is the diff of that sealed range as its repository holds it now.
+    """
     round_number = sealed.get("round")
     if not _is_integer(round_number) or round_number < 1:
         return Failure("STORE_INCONSISTENT", "the sealed review carries no round")
@@ -4272,19 +4333,19 @@ def review_evidence(
     for key in REVIEW_MANIFEST_KEYS:
         if key not in record:
             return Failure("REVIEW_BLOCKED", "the review manifest is missing the field: " + key)
-    objective = str(sealed.get("objective", ""))
-    if record["head_sha"] != sealed.get("head"):
+    objective = str(target.get("objective", ""))
+    if record["head_sha"] != target.get("head"):
         return Failure(
             "REVIEW_BLOCKED",
             "the review manifest reviewed the head "
             + repr(record["head_sha"])
             + ", the sealed head is "
-            + repr(sealed.get("head")),
+            + repr(target.get("head")),
         )
-    target = record["target"]
-    if not _is_record(target):
+    named = record["target"]
+    if not _is_record(named):
         return Failure("REVIEW_BLOCKED", "the review manifest target is not a JSON object")
-    text = target.get("text")
+    text = named.get("text")
     if not isinstance(text, str) or text != objective:
         return Failure(
             "REVIEW_BLOCKED",
@@ -4343,30 +4404,35 @@ def review_evidence(
 
 
 def command_review_record(
-    run_dir: str, work: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, works: Sequence[str], request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
     """Record a fresh review and decide the gate the atelier computes over its items."""
     return with_lock(
         run_dir,
         lambda directory: review_record_locked(
-            directory, work, request_id, expected_revision, created_at
+            directory, works, request_id, expected_revision, created_at
         ),
     )
 
 
 def review_record_locked(
-    run_dir: str, work: str, request_id: str, expected_revision: int, created_at: str
+    run_dir: str, works: Sequence[str], request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
     """Commit the gate of one review under the lock, or return what stopped it."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
-    resolved = os.path.realpath(work)
-    payload_sha256 = request_payload("review-record", {"work": resolved})
+    declared = repositories(document)
+    if not declared:
+        return refuse("STORE_INCONSISTENT", "the run declares no repository")
+    several = len(declared) > 1
+    if several:
+        payload_sha256 = request_payload(
+            "review-record", {"works": [os.path.realpath(work) for work in works]}
+        )
+    else:
+        payload_sha256 = request_payload("review-record", {"work": os.path.realpath(works[0])})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "review-record", created_at
     )
@@ -4388,6 +4454,14 @@ def review_record_locked(
     review = document["review"]
     if not _is_record(review):
         return refuse("STORE_INCONSISTENT", "the open review is not a sealed review")
+    if several:
+        return record_repository_review(
+            run_dir, document, works, request_id, payload_sha256, created_at
+        )
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
+    resolved = os.path.realpath(works[0])
     evaluated = review_evidence(document, resolved, SubprocessGitRunner(sole.value["dir"]))
     if isinstance(evaluated, Failure):
         return reject_transition(
@@ -4453,6 +4527,154 @@ def review_record_locked(
         evidence.paths,
         created_at,
         updates=updates,
+    )
+
+
+def record_repository_review(
+    run_dir: str,
+    document: Mapping[str, Any],
+    works: Sequence[str],
+    request_id: str,
+    payload_sha256: str,
+    created_at: str,
+) -> Outcome:
+    """Commit the one gate a review round over several repositories leaves under the lock."""
+    review = document["review"]
+    evaluated = repository_review_evidence(document, works)
+    if isinstance(evaluated, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "REVIEW_BLOCKED",
+            evaluated.detail,
+            created_at,
+            guard=review_gate_guard(
+                None, (GuardCheckEntry("freshness", "failed", evaluated.detail),)
+            ),
+        )
+    evidence, work_dirs = evaluated.value
+    sealed = dict(review)
+    sealed["workDirs"] = [dict(row) for row in work_dirs]
+    sealed["verdict"] = evidence.verdict
+    sealed["counts"] = dict(evidence.counts)
+    sealed["gate"] = "blocked" if evidence.blocked else "clean"
+    sealed["findings"] = [finding_document(finding) for finding in evidence.blocking]
+    updates: Dict[str, Any] = {"review": sealed}
+    if not evidence.blocked:
+        return commit_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "review-clean",
+            "advanced",
+            None,
+            evidence.guard,
+            "the fresh review of round "
+            + str(review["round"])
+            + " over "
+            + str(len(work_dirs))
+            + " repositories carries no blocking finding",
+            evidence.paths,
+            created_at,
+            updates=updates,
+        )
+    return commit_transition(
+        run_dir,
+        document,
+        request_id,
+        payload_sha256,
+        "review-record",
+        "review-recorded",
+        "advanced",
+        None,
+        evidence.guard,
+        "the review of round "
+        + str(review["round"])
+        + " over "
+        + str(len(work_dirs))
+        + " repositories blocks",
+        evidence.paths,
+        created_at,
+        updates=updates,
+    )
+
+
+def repository_review_evidence(
+    document: Mapping[str, Any], works: Sequence[str]
+) -> Union[Pass[Tuple[ReviewEvidence, Tuple[Dict[str, Any], ...]]], Failure]:
+    """Return the gate one work dir per repository leaves, with the work dirs it read."""
+    review = document["review"]
+    targets = review.get("targets")
+    if not isinstance(targets, list) or targets == []:
+        return Failure("STORE_INCONSISTENT", "the sealed review names no target")
+    if len(works) != len(targets):
+        return Failure(
+            "REVIEW_BLOCKED",
+            "the review of "
+            + str(len(targets))
+            + " repositories records one work dir per repository: "
+            + str(len(works))
+            + " were given",
+        )
+    rows: List[Tuple[str, ReviewEvidence]] = []
+    work_dirs: List[Dict[str, Any]] = []
+    for target, work in zip(targets, works):
+        name = str(target.get("repo"))
+        repo = repository_named(document, name)
+        if isinstance(repo, Failure):
+            return repo
+        resolved = os.path.realpath(work)
+        evaluated = target_review_evidence(
+            review, target, resolved, SubprocessGitRunner(str(repo.value["dir"]))
+        )
+        if isinstance(evaluated, Failure):
+            return Failure("REVIEW_BLOCKED", name + ": " + evaluated.detail)
+        rows.append((name, evaluated.value))
+        work_dirs.append(
+            {"repo": name, "dir": resolved, "itemsSha256": evaluated.value.itemsSha256}
+        )
+    return Pass((aggregate_gate(rows), tuple(work_dirs)))
+
+
+def combined_verdict(verdicts: Sequence[str]) -> str:
+    """Return the verdict of a gate over several item lists: the strongest any of them closed."""
+    for candidate in ("BLOCK", "NEEDS WORK"):
+        if candidate in verdicts:
+            return candidate
+    return "PASS"
+
+
+def aggregate_gate(rows: Sequence[Tuple[str, ReviewEvidence]]) -> ReviewEvidence:
+    """Return one gate over the gate of every repository, counting the items of all of them."""
+    counts = {name: sum(row.counts.get(name, 0) for _, row in rows) for name in SEVERITIES}
+    verdict = combined_verdict([row.verdict for _, row in rows])
+    blocked = any(row.blocked for _, row in rows)
+    checks = [
+        GuardCheckEntry(name + "-" + entry["name"], entry["status"], name + ": " + entry["detail"])
+        for name, row in rows
+        for entry in row.guard.get("checks", [])
+    ]
+    return ReviewEvidence(
+        verdict=verdict,
+        counts=counts,
+        blocked=blocked,
+        guard={
+            "name": "review-gate",
+            "status": "failed" if blocked else "passed",
+            "checks": [
+                {"name": entry.name, "status": entry.status, "detail": entry.detail}
+                for entry in checks
+            ],
+        },
+        itemsSha256="",
+        paths=tuple(sorted({path for _, row in rows for path in row.paths})),
+        blocking=tuple(finding for _, row in rows for finding in row.blocking),
+        confirmations=tuple(identity for _, row in rows for identity in row.confirmations),
     )
 
 
@@ -10957,7 +11179,7 @@ def build_parser() -> argparse.ArgumentParser:
     refactor_plan.add_argument("--manifest", required=False, dest="manifest")
     review_start = commands.add_parser("review-start", help="seal the next review of the run")
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
-    review_record.add_argument("--work", required=True, dest="work")
+    review_record.add_argument("--work", required=True, dest="work", action="append")
     repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
     repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
     repair_start.add_argument("--plan", required=False, dest="plan")
