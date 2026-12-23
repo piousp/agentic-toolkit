@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 from atelier.helpers import FIXTURES, SCRIPTS
@@ -678,3 +679,37 @@ def test_a_budget_that_cannot_hold_the_evidence_mutates_nothing(run, tmp_path):
         "T16: the refusal spent the decision attempt: " + repr(after["attempts"])
     )
     assert after == before, "T16: the refusal mutated the run document"
+
+
+def test_the_configuration_cases_still_spawn_the_machine(run, tmp_path, monkeypatch):
+    """atelier state T13: the configuration cases still spawn the machine as a child process"""
+    base = str(tmp_path)
+    repo, plan_path, request_path, goal_path = prepared_request(base)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    spawned = []
+    original = subprocess.run
+
+    def recording(argv, *arguments, **keywords):
+        spawned.append(list(argv))
+        return original(argv, *arguments, **keywords)
+
+    monkeypatch.setattr(subprocess, "run", recording)
+    status, output, error = configured_run(
+        run,
+        run_dir,
+        "ATELIER_DECISION_THRESHOLD_REFACTOR",
+        "0.85",
+        *init_arguments(repo, request_path, plan_path, goal_path),
+    )
+    assert status == 0, (
+        "T13: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    named = [
+        argv
+        for argv in spawned
+        if any("atelier_machine.py" in str(part) for part in argv)
+    ]
+    assert len(named) == 1, (
+        "T13: the case spawned the machine " + str(len(named)) + " times: " + repr(spawned)
+    )

@@ -7,6 +7,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: the extension declares pi's built-in `typesafe-system-one` decision API and drops its own classifier implementation, normalizing `SYSTEMONE_BASE_URL` with or without a `/v1` suffix, and requires pi 1.11.0 or later.
+- `pytest.ini`, `tests/conftest.py`, `tests/support/cli.py`, `tests/test_runner.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_operation.py`, `tests/atelier/test_escalation.py`, `tests/atelier/test_run.py`, `tests/atelier/test_state.py`, `tests/atelier/test_dispatch.py`, `tests/atelier/test_configuration.py`: the test runner dispatches a script inside the test process when the module asks for it with the in_process marker, restoring the environment, the working directory and the alarm handler per call and keeping a SIGALRM deadline as the timeout backstop, so the five heaviest atelier modules drive the machine without spawning it while the remaining modules still prove the process contract.
 
 ## 2026-12-22
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 
+import pytest
 from atelier.helpers import FIXTURES, git
 from atelier.test_operation import (
     answer,
@@ -31,6 +32,8 @@ from atelier.test_workflow import (
     staged_report,
     write_json,
 )
+
+pytestmark = pytest.mark.in_process
 
 
 def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), run_id="run-offline"):

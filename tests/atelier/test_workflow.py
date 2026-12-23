@@ -7,7 +7,10 @@ import shutil
 import subprocess
 import sys
 
+import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
+
+pytestmark = pytest.mark.in_process
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -5799,3 +5802,27 @@ def test_a_batch_attempt_commits_one_step_at_a_time(run, tmp_path):
         + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
         + " commits"
     )
+
+
+def test_the_workflow_cases_dispatch_the_machine_in_process(run, tmp_path, monkeypatch):
+    """atelier workflow T11: the workflow cases dispatch the machine in this process"""
+    ctx = open_run(run, str(tmp_path))
+    spawned = []
+    original = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        spawned.append([str(part) for part in argv])
+        return original(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    status, output, error = call(run, ctx["run"], "status")
+    assert status == 0, (
+        "T11: the status of the run exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    named = [argv for argv in spawned if any("atelier_machine.py" in part for part in argv)]
+    assert not named, "T11: the case spawned the machine: " + repr(named)

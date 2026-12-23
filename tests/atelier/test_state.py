@@ -5,11 +5,14 @@ import json
 import os
 import sys
 
+import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier.test_guards import marker_runs
 from atelier.test_operation import operation_environment
 from atelier.test_run import walked_run
 from atelier.test_workflow import change, document_of
+
+pytestmark = pytest.mark.in_process
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")

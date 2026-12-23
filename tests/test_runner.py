@@ -1,11 +1,30 @@
 """Tests for the subprocess runner the other cases drive."""
 
+import importlib.util
 import os
+import signal
 import sys
 from pathlib import Path
 
 import pytest
+from support.cli import run_script
 from support.paths import ROOT
+
+
+def write_probe(tmp_path, name, body):
+    """Write one probe script into tmp_path and return its path."""
+    path = tmp_path / f"{name}.py"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def load_probe(path, monkeypatch):
+    """Import one probe script under the module name the runner looks up."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, path.stem, module)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_result_keeps_stdout_and_stderr_apart(run):
@@ -77,6 +96,241 @@ def test_a_hang_is_reported_with_its_argv(run, tmp_path):
     assert str(argv) in str(caught.value), str(caught.value)
     with pytest.raises(ProcessLookupError):
         os.kill(int(pidfile.read_text()), 0)
+
+
+def test_the_in_process_dispatch_runs_the_script_in_this_process(tmp_path, monkeypatch):
+    probe = write_probe(
+        tmp_path,
+        "probe_pid",
+        "import os\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(os.getpid())\n"
+        "    return 0\n",
+    )
+    load_probe(probe, monkeypatch)
+
+    result = run_script(
+        [sys.executable, str(probe), "one"],
+        cwd=tmp_path,
+        tmp=tmp_path,
+        in_process=True,
+    )
+
+    assert result.code == 0, str(result)
+    assert result.out.strip() == str(os.getpid()), str(result)
+
+
+def test_the_default_dispatch_spawns_the_script(tmp_path, monkeypatch):
+    probe = write_probe(
+        tmp_path,
+        "probe_spawned",
+        "import os\n"
+        "import sys\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(os.getpid())\n"
+        "    return 0\n"
+        "\n"
+        "if __name__ == '__main__':\n"
+        "    sys.exit(main(sys.argv[1:]))\n",
+    )
+    load_probe(probe, monkeypatch)
+
+    result = run_script([sys.executable, str(probe), "one"], cwd=tmp_path, tmp=tmp_path)
+
+    assert result.code == 0, str(result)
+    assert result.out.strip() != str(os.getpid()), str(result)
+
+
+def test_an_in_process_call_keeps_the_two_streams_apart(tmp_path, monkeypatch):
+    probe = write_probe(
+        tmp_path,
+        "probe_streams",
+        "import sys\n"
+        "\n"
+        "def main(argv):\n"
+        "    print('to stdout')\n"
+        "    print('to stderr', file=sys.stderr)\n"
+        "    return 0\n",
+    )
+    load_probe(probe, monkeypatch)
+
+    result = run_script(
+        [sys.executable, str(probe)], cwd=tmp_path, tmp=tmp_path, in_process=True
+    )
+
+    assert result.code == 0, str(result)
+    assert result.out == "to stdout\n", str(result)
+    assert result.err == "to stderr\n", str(result)
+
+
+def test_an_in_process_dispatch_refuses_a_script_that_is_not_imported(tmp_path):
+    path = tmp_path / "absent.py"
+    argv = [sys.executable, str(path)]
+
+    with pytest.raises(AssertionError) as caught:
+        run_script(argv, cwd=tmp_path, tmp=tmp_path, in_process=True)
+
+    assert str(path) in str(caught.value), str(caught.value)
+
+
+def test_the_code_of_an_in_process_call_is_the_one_main_names(tmp_path, monkeypatch):
+    probes = {}
+    for name, body in (
+        ("probe_returns", "def main(argv):\n    return 7\n"),
+        ("probe_exits_int", "def main(argv):\n    raise SystemExit(3)\n"),
+        (
+            "probe_exits_message",
+            "def main(argv):\n    raise SystemExit('boom')\n",
+        ),
+    ):
+        path = write_probe(tmp_path, name, body)
+        load_probe(path, monkeypatch)
+        probes[name] = path
+
+    def code_of(name):
+        return run_script(
+            [sys.executable, str(probes[name])],
+            cwd=tmp_path,
+            tmp=tmp_path,
+            in_process=True,
+        )
+
+    returned = code_of("probe_returns")
+    assert returned.code == 7, str(returned)
+
+    exited = code_of("probe_exits_int")
+    assert exited.code == 3, str(exited)
+
+    messaged = code_of("probe_exits_message")
+    assert messaged.code == 1, str(messaged)
+    assert "boom" in messaged.err, str(messaged)
+
+
+def test_an_in_process_call_extends_and_removes_the_environment_for_the_call_only(
+    tmp_path, monkeypatch
+):
+    probe = write_probe(
+        tmp_path,
+        "probe_env",
+        "import os\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(os.environ.get('PROBE'))\n"
+        "    return 0\n",
+    )
+    load_probe(probe, monkeypatch)
+    argv = [sys.executable, str(probe)]
+    before = dict(os.environ)
+
+    extended = run_script(
+        argv, cwd=tmp_path, env={"PROBE": "x"}, tmp=tmp_path, in_process=True
+    )
+
+    assert extended.out.strip() == "x", str(extended)
+    assert dict(os.environ) == before
+
+    removed = run_script(
+        argv, cwd=tmp_path, env={"PROBE": None}, tmp=tmp_path, in_process=True
+    )
+
+    assert removed.out.strip() == "None", str(removed)
+    assert dict(os.environ) == before
+
+
+def test_an_in_process_call_runs_in_the_requested_directory_and_returns(
+    tmp_path, monkeypatch
+):
+    probe = write_probe(
+        tmp_path,
+        "probe_cwd",
+        "import os\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(os.getcwd())\n"
+        "    return 0\n",
+    )
+    load_probe(probe, monkeypatch)
+    before = os.getcwd()
+
+    result = run_script(
+        [sys.executable, str(probe)], cwd=tmp_path, tmp=tmp_path, in_process=True
+    )
+
+    assert result.code == 0, str(result)
+    assert Path(result.out.strip()).resolve() == tmp_path.resolve(), str(result)
+    assert os.getcwd() == before
+
+
+def test_an_in_process_call_past_its_timeout_names_its_argv(tmp_path, monkeypatch):
+    probe = write_probe(
+        tmp_path,
+        "probe_sleep",
+        "import time\n"
+        "\n"
+        "def main(argv):\n"
+        "    time.sleep(5)\n"
+        "    return 0\n",
+    )
+    load_probe(probe, monkeypatch)
+    argv = [sys.executable, str(probe)]
+
+    with pytest.raises(AssertionError) as caught:
+        run_script(argv, cwd=tmp_path, tmp=tmp_path, timeout=0.2, in_process=True)
+
+    assert str(argv) in str(caught.value), str(caught.value)
+
+
+def test_the_environment_and_the_directory_survive_an_in_process_call_that_exits(
+    tmp_path, monkeypatch
+):
+    probe = write_probe(
+        tmp_path,
+        "probe_exits_cleanly",
+        "def main(argv):\n"
+        "    raise SystemExit(2)\n",
+    )
+    load_probe(probe, monkeypatch)
+    before_environ = dict(os.environ)
+    before_cwd = os.getcwd()
+    before_handler = signal.getsignal(signal.SIGALRM)
+
+    result = run_script(
+        [sys.executable, str(probe)],
+        cwd=tmp_path,
+        env={"PROBE": "gone"},
+        tmp=tmp_path,
+        in_process=True,
+    )
+
+    assert result.code == 2, str(result)
+    assert dict(os.environ) == before_environ
+    assert os.getcwd() == before_cwd
+    assert signal.getsignal(signal.SIGALRM) is before_handler
+
+
+def test_both_dispatches_return_the_same_result_for_the_same_argv(tmp_path, monkeypatch):
+    probe = write_probe(
+        tmp_path,
+        "probe_parity",
+        "import sys\n"
+        "\n"
+        "def main(argv):\n"
+        "    print('to stdout')\n"
+        "    print('to stderr', file=sys.stderr)\n"
+        "    return 4\n"
+        "\n"
+        "if __name__ == '__main__':\n"
+        "    sys.exit(main(sys.argv[1:]))\n",
+    )
+    load_probe(probe, monkeypatch)
+    argv = [sys.executable, str(probe), "one"]
+
+    spawned = run_script(argv, cwd=tmp_path, tmp=tmp_path)
+    dispatched = run_script(argv, cwd=tmp_path, tmp=tmp_path, in_process=True)
+
+    assert spawned == dispatched, f"{spawned}\n{dispatched}"
 
 
 def test_no_bytecode_is_written_under_the_tree(run, monkeypatch):

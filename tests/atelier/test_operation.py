@@ -9,9 +9,12 @@ import subprocess
 import sys
 import tempfile
 
+import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier import pr_body_helpers
 from atelier.test_workflow import refactor_closed, staged_json, staged_repair_plan, staged_report
+
+pytestmark = pytest.mark.in_process
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")

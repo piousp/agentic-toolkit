@@ -6,6 +6,7 @@ import os
 import re
 import sys
 
+import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier.test_workflow import staged_report
 from atelier.test_operation import (
@@ -24,6 +25,8 @@ from atelier.test_operation import (
     revision_of,
     write_json,
 )
+
+pytestmark = pytest.mark.in_process
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")

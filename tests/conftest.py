@@ -21,8 +21,9 @@ def tempdirs(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def run(tmp_path):
+def run(request, tmp_path):
     """Return a runner bound to the repository root and the case's tmp_path."""
+    marker = request.node.get_closest_marker("in_process")
 
     def runner(argv, *, cwd=None, env=None, tmp=None, timeout=120):
         return run_script(
@@ -31,6 +32,7 @@ def run(tmp_path):
             env=env,
             tmp=tmp_path if tmp is None else tmp,
             timeout=timeout,
+            in_process=bool(marker),
         )
 
     return runner
