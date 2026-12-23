@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-23
+
+### Changed
+
+- `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: the extension declares pi's built-in `typesafe-system-one` decision API and drops its own classifier implementation, normalizing `SYSTEMONE_BASE_URL` with or without a `/v1` suffix, and requires pi 1.11.0 or later.
+
 ## 2026-12-22
 
 ### Added
