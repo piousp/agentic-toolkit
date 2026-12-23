@@ -736,13 +736,14 @@ def test_an_unverified_analyst_row_closes_the_coverage_and_refuses_any_later_dec
     )
 
 
-def test_the_second_coverage_pass_asks_the_question_over_the_evidence_it_left_out(
+def test_the_split_of_the_two_coverage_passes_leaves_the_question_for_the_coordinator(
     run, tmp_path, monkeypatch
 ):
-    """atelier goal T203: the second coverage pass asks the question over the evidence it left out"""
+    """atelier goal T203: two coverage passes that disagree leave the question for the coordinator"""
     clear_decision_environment(monkeypatch)
     monkeypatch.setenv("ATELIER_DECISION_STATE_BYTES", "600")
-    run_dir, _ = coverage_run(run, str(tmp_path))
+    base = str(tmp_path)
+    run_dir, _ = coverage_run(run, base)
     status, output, error = machine_run(
         run, run_dir, *coverage_arguments("coverage-response-uncertain.json", "R-2", 1)
     )
@@ -765,31 +766,95 @@ def test_the_second_coverage_pass_asks_the_question_over_the_evidence_it_left_ou
     assert record["includedFiles"] == [], (
         "T203: the first pass included " + repr(record["includedFiles"])
     )
+    assert first["coverageDecision"]["escalation"]["stage"] == "pass-2", (
+        "T203: the vote of the first pass under the threshold left the escalation at "
+        + repr(first["coverageDecision"]["escalation"]["stage"])
+    )
     status, output, error = machine_run(
         run,
         run_dir,
-        *coverage_arguments("coverage-response-uncertain.json", "R-3", first["revision"], 2),
+        *coverage_arguments("coverage-response-split.json", "R-3", first["revision"], 2),
     )
     assert status == 1, (
         "T203: the second pass exited " + str(status) + " printing " + output + " and " + error
     )
     assert printed_code(output) == "DECISION_PENDING", (
-        "T203: the second pass printed " + repr(printed_code(output))
+        "T203: the denied second pass printed " + repr(printed_code(output))
     )
     second = run_document(run_dir)
-    projections = second["coverageDecision"]["escalation"]["projections"]
+    escalation = second["coverageDecision"]["escalation"]
+    assert escalation["stage"] == "resolution", (
+        "T203: the split of the two passes left the escalation at " + repr(escalation["stage"])
+    )
+    assert second["coverageDecision"]["status"] == "pending", (
+        "T203: the split closed the coverage record as "
+        + repr(second["coverageDecision"]["status"])
+    )
+    projections = escalation["projections"]
     assert len(projections) == 2, (
         "T203: the coverage record holds " + str(len(projections)) + " projections"
     )
-    instructions = projections[1]["questions"]["goal-coverage"]["instructions"]
-    assert "Second pass of the same question" in instructions, (
+    later = projections[1]
+    assert later["includedFiles"] == ["approved-plan.md", "goal.md"], (
+        "T203: the second pass read " + repr(later["includedFiles"])
+    )
+    assert later["omittedFiles"] == [], (
+        "T203: the second pass omitted " + repr(later["omittedFiles"])
+    )
+    instructions = later["questions"]["goal-coverage"]["instructions"]
+    assert "Second pass of the same question, over the same evidence." in instructions, (
         "T203: the instructions of the second pass are " + repr(instructions)
     )
-    assert "approved-plan.md: # Approved plan" in instructions, (
-        "T203: the second question carries no approved plan: " + repr(instructions)
+    assert "The first pass voted: allow 0.5." in instructions, (
+        "T203: the second question cites no vote of the first pass: " + repr(instructions)
     )
-    assert "goal.md: # Goal: " in instructions, (
-        "T203: the second question carries no goal: " + repr(instructions)
+    reason_path = os.path.join(base, "reason.txt")
+    with open(reason_path, "w", encoding="utf-8") as handle:
+        handle.write("the two coverage passes disagree, and the coordinator settles the question\n")
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "decision-resolve",
+        "--scope",
+        "coverage",
+        "--label",
+        "allow",
+        "--reason",
+        reason_path,
+        "--request-id",
+        "H-1",
+        "--expected-revision",
+        str(second["revision"]),
+    )
+    assert status == 0, (
+        "T203: the coordinator who resolves the split coverage exited "
+        + str(status)
+        + " printing "
+        + output
+        + " and "
+        + error
+    )
+    resolved = run_document(run_dir)
+    assert resolved["coverageDecision"]["status"] == "allowed", (
+        "T203: the resolution left the coverage record as "
+        + repr(resolved["coverageDecision"]["status"])
+    )
+    assert resolved["coverageDecision"]["escalation"]["stage"] == "authorized", (
+        "T203: the resolution left the escalation at "
+        + repr(resolved["coverageDecision"]["escalation"]["stage"])
+    )
+    sealed = resolved["receipts"][-1]["decision"]
+    assert sealed["label"] == "allow", (
+        "T203: the resolution sealed " + repr(sealed["label"])
+    )
+    assert sealed["labels"] == {"goal-coverage": "allow"}, (
+        "T203: the resolution sealed " + repr(sealed["labels"])
+    )
+    assert sealed["votes"]["goal-coverage"] == [
+        {"label": "allow", "probability": 0.5},
+        {"label": "deny", "probability": 0.6},
+    ], (
+        "T203: the resolution records the votes " + repr(sealed["votes"])
     )
 
 
