@@ -21,6 +21,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `harness/PROMPT.md`, `harness/PROMPT.es.md`: the approved run, the irreversible operations in a run and the run staging writes bullets leave the two mirrors, which keep the general state-changing rules.
 - `README.md`, `AGENTS.md`, `skills/README.md`, `agents/README.md`: the generated overview, tree and catalog tables carry the new agent and the new summary of the skill.
 - `tests/atelier/test_artifact.py`: cases pin the atelier-master frontmatter, declared skills, description and callback timeout, the run authority in the skill, the coordinator name across the runbook and the generated catalog row.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_guards.py`: the guard measures each repository the attempt's sealed steps name against the union of the paths they declare there, refuses a change outside them with DIFF_OUTSIDE_PATHS naming the repository, runs the approved check once in each repository's own root, and seals one tree identity per repository.
 
 ## 2026-12-22
 

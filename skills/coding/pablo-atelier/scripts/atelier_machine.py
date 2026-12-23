@@ -73,6 +73,7 @@ from atelier_kernel import (
     GitRunner,
     GoalProjection,
     GuardCheckEntry,
+    GuardError,
     GuardReceipt,
     ImplementationInput,
     Pass,
@@ -2590,21 +2591,72 @@ def _union_paths(groups: Sequence[Tuple[str, ...]]) -> Tuple[str, ...]:
     return tuple(paths)
 
 
-def attempt_ticket(attempt: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
-    """Return the ticket the attempt is measured against.
+def attempt_repositories(attempt: Mapping[str, Any]) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the repositories the attempt's sealed steps name, in the order it sealed them."""
+    steps = attempt.get("steps")
+    if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
+        return Failure("STORE_INCONSISTENT", "the sealed attempt names no step")
+    repositories_named: List[str] = []
+    for step in steps:
+        if not _is_record(step):
+            return Failure(
+                "STORE_INCONSISTENT", "the sealed attempt carries a step that is not a record"
+            )
+        named = step_repository(step)
+        if isinstance(named, Failure):
+            return named
+        if named.value not in repositories_named:
+            repositories_named.append(named.value)
+    return Pass(tuple(repositories_named))
 
-    The identity and the check are the first sealed step's, and the paths are the union of the
-    paths every sealed step of the attempt declares.
+
+def guard_measurements(
+    document: Mapping[str, Any], attempt: Mapping[str, Any]
+) -> Union[Pass[Tuple[Tuple[str, Optional[str]], ...]], Failure]:
+    """Return the repository and the ticket selector the guard measures for the open attempt.
+
+    An attempt whose sealed steps name their repositories is measured one repository at a
+    time against the paths declared there; an attempt whose steps name none is measured
+    whole in the sole repository of the run.
+    """
+    named = attempt_repositories(attempt)
+    if not isinstance(named, Failure):
+        return Pass(tuple((name, name) for name in named.value))
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return named
+    return Pass(((str(sole.value["name"]), None),))
+
+
+def attempt_ticket(
+    attempt: Mapping[str, Any], repository: Optional[str] = None
+) -> Union[Pass[Ticket], Failure]:
+    """Return the ticket the attempt is measured against in one repository.
+
+    The identity and the check are the first sealed step's of that repository, and the paths
+    are the union of the paths every sealed step there declares. A repository named None takes
+    every sealed step of the attempt.
     """
     steps = attempt.get("steps")
     if not isinstance(steps, list) or not steps or not _is_record(steps[0]):
         return Failure("STORE_INCONSISTENT", "the sealed attempt names no step")
     tickets: List[Ticket] = []
     for step in steps:
-        ticket = read_ticket_document(step.get("ticket") if _is_record(step) else None)
+        if not _is_record(step):
+            return Failure(
+                "STORE_INCONSISTENT", "the sealed attempt carries a step that is not a record"
+            )
+        if repository is not None and step.get("repo") != repository:
+            continue
+        ticket = read_ticket_document(step.get("ticket"))
         if isinstance(ticket, Failure):
             return ticket
         tickets.append(ticket.value)
+    if not tickets:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed attempt names no step in repository " + str(repository),
+        )
     first = tickets[0]
     return Pass(
         Ticket(
@@ -2694,32 +2746,71 @@ def guard_locked(
         )
     if not _is_record(attempt):
         return refuse("STORE_INCONSISTENT", "the run carries no attempt to measure")
-    ticket = attempt_ticket(attempt)
-    if isinstance(ticket, Failure):
-        return refuse(ticket.code, ticket.detail)
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
-    repo_dir = sole.value["dir"]
-    git_runner = SubprocessGitRunner(repo_dir)
-    outcome = evaluate_implementation(
-        ImplementationInput(
-            ticket=ticket.value,
-            git=git_runner,
-            runner=SubprocessCommandRunner(repo_dir),
-            recorded=WorkspaceRecord(sole.value["branch"], attempt["baseHead"]),
-            baseRef=attempt["baseHead"],
-            baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
-            forbiddenPaths=goal.value.forbiddenPaths,
+    named = guard_measurements(document, attempt)
+    if isinstance(named, Failure):
+        return refuse(named.code, named.detail)
+    base_heads = attempt.get("baseHeads") if _is_record(attempt.get("baseHeads")) else {}
+    several = len(repositories(document)) > 1
+    entries: List[GuardCheckEntry] = []
+    trees: Dict[str, Dict[str, Any]] = {}
+    failures: Tuple[GuardError, ...] = ()
+    failed_repository: Optional[str] = None
+    for name, selector in named.value:
+        ticket = attempt_ticket(attempt, selector)
+        if isinstance(ticket, Failure):
+            return refuse(ticket.code, ticket.detail)
+        repository = repository_named(document, name)
+        if isinstance(repository, Failure):
+            return refuse(repository.code, repository.detail)
+        base_head = base_heads.get(name, attempt["baseHead"])
+        directory = str(repository.value["dir"])
+        git_runner = SubprocessGitRunner(directory)
+        outcome = evaluate_implementation(
+            ImplementationInput(
+                ticket=ticket.value,
+                git=git_runner,
+                runner=SubprocessCommandRunner(directory),
+                recorded=WorkspaceRecord(str(repository.value["branch"]), base_head),
+                baseRef=base_head,
+                baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
+                forbiddenPaths=goal.value.forbiddenPaths,
+            )
         )
+        entries.extend(
+            GuardCheckEntry(
+                entry.name,
+                entry.status,
+                name + ": " + entry.detail if several else entry.detail,
+            )
+            for entry in outcome.evidence.guard.checks
+        )
+        if not outcome.ok:
+            failures = outcome.error
+            failed_repository = name
+            break
+        diff = outcome.evidence.diff
+        files = diff.files if diff is not None else ()
+        status = repository_status(git_runner)
+        trees[name] = {
+            "base": base_head,
+            "head": base_head,
+            "diffSha256": diff.sha256 if diff is not None else None,
+            "paths": list(files),
+            "checkSha256": check_fingerprint(outcome.evidence.ticketCheck),
+            "clean": isinstance(status, Pass) and status.value == "",
+        }
+    guard = guard_evidence(
+        "attempt", GuardReceipt("failed" if failures else "passed", tuple(entries))
     )
-    guard = guard_evidence("attempt", outcome.evidence.guard)
-    if not outcome.ok:
-        error = outcome.error[0]
-        blamed = tuple(path for entry in outcome.error for path in entry.paths)
+    if failures:
+        error = failures[0]
+        blamed = tuple(path for entry in failures for path in entry.paths)
+        detail = (
+            str(failed_repository) + ": " + error.detail if several else error.detail
+        )
         return reject_transition(
             run_dir,
             document,
@@ -2727,26 +2818,21 @@ def guard_locked(
             payload_sha256,
             "guard",
             error.code,
-            error.detail,
+            detail,
             created_at,
             guard=guard,
             paths=blamed,
             attempt_ref=attempt_ref(attempt),
         )
-    diff = outcome.evidence.diff
-    files = diff.files if diff is not None else ()
-    status = repository_status(git_runner)
+    paths = _union_paths([tuple(tree["paths"]) for tree in trees.values()])
     sealed = dict(attempt)
-    sealed["diffSha256"] = diff.sha256 if diff is not None else None
-    sealed["paths"] = list(files)
-    sealed["tree"] = {
-        "base": attempt["baseHead"],
-        "head": attempt["baseHead"],
-        "diffSha256": diff.sha256 if diff is not None else None,
-        "paths": list(files),
-        "checkSha256": check_fingerprint(outcome.evidence.ticketCheck),
-        "clean": isinstance(status, Pass) and status.value == "",
-    }
+    sealed["trees"] = trees
+    sealed["diffSha256"] = (
+        next(iter(trees.values()))["diffSha256"] if len(trees) == 1 else None
+    )
+    sealed["paths"] = list(paths)
+    if len(trees) == 1:
+        sealed["tree"] = dict(next(iter(trees.values())))
     return commit_transition(
         run_dir,
         document,
@@ -2758,7 +2844,7 @@ def guard_locked(
         None,
         guard,
         "the objective guards of the attempt passed",
-        files,
+        paths,
         created_at,
         updates={"attempt": sealed},
         attempt_ref=attempt_ref(attempt),
