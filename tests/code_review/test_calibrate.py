@@ -3,13 +3,12 @@
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from code_review.helpers import FIXTURES, document, output
+from code_review.helpers import FIXTURES, document, output, spy_spawn
 from support.cli import script
 from support.paths import ROOT
 
@@ -530,14 +529,7 @@ def test_answers_of_another_request_are_refused_the_reversed_ones_against_the_re
 
 def test_the_calibrate_cases_dispatch_their_script_in_this_process(run, tmp_path, monkeypatch):
     """T17 a call of this module dispatches calibrate_severity.py inside this process."""
-    spawned = []
-    original = subprocess.run
-
-    def spy(argv, *args, **kwargs):
-        spawned.append(list(argv))
-        return original(argv, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", spy)
+    spawned = spy_spawn(monkeypatch)
     out = tmp_path / "all"
     result = sheet(run, out, "--size", "6", "--seed", "1")
     names = [Path(part).name for one in spawned for part in one]

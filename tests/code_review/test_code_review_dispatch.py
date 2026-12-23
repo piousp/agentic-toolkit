@@ -5,10 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from code_review.helpers import argv
-from support.cli import run_script
-from support.paths import ROOT
-
 DRIVEN = (
     "test_agent_docs",
     "test_calibrate",
@@ -52,21 +48,16 @@ def module_marks(name):
     return {mark.name for mark in declared}
 
 
-def driven():
-    """Return the modules that drive the CLI in process, the ones the marker covers."""
-    return list(DRIVEN)
-
-
 @pytest.mark.parametrize("name", DRIVEN, ids=DRIVEN)
 def test_every_module_that_drives_the_cli_carries_the_in_process_marker(name):
     """T8 a module that drives the CLI in process carries the in-process marker."""
     assert "in_process" in module_marks(name), f"{name} does not carry the in-process marker"
 
 
-def test_the_preserved_modules_carry_no_in_process_marker():
-    """T9 a preserved module declares no in-process marker."""
-    marked = {name: sorted(module_marks(name)) for name in PRESERVED if module_marks(name)}
-    assert marked == {}, "preserved modules that declare a marker: " + str(marked)
+def test_no_preserved_or_idle_module_carries_the_in_process_marker():
+    """T9 a preserved or idle module declares no in-process marker."""
+    marked = [name for name in PRESERVED + IDLE if "in_process" in module_marks(name)]
+    assert marked == [], "modules that carry the in-process marker: " + ", ".join(marked)
 
 
 def test_the_area_is_partitioned_into_converted_preserved_and_idle():
@@ -77,9 +68,3 @@ def test_the_area_is_partitioned_into_converted_preserved_and_idle():
 
     on_disk = sorted(path.stem for path in AREA.glob("test_*.py"))
     assert on_disk == sorted(expected)
-
-
-def test_the_runner_finds_the_cli_module_the_area_imported(tmp_path):
-    """T11 the runner dispatches the CLI the area imported, inside this process."""
-    result = run_script(argv("--help"), cwd=ROOT, tmp=tmp_path, in_process=True)
-    assert result.code == 0, str(result)

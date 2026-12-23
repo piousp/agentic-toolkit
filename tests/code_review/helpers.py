@@ -38,6 +38,19 @@ def code_review(run, *args, cwd=None, env=None):
     return run(argv(*args), cwd=cwd, env=env)
 
 
+def spy_spawn(monkeypatch):
+    """Record the argv of every subprocess.run call the case makes, forwarding it to the original."""
+    spawned = []
+    original = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        spawned.append([str(part) for part in argv])
+        return original(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    return spawned
+
+
 def output(result):
     """What one run wrote, both streams together, as `$( ... 2>&1)` captures it."""
     return (result.out + result.err).strip()

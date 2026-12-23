@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -178,6 +179,27 @@ def test_an_in_process_dispatch_refuses_a_script_that_is_not_imported(tmp_path):
     assert str(path) in str(caught.value), str(caught.value)
 
 
+def test_an_in_process_call_finds_the_script_by_a_relative_argv_path(tmp_path):
+    write_probe(
+        tmp_path,
+        "probe_relative",
+        "def main(argv):\n"
+        "    print('the probe ran')\n"
+        "    return 0\n",
+    )
+    script(tmp_path / "probe_relative.py")
+
+    result = run_script(
+        [sys.executable, "probe_relative.py"],
+        cwd=tmp_path,
+        tmp=tmp_path,
+        in_process=True,
+    )
+
+    assert result.code == 0, str(result)
+    assert result.out == "the probe ran\n", str(result)
+
+
 def test_the_in_process_dispatch_finds_a_script_whose_name_a_package_took(
     tmp_path, monkeypatch
 ):
@@ -234,6 +256,25 @@ def test_the_script_helper_imports_one_script_once_whatever_holds_its_name(
     assert Path(first.__file__).resolve() == probe.resolve()
 
 
+def test_a_script_that_raises_at_import_leaves_no_module_behind(tmp_path):
+    probe = write_probe(
+        tmp_path,
+        "probe_broken",
+        "raise RuntimeError('the probe cannot load')\n",
+    )
+
+    with pytest.raises(RuntimeError, match="the probe cannot load"):
+        script(probe)
+
+    resolved = probe.resolve()
+    left = []
+    for name, module in list(sys.modules.items()):
+        path = getattr(module, "__file__", None)
+        if path is not None and Path(path).resolve() == resolved:
+            left.append(name)
+    assert left == [], f"modules left behind: {left}"
+
+
 def test_a_script_whose_sibling_has_its_name_taken_imports_the_sibling(
     tmp_path, monkeypatch
 ):
@@ -248,18 +289,65 @@ def test_a_script_whose_sibling_has_its_name_taken_imports_the_sibling(
         "    return 0\n",
     )
     decoy = write_probe(tmp_path, "web_decoy", "OTHER = 1\n")
-    poison = load_probe(decoy, monkeypatch, name="web_core")
+    load_probe(decoy, monkeypatch, name="web_core")
     script(core)
 
-    loaded = script(main)
+    script(main)
     result = run_script(
         [sys.executable, str(main)], cwd=tmp_path, tmp=tmp_path, in_process=True
     )
 
-    assert Path(loaded.__file__).resolve() == main.resolve(), str(loaded)
     assert result.code == 0, str(result)
     assert result.out == "7\n", str(result)
+
+
+def test_the_import_of_a_script_restores_the_names_it_shadowed(tmp_path, monkeypatch):
+    core = write_probe(tmp_path, "web_core", "VALUE = 7\n")
+    main = write_probe(
+        tmp_path,
+        "web_main",
+        "from web_core import VALUE\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(VALUE)\n"
+        "    return 0\n",
+    )
+    decoy = write_probe(tmp_path, "web_decoy", "OTHER = 1\n")
+    poison = load_probe(decoy, monkeypatch, name="web_core")
+    script(core)
+    assert "web_main" not in sys.modules
+
+    script(main)
+
     assert sys.modules["web_core"] is poison, str(sys.modules["web_core"])
+    assert "web_main" not in sys.modules
+
+
+def test_a_script_imports_the_sibling_of_its_own_directory(tmp_path):
+    first = tmp_path / "dirA"
+    second = tmp_path / "dirB"
+    first.mkdir()
+    second.mkdir()
+    write_probe(first, "core", "VALUE = 1\n")
+    write_probe(second, "core", "VALUE = 2\n")
+    main = write_probe(
+        second,
+        "main",
+        "from core import VALUE\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(VALUE)\n"
+        "    return 0\n",
+    )
+    script(first / "core.py")
+    script(main)
+
+    result = run_script(
+        [sys.executable, str(main)], cwd=second, tmp=tmp_path, in_process=True
+    )
+
+    assert result.code == 0, str(result)
+    assert result.out == "2\n", str(result)
 
 
 def test_the_code_of_an_in_process_call_is_the_one_main_names(tmp_path, monkeypatch):
@@ -395,6 +483,58 @@ def test_the_environment_and_the_directory_survive_an_in_process_call_that_exits
     assert dict(os.environ) == before_environ
     assert os.getcwd() == before_cwd
     assert signal.getsignal(signal.SIGALRM) is before_handler
+
+
+def test_the_argv_and_the_cached_temp_dir_survive_an_exit_and_a_timeout(tmp_path, monkeypatch):
+    exiting = write_probe(
+        tmp_path,
+        "probe_tempdir_then_exit",
+        "import tempfile\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(tempfile.gettempdir())\n"
+        "    raise SystemExit(2)\n",
+    )
+    sleeping = write_probe(
+        tmp_path,
+        "probe_tempdir_then_sleep",
+        "import tempfile\n"
+        "import time\n"
+        "\n"
+        "def main(argv):\n"
+        "    print(tempfile.gettempdir())\n"
+        "    time.sleep(5)\n"
+        "    return 0\n",
+    )
+    script(exiting)
+    script(sleeping)
+    warm = tmp_path / "warm"
+    warm.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(warm))
+    before_argv = list(sys.argv)
+    before_tempdir = tempfile.tempdir
+
+    exited = run_script(
+        [sys.executable, str(exiting)], cwd=tmp_path, tmp=tmp_path, in_process=True
+    )
+
+    assert exited.code == 2, str(exited)
+    assert exited.out.strip() == str(tmp_path), str(exited)
+    assert sys.argv == before_argv
+    assert tempfile.tempdir == before_tempdir
+
+    with pytest.raises(AssertionError) as caught:
+        run_script(
+            [sys.executable, str(sleeping)],
+            cwd=tmp_path,
+            tmp=tmp_path,
+            timeout=0.2,
+            in_process=True,
+        )
+
+    assert "timed out" in str(caught.value), str(caught.value)
+    assert sys.argv == before_argv
+    assert tempfile.tempdir == before_tempdir
 
 
 def test_both_dispatches_return_the_same_result_for_the_same_argv(tmp_path, monkeypatch):
@@ -538,3 +678,23 @@ def test_no_bytecode_is_written_under_the_tree(run, monkeypatch):
 
     assert result.code == 0, str(result)
     assert result.out.strip() == "True", str(result)
+
+
+def test_the_cli_of_the_code_review_area_runs_inside_this_process(tmp_path, monkeypatch):
+    cli = ROOT / "skills" / "coding" / "pablo-code-review" / "scripts" / "code_review.py"
+    script(cli)
+    spawned = []
+    original = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        spawned.append([str(part) for part in argv])
+        return original(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+
+    result = run_script(
+        [sys.executable, str(cli), "--help"], cwd=ROOT, tmp=tmp_path, in_process=True
+    )
+
+    assert result.code == 0, str(result)
+    assert spawned == [], f"spawned {len(spawned)} times: {spawned}"

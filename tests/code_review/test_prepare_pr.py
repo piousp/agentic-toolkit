@@ -21,6 +21,7 @@ from code_review.helpers import (
     output,
     realpath,
     scratch_dir,
+    spy_spawn,
 )
 from support.trees import copy_tree
 
@@ -438,14 +439,7 @@ def test_a_pr_whose_head_moved_opens_the_next_round_with_the_prior_items(run, tm
 
 def test_the_pr_prepare_cases_dispatch_the_cli_in_this_process(run, tmp_path, pull, monkeypatch):
     """T16 a call of this module dispatches code_review.py inside this process."""
-    spawned = []
-    original = subprocess.run
-
-    def spy(argv, *args, **kwargs):
-        spawned.append([str(part) for part in argv])
-        return original(argv, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", spy)
+    spawned = spy_spawn(monkeypatch)
     out_dir = tmp_path / "process-out"
     result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain_dir(tmp_path))
     named = [one for one in spawned if any(CODE_REVIEW.name in part for part in one)]

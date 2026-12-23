@@ -56,8 +56,12 @@ def script(path):
     spec = importlib.util.spec_from_file_location(name, resolved)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    with _siblings(module, resolved):
-        spec.loader.exec_module(module)
+    try:
+        with _siblings(module, resolved):
+            spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     _IMPORTED[resolved] = module
     return module
 
@@ -164,7 +168,7 @@ def _directory(cwd):
 
 @contextmanager
 def _argv(argv):
-    """Give the call the argv a child script sees and restore the runner's."""
+    """Give the call the argv a child script sees and restore the runner's: a child's sys.argv[0] is the script, and argparse builds prog from it."""
     previous = sys.argv
     sys.argv = list(argv[1:])
     try:
