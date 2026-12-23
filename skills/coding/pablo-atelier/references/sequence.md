@@ -28,25 +28,26 @@ optional and defaults to that sealed path; a flag that names another path is ref
 
 ### 1. Preconditions
 
-Check the harness prerequisite in SKILL.md, then: a regular pi session, the approved plan
-and its run manifest, a run branch of its own, the two dependent skills and the three
-agents installed. The numeric decision values (one threshold per family, the two state
-budgets and the timeout) are optional: `init` freezes the code defaults when the
-environment names none. The three account names carry no default, so a run that declares
-plan questions or an operation still needs them before the decision command, and a saved
-response in `--response-file` needs none of them. Read
+Read the run's authority in SKILL.md, the goal, the plan the run's coordinator approved and
+the manifest it composed. The run needs a regular pi session, in which `atelier-master`
+conducts the run and the session produces the goal with the user, a run branch of its own,
+the two dependent skills and the three agents installed. The numeric decision values (one
+threshold per family, the two state budgets and the timeout) are optional: `init` freezes
+the code defaults when the environment names none. The three account names carry no
+default, so a run that declares plan questions or an operation still needs them before the
+decision command, and a saved response in `--response-file` needs none of them. Read
 [configuration.md](configuration.md) before setting any value.
 
 The closed options the planners return are consumed as given: the `O<n>` options a plan
 carries arrive resolved on their recommendation, the run asks nothing about them, and it
-seals the plan whole as the bytes it hashed. A coordinator that wants another option
-replaces it before the plan is handed over, and the new bytes are another plan that the
+seals the plan whole as the bytes it hashed. When `atelier-master` wants another option it
+returns the goal through `plan-dispatch`, and the new bytes are another plan that the
 coverage of the run decides again.
 
-The goal is the authority of the run, and a person approves it before any run exists:
-`goal.md` is a UTF-8 document of at most 128 KiB carrying non-empty prose outside exactly
-one fenced block whose info string is `atelier-goal`; the block is a JSON object closed to
-`areaScope`, `forbiddenPaths`, `check` and `successCriteria`, the criteria are contiguous
+The goal is the authority of the run, and the session produces it with the user before any
+run exists: `goal.md` is a UTF-8 document of at most 128 KiB carrying non-empty prose
+outside exactly one fenced block whose info string is `atelier-goal`; the block is a JSON object
+closed to `areaScope`, `forbiddenPaths`, `check` and `successCriteria`, the criteria are contiguous
 from `SC-1` and each one carries its observation. Any missing, duplicated, unknown or
 malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal FILE`
 prints the task `code-planner` receives and writes nothing; an unreadable or non-UTF-8
@@ -110,21 +111,21 @@ carries two files, `goal.md` and `approved-plan.md`.
 One call casts one vote, `allow`, `deny` or a tie, which code computes from the two
 probabilities. A vote reaching or exceeding the threshold settles the question; two
 `allow` votes authorize and two `deny` votes under the threshold, a split and a tie are a
-discrepancy for the coordinator. A vote under the threshold leaves the question open and
+discrepancy for `atelier-master`. A vote under the threshold leaves the question open and
 `pass 2` opens with `escalation.stage` at `pass-2`: pass 2 reformulates the question over
 the same evidence, naming the vote pass 1 cast, under the frozen second budget. A
 projection that does not fit its budget is `EVIDENCE_TOO_LARGE`, exit `2`, with nothing
-mutated and no call paid; the coordinator cuts the evidence and repeats the same pass. It
+mutated and no call paid; `atelier-master` cuts the evidence and repeats the same pass. It
 never opens pass 2.
 
 A discrepancy left after the votes is recorded with `DECISION_PENDING`, the receipt
-committed and `escalation.stage` at `resolution`; the coordinator settles it with
+committed and `escalation.stage` at `resolution`; `atelier-master` settles it with
 `M decision-resolve --scope coverage --label allow|deny --reason FILE`, which records
 both votes and the reason. A question a lone readable vote under the threshold leaves
 open after pass 2 goes to the analyst once: `M decision-analyst --scope coverage
 [--recommendation FILE]` reads `<run-dir>/staging/analyst/coverage.json` when the flag is
 absent. A row whose `verification` is `Unverified` seals nothing and returns the question
-to the coordinator with `DECISION_PENDING` at `resolution`, where `decision-resolve`
+to `atelier-master` with `DECISION_PENDING` at `resolution`, where `decision-resolve`
 takes it. An analyst row is one call; there is no extra round.
 
 `allow` records the coverage allowed, with the receipt it references, bound to
@@ -156,7 +157,7 @@ whose batch is still open with `DECISION_PENDING`.
 `M implement-start --step N` seals the N-th derived step and prints its dispatch bytes.
 The steps open by their dependencies: step N opens only once every step its `dependsOn`
 declares already carries its commit receipt. A batch of ready steps whose `allowedPaths`
-are disjoint may open in the same attempt; the coordinator opens each one with
+are disjoint may open in the same attempt; `atelier-master` opens each one with
 `implement-start` and dispatches all of their dispatches in one turn. A step whose allowed
 paths overlap a step already sealed in the attempt is refused with `STEP_OVERLAP`. A step
 already opened, already committed or not admitted by its dependencies is refused with
@@ -338,7 +339,7 @@ Push publishes the run branch and nothing else; the draft pull request opens fro
 branch against the single local branch that carries the registered base commit. A
 discrepancy of the operation is resolved with `M decision-resolve --scope operation`, and
 a question a lone vote leaves open goes to `analyst` once; an `Unverified` row returns it
-to the coordinator. The run closes `completed` with the `verified` verdict when the pull
+to `atelier-master`. The run closes `completed` with the `verified` verdict when the pull
 request is recorded. A run whose manifest approved neither operation closes with
 `complete`.
 

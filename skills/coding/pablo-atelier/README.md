@@ -1,11 +1,12 @@
 # pablo-atelier
 
 The driver of one approved plan, from inside a regular pi session. One run is one approved plan: it
-reads the goal a person approved and the plan sealed against it, decides the coverage of the plan by
-the goal, seals what it is about to do, dispatches the existing agents step by step, runs the refactor
-stage once, reviews the committed range in two passes, repairs the first block and fixes the second
-directly, and closes the plan only when the objective guards and the final verification agree. It is a
-skill plus five scripts and a state document: no runtime, no package, no second harness.
+reads the goal the session produced with the user and the plan sealed against it, decides the
+coverage of the plan by the goal, seals what it is about to do, dispatches the existing agents step
+by step, runs the refactor stage once, reviews the committed range in two passes, repairs the first
+block and fixes the second directly, and closes the plan only when the objective guards and the final
+verification agree. It is a skill plus five scripts and a state document: no runtime, no package, no
+second harness.
 
 The work is done by agents this repository already publishes: `code-planner` for the plan and for a
 repair plan, `code-implementer` for each sealed step, `pablo-code-review` for the review,
@@ -25,27 +26,35 @@ whole plan:
   the work starts.
 
 A run walks one chain: task → `goal.md` → `plan-dispatch` → coverage → run → draft PR. The task is a
-person's; `goal.md` carries the closed projection a person approved; `plan-dispatch` hands
-`code-planner` a task written by code; the coverage decision seals the plan over the goal; the run
-executes the sealed steps; the draft pull request publishes the committed range.
+person's; `goal.md` carries the closed projection the session produced with the user; `plan-dispatch`
+hands `code-planner` a task written by code; the coverage decision seals the plan over the goal; the
+run executes the sealed steps; the draft pull request publishes the committed range.
 
-It does not belong where the goal or the plan does not exist yet. Deriving a ticket, choosing a
-phase, opening a chain of rounds or widening the scope on its own are outside the skill; those belong
-to a person and to the planning passes. The refactor stage is the cycle of
+It does not belong where the goal or the plan does not exist yet. The goal belongs to the session
+and the user; deriving a ticket, choosing a phase, opening a chain of rounds or widening the scope on
+its own belong to the planning passes and are outside the skill. The refactor stage is the cycle of
 [`pablo-refactor`](../pablo-refactor/README.md) over the committed range, with the decision seat
 deciding its selection; a refactor with no run around it belongs to that skill alone.
 
 ## What it needs before the first command
 
 - A regular pi session. The session is the loop; nothing here runs with the session closed.
-- The harness exemption. Three labeled bullets live in `harness/PROMPT.md` and
-  `harness/PROMPT.es.md`: an approved plan authorizes the edits its steps make inside the recorded
-  `allowedPaths`; irreversible operations belong to the decision seat under the run's guards; and a
-  dispatch may direct one agent write to the named path inside the run's staging directory, outside
-  the repository. When a bullet is missing, the run stops with `HUMAN_APPROVAL_REQUIRED` before
-  editing anything.
-- A fresh branch for the run, the skills and agents installed, the approved goal document, the raw
-  approved plan and the schema-3 manifest that binds the one to the other.
+- The run's authority. The skill declares the three rules a run executes under:
+  **Approved run:** when the run's coordinator approved the plan and its `allowedPaths` were
+  recorded in the run's state, the edits a plan step makes inside those paths are authorized by that
+  approval and are not confirmed one by one. An edit to a file the plan does not name, or outside its
+  paths, falls back to the general rule.
+  **Irreversible operations in a run:** push, merge, rebase, deleting files and installing global
+  packages are authorized by the decision seat under the run's guards, and only for the exact
+  operation their receipt names. Uninstalling global packages always requires explicit human
+  authorization and stays outside the run. Outside those guards, every operation keeps the general
+  rule.
+  **Run staging writes:** in a run, a dispatch may direct an agent to write one artifact to the path
+  its dispatch names inside the run's staging directory, outside the repository the run edits. That
+  write, and nothing else outside the repository, is authorized by the run; any other path outside
+  the repository falls back to the general rule.
+- A fresh branch for the run, the skills and agents installed, the goal document, the plan the
+  run's coordinator approved and the schema-3 manifest it composed.
 - A decision seat configured by environment, or a saved response file. No base URL, key or model
   identity is ever written to a file of this repository.
 
@@ -63,7 +72,7 @@ the document, and a different payload under the same id is a conflict.
 
 ```mermaid
 flowchart LR
-    G([goal.md, approved by a person]) --> I([init])
+    G([goal.md, produced by the session with the user]) --> I([init])
     I --> CV{coverage of the plan}
     CV -->|deny| X
     CV -->|allow| B[baseline]
@@ -97,27 +106,27 @@ skill makes the pi call between the command that opens the step and the one that
 
 `goal.md` is the authority of the run: one `atelier-goal` fenced block closed to `areaScope`,
 `forbiddenPaths`, `check` and the contiguous `SC-<n>` success criteria, with non-empty prose outside
-it. A person approves it, and the run transcribes what that approval recorded. The manifest binds the
-plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run document seals the goal
-text beside `goalSha256`. `plan-dispatch` prints `GOAL_INVALID` when the goal file cannot be read or
-is not UTF-8.
+it. The session produces it with the user, and the run transcribes what that approval recorded. The
+manifest binds the plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run
+document seals the goal text beside `goalSha256`. `plan-dispatch` prints `GOAL_INVALID` when the goal
+file cannot be read or is not UTF-8.
 
 Before any execution, the seat decides whether the steps of the plan cover every success criterion of
 the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
 files `goal.md` and `approved-plan.md`. One call casts one vote, `allow`, `deny` or a `tie`, which
 code computes from the two returned probabilities; one vote reaching the threshold settles the
 question, two `allow` votes authorize, one `deny` reaching the threshold denies, and two `deny` votes
-under the threshold, a split or a tie are a discrepancy for the coordinator. A vote under the
+under the threshold, a split or a tie are a discrepancy for `atelier-master`. A vote under the
 threshold opens pass 2, which reformulates the question over the same evidence under the second
 budget. A projection that does not fit its budget is `EVIDENCE_TOO_LARGE`, exit `2`, with nothing
-mutated and no call paid; the coordinator cuts the evidence and repeats the same pass, and the
+mutated and no call paid; `atelier-master` cuts the evidence and repeats the same pass, and the
 refusal never opens pass 2.
 
 `decision-resolve --scope coverage --label allow|deny --reason FILE` settles a discrepancy with the
 recorded votes. A question a lone readable vote leaves open after pass 2 goes to one `analyst` call,
 read-only, writing `<run-dir>/staging/analyst/coverage.json`; `decision-analyst --scope coverage`
 seals the rows and defaults to that path. An `Unverified` row seals nothing and returns the question
-to the coordinator at `resolution`. `allow` seals the coverage bound to the two hashes, `deny` fails
+to `atelier-master` at `resolution`. `allow` seals the coverage bound to the two hashes, `deny` fails
 the run with `CONFIRMATION_DENIED` before any baseline, and a plan replaced by new bytes returns the
 coverage to `pending` for the new `planSha256`. The question is decided at `initialized` or
 `baselined`; once the first step opens it is refused with `INVALID_TRANSITION`.
@@ -135,7 +144,7 @@ exists. A missing or malformed step block is `TICKET_INVALID`.
 A step opens only once every step its `depends on:` names carries its commit receipt. Ready steps
 whose allowed paths are disjoint may open in one attempt and be dispatched in one turn; an
 overlapping step is refused with `STEP_OVERLAP`. `implement-start --step N` seals the dispatch and
-the report path `<run-dir>/staging/step-<N>/report.md`; the coordinator hands the dispatch to
+the report path `<run-dir>/staging/step-<N>/report.md`; `atelier-master` hands the dispatch to
 `code-implementer` with `mode: tdd`, `seam confirmed: <seam>` and that path, and seals the report
 with `implement-record --step N` (the `--report` flag is optional and another path is
 `STAGING_PATH_MISMATCH`, exit `2`).
@@ -198,11 +207,11 @@ the question over the same evidence. The votes aggregate together: one `allow` r
 threshold or two `allow` votes authorize; one `deny` reaching the threshold denies; two `deny` under
 the threshold, a split and a tie are a discrepancy; a lone readable vote under the threshold after
 pass 2 leaves the question for the analyst. `decision-resolve --scope <s> --label allow|deny --reason
-FILE` records the coordinator's label with both votes and the reason. `decision-analyst --scope <s>
+FILE` records `atelier-master`'s label with both votes and the reason. `decision-analyst --scope <s>
 [--recommendation FILE]` reads the sealed path `<run-dir>/staging/analyst/<scope>.json` in one call;
-a row whose `verification` is `Unverified` seals nothing and returns the question to the coordinator.
+a row whose `verification` is `Unverified` seals nothing and returns the question to `atelier-master`.
 There is no extra analyst round and no human escape. The uninstall of a global package stays outside
-the run and is the one place the harness requires a person.
+the run and is the one place this contract requires a person.
 
 | Retired term | Status |
 |---|---|
@@ -215,6 +224,8 @@ the run and is the one place the harness requires a person.
 | File | What it is |
 |---|---|
 | `run.json` | The run document, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256` and the `coverageDecision`. |
+| `plan.md` | The approved plan bytes the run derives its steps from, bound by `approvedPlan.sha256`. |
+| `request.json` | The run request, the schema-3 manifest the run was approved with. |
 | `config.json` | The frozen decision configuration: eight thresholds, the two state budgets and the timeout, captured by `init`. |
 | `review/` | The output directory of the review rounds, sealed before each review starts. |
 | `staging/` | The sealed agent writes outside the repository: `step-<N>/report.md`, `refactor/{candidates.json,plan.md,manifest.json}`, `repair/{plan.md,manifest.json}`, `fix/manifest.json`, `analyst/<scope>.json`. |
@@ -256,8 +267,8 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M operation-open --kind KIND \| --operation FILE` | Freezes one approved operation and its guard; `KIND` is `delete`, `push`, `rebase`, `global-install` or `open-pr`, never `commit`. |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the frozen operation. |
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
-| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | Records the coordinator's resolution of a discrepancy with both votes and the reason. |
-| `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | Seals the analyst rows in one call; defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to the coordinator. |
+| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | Records `atelier-master`'s resolution of a discrepancy with both votes and the reason. |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | Seals the analyst rows in one call; defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to `atelier-master`. |
 | `M pr-body` | Projects the verified ledger into the body of the pull request at the sealed `bodyFile` beside the run. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read, a body written or an
@@ -282,7 +293,8 @@ unconfirmed publication does not count as executed.
 ## What it never does
 
 It does not derive the plan or the first ticket, choose a phase, open a chain of rounds, rewrite a
-verdict, or create a worker or a reviewer. It does not ask a person for a per-step, per-file,
+verdict, or create a worker or a reviewer. It does not approve a goal, edit the bytes of the plan or
+write the code of a step. It does not ask a person for a per-step, per-file,
 per-option or per-operation confirmation: the approved plan authorizes its edits, the seat
 authorizes the irreversible effects, and the `O<n>` options a planner returns are consumed as given.
 It does not dispatch before registering the transition that opens the step, does not invoke a
@@ -303,7 +315,7 @@ skills/coding/pablo-atelier/
   references/
     commands.md            every command, its flags and the exit-code contract
     configuration.md       the decision environment, the frozen config.json and what a receipt records
-    decision-seat.md       how a vote and its aggregate are decided, the coordinator and the analyst
+    decision-seat.md       how a vote and its aggregate are decided, atelier-master and the analyst
     operations.md          the closed operation vocabulary, the guard of each kind and the execution rule
     pr-body.md             the contract of the pull request body
     refusals.md            the complete fail-closed table

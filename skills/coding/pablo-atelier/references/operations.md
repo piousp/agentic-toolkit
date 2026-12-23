@@ -48,7 +48,7 @@ it when it fits there.
   vector, and the package absent from the global tree. It runs that vector once and then the baseline.
 - **a global uninstall** is not an operation of this contract. An operation whose kind or whose
   argument vector names a removal is refused with `TOOL_REFUSED` by the closed parser, before any guard
-  and before any model. It is the one place the harness requires a person, so a person handles it
+  and before any model. It is the one place this contract requires a person, so it is handled
   outside the run.
 
 ## Execution
@@ -66,8 +66,8 @@ rest with `INVALID_TRANSITION`.
 ## Who settles an operation
 
 An operation the two passes settle runs or denies on their votes. A discrepancy between the two calls
-is resolved by the coordinator with `M decision-resolve --scope operation`, which records the execution
+is resolved by `atelier-master` with `M decision-resolve --scope operation`, which records the execution
 intent on an `allow` and denies with `CONFIRMATION_DENIED` on a `deny`. A question no readable answer
 reached is the exceptional escape of the `analyst`, whose verified rows seal the label the same way;
-a row it leaves `Unverified` returns the question to the coordinator. Read
+a row it leaves `Unverified` returns the question to `atelier-master`. Read
 [decision-seat.md](decision-seat.md) for both.

@@ -4,11 +4,19 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-23
 
+### Added
+
+- `agents/general/atelier-master/AGENT.md`: the agent that coordinates one atelier run in place of the session, dispatching code-planner for the plan, approving it, composing the schema-3 manifest, running every command of the run, dispatching every agent and settling the discrepancies and the `Unverified` rows, with a callback to the session and one run report.
+
 ### Changed
 
 - `harness/pi-mini-extensions/systemone-models.ts`, `harness/pi-mini-extensions/README.md`: the extension declares pi's built-in `typesafe-system-one` decision API and drops its own classifier implementation, normalizing `SYSTEMONE_BASE_URL` with or without a `/v1` suffix, and requires pi 1.11.0 or later.
 - `pytest.ini`, `tests/conftest.py`, `tests/support/cli.py`, `tests/test_runner.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_operation.py`, `tests/atelier/test_escalation.py`, `tests/atelier/test_run.py`, `tests/atelier/test_state.py`, `tests/atelier/test_dispatch.py`, `tests/atelier/test_configuration.py`: the test runner dispatches a script inside the test process when the module asks for it with the in_process marker, restoring the environment, the working directory and the alarm handler per call and keeping a SIGALRM deadline as the timeout backstop, so the five heaviest atelier modules drive the machine without spawning it while the remaining modules still prove the process contract.
 - `tests/support/cli.py`, `tests/test_runner.py`, `tests/code_review/`: the runner resolves a script's module by the file it was imported from, exposes a script's siblings while the script imports, and gives an in-process call the temp dir and the argv of a child, so the code review cases drive code_review.py and calibrate_severity.py inside the test process while test_serve, test_docs_contract and the new test_cli_process keep the process contract.
+- `skills/coding/pablo-atelier/`: the run's coordinator is the `atelier-master` agent, the skill dispatches code-planner for the plan and its coordinator approves it before `init`, the run authority is declared by the skill instead of read from the two prompt mirrors, and the description, the summary, the references and the guide name the new coordinator.
+- `harness/PROMPT.md`, `harness/PROMPT.es.md`: the approved run, the irreversible operations in a run and the run staging writes bullets leave the two mirrors, which keep the general state-changing rules.
+- `README.md`, `AGENTS.md`, `skills/README.md`, `agents/README.md`: the generated overview, tree and catalog tables carry the new agent and the new summary of the skill.
+- `tests/atelier/test_artifact.py`: cases pin the atelier-master frontmatter, declared skills, description and callback timeout, the run authority in the skill, the coordinator name across the runbook and the generated catalog row.
 
 ## 2026-12-22
 

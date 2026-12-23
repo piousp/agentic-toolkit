@@ -14,7 +14,7 @@ receipt or a revision move, so neither takes the writer flags.
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE` | print the offline dispatch the coordinator hands to `code-planner` from `goal.md`; never writes |
+| `G plan-dispatch --goal FILE` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`; never writes |
 | `M status [--json]` | read the state or the whole validated document; never writes. `M status --json` returns the sealed dispatch, review and pending operation |
 | `M init --repo DIR --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan, the goal and the schema-3 manifest; derive steps from the plan block, freeze `config.json` |
 | `M baseline` | run the approved check on the clean base and record its receipt, once coverage of the plan by the goal is sealed |
@@ -39,8 +39,8 @@ receipt or a revision move, so neither takes the writer flags.
 | `M operation-open --kind KIND \| --operation FILE` | validate one approved operation and freeze what the seat will see; `KIND` is one of `delete`, `push`, `rebase`, `global-install`, `open-pr` (no `commit`) |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
-| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | settle a discrepancy with the coordinator's label and reason, recording both votes |
-| `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | one analyst call sealing the rows; the flag defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to the coordinator |
+| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | settle a discrepancy with `atelier-master`'s label and reason, recording both votes |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | one analyst call sealing the rows; the flag defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to `atelier-master` |
 | `M pr-body` | project the verified ledger into the body of the pull request at the sealed `bodyFile` and write it beside the run |
 
 ## Exit codes
@@ -57,7 +57,7 @@ Every machine command returns one of three codes:
   arguments, an unreadable file, a missing directory, a lock taken (`RUN_BUSY`), a revision
   or request conflict, an unsupported schema, a corrupt document, or a refused protocol
   condition such as `STAGING_PATH_MISMATCH` or `EVIDENCE_TOO_LARGE`. Nothing is mutated,
-  no call is paid and no pass opens; the coordinator corrects the invocation or cuts the
+  no call is paid and no pass opens; `atelier-master` corrects the invocation or cuts the
   evidence and repeats the same pass.
 
 When `status` reports a corrupt store, report it and stop: the script never resets,

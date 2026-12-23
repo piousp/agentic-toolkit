@@ -1,4 +1,4 @@
-# Decision seat: labels, two calls and the coordinator
+# Decision seat: labels, two calls and the run's coordinator
 
 `M` stands for `python3 scripts/atelier_machine.py <run-dir>`, as in SKILL.md.
 
@@ -19,8 +19,8 @@ before any call. `uncertain` is not a label and not a state: it is out of the vo
 
 ## Two calls, one label
 
-One question is asked twice at most, and the script drives neither call: the skill, which is the
-coordinator, makes each one.
+One question is asked twice at most, and the script drives neither call: the skill's coordinator,
+`atelier-master`, makes each one.
 
 1. **Pass 1** asks the classifier with the projection the operation or the plan batch was frozen with,
    and for an operation with the guard it carries. A vote that reaches or exceeds the threshold of the
@@ -35,18 +35,18 @@ coordinator, makes each one.
    - two `allow` votes authorize, even when both stay under the threshold;
    - a `deny` that reaches the threshold denies;
    - two `deny` votes under the threshold, an `allow` and a `deny` (a split) and a tie are a
-     discrepancy, and they belong to the coordinator;
+     discrepancy, and they belong to `atelier-master`;
    - a lone readable vote under the threshold, once the second pass is spent, leaves the question open
      for the analyst.
 
 A projection that does not fit its budget is `EVIDENCE_TOO_LARGE`, the way a request answers `413`:
-the invocation is refused with exit `2` and nothing is mutated, and the coordinator cuts the evidence
+the invocation is refused with exit `2` and nothing is mutated, and `atelier-master` cuts the evidence
 down and repeats the same pass. That refusal never opens pass 2 and it costs no call.
 
-## Resolution of the coordinator
+## Resolution of the run's coordinator
 
 A discrepancy the second pass left leaves the question with `DECISION_PENDING`: the receipt is
-committed, the run keeps its state and `escalation.stage` is `resolution`. The coordinator settles it
+committed, the run keeps its state and `escalation.stage` is `resolution`. `atelier-master` settles it
 with the votes in hand:
 
 ```bash
@@ -56,15 +56,15 @@ python3 scripts/atelier_machine.py <run-dir> decision-resolve --scope plan|opera
 
 The command makes no call to the seat and counts no attempt of it. A scope that holds no recorded
 discrepancy is refused with `INVALID_TRANSITION`, and a `--label` that is neither `allow` nor `deny`
-with exit `2`. The receipt it seals carries `source: "coordinator"`, the label it resolved, the label
-of every question it settled, the votes the question recorded, and the reason with its
-`reasonSha256`. For an operation, a resolved `allow` records the execution intent and
-`operation-execute` runs it under a re-measured guard; a resolved `deny` ends the run in `failed` with
-`CONFIRMATION_DENIED`, and the effect never runs.
+with exit `2`. The receipt it seals carries `source: "coordinator"`, the value the script writes for
+the run's coordinator, the label it resolved, the label of every question it settled, the votes the
+question recorded, and the reason with its `reasonSha256`. For an operation, a resolved `allow`
+records the execution intent and `operation-execute` runs it under a re-measured guard; a resolved
+`deny` ends the run in `failed` with `CONFIRMATION_DENIED`, and the effect never runs.
 
 ## The analyst, the exceptional escape
 
-When the coordinator cannot close a question with the evidence at hand, the escape is one dispatch of
+When `atelier-master` cannot close a question with the evidence at hand, the escape is one dispatch of
 `analyst`, read-only, with the instruction to be critical of what the seat and the evidence say. The
 task carries:
 
@@ -85,7 +85,7 @@ analyst, and any other stage is refused with `INVALID_TRANSITION`.
 `MODEL_OUTPUT_INVALID`, and so do a missing row, a row for a question that was not asked, a second row
 for one question and an unknown field. `verification` is `Verified`, `Inferred` or `Unverified`:
 `Verified` and `Inferred` seal the recommendation of the row, and `Unverified` seals nothing, whatever
-that recommendation says. A question an `Unverified` row leaves open returns to the coordinator with
+that recommendation says. A question an `Unverified` row leaves open returns to `atelier-master` with
 `DECISION_PENDING` and `escalation.stage` at `resolution`, which is where `decision-resolve` takes it.
 
 ## What a label does per family
@@ -111,7 +111,7 @@ to widen, and it settles the labels in dispute only.
 
 ## Where a person remains
 
-The uninstall of a global package is not an operation of this contract, and it is the one place the
-harness requires a person: it is handled outside the run. Nothing else in this contract asks for one,
+The uninstall of a global package is not an operation of this contract, and it is the one place this
+contract requires a person: it is handled outside the run. Nothing else in this contract asks for one,
 and a run never parks waiting for a person: `decision-human`, `needsHuman`, `NEEDS_HUMAN` and
 `ANALYST_ROUND_PENDING` do not exist.

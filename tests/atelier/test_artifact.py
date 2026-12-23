@@ -574,6 +574,8 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "**Corrida aprobada:**",
         "**Irreversible operations in a run:**",
         "**Operaciones irreversibles en corrida:**",
+        "**Run staging writes:**",
+        "**Escrituras de staging en corrida:**",
         "code-implementer",
         "mode: tdd",
         "seam confirmed:",
@@ -640,6 +642,11 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         assert " ".join(needle.split()) in flat_skill_text, (
             "T57: the skill does not carry " + repr(needle)
         )
+
+    # The run authority lives in the skill: its body names no harness prompt.
+    flat_body = " ".join(skill_text.split())
+    for absent in ("harness/PROMPT.md", "harness/PROMPT.es.md"):
+        assert absent not in flat_body, "T57: SKILL.md still names " + repr(absent)
 
     found = set()
     for directory, subdirectories, names in os.walk(skill):
@@ -1208,3 +1215,272 @@ def test_an_empty_or_unparsable_numeric_decision_value_refuses_init_with_decisio
     assert os.path.isfile(os.path.join(run_dir, "run.json")), (
         "T113: with ATELIER_DECISION_THRESHOLD = " + repr("0.80") + " init wrote no run.json"
     )
+
+
+ATELIER_MASTER = ROOT / "agents" / "general" / "atelier-master" / "AGENT.md"
+ATELIER_MASTER_SKILLS = ("pablo-atelier", "pablo-code-review", "pablo-refactor", "find-pi-session")
+
+
+def atelier_master_text():
+    """The text of the atelier-master agent, or an assertion when the file is absent."""
+    assert os.path.isfile(str(ATELIER_MASTER)), (
+        "TS-A: the agent file is missing: " + str(ATELIER_MASTER)
+    )
+    return text_of(str(ATELIER_MASTER))
+
+
+def atelier_master_fields():
+    """The frontmatter fields of the atelier-master agent, or an assertion when it does not parse."""
+    fields, error = check_repo_module().parse_frontmatter(atelier_master_text())
+    assert error is None, "atelier-master: the frontmatter does not parse: " + str(error)
+    return fields if isinstance(fields, dict) else {}
+
+
+def test_the_atelier_master_declares_no_capability_override():
+    """atelier master T1: the atelier-master declares no capability override"""
+    fields = atelier_master_fields()
+    for absent in ("tools", "model", "timeoutMs", "maxTurns", "disallowedTools"):
+        assert absent not in fields, (
+            "T1: the frontmatter overrides " + absent + " with " + repr(fields.get(absent))
+        )
+    for name, value in (
+        ("systemPromptMode", "replace"),
+        ("inheritProjectContext", "false"),
+        ("inheritSkills", "true"),
+        ("thinking", "medium"),
+    ):
+        assert fields.get(name) == value, (
+            "T1: the frontmatter carries " + name + " = " + repr(fields.get(name))
+        )
+
+
+def test_the_atelier_master_declares_exactly_the_four_published_skills():
+    """atelier master T2: the atelier-master declares exactly the four published skills"""
+    check_repo = check_repo_module()
+    declared = check_repo.split_list(atelier_master_fields().get("skills", ""))
+    assert declared == list(ATELIER_MASTER_SKILLS), "T2: the declared skills are " + repr(declared)
+    published = {}
+    for path in glob.glob(os.path.join(str(ROOT), "skills", "*", "*", "SKILL.md")):
+        parsed, broken = check_repo.parse_frontmatter(text_of(path))
+        if broken is None and isinstance(parsed, dict):
+            published[parsed.get("name")] = path
+    for dependency in declared:
+        assert dependency in published, (
+            "T2: the declared skill " + dependency + " is not published by this repository"
+        )
+
+
+def test_the_atelier_master_names_each_declared_dependency_in_its_description():
+    """atelier master T3: the atelier-master names each declared dependency in its description"""
+    description = atelier_master_fields().get("description", "")
+    for dependency in ATELIER_MASTER_SKILLS:
+        assert dependency in description, (
+            "T3: the description does not name the declared skill " + dependency
+        )
+
+
+def test_the_atelier_master_asks_its_launcher_by_callback():
+    """atelier master T4: the atelier-master asks its launcher by callback"""
+    body = flat(atelier_master_text())
+    for needle in ("subagent_callback", "timeoutMs: 600000"):
+        assert needle in body, "T4: the agent does not carry " + repr(needle)
+
+
+HARNESS_PROMPTS = ("harness/PROMPT.md", "harness/PROMPT.es.md")
+HARNESS_GENERAL_RULES = {
+    "harness/PROMPT.md": ("**Existing files:**", "**Non-idempotent or destructive:**"),
+    "harness/PROMPT.es.md": ("**Archivos existentes:**", "**No idempotente o destructivo:**"),
+}
+RUN_AUTHORITY_LABELS = (
+    "**Approved run:**",
+    "**Corrida aprobada:**",
+    "**Irreversible operations in a run:**",
+    "**Operaciones irreversibles en corrida:**",
+    "**Run staging writes:**",
+    "**Escrituras de staging en corrida:**",
+)
+RUNBOOK_REFERENCES = (
+    "references/commands.md",
+    "references/configuration.md",
+    "references/decision-seat.md",
+    "references/operations.md",
+    "references/pr-body.md",
+    "references/refusals.md",
+    "references/sequence.md",
+)
+
+
+def run_authority_problems(skill_text, prompts):
+    """One line per way the run authority fails to live in the skill and outside the harness prompts."""
+    problems = []
+    flat_skill_text = flat(skill_text)
+    for label in RUN_AUTHORITY_LABELS:
+        if label not in flat_skill_text:
+            problems.append("SKILL.md does not carry the run label " + repr(label))
+    for path in HARNESS_PROMPTS:
+        if path in flat_skill_text:
+            problems.append("SKILL.md names the harness prompt " + repr(path))
+    for path, prompt in sorted(prompts.items()):
+        flat_prompt = flat(prompt)
+        for label in RUN_AUTHORITY_LABELS:
+            if label in flat_prompt:
+                problems.append(path + " carries the run label " + repr(label))
+        for rule in HARNESS_GENERAL_RULES[path]:
+            if rule not in flat_prompt:
+                problems.append(path + " does not keep the general rule " + repr(rule))
+    return problems
+
+
+def test_the_run_authority_lives_in_the_skill_and_not_in_the_harness_prompts():
+    """atelier runbook T5: the run authority lives in the skill and not in the harness prompts"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    prompts = {
+        path: text_of(os.path.join(str(ROOT), path)) for path in HARNESS_PROMPTS
+    }
+    problems = run_authority_problems(skill_text, prompts)
+    assert not problems, "\n".join("T5: " + problem for problem in problems)
+
+    named = prompts.copy()
+    named[HARNESS_PROMPTS[0]] = named[HARNESS_PROMPTS[0]] + "\n- " + RUN_AUTHORITY_LABELS[0] + "\n"
+    without_rule = prompts.copy()
+    without_rule[HARNESS_PROMPTS[1]] = without_rule[HARNESS_PROMPTS[1]].replace(
+        HARNESS_GENERAL_RULES[HARNESS_PROMPTS[1]][0], ""
+    )
+    mutants = (
+        ("the run label kept in a harness prompt", skill_text, named),
+        ("the general rule missing from a harness prompt", skill_text, without_rule),
+        (
+            "the skill still names a harness prompt",
+            skill_text + "\nRead `" + HARNESS_PROMPTS[0] + "` first.\n",
+            prompts,
+        ),
+    )
+    for label, mutated_skill, mutated_prompts in mutants:
+        assert run_authority_problems(mutated_skill, mutated_prompts), (
+            "T5: the check stays green with " + label
+        )
+
+
+def coordinator_problems(documents):
+    """One line per runbook document that names the coordinator and never the atelier-master."""
+    problems = []
+    for name, text in sorted(documents.items()):
+        flat_text = flat(text)
+        if "coordinator" in flat_text and "atelier-master" not in flat_text:
+            problems.append(name + " names the coordinator without naming atelier-master")
+    return problems
+
+
+def test_every_runbook_document_that_names_the_coordinator_names_the_atelier_master():
+    """atelier runbook T6: every runbook document that names the coordinator names the atelier-master"""
+    documents = runbook_documents()
+    for name in RUNBOOK_REFERENCES:
+        documents[name] = flat(text_of(os.path.join(str(SKILL), name)))
+    assert len(documents) == 9, "T6: the runbook holds " + repr(sorted(documents))
+
+    problems = coordinator_problems(documents)
+    assert not problems, "\n".join("T6: " + problem for problem in problems)
+    for name in ("SKILL.md", "README.md"):
+        assert "atelier-master" in documents[name], "T6: " + name + " does not name atelier-master"
+
+    coordinators = sorted(name for name, text in documents.items() if "coordinator" in text)
+    assert coordinators, "T6: no runbook document names the coordinator at all"
+    mutant = {"a-mutant": "The run's coordinator resolves the discrepancy."}
+    assert coordinator_problems(mutant), "T6: the check stays green with a coordinator and no atelier-master"
+
+
+GENERAL_AGENTS = 5
+ATELIER_MASTER_TREE_LINE = "- `agents/general/atelier-master/AGENT.md`"
+
+
+def rendered_agent_row(name):
+    """The row the generator renders for the agent `name`, or an empty string without one."""
+    gen_index = script_module("gen_index")
+    for line in gen_index.render_agents(gen_index.collect(ROOT)).splitlines():
+        if line.startswith("| [`" + name + "`]"):
+            return line
+    return ""
+
+
+def general_agents_count(overview):
+    """The agent count the category row of `general` publishes, or None without that row."""
+    for line in overview.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) >= 2 and cells[0] == "`general`":
+            return cells[1]
+    return None
+
+
+def atelier_master_catalog_problems(agents_index, tree, overview, skills_index):
+    """One line per way the generated catalogs fail to publish the atelier-master."""
+    problems = []
+    row = rendered_agent_row("atelier-master")
+    if not row:
+        problems.append("the generator renders no row for atelier-master")
+    elif row not in agents_index.splitlines():
+        problems.append("agents/README.md does not carry the row " + repr(row))
+    wanted = script_module("gen_index").summarize(atelier_master_fields())
+    cells = catalog_row(agents_index, "atelier-master")
+    if len(cells) < 3 or cells[2] != wanted:
+        problems.append(
+            "the catalog row of atelier-master does not read " + repr(wanted) + ": " + repr(cells)
+        )
+    if ATELIER_MASTER_TREE_LINE not in tree.splitlines():
+        problems.append("AGENTS.md does not list " + repr(ATELIER_MASTER_TREE_LINE))
+    count = general_agents_count(overview)
+    if count != str(GENERAL_AGENTS):
+        problems.append("README.md counts " + repr(count) + " agents in the general category")
+    problems += catalog_mismatches(skills_index)
+    return problems
+
+
+def test_the_generated_catalog_lists_the_atelier_master_with_its_summary(run):
+    """atelier master T8: the generated catalog lists the atelier-master with its summary"""
+    agents_index = text_of(os.path.join(str(ROOT), "agents", "README.md"))
+    tree = text_of(os.path.join(str(ROOT), "AGENTS.md"))
+    overview = text_of(os.path.join(str(ROOT), "README.md"))
+    skills_index = text_of(os.path.join(str(ROOT), "skills", "README.md"))
+
+    problems = atelier_master_catalog_problems(agents_index, tree, overview, skills_index)
+    assert not problems, "\n".join("T8: " + problem for problem in problems)
+
+    check = run([sys.executable, "scripts/gen_index.py", "--check"])
+    assert check.code == 0, "T8: gen_index --check " + str(check)
+
+    mutants = (
+        (
+            "the atelier-master row removed",
+            without_row(agents_index, "atelier-master"),
+            tree,
+            overview,
+            skills_index,
+        ),
+        (
+            "the tree line removed",
+            agents_index,
+            tree.replace(ATELIER_MASTER_TREE_LINE, ""),
+            overview,
+            skills_index,
+        ),
+        (
+            "the general category count short by one",
+            agents_index,
+            tree,
+            overview.replace(
+                "| `general` | " + str(GENERAL_AGENTS) + " |",
+                "| `general` | " + str(GENERAL_AGENTS - 1) + " |",
+            ),
+            skills_index,
+        ),
+        (
+            "the pablo-atelier row removed",
+            agents_index,
+            tree,
+            overview,
+            without_row(skills_index, "pablo-atelier"),
+        ),
+    )
+    for label, mutated_agents, mutated_tree, mutated_overview, mutated_skills in mutants:
+        assert atelier_master_catalog_problems(
+            mutated_agents, mutated_tree, mutated_overview, mutated_skills
+        ), "T8: the check stays green with " + label

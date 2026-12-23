@@ -33,8 +33,8 @@ The body carries ten mandatory sections in a fixed order:
    manifest hash and the paths of the attempt each one sealed;
 8. the decision-seat decisions: one item per `operation-decide` and `plan-decide` receipt with
    its source, model, pass, threshold, the vote each question cast in that pass (label and
-   probability) and the request and response hashes; analyst rows, coordinator resolutions and
-   any receipt without votes are not projected as seat decisions;
+   probability) and the request and response hashes; analyst rows, the resolutions `atelier-master`
+   sealed with `decision-resolve` and any receipt without votes are not projected as seat decisions;
 9. the final verification, with its guard entry and whether it ran the approved check or reused
    the green receipt of the committed tree;
 10. the verdict.
