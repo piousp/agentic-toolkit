@@ -6220,12 +6220,12 @@ def test_two_steps_of_different_repositories_share_one_attempt_without_overlappi
     )
 
 
-def two_repository_attempt(run, base):
+def two_repository_attempt(run, base, check_argv=("python3", "-V")):
     """A guarded attempt of two steps, one in each of two repositories, each with one measured path."""
     ctx = open_repository_plan(
         run,
         base,
-        ("python3", "-V"),
+        check_argv,
         [("repo-a", ("src",)), ("repo-b", ("lib",))],
         area=("src", "lib"),
     )
@@ -6424,4 +6424,175 @@ def test_a_commit_refuses_a_repository_whose_index_holds_a_path_the_attempt_did_
     )
     assert list(document["attempt"]["steps"][1].get("commitReceipts") or []) == [], (
         "T19: step 2 carries " + repr(document["attempt"]["steps"][1].get("commitReceipts"))
+    )
+
+
+def committed_review_pair(run, base, check_argv=("python3", "-V")):
+    """A run of two repositories whose two sealed steps are committed, at the clean review verify follows."""
+    ctx = two_repository_attempt(run, base, check_argv)
+    for number, name in ((1, "repo-a"), (2, "repo-b")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "the commit of "
+            + name
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+    # The review round of a run of several repositories is sealed by a later step of
+    # the plan, so the case puts the run at the clean review the verification follows.
+    document = document_of(ctx["run"])
+    document["state"] = "review-clean"
+    document["review"] = {"round": 1, "gate": "clean"}
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    return ctx
+
+
+def test_verify_repeats_the_containment_over_the_committed_range_of_each_declared_repository(
+    run, tmp_path
+):
+    """atelier workflow T20: the committed range is contained per repository"""
+    ctx = committed_review_pair(run, str(tmp_path))
+    repo_b = ctx["repos"]["repo-b"]
+
+    # repo-b carries a commit of a path the step sealed in repo-b never declared.
+    os.makedirs(os.path.join(repo_b, "other"), exist_ok=True)
+    with open(os.path.join(repo_b, "other", "z.py"), "w", encoding="utf-8") as handle:
+        handle.write("def z():\n    return 1\n")
+    git(repo_b, "add", "other/z.py")
+    git(
+        repo_b,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "outside the sealed plan",
+    )
+
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 1, (
+        "T20: the verification over a path outside the sealed plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T20: the verification carries " + repr(receipt["code"])
+    )
+    assert "repo-b" in receipt["reason"] and "other/z.py" in receipt["reason"], (
+        "T20: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T20: the refused verification left " + repr(document["state"])
+    )
+
+
+def test_verify_runs_the_approved_check_in_every_declared_repository(run, tmp_path):
+    """atelier workflow T21: the verification check is each repository's"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.basename(os.getcwd()) == 'repo-b' "
+        "and os.path.exists('verify-red.flag') else 0)",
+    )
+    ctx = committed_review_pair(run, base, check_argv)
+
+    # Both records of the attempt carry the tree the guard measured before the
+    # commit: its head is the base of the attempt and the tree is not clean, so no
+    # receipt names the committed tree of either repository.
+    document = document_of(ctx["run"])
+    for record in [document["attempt"]] + list(document["sealedAttempts"].values()):
+        for tree in (record.get("trees") or {}).values():
+            tree["head"] = tree["base"]
+            tree["clean"] = False
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    # The approved check of repo-b is red when the verification runs.
+    flag = os.path.join(ctx["repos"]["repo-b"], "verify-red.flag")
+    with open(flag, "w", encoding="utf-8") as handle:
+        handle.write("red\n")
+
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 1, (
+        "T21: the verification over a red check in repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "CHECK_FAILED", (
+        "T21: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T21: the refusal reasons " + repr(receipt["reason"])
+    )
+    entries = receipt["guard"]["checks"]
+    assert entries[-1]["detail"].startswith("repo-b: CHECK_FAILED: "), (
+        "T21: the failing check entry is " + repr(entries[-1])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T21: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_complete_refuses_a_run_whose_second_repository_is_dirty(run, tmp_path):
+    """atelier workflow T22: the close reads every repository"""
+    ctx = committed_review_pair(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, (
+        "T22: the verification exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T22: the verification left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # repo-b holds a file the run never committed.
+    with open(os.path.join(ctx["repos"]["repo-b"], "notes.tmp"), "w", encoding="utf-8") as handle:
+        handle.write("untracked\n")
+
+    status, output, error = change(run, ctx["run"], "complete", request_id="Z-1")
+    assert status == 1, (
+        "T22: the close over a dirty repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T22: the close carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T22: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", (
+        "T22: the refused close left " + repr(document["state"])
     )
