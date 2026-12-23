@@ -1219,6 +1219,19 @@ def test_an_empty_or_unparsable_numeric_decision_value_refuses_init_with_decisio
 
 ATELIER_MASTER = ROOT / "agents" / "general" / "atelier-master" / "AGENT.md"
 ATELIER_MASTER_SKILLS = ("pablo-atelier", "pablo-code-review", "pablo-refactor", "find-pi-session")
+ATELIER_MASTER_TOOLS = (
+    "read",
+    "write",
+    "edit",
+    "bash",
+    "codemode",
+    "subagent",
+    "subagent_job",
+    "advisor",
+    "mcp__*",
+)
+ATELIER_PUBLICATION_ORDER = ("verify", "push", "pr-body", "open-pr")
+ATELIER_NO_PUBLICATION_CLOSE = "declares no publication closes with `M complete` from `verified`"
 
 
 def atelier_master_text():
@@ -1236,10 +1249,15 @@ def atelier_master_fields():
     return fields if isinstance(fields, dict) else {}
 
 
-def test_the_atelier_master_declares_no_capability_override():
-    """atelier master T1: the atelier-master declares no capability override"""
+def test_the_atelier_master_declares_the_full_tool_set_and_no_capability_override():
+    """atelier master T1: the atelier-master declares the full coordinator tool set and no capability override"""
     fields = atelier_master_fields()
-    for absent in ("tools", "model", "timeoutMs", "maxTurns", "disallowedTools"):
+    declared = check_repo_module().split_list(fields.get("tools", ""))
+    for tool in ATELIER_MASTER_TOOLS:
+        assert tool in declared, (
+            "T1: the frontmatter declares no tool " + repr(tool) + " in " + repr(declared)
+        )
+    for absent in ("model", "timeoutMs", "maxTurns", "disallowedTools"):
         assert absent not in fields, (
             "T1: the frontmatter overrides " + absent + " with " + repr(fields.get(absent))
         )
@@ -1284,6 +1302,66 @@ def test_the_atelier_master_asks_its_launcher_by_callback():
     body = flat(atelier_master_text())
     for needle in ("subagent_callback", "timeoutMs: 600000"):
         assert needle in body, "T4: the agent does not carry " + repr(needle)
+
+
+def publication_order_problems(text):
+    """One line per way `text` fails to verify, publish and close in that order."""
+    body = flat(text)
+    position = 0
+    for token in ATELIER_PUBLICATION_ORDER:
+        found = body.find(token, position)
+        if found < 0:
+            return ["the runbook does not carry " + repr(token) + " after the token before it"]
+        position = found + len(token)
+    if ATELIER_NO_PUBLICATION_CLOSE not in body:
+        return ["the runbook does not bind M complete to a run with no publication"]
+    return []
+
+
+def test_the_run_sequence_verifies_then_publishes_before_closing():
+    """atelier master T9: the run sequence verifies then publishes before closing"""
+    problems = []
+    for name, text in (
+        ("agents/general/atelier-master/AGENT.md", atelier_master_text()),
+        ("skills/coding/pablo-atelier/SKILL.md", text_of(os.path.join(str(SKILL), "SKILL.md"))),
+    ):
+        problems += [name + ": " + problem for problem in publication_order_problems(text)]
+    assert not problems, "\n".join("T9: " + problem for problem in problems)
+
+    ordered = (
+        "Run `M verify`, then the approved `push`, then `M pr-body`, then the approved `open-pr`; "
+        + ATELIER_NO_PUBLICATION_CLOSE
+        + "."
+    )
+    assert not publication_order_problems(ordered), (
+        "T9: the check reddens a sequence that verifies, publishes and closes in order"
+    )
+    mutants = (
+        (
+            "the body written before the push",
+            "the approved `push`, then `M pr-body`",
+            "`M pr-body`, then the approved `push`",
+        ),
+        (
+            "the pull request opened before the body exists",
+            "then `M pr-body`, then the approved `open-pr`",
+            "then the approved `open-pr`, then `M pr-body`",
+        ),
+        (
+            "the publication before the verification",
+            "`M verify`, then the approved `push`",
+            "the approved `push`, then `M verify`",
+        ),
+        (
+            "the close not bound to a run with no publication",
+            ATELIER_NO_PUBLICATION_CLOSE,
+            "`M complete` from `verified`",
+        ),
+    )
+    for label, old, new in mutants:
+        mutated = ordered.replace(old, new)
+        assert mutated != ordered, "T9: the mutant " + label + " changes nothing"
+        assert publication_order_problems(mutated), "T9: the check stays green with " + label
 
 
 HARNESS_PROMPTS = ("harness/PROMPT.md", "harness/PROMPT.es.md")

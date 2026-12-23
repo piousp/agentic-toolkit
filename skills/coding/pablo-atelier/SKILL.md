@@ -6,7 +6,7 @@ description: >-
   once, review in two passes, repair, fix, behind guards. The run's coordinator
   dispatches `code-planner` for the plan from the goal document and approves it before `init`. Use
   when a goal document is approved and its plan must be implemented or verified. Needs
-  `skill:pablo-code-review` and `skill:find-pi-session`, so install both. [DO NOT] use to derive the
+  `skill:pablo-code-review` and `skill:find-pi-session`. [DO NOT] use to derive the
   goal with a user, to write the code of a step, or with no goal document.
 summary: "Runs one approved plan in pi under guard: planner dispatch, refactor stage, two-pass review."
 ---
@@ -15,14 +15,15 @@ summary: "Runs one approved plan in pi under guard: planner dispatch, refactor s
 
 One run is one approved plan: one goal, the N steps the plan sealed, one branch, one state document.
 A run walks one chain, task → `goal.md` → `plan-dispatch` → coverage → run → draft PR. It writes no
-step of its own: the plan is the one `code-planner` returned from the goal document and the run's
-coordinator approved, and the review is `skill:pablo-code-review`. It consumes the closed `O<n>`
-options of a plan as given and asks nothing about them. A run never advances with the pi session
-closed; the scripts are stdlib only.
+step of its own: the plan is the one `code-planner` returned and the run's coordinator approved,
+and the review is `skill:pablo-code-review`. It consumes the plan's closed `O<n>` options as given
+and asks nothing about them. A run never advances with the pi session closed; the scripts are
+stdlib only.
 
 ## Harness prerequisite
 
-The exemption is the harness's; this skill declares it:
+The exemption is the harness's; this skill declares it: a person approved the goal and its
+`areaScope` before the run existed, and the run's coordinator approves the plan within that scope:
 
 - `**Approved run:**` / `**Corrida aprobada:**`: when the run's coordinator approved the plan and its
   `allowedPaths` were recorded in the run's state, the edits a plan step makes inside those paths
@@ -51,11 +52,12 @@ request.
   `mode: tdd` or `mode: refactor`), `analyst` (an open question).
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
 - The entry contract: the session produces `goal.md` with the user and hands over that goal file,
-  the repository and the branch. `G plan-dispatch --goal FILE` prints the dispatch for
-  `code-planner`; the run's coordinator hands it over verbatim, approves the plan the planner
-  returns, composes the schema-3 manifest and runs `init`. A plan that leaves a success criterion
-  uncovered, steps outside the area, crosses a forbidden path, or carries a step without a seam or
-  without tests is another dispatch to `code-planner`: the run never edits the bytes of a plan.
+  the repository, the branch and the run's approved operations (possibly none). `G plan-dispatch
+  --goal FILE` prints the dispatch for `code-planner`; the run's coordinator hands it over
+  verbatim, approves the plan the planner returns, composes the schema-3 manifest and runs
+  `init`. A plan that leaves a success criterion uncovered, steps outside the area, crosses a
+  forbidden path, or carries a step without a seam or without tests is another dispatch to
+  `code-planner`: the run never edits the bytes of a plan.
 - Nothing else: `git` goes through the script; `gh` and `npm` only by approved operation.
 
 ## Run directory
@@ -64,8 +66,8 @@ Resolve `<artifacts-dir>` with `skill:find-pi-session`, work in `<run-dir>` =
 `<artifacts-dir>/atelier/<runId>/`, beside the session, never inside the repository; create it
 before `init`. `run.json` holds state, `request.json` the schema-3 manifest, `plan.md` the bytes of
 the approved plan bound to `approvedPlan.sha256`, `config.json` the frozen configuration, `review/`
-the rounds, `run.lock` the lock, `staging/` the sealed agent writes named in
-[references/sequence.md](references/sequence.md). Another path is `STAGING_PATH_MISMATCH`, exit `2`.
+the rounds, `staging/` the sealed agent writes named in
+[references/sequence.md](references/sequence.md).
 
 `M` = `python3 scripts/atelier_machine.py <run-dir>`; `G` = `python3 scripts/atelier_goal.py`, never
 writing. Writers take `--request-id ID --expected-revision N`; run `M status` or `M status --json`
@@ -100,25 +102,25 @@ first and resume at the recorded state.
 | `M operation-open --kind KIND \| --operation FILE` | freeze operation |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | decide operation |
 | `M operation-execute` | execute once |
-| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | resolve discrepancy |
+| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | resolve |
 | `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | seal analyst rows |
 | `M pr-body` | pull request body |
 
 ## The sequence
 
-Full contract in [references/sequence.md](references/sequence.md); one line per step:
+Full contract in [references/sequence.md](references/sequence.md):
 
 1. Preconditions: the three rules above, the session, the goal, the plan the run's coordinator
    approved, the schema-3 manifest it composed and the configuration.
 2. `init`: derive `atelier-steps`, hash plan and `goalSha256`, seal revision 1, freeze `config.json`.
 3. Coverage, baseline and the single batch of plan questions; a red baseline stops the run.
-4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt
-   (`STEP_OVERLAP`); dispatch `code-implementer` with `mode: tdd` and `seam confirmed: <seam>`.
+4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt; dispatch
+   `code-implementer` with `mode: tdd` and `seam confirmed: <seam>`.
 5. Guards and commit: `guard --scope attempt` measures against the union of the paths its sealed steps
    declare; `M commit [--step N]` commits the guarded tree per step, no model.
 6. Review and repair: the refactor stage, at most two passes, one repair cycle or the direct fix.
-7. Verify, close and publish: `verify` reuses the green receipt; `complete` closes from `verified`;
-   approved `push` and `open-pr`, then `pr-body`.
+7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; a run that
+   declares no publication closes with `M complete` from `verified`.
 
 ### 8. Review
 
@@ -149,9 +151,9 @@ Code computes each vote (`allow`, `deny`, `tie`) and the aggregate from the two 
 
 ## Escalation
 
-Pass 2 reformulates the question over the same evidence. A discrepancy (two `deny` under threshold,
-a split or a tie) is resolved by `atelier-master` with `decision-resolve`; a lone vote under
-threshold after pass 2 goes to one `decision-analyst` call; `Unverified` returns to `atelier-master`.
+A discrepancy (two `deny` under threshold, a split or a tie) is resolved by `atelier-master` with
+`decision-resolve`; a lone vote under threshold after pass 2 goes to one `decision-analyst` call;
+`Unverified` returns to `atelier-master`.
 
 | Retired term | Status |
 |---|---|
@@ -166,7 +168,7 @@ or `operation-execute`; `--kind commit` no longer exists.
 
 | Condition | What the run does |
 |---|---|
-| a guard is red | guard code (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `TOOL_REFUSED`); receipt committed, no model |
+| a guard is red | guard code (`DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID`, `WORKSPACE_MISMATCH`, `TOOL_REFUSED`); receipt committed |
 | over budget or wrong staged path | `EVIDENCE_TOO_LARGE` or `STAGING_PATH_MISMATCH` exits `2`, mutates nothing |
 | check red or absent | `BASELINE_FAILED`, `CHECK_FAILED`, `CHECK_DISAGREEMENT`, `CHECK_TIMEOUT`, `OBJECTIVE_RECHECK_FAILED` |
 | seat denies or fails | `CONFIRMATION_DENIED` fails the run; `MODEL_UNAVAILABLE`, `MODEL_OUTPUT_INVALID`, `DECISION_INVALID` escalate or stop |

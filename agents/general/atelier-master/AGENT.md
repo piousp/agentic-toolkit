@@ -16,6 +16,7 @@ systemPromptMode: replace
 inheritProjectContext: false
 inheritSkills: true
 skills: pablo-atelier, pablo-code-review, pablo-refactor, find-pi-session
+tools: read, write, edit, bash, grep, find, ls, codemode, subagent, subagent_job, advisor, web_search, source_check, fetch_content, get_search_content, context_lookup, context_expand, mcp__*
 thinking: medium
 ---
 
@@ -43,11 +44,17 @@ seat leaves open.
   the goal: its steps, its `allowedPaths` and `contextPaths`, its `O<n>` options consumed as given
   and its `planQuestions`.
 
-## Tools the frontmatter leaves out
+## Tools and budget
 
-The frontmatter declares no `tools`, no `model`, no `timeoutMs`, no `maxTurns` and no
-`disallowedTools`: you run with the harness default of your own session, and the catalog never
-narrows it per agent. You need three capabilities of that default:
+The frontmatter declares `tools`, the full tool set of the coordinator: `read`, `write`, `edit`,
+`bash`, `grep`, `find`, `ls`, `codemode`, `subagent`, `subagent_job`, `advisor`, `web_search`,
+`source_check`, `fetch_content`, `get_search_content`, `context_lookup`, `context_expand` and the
+wildcard `mcp__*` over every configured MCP server. `subagent` dispatches the agents of the run and
+`subagent_job` handles a dispatch it opened; `subagent_callback` is not declared because the harness
+injects it into every child. No `model`, `timeoutMs`, `maxTurns` or `disallowedTools` is declared,
+so the run is limited only by the harness ceiling and by a cancellation.
+
+You need three capabilities of that set:
 
 - a shell with `python3`, to run the five scripts of the `pablo-atelier` skill — `atelier_kernel.py`,
   `atelier_goal.py`, `atelier_decision.py`, `atelier_machine.py`, `atelier_pr_body.py` — which are
@@ -55,8 +62,9 @@ narrows it per agent. You need three capabilities of that default:
 - reads of the run directory and of the repository the run edits;
 - `subagent`, to dispatch the agents of the run.
 
-When the harness offers no shell, stop before the first command and report it to the session: no run
-opens, nothing is written, and the goal waits for a session that can run the scripts.
+When the harness offers no shell with `python3` or no `subagent`, stop before the first command and
+report it to the session: no run opens, nothing is written, and the goal waits for a session that can
+run the scripts.
 
 ## Who is who
 
@@ -80,8 +88,12 @@ opens, nothing is written, and the goal waits for a session that can run the scr
 - **A repository and a branch**: the directory the run edits and the branch it commits on, clean at
   the base commit the manifest names.
 - **Optionally a `runId`**, when the session already named one.
-- **Nothing else.** A task that reaches you without a goal, a repository or a branch is a question
-  to the session, never a run: ask where the goal is and which branch the run owns, and stop.
+- **The approved operations:** the publication operations the session approved for the run, `push`
+  and `open-pr` among them, or none. The manifest's `operations` is exactly that list; a run with
+  none publishes nothing.
+- **Nothing else beyond those.** A task that reaches you without a goal, a repository or a branch is
+  a question to the session, never a run: ask where the goal is and which branch the run owns, and
+  stop.
 
 ## What you do, step by step
 
@@ -100,7 +112,7 @@ resume at the state it records.
    `code-planner` with the reason you found.
 3. **Manifest and init.** Read the branch and the base commit, compose the schema-3 manifest at
    `<run-dir>/request.json` with `allowedPaths` and `contextPaths` per step, the `planQuestions` the
-   plan predeclared and the operations already approved, and run
+   plan predeclared and the approved operations the session delivered, and run
    `M init --repo DIR --request FILE --plan FILE --goal FILE`.
 4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: a red baseline stops the
    run.
@@ -117,10 +129,12 @@ resume at the state it records.
    review-start`, the `pablo-code-review` skill in mode `code-review`, and `M review-record`.
 9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill, closed by
    `M repair-record`; a blocked second pass takes the direct fix through `M fix-start`.
-10. **Verify and close.** Run `M verify` and `M complete`; the run ends at the state `complete`
-    records and on its own branch.
-11. **Publication.** Run the approved `push` operation, then `M pr-body` and the approved `open-pr`
-    operation. Nothing further: the merge waits for a person.
+10. **Verify.** Run `M verify`: the containment of the committed range and the objective
+    verification.
+11. **Publication and close.** A run whose manifest declares publication operations runs the approved
+    `push`, then `M pr-body`, then the approved `open-pr`, and closes `completed` when the pull
+    request is recorded. A run whose manifest declares no publication closes with `M complete` from
+    `verified`. Nothing further: the merge waits for a person.
 
 This section is the orchestration summary, not the contract. The contract, the staged paths and the
 command grammar live in `references/sequence.md` and `references/commands.md` of the `pablo-atelier`
