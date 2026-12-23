@@ -6218,3 +6218,210 @@ def test_two_steps_of_different_repositories_share_one_attempt_without_overlappi
     assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
         "T13: the refused step sealed " + repr(document["attempt"]["steps"])
     )
+
+
+def two_repository_attempt(run, base):
+    """A guarded attempt of two steps, one in each of two repositories, each with one measured path."""
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-a"], "src", "x.py"), "w", encoding="utf-8") as handle:
+        handle.write("def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-b"], "lib", "y.py"), "w", encoding="utf-8") as handle:
+        handle.write("def y():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, (
+        "the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def test_the_commit_lands_in_each_touched_repository_on_its_registered_branch_with_its_own_receipt(
+    run, tmp_path
+):
+    """atelier workflow T17: one commit and one receipt per touched repository"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+    repo_a, repo_b = ctx["repos"]["repo-a"], ctx["repos"]["repo-b"]
+
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T17: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-2"
+    )
+    assert status == 0, (
+        "T17: the commit of repo-b exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    head_a = git(repo_a, "rev-parse", "HEAD")
+    head_b = git(repo_b, "rev-parse", "HEAD")
+    assert git(repo_a, "rev-parse", "--abbrev-ref", "HEAD") == "run-a", (
+        "T17: repo-a is on " + repr(git(repo_a, "rev-parse", "--abbrev-ref", "HEAD"))
+    )
+    assert git(repo_b, "rev-parse", "--abbrev-ref", "HEAD") == "run-b", (
+        "T17: repo-b is on " + repr(git(repo_b, "rev-parse", "--abbrev-ref", "HEAD"))
+    )
+    assert git(repo_a, "rev-list", "--count", ctx["heads"]["repo-a"] + "..HEAD") == "1", (
+        "T17: repo-a carries "
+        + repr(git(repo_a, "rev-list", "--count", ctx["heads"]["repo-a"] + "..HEAD"))
+        + " commits"
+    )
+    assert git(repo_b, "rev-list", "--count", ctx["heads"]["repo-b"] + "..HEAD") == "1", (
+        "T17: repo-b carries "
+        + repr(git(repo_b, "rev-list", "--count", ctx["heads"]["repo-b"] + "..HEAD"))
+        + " commits"
+    )
+    assert git(repo_a, "diff-tree", "--no-commit-id", "--name-only", "-r", head_a) == "src/x.py", (
+        "T17: the commit of repo-a holds "
+        + repr(git(repo_a, "diff-tree", "--no-commit-id", "--name-only", "-r", head_a))
+    )
+    assert git(repo_b, "diff-tree", "--no-commit-id", "--name-only", "-r", head_b) == "lib/y.py", (
+        "T17: the commit of repo-b holds "
+        + repr(git(repo_b, "diff-tree", "--no-commit-id", "--name-only", "-r", head_b))
+    )
+
+    document = document_of(ctx["run"])
+    steps = document["attempt"]["steps"]
+    assert steps[0].get("commitReceipts") == [
+        {"repo": "repo-a", "requestId": "CM-1", "paths": ["src/x.py"], "head": head_a}
+    ], "T17: the receipt of repo-a is " + repr(steps[0].get("commitReceipts"))
+    assert steps[1].get("commitReceipts") == [
+        {"repo": "repo-b", "requestId": "CM-2", "paths": ["lib/y.py"], "head": head_b}
+    ], "T17: the receipt of repo-b is " + repr(steps[1].get("commitReceipts"))
+    assert document["attempt"].get("commitReceipts") == (
+        steps[0]["commitReceipts"] + steps[1]["commitReceipts"]
+    ), "T17: the attempt carries " + repr(document["attempt"].get("commitReceipts"))
+    assert [repo.get("head") for repo in document["repos"]] == [head_a, head_b], (
+        "T17: the registered heads are " + repr([repo.get("head") for repo in document["repos"]])
+    )
+
+
+def test_a_step_stays_uncommitted_while_a_repository_its_paths_name_carries_no_receipt(
+    run, tmp_path
+):
+    """atelier workflow T18: the step is committed per repository"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+
+    # Only repo-a is committed, so step 2 of repo-b carries no receipt.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T18: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="CM-F1")
+    assert status == 1, (
+        "T18: the refactor stage over a half committed attempt exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "INVALID_TRANSITION", (
+        "T18: the refactor stage carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T18: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert "repo-b" in receipt["reason"], (
+        "T18: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T18: the refused refactor stage left " + repr(document["state"])
+    )
+    assert document["refactor"] is None, (
+        "T18: the refused refactor stage sealed " + repr(document["refactor"])
+    )
+    assert document["attempt"].get("commitReceipt") is None, (
+        "T18: the half committed attempt carries " + repr(document["attempt"].get("commitReceipt"))
+    )
+    assert list(document["attempt"]["steps"][1].get("commitReceipts") or []) == [], (
+        "T18: step 2 carries " + repr(document["attempt"]["steps"][1].get("commitReceipts"))
+    )
+
+
+def test_a_commit_refuses_a_repository_whose_index_holds_a_path_the_attempt_did_not_measure(
+    run, tmp_path
+):
+    """atelier workflow T19: a foreign staged path stops the commit"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+    repo_a, repo_b = ctx["repos"]["repo-a"], ctx["repos"]["repo-b"]
+
+    # repo-b's index holds a path the guarded attempt did not measure.
+    os.makedirs(os.path.join(repo_b, "other"), exist_ok=True)
+    with open(os.path.join(repo_b, "other", "z.py"), "w", encoding="utf-8") as handle:
+        handle.write("def z():\n    return 1\n")
+    git(repo_b, "add", "other/z.py")
+    head_a = git(repo_a, "rev-parse", "HEAD")
+    head_b = git(repo_b, "rev-parse", "HEAD")
+
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-1"
+    )
+    assert status == 1, (
+        "T19: the commit over the foreign staged path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T19: the commit over the foreign staged path carries " + repr(receipt["code"])
+    )
+    assert "other/z.py" in receipt["reason"], (
+        "T19: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert git(repo_a, "rev-parse", "HEAD") == head_a, (
+        "T19: repo-a moved its head to " + repr(git(repo_a, "rev-parse", "HEAD"))
+    )
+    assert git(repo_b, "rev-parse", "HEAD") == head_b, (
+        "T19: repo-b moved its head to " + repr(git(repo_b, "rev-parse", "HEAD"))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T19: the refused commit left " + repr(document["state"])
+    )
+    assert document["attempt"].get("commitReceipt") is None, (
+        "T19: the refused commit recorded " + repr(document["attempt"].get("commitReceipt"))
+    )
+    assert list(document["attempt"]["steps"][1].get("commitReceipts") or []) == [], (
+        "T19: step 2 carries " + repr(document["attempt"]["steps"][1].get("commitReceipts"))
+    )

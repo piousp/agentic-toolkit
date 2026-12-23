@@ -22,6 +22,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `README.md`, `AGENTS.md`, `skills/README.md`, `agents/README.md`: the generated overview, tree and catalog tables carry the new agent and the new summary of the skill.
 - `tests/atelier/test_artifact.py`: cases pin the atelier-master frontmatter, declared skills, description and callback timeout, the run authority in the skill, the coordinator name across the runbook and the generated catalog row.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_guards.py`: the guard measures each repository the attempt's sealed steps name against the union of the paths they declare there, refuses a change outside them with DIFF_OUTSIDE_PATHS naming the repository, runs the approved check once in each repository's own root, and seals one tree identity per repository.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `commit` takes `--repo`, commits the named repository on its registered branch with its own `commitReceipts` row naming the repository, the paths and the head, holds a step uncommitted until every repository its paths name carries one so `refactor-open` names the uncommitted step and repository, and refuses a repository whose measured tree names a path the attempt did not measure.
 
 ## 2026-12-22
 

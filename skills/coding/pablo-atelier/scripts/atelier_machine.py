@@ -1776,7 +1776,7 @@ def sealed_step_numbers(document: Mapping[str, Any]) -> Tuple[int, ...]:
 
 
 def committed_step_numbers(document: Mapping[str, Any]) -> Tuple[int, ...]:
-    """Return the number of every step of the plan that carries its commit receipt."""
+    """Return the number of every step of the plan that carries a receipt for every repository its paths name."""
     numbers: List[int] = []
     for attempt in (sealed_attempt(document, IMPLEMENTATION_KIND), document.get("attempt")):
         if not _is_record(attempt) or attempt.get("kind") != IMPLEMENTATION_KIND:
@@ -1785,12 +1785,42 @@ def committed_step_numbers(document: Mapping[str, Any]) -> Tuple[int, ...]:
         if not isinstance(steps, list):
             continue
         for row in steps:
-            if not _is_record(row) or not row.get("commitReceipt"):
+            if not _is_record(row) or not step_committed(row):
                 continue
             number = row.get("number")
             if _is_integer(number) and number not in numbers:
                 numbers.append(number)
     return tuple(sorted(numbers))
+
+
+def step_committed(step: Mapping[str, Any]) -> bool:
+    """Return whether one sealed step carries a commit receipt for every repository its paths name."""
+    named = step_repository(step)
+    if isinstance(named, Failure):
+        return bool(step_commit_receipts(step))
+    return step_receipt_for(step, named.value) is not None
+
+
+def uncommitted_step_detail(document: Mapping[str, Any]) -> str:
+    """Return the step and repository of every sealed step of the open attempt that carries no commit receipt."""
+    attempt = document.get("attempt")
+    steps = attempt.get("steps") if _is_record(attempt) else None
+    if not isinstance(steps, list):
+        return "the open attempt carries no step to name"
+    missing: List[str] = []
+    for row in steps:
+        if not _is_record(row) or step_committed(row):
+            continue
+        named = row.get("repo")
+        missing.append(
+            "step "
+            + str(row.get("number"))
+            + (" of repository " + named if isinstance(named, str) else "")
+            + " carries no commit receipt"
+        )
+    if not missing:
+        return "the plan owes steps the open attempt never sealed"
+    return "; ".join(missing)
 
 
 def step_allowed_paths(step: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -3122,10 +3152,6 @@ def refactor_open_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
     attempt = document["attempt"]
     extra = {
         "attempt": attempt.get("number") if _is_record(attempt) else None,
@@ -3193,7 +3219,8 @@ def refactor_open_locked(
             + str(committed_steps)
             + " of "
             + str(sealed_steps)
-            + " steps were committed",
+            + " steps were committed; "
+            + uncommitted_step_detail(document),
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
@@ -3209,6 +3236,10 @@ def refactor_open_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     repo_dir = repo["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
     if head_result.status != 0:
@@ -9528,28 +9559,69 @@ def commit_paths(
     return repository_head(git)
 
 
+def commit_repository(
+    document: Mapping[str, Any], name: Optional[str]
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the repository one commit is taken on: the named one, or the only declared one."""
+    if name is not None:
+        return repository_named(document, name)
+    repository = sole_repository(document)
+    if isinstance(repository, Failure):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the run declares "
+            + str(len(repositories(document)))
+            + " repositories and the commit names none: --repo names the one it commits",
+        )
+    return repository
+
+
+def attempt_tree(attempt: Any, repository: str) -> Optional[Mapping[str, Any]]:
+    """Return the tree identity one attempt sealed for one repository, or None."""
+    if not _is_record(attempt):
+        return None
+    trees = attempt.get("trees")
+    if _is_record(trees):
+        tree = trees.get(repository)
+        return tree if _is_record(tree) else None
+    tree = attempt.get("tree")
+    return tree if _is_record(tree) else None
+
+
+def attempt_base_head(attempt: Mapping[str, Any], repository: str) -> str:
+    """Return the base head one attempt sealed for one repository."""
+    base_heads = attempt.get("baseHeads")
+    if _is_record(base_heads) and isinstance(base_heads.get(repository), str):
+        return str(base_heads[repository])
+    base = attempt.get("baseHead")
+    return base if isinstance(base, str) else ""
+
+
 def remeasured_tree(
-    document: Mapping[str, Any], git: GitRunner
+    document: Mapping[str, Any], git: GitRunner, repository: str
 ) -> Union[Pass[Dict[str, Any]], Failure]:
-    """Return the identity of the tree of the open attempt, measured again without its check."""
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return sole
+    """Return the identity of one repository's tree of the open attempt, measured again without its check."""
+    named = repository_named(document, repository)
+    if isinstance(named, Failure):
+        return named
     attempt = document["attempt"]
     if not _is_record(attempt):
         return Failure("STORE_INCONSISTENT", "the run carries no attempt to measure")
-    ticket = attempt_ticket(attempt)
+    ticket = attempt_ticket(
+        attempt, None if isinstance(attempt_repositories(attempt), Failure) else repository
+    )
     if isinstance(ticket, Failure):
         return Failure(ticket.code, ticket.detail)
-    sealed = attempt.get("tree")
+    sealed = attempt_tree(attempt, repository)
+    base = attempt_base_head(attempt, repository)
     head = sealed.get("head") if _is_record(sealed) else None
     measured = evaluate_workspace(
         WorkspaceInput(
             WorkspaceRecord(
-                sole.value["branch"],
-                head if isinstance(head, str) else attempt["baseHead"],
+                str(named.value["branch"]),
+                head if isinstance(head, str) else base,
             ),
-            attempt["baseHead"],
+            base,
             BaselineEvidence(ticket.value.check.argv, Exit(0)),
         ),
         git,
@@ -9563,11 +9635,11 @@ def remeasured_tree(
     evidence = measured.value
     return Pass(
         {
-            "base": attempt["baseHead"],
+            "base": base,
             "head": evidence.head,
             "diffSha256": sha256_hex(evidence.patch),
             "paths": list(sorted(set(evidence.changedFiles) | set(evidence.untrackedFiles))),
-            "checkSha256": sealed_check_fingerprint(ticket.value.check, sole.value["dir"]),
+            "checkSha256": sealed_check_fingerprint(ticket.value.check, str(named.value["dir"])),
             "clean": status.value == "",
         }
     )
@@ -9595,8 +9667,52 @@ def moved_tree_detail(
     return None
 
 
+def unmeasured_paths_detail(
+    sealed: Mapping[str, Any], measured: Mapping[str, Any]
+) -> Optional[str]:
+    """Return the paths the measured tree names and the sealed tree never measured, or None."""
+    sealed_paths = tuple(path for path in sealed.get("paths") or [] if isinstance(path, str))
+    fresh = tuple(
+        path
+        for path in measured.get("paths") or []
+        if isinstance(path, str) and path not in sealed_paths
+    )
+    if not fresh:
+        return None
+    return "the measured tree names paths the attempt did not measure: " + ", ".join(fresh)
+
+
+def step_commit_receipts(step: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
+    """Return the commit receipts one sealed step of the attempt carries."""
+    receipts = step.get("commitReceipts")
+    if not isinstance(receipts, list):
+        return ()
+    return tuple(row for row in receipts if _is_record(row))
+
+
+def step_receipt_for(step: Mapping[str, Any], repository: str) -> Optional[Mapping[str, Any]]:
+    """Return the commit receipt one sealed step carries for one repository, or None."""
+    for row in step_commit_receipts(step):
+        if row.get("repo") == repository and row.get("requestId"):
+            return row
+    return None
+
+
+def step_receipts_with(
+    step: Mapping[str, Any], receipt: Mapping[str, Any]
+) -> List[Dict[str, Any]]:
+    """Return the commit receipts of one sealed step with the receipt of a repository appended once."""
+    rows = [
+        dict(row)
+        for row in step_commit_receipts(step)
+        if row.get("repo") != receipt.get("repo")
+    ]
+    rows.append(dict(receipt))
+    return rows
+
+
 def commit_step(
-    attempt: Mapping[str, Any], step_number: Optional[int]
+    attempt: Mapping[str, Any], step_number: Optional[int], repository: str
 ) -> Union[Pass[Optional[Mapping[str, Any]]], Failure]:
     """Return the step of the attempt one commit takes, or the rejection that refuses it."""
     steps = [row for row in attempt.get("steps") or [] if _is_record(row)]
@@ -9616,10 +9732,13 @@ def commit_step(
     for row in steps:
         if row.get("number") != step_number:
             continue
-        if row.get("commitReceipt"):
+        if step_receipt_for(row, repository) is not None:
             return Failure(
                 "INVALID_TRANSITION",
-                "step " + str(step_number) + " already carries its commit receipt",
+                "step "
+                + str(step_number)
+                + " already carries its commit receipt in repository "
+                + repository,
             )
         return Pass(row)
     return Failure(
@@ -9641,7 +9760,7 @@ def step_commit_paths(tree: Mapping[str, Any], step: Optional[Mapping[str, Any]]
 
 
 def commit_guard(
-    document: Mapping[str, Any], git: GitRunner, step_number: Optional[int]
+    document: Mapping[str, Any], git: GitRunner, step_number: Optional[int], repository: str
 ) -> OperationGuard:
     """Return the guard of the direct commit: the guarded state, the sealed tree and the step."""
     if document["state"] != "guarded":
@@ -9657,29 +9776,54 @@ def commit_guard(
             {},
         )
     attempt = document["attempt"]
-    tree = attempt.get("tree") if _is_record(attempt) else None
+    tree = attempt_tree(attempt, repository)
     if not _is_record(tree) or not sealed_step_numbers(document):
         return operation_guard(
             (
                 GuardCheckEntry(
                     "tree",
                     "failed",
-                    "INVALID_TRANSITION: the attempt sealed no tree to commit",
+                    "INVALID_TRANSITION: the attempt sealed no tree to commit in repository "
+                    + repository,
                 ),
             ),
             {},
         )
-    step = commit_step(attempt, step_number)
+    step = commit_step(attempt, step_number, repository)
     if isinstance(step, Failure):
         return operation_guard(
             (GuardCheckEntry("step", "failed", step.code + ": " + step.detail),), {}
         )
-    measured = remeasured_tree(document, git)
+    if step.value is not None:
+        named = step_repository(step.value)
+        if isinstance(named, Failure):
+            return operation_guard(
+                (GuardCheckEntry("step", "failed", named.code + ": " + named.detail),), {}
+            )
+        if named.value != repository:
+            return operation_guard(
+                (
+                    GuardCheckEntry(
+                        "step",
+                        "failed",
+                        "INVALID_TRANSITION: step "
+                        + str(step.value.get("number"))
+                        + " belongs to repository "
+                        + named.value
+                        + ", not "
+                        + repository,
+                    ),
+                ),
+                {},
+            )
+    measured = remeasured_tree(document, git, repository)
     if isinstance(measured, Failure):
         return operation_guard(
             (GuardCheckEntry("tree", "failed", measured.code + ": " + measured.detail),), {}
         )
-    moved = moved_tree_detail(tree, measured.value)
+    moved = unmeasured_paths_detail(tree, measured.value) or moved_tree_detail(
+        tree, measured.value
+    )
     if moved is not None:
         return operation_guard(
             (GuardCheckEntry("tree", "failed", "WORKSPACE_MISMATCH: " + moved),), {}
@@ -9715,6 +9859,7 @@ def commit_guard(
 def command_commit(
     run_dir: str,
     step_number: Optional[int],
+    repo_name: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -9723,7 +9868,7 @@ def command_commit(
     return with_lock(
         run_dir,
         lambda directory: commit_locked(
-            directory, step_number, request_id, expected_revision, created_at
+            directory, step_number, repo_name, request_id, expected_revision, created_at
         ),
     )
 
@@ -9731,6 +9876,7 @@ def command_commit(
 def commit_locked(
     run_dir: str,
     step_number: Optional[int],
+    repo_name: Optional[str],
     request_id: str,
     expected_revision: int,
     created_at: str,
@@ -9740,11 +9886,12 @@ def commit_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
-    payload_sha256 = request_payload("commit", {"step": step_number})
+    chosen = commit_repository(document, repo_name)
+    if isinstance(chosen, Failure):
+        return refuse(chosen.code, chosen.detail)
+    repository = chosen.value
+    name = str(repository["name"])
+    payload_sha256 = request_payload("commit", {"step": step_number, "repo": repo_name})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "commit", created_at
     )
@@ -9752,9 +9899,9 @@ def commit_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    repo_dir = repo["dir"]
+    repo_dir = repository["dir"]
     git = SubprocessGitRunner(repo_dir)
-    guard = commit_guard(document, git, step_number)
+    guard = commit_guard(document, git, step_number, name)
     guard_doc = guard_document(guard, "commit")
     attempt = document["attempt"] if _is_record(document["attempt"]) else {}
     reference = attempt_ref(attempt) if attempt else None
@@ -9796,19 +9943,36 @@ def commit_locked(
     tree["head"] = head
     tree["clean"] = isinstance(status, Pass) and status.value == ""
     step = guard.frozen.get("step")
+    receipt = {"repo": name, "requestId": request_id, "paths": list(paths), "head": head}
     sealed = dict(attempt)
-    sealed["tree"] = tree
+    stored = attempt.get("trees")
+    trees = dict(stored) if _is_record(stored) else {}
+    if trees:
+        trees[name] = tree
+        sealed["trees"] = trees
+    if len(trees) <= 1:
+        sealed["tree"] = tree
     sealed["steps"] = [
-        dict(row, commitReceipt=request_id, commitHead=head)
+        dict(
+            row,
+            commitReceipts=step_receipts_with(row, receipt),
+            commitReceipt=request_id,
+            commitHead=head,
+        )
         if _is_record(row) and (step is None or row.get("number") == step)
         else row
         for row in attempt.get("steps") or []
     ]
-    if all(_is_record(row) and row.get("commitReceipt") for row in sealed["steps"]):
+    receipts = [dict(row) for row in attempt.get("commitReceipts") or [] if _is_record(row)]
+    receipts.append(dict(receipt))
+    sealed["commitReceipts"] = receipts
+    if all(_is_record(row) and step_committed(row) for row in sealed["steps"]):
         sealed["commitReceipt"] = request_id
         sealed["commitHead"] = head
-    repository = dict(repo)
-    repository["head"] = head
+    repos_update = [
+        dict(declared, head=head) if declared.get("name") == name else dict(declared)
+        for declared in repositories(document)
+    ]
     return commit_transition(
         run_dir,
         document,
@@ -9819,10 +9983,12 @@ def commit_locked(
         "advanced",
         None,
         guard_doc,
-        "the measured paths of the attempt are committed on the run branch",
+        "the measured paths of the attempt are committed in repository "
+        + name
+        + " on its registered branch",
         paths,
         created_at,
-        updates={"repos": [repository], "attempt": sealed},
+        updates={"repos": repos_update, "attempt": sealed},
         attempt_ref=reference,
     )
 
@@ -10657,6 +10823,7 @@ def build_parser() -> argparse.ArgumentParser:
         "commit", help="commit the measured paths of the guarded attempt without asking any model"
     )
     commit_command.add_argument("--step", required=False, type=int, dest="step_number")
+    commit_command.add_argument("--repo", required=False, dest="repo")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
         "operation-open", help="open one guarded operation and freeze what the seat sees"
@@ -10870,6 +11037,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             outcome = command_commit(
                 arguments.run_dir,
                 arguments.step_number,
+                arguments.repo,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
