@@ -211,10 +211,10 @@ what it finds; `code-implementer` applies a change, one approved step per dispat
 ```mermaid
 flowchart TD
     prep["prepare<br/>one round per head"]
-    prep -->|"new round r&lt;k&gt;"| dispatch["three dispatches in one turn<br/>code-reviewer, code-qa,<br/>tests-reviewer"]
+    prep -->|"new round r&lt;k&gt;"| dispatch["round 1: three dispatches in one turn<br/>code-reviewer, code-qa,<br/>tests-reviewer<br/>a later round: code-reviewer alone"]
     prep -->|"continue: this head already reached finalize"| mode
     prep -->|"empty diff, or unchanged head with no round"| stop(["exit 3, nothing written"])
-    dispatch --> collect["collect<br/>parse the three reports"]
+    dispatch --> collect["collect<br/>parse the validated drafts from disk"]
     collect -->|"report malformed: dispatch that agent again"| dispatch
     collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
     collect --> finalize
@@ -236,10 +236,20 @@ flowchart TD
 ```
 
 `prepare` answers in three ways, and the answer decides the next move. A new round prints
-`code-review: prepared r<k>; work: <work>` and the three agents still have to run. A head that
-already reached `finalize` prints `code-review: continue r<k>; work: <work>` and writes nothing, so
-the pass resumes at the file the mode writes instead of paying for three dispatches again. Exit 3,
-with no round to continue, means there is nothing to review.
+`code-review: prepared r<k>; work: <work>` and the agents still have to run: the three reviewers in
+round 1, and `code-reviewer` alone in a later round, the delta after a repair. `prepare` writes the
+dispatch files of the agents `manifest.json` names in `agents`, so a round of either shape is
+handed over byte for byte from `<work>/dispatch/<agent>.txt`. A head that already reached
+`finalize` prints `code-review: continue r<k>; work: <work>` and writes nothing, so the pass resumes
+at the file the mode writes instead of paying for the dispatches again. Exit 3, with no round to
+continue, means there is nothing to review.
+
+A reviewer writes its report as a draft at the path its dispatch names in `validate:`, runs that
+command over it, corrects the lines an exit 1 names and answers with one line instead of the report:
+`report: <draft path>; validate: ok`, or `report: <draft path>; validate: declined` for a declined
+diff. The validated draft on disk is the deliverable: `collect` reads it from the scratch directory of
+the round while it is there and from `<work>/<agent>.md` otherwise, so the text the parser accepted
+is the text the next step reads, and no report travels in a message.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
 else in the work directory is script-written, and editing it breaks the next step. The dotted
@@ -275,8 +285,8 @@ prints a plan and writes nothing.
   earlier rounds only with the same `--out-dir`.
 - One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
   file beside each when that round was read in `code-review` too.
-- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the three
-  saved reports, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
+- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the saved
+  copy of each validated draft, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
   the existing comments and the interpretation template, which `comments` fills with the candidate comments of each item. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
 - Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
@@ -296,7 +306,7 @@ prints a plan and writes nothing.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
-the diff, the dispatches, the saved reports, `records.json` and `groups.json` are the evidence behind
+the diff, the dispatches, the saved drafts, `records.json` and `groups.json` are the evidence behind
 the report. Nothing else is read once the round closes.
 
 ## What a person decides

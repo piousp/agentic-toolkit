@@ -1,0 +1,13 @@
+{
+  "answers": {
+    "goal-coverage": {
+      "probabilities": {
+        "allow": 0.4,
+        "deny": 0.6
+      },
+      "choice": "uncertain",
+      "confidence": 0.5,
+      "joint": 0.5
+    }
+  }
+}

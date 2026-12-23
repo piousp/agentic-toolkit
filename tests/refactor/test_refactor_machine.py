@@ -4,8 +4,8 @@ from refactor.helpers import (
     CANDIDATES,
     CONVENTIONS,
     DIFF_FILE,
-    DISPOSITIONS,
     FIXTURES,
+    PLAN,
     SELECTION,
     STATE_FILE,
     candidates_seal,
@@ -189,11 +189,63 @@ def test_detect_seals_the_candidate_block(run, tmp_path):
     assert found == want, f"seal {found}, want {want}\n{result}"
 
 
+def test_detect_reads_the_validated_candidate_block(run, tmp_path):
+    """refactor_machine detect reads the validated candidate block"""
+    block = tmp_path / "candidates.md"
+    block.write_text(
+        """## Refactor Candidates: refactor/2026-01-01
+
+### Scope
+- Diff: git diff | Base: absent
+- Files in scope: 2 | Context files read (1-hop): 0
+- Coverage: complete
+- Out of language scope: (none)
+
+### Findings
+
+#### [RF-1] A2 weak encapsulation: P1
+- Evidence: `src/a.py:12` returns the list the object holds (1 occurrence)
+- Anchored in scope: `src/a.py:12` (line in a changed hunk)
+- Gate: passes; closest row N4 doesn't apply because the evidence line is inside the diff
+- Refactor direction: hand the caller a copy of the internal list
+
+#### [RF-2] A1 missing or misplaced abstractions: P3
+- Evidence: `src/b.py:40` repeats the walk of `src/c.py:18` (2 occurrences)
+- Anchored in scope: `src/b.py:40` (line in a changed hunk)
+- Gate: passes; closest row N2 doesn't apply because both walks accept the same paths
+- Refactor direction: reuse the existing walk helper
+
+### Summary: 2 candidates (1 P1, 0 P2, 1 P3), 0 unresolved, 0 filtered out
+""",
+        encoding="utf-8",
+    )
+    freeze_diff(run, tmp_path)
+
+    result = detect(run, tmp_path, block)
+
+    assert result.code == 0, str(result)
+    recorded = document(tmp_path / STATE_FILE)["candidates"]
+    assert recorded == [
+        {
+            "id": "RF-1",
+            "category": "A2 weak encapsulation",
+            "priority": "P1",
+            "evidence": "`src/a.py:12` returns the list the object holds (1 occurrence)",
+        },
+        {
+            "id": "RF-2",
+            "category": "A1 missing or misplaced abstractions",
+            "priority": "P3",
+            "evidence": "`src/b.py:40` repeats the walk of `src/c.py:18` (2 occurrences)",
+        },
+    ], f"candidates {recorded}\n{result}"
+
+
 def test_names_the_candidate_row_and_the_field_it_lacks(run, tmp_path):
     """refactor_machine names the candidate row and the field it lacks"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-bad-row.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-bad-row.md")
 
     assert result.code == 1, str(result)
     assert output(result) == "refactor-machine: candidates[1] is missing priority", str(result)
@@ -203,7 +255,7 @@ def test_rejects_a_repeated_candidate_id(run, tmp_path):
     """refactor_machine rejects a repeated candidate id"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-duplicate-id.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-duplicate-id.md")
 
     assert result.code == 1, str(result)
     assert output(result) == "refactor-machine: candidate id RF-1 appears twice", str(result)
@@ -223,28 +275,18 @@ def test_detect_accepts_an_empty_candidate_block(run, tmp_path):
     """refactor_machine detect accepts an empty candidate block"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-empty.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-empty.md")
 
     assert result.code == 0, str(result)
     found = state(tmp_path / STATE_FILE)
     assert found == "detect", f"state {found}\n{result}"
 
 
-def test_rejects_a_candidate_block_that_is_not_a_list(run, tmp_path):
-    """refactor_machine rejects a candidate block that is not a list"""
-    freeze_diff(run, tmp_path)
-
-    result = detect(run, tmp_path, FIXTURES / "candidates-not-a-list.json")
-
-    assert result.code == 1, str(result)
-    assert output(result) == "refactor-machine: the candidate block is not a list", str(result)
-
-
 def test_rejects_a_candidate_id_outside_rf_n(run, tmp_path):
     """refactor_machine rejects a candidate id outside RF-<n>"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-bad-id.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-bad-id.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -256,7 +298,7 @@ def test_rejects_a_candidate_priority_outside_p1_p2_and_p3(run, tmp_path):
     """refactor_machine rejects a candidate priority outside P1, P2 and P3"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-bad-priority.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-bad-priority.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -268,7 +310,7 @@ def test_rejects_an_empty_candidate_category(run, tmp_path):
     """refactor_machine rejects an empty candidate category"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-empty-category.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-empty-category.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -280,7 +322,7 @@ def test_rejects_empty_candidate_evidence(run, tmp_path):
     """refactor_machine rejects empty candidate evidence"""
     freeze_diff(run, tmp_path)
 
-    result = detect(run, tmp_path, FIXTURES / "candidates-empty-evidence.json")
+    result = detect(run, tmp_path, FIXTURES / "candidates-empty-evidence.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -401,7 +443,7 @@ def test_plan_records_the_dispositions_of_the_selection(run, tmp_path):
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, DISPOSITIONS)
+    result = plan(run, tmp_path, PLAN)
 
     assert result.code == 0, str(result)
     assert output(result) == (
@@ -411,15 +453,52 @@ def test_plan_records_the_dispositions_of_the_selection(run, tmp_path):
     found_state = state(state_file)
     assert found_state == "plan", f"state {found_state}\n{result}"
     recorded = rows(state_file)
-    want = document(DISPOSITIONS)
-    assert recorded == want, f"rows {recorded}, want {want}\n{result}"
+    assert recorded == [
+        {
+            "id": "RF-1",
+            "category": "A2 weak encapsulation",
+            "priority": "P1",
+            "disposition": "dispatched",
+        },
+        {
+            "id": "RF-2",
+            "category": "A1 missing or misplaced abstractions",
+            "priority": "P2",
+            "disposition": "deferred",
+        },
+    ], f"rows {recorded}\n{result}"
+
+
+def test_plan_derives_the_dispositions_from_the_plan_table(run, tmp_path):
+    """refactor_machine plan derives the dispositions from the plan table"""
+    seeded(run, tmp_path)
+    select(run, tmp_path, SELECTION)
+
+    result = plan(run, tmp_path, PLAN)
+
+    assert result.code == 0, str(result)
+    recorded = rows(tmp_path / STATE_FILE)
+    assert recorded == [
+        {
+            "id": "RF-1",
+            "category": "A2 weak encapsulation",
+            "priority": "P1",
+            "disposition": "dispatched",
+        },
+        {
+            "id": "RF-2",
+            "category": "A1 missing or misplaced abstractions",
+            "priority": "P2",
+            "disposition": "deferred",
+        },
+    ], f"rows {recorded}\n{result}"
 
 
 def test_rejects_plan_before_a_selection_is_recorded(run, tmp_path):
     """refactor_machine rejects plan before a selection is recorded"""
     seeded(run, tmp_path)
 
-    result = plan(run, tmp_path, DISPOSITIONS)
+    result = plan(run, tmp_path, PLAN)
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -435,7 +514,7 @@ def test_rejects_a_selected_candidate_without_a_disposition_row(run, tmp_path):
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, FIXTURES / "dispositions-missing-row.json")
+    result = plan(run, tmp_path, FIXTURES / "plan-missing-row.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -450,7 +529,7 @@ def test_rejects_a_row_for_a_candidate_the_selection_left_out(run, tmp_path):
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, FIXTURES / "dispositions-unselected-row.json")
+    result = plan(run, tmp_path, FIXTURES / "plan-unselected-row.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -463,7 +542,7 @@ def test_rejects_a_disposition_row_that_contradicts_the_sealed_priority(run, tmp
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, FIXTURES / "dispositions-bad-priority.json")
+    result = plan(run, tmp_path, FIXTURES / "plan-bad-priority.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -476,12 +555,12 @@ def test_rejects_a_disposition_row_that_contradicts_the_sealed_category(run, tmp
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, FIXTURES / "dispositions-bad-category.json")
+    result = plan(run, tmp_path, FIXTURES / "plan-bad-category.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
-        "refactor-machine: coverage mismatch: RF-1 carries category naming, "
-        "the sealed block says duplication"
+        "refactor-machine: coverage mismatch: RF-1 carries category A3 poor data types, "
+        "the sealed block says A2 weak encapsulation"
     ), str(result)
 
 
@@ -490,7 +569,7 @@ def test_rejects_a_disposition_outside_dispatched_and_deferred(run, tmp_path):
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
 
-    result = plan(run, tmp_path, FIXTURES / "dispositions-bad-disposition.json")
+    result = plan(run, tmp_path, FIXTURES / "plan-bad-disposition.md")
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -502,9 +581,9 @@ def test_rejects_a_transition_after_plan(run, tmp_path):
     """refactor_machine rejects a transition after plan"""
     seeded(run, tmp_path)
     select(run, tmp_path, SELECTION)
-    plan(run, tmp_path, DISPOSITIONS)
+    plan(run, tmp_path, PLAN)
 
-    result = plan(run, tmp_path, DISPOSITIONS)
+    result = plan(run, tmp_path, PLAN)
 
     assert result.code == 1, str(result)
     assert output(result) == (
@@ -537,7 +616,7 @@ def test_runs_a_whole_cycle_on_one_area(run, tmp_path):
         ),
         cycle_step(run, artifacts, repo, "detect", "--candidates", CANDIDATES),
         cycle_step(run, artifacts, repo, "select", "--selection", SELECTION),
-        cycle_step(run, artifacts, repo, "plan", "--dispositions", DISPOSITIONS),
+        cycle_step(run, artifacts, repo, "plan", "--plan", PLAN),
     ]
 
     codes = [step.code for step in steps]
@@ -551,10 +630,10 @@ def test_runs_a_whole_cycle_on_one_area(run, tmp_path):
 
 def test_closes_a_cycle_that_found_nothing(run, tmp_path):
     """refactor_machine closes a cycle that found nothing"""
-    seeded(run, tmp_path, FIXTURES / "candidates-empty.json")
+    seeded(run, tmp_path, FIXTURES / "candidates-empty.md")
 
     selected = select(run, tmp_path, FIXTURES / "selection-empty.json")
-    planned = plan(run, tmp_path, FIXTURES / "dispositions-empty.json")
+    planned = plan(run, tmp_path, FIXTURES / "plan-empty.md")
 
     assert selected.code == 0, str(selected)
     assert output(selected) == (
@@ -598,21 +677,17 @@ def test_rejects_a_selection_it_cannot_read(run, tmp_path):
     assert output(result) == f"refactor-machine: cannot read {missing}", str(result)
 
 
-def test_rejects_a_dispositions_document_that_is_not_json(run, tmp_path):
-    """refactor_machine rejects a dispositions document that is not JSON"""
-    garbage = tmp_path / "garbage"
-    garbage.mkdir()
-    unreadable = garbage / "dispositions.json"
-    unreadable.write_text("not json\n", encoding="utf-8")
-    artifacts = tmp_path / "artifacts"
-    artifacts.mkdir()
-    seeded(run, artifacts)
-    select(run, artifacts, SELECTION)
+def test_rejects_a_plan_with_no_disposition_table(run, tmp_path):
+    """refactor_machine rejects a plan with no disposition table"""
+    seeded(run, tmp_path)
+    select(run, tmp_path, SELECTION)
 
-    result = plan(run, artifacts, unreadable)
+    result = plan(run, tmp_path, FIXTURES / "plan-no-table.md")
 
-    assert result.code == 2, str(result)
-    assert output(result) == f"refactor-machine: invalid JSON in {unreadable}", str(result)
+    assert result.code == 1, str(result)
+    assert output(result) == (
+        "refactor-machine: coverage mismatch: RF-1 has no disposition row"
+    ), str(result)
 
 
 def test_rejects_a_diff_branch_without_its_flags(run, tmp_path):

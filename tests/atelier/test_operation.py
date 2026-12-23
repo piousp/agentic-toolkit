@@ -11,7 +11,7 @@ import tempfile
 
 from atelier.helpers import FIXTURES, SCRIPTS, git, script
 from atelier import pr_body_helpers
-from atelier.test_workflow import refactor_closed
+from atelier.test_workflow import refactor_closed, staged_json, staged_repair_plan, staged_report
 
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
@@ -173,7 +173,7 @@ def request_document(
     if goal is None:
         goal = goal_bytes(area, check_argv)
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -181,18 +181,8 @@ def request_document(
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": "T-1",
-                    "title": "guarded operations",
-                    "objective": "close the guarded operations",
-                    "testIntent": "a red guard stops the operation",
-                    "allowedPaths": list(allowed),
-                    "contextPaths": list(context),
-                    "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
-                },
-                "dispatch": dispatch,
-                "seam": seam,
+                "allowedPaths": list(allowed),
+                "contextPaths": list(context),
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -343,7 +333,7 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
         "--step",
         "1",
         "--report",
-        str(FIXTURES / "workflow-report-done.md"),
+        staged_report(ctx, 1),
         request_id="I-2",
     )
     assert status == 0, (
@@ -363,6 +353,11 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
 def open_commit(run, ctx, request_id="O-1"):
     """Open the mandatory commit of a guarded run."""
     return change(run, ctx["run"], "operation-open", "--kind", "commit", request_id=request_id)
+
+
+def commit_now(run, ctx, request_id="C-1"):
+    """Commit the measured paths of the guarded attempt, without asking any model."""
+    return change(run, ctx["run"], "commit", request_id=request_id)
 
 
 def decide(run, ctx, operation_id, path, pass_number="1", request_id="O-2"):
@@ -398,27 +393,7 @@ def verified_run(run, base, name, operations, remote=None, check_argv=("python3"
     ctx = guarded_run(run, os.path.join(base, name), operations=operations, check_argv=check_argv)
     if remote is not None:
         git(ctx["repo"], "remote", "add", "origin", remote)
-    status, output, error = open_commit(run, ctx, request_id="C-1")
-    assert status == 0, (
-        "the verified fixture could not open its commit: "
-        + str(status)
-        + " "
-        + repr(output)
-        + " "
-        + repr(error)
-    )
-    status, output, error = decide(
-        run, ctx, "C-1", allowing(base, "allow-" + name + ".json", operation_id="C-1"), request_id="C-2"
-    )
-    assert status == 0, (
-        "the verified fixture could not decide its commit: "
-        + str(status)
-        + " "
-        + repr(output)
-        + " "
-        + repr(error)
-    )
-    status, output, error = execute(run, ctx, request_id="C-3")
+    status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, (
         "the verified fixture could not commit: " + str(status) + " " + repr(output) + " " + repr(error)
     )
@@ -586,68 +561,22 @@ def code_of(output):
 
 
 def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path, monkeypatch):
-    """atelier operation T38: an allowed commit moves the registered head exactly once"""
+    """atelier operation T38: the deterministic commit moves the registered head exactly once"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t38-")
     ctx = guarded_run(run, base)
-    status, output, error = open_commit(run, ctx)
+    status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, (
-        "T38: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        "T38: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     receipt = json.loads(output)
-    assert receipt["operation"]["kind"] == "commit", "T38: the opening names " + repr(receipt["operation"])
-    assert receipt["operation"]["operationId"] == "O-1", (
-        "T38: the opening is " + repr(receipt["operation"])
-    )
-    assert receipt["outcome"] == "advanced", "T38: the opening carries " + repr(receipt["outcome"])
-    document = document_of(ctx["run"])
-    pending = document["pendingOperation"]
-    assert pending is not None, "T38: the opening registered no pending operation"
-    assert pending["state"] == "guarded", "T38: the pending operation carries " + repr(pending["state"])
-    assert pending["guard"]["status"] == "passed", "T38: the frozen guard is " + repr(pending["guard"])
-    assert pending["request"]["operationId"] == "O-1", (
-        "T38: the frozen request is " + repr(pending["request"])
-    )
-    assert len(pending["projection"]["sha256"]) == 64, "T38: the projection is " + repr(pending["projection"])
-    assert pending["projection"]["includedFiles"] == ["src/example.py"], (
-        "T38: the projection carries " + repr(pending["projection"])
-    )
-    assert pending["decisions"] == [], "T38: the opening decided " + repr(pending["decisions"])
-    assert pending["intent"] is None and pending["result"] is None, (
-        "T38: the opening wrote " + repr(pending)
-    )
-
-    path = allowing(base)
-    status, output, error = decide(run, ctx, "O-1", path)
-    assert status == 0, (
-        "T38: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    receipt = json.loads(output)
-    evidence = receipt["decision"]
-    assert evidence["labels"]["O-1"] == "allow", "T38: the label is " + repr(evidence["labels"])
-    assert evidence["threshold"] == 0.7, "T38: the threshold is " + repr(evidence["threshold"])
-    assert evidence["source"] == "response-file" and evidence["model"] is None, (
-        "T38: the source is " + repr(evidence)
-    )
-    assert evidence["pass"] == 1, "T38: the pass is " + repr(evidence["pass"])
-    assert evidence["projection"]["sha256"] == pending["projection"]["sha256"], (
-        "T38: the decision sent another projection"
-    )
-    document = document_of(ctx["run"])
-    pending = document["pendingOperation"]
-    assert len(pending["decisions"]) == 1, "T38: the run holds " + repr(pending["decisions"])
-    assert pending["intent"] is not None, "T38: the allow registered no execution intent"
-    assert pending["intent"]["operationId"] == "O-1", "T38: the intent is " + repr(pending["intent"])
-    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T38: the decision moved HEAD"
-
-    status, output, error = execute(run, ctx)
-    assert status == 0, (
-        "T38: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    assert receipt["outcome"] == "advanced", "T38: the commit carries " + repr(receipt["outcome"])
+    assert receipt["operation"] is None, "T38: the commit carries " + repr(receipt["operation"])
+    assert receipt["paths"] == ["src/example.py"], "T38: the commit names " + repr(receipt["paths"])
     head = git(ctx["repo"], "rev-parse", "HEAD")
     assert head != ctx["head"], "T38: the commit left HEAD at " + head
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
-        "T38: the operation made more than one commit"
+        "T38: the commit made more than one commit"
     )
     assert git(ctx["repo"], "rev-parse", "HEAD^") == ctx["head"], (
         "T38: the commit is not the child of the sealed base"
@@ -655,35 +584,38 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
         "T38: the tree is not clean"
     )
-    assert "O-1" in git(ctx["repo"], "log", "-1", "--format=%B"), (
-        "T38: the commit message does not carry the operation id"
+    assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%B"), (
+        "T38: the commit message does not carry the request id"
     )
     document = document_of(ctx["run"])
     assert document["state"] == "guarded", "T38: the commit left the run in " + repr(document["state"])
     assert document["repo"]["head"] == head, (
         "T38: the registered head is " + repr(document["repo"]["head"])
     )
-    assert document["attempt"]["commitReceipt"] == "O-3", (
+    assert document["attempt"]["commitReceipt"] == "C-1", (
         "T38: the attempt registered " + repr(document["attempt"]["commitReceipt"])
     )
-    pending = document["pendingOperation"]
-    assert pending["result"]["status"] == "executed", "T38: the result is " + repr(pending["result"])
-    assert pending["result"]["probe"] == "present", "T38: the post-state is " + repr(pending["result"])
-    sealed_receipt = json.loads(output)
-    assert sealed_receipt["operation"]["status"] == "executed", (
-        "T38: the receipt names " + repr(sealed_receipt["operation"])
+    assert document["attempt"]["commitHead"] == head, (
+        "T38: the attempt sealed the head " + repr(document["attempt"]["commitHead"])
     )
-    assert sealed_receipt["operation"]["postStateSha256"] == pending["result"]["postStateSha256"], (
-        "T38: the receipt post-state is not the recorded one"
+    tree = document["attempt"]["tree"]
+    assert tree["base"] == ctx["head"] and tree["head"] == head, (
+        "T38: the sealed tree names " + repr(tree)
+    )
+    assert tree["paths"] == ["src/example.py"] and tree["clean"] is True, (
+        "T38: the sealed tree names " + repr(tree)
+    )
+    assert document["pendingOperation"] is None, (
+        "T38: the commit registered the operation " + repr(document["pendingOperation"])
     )
     sealed_bytes = read_bytes(os.path.join(ctx["run"], "run.json"))
     sealed_revision = str(document["revision"])
 
     status, output, error = call(
-        run, ctx["run"], "operation-execute", "--request-id", "O-3", "--expected-revision", sealed_revision
+        run, ctx["run"], "commit", "--request-id", "C-1", "--expected-revision", sealed_revision
     )
     assert status == 0, "T38: the replay exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert json.loads(output) == sealed_receipt, "T38: the replay printed " + repr(output)
+    assert json.loads(output) == receipt, "T38: the replay printed " + repr(output)
     assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_bytes, (
         "T38: the replay changed the document"
     )
@@ -693,26 +625,20 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     )
 
 
-def test_an_allow_does_not_execute_against_changed_or_failed_evidence(run, tmp_path, monkeypatch):
-    """atelier operation T39: an allow does not execute against changed or failed evidence"""
+def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T39: the commit never runs against evidence the guard did not seal"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t39-")
-    # The head moved after the seat allowed the commit: nothing is committed on top of it.
+    # The head moved after the guard: nothing is committed on top of it.
     moved = guarded_run(run, os.path.join(base, "moved"))
-    status, output, error = open_commit(run, moved)
-    assert status == 0, (
-        "T39: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = decide(run, moved, "O-1", allowing(base, "allow-moved.json"))
-    assert status == 0, (
-        "T39: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
     outside = commit(moved["repo"], "someone else moved the head")
-    status, output, error = execute(run, moved)
+    status, output, error = commit_now(run, moved, request_id="C-1")
     assert status == 1, (
-        "T39: the execute over a moved head exited " + str(status) + ": " + repr(output)
+        "T39: the commit over a moved head exited " + str(status) + ": " + repr(output)
     )
-    assert code_of(output) in ("WORKSPACE_MISMATCH", "INVALID_TRANSITION"), (
+    assert code_of(output) == "WORKSPACE_MISMATCH", (
         "T39: the moved head carries " + repr(code_of(output))
     )
     assert git(moved["repo"], "rev-parse", "HEAD") == outside, (
@@ -725,12 +651,12 @@ def test_an_allow_does_not_execute_against_changed_or_failed_evidence(run, tmp_p
         "T39: the head is not the outside commit"
     )
     document = document_of(moved["run"])
-    assert document["state"] == "guarded", "T39: the refused execute left " + repr(document["state"])
-    assert document["pendingOperation"]["result"] is None, (
-        "T39: the refused execute recorded " + repr(document["pendingOperation"]["result"])
+    assert document["state"] == "guarded", "T39: the refused commit left " + repr(document["state"])
+    assert document["attempt"]["commitReceipt"] is None, (
+        "T39: the refused commit recorded " + repr(document["attempt"]["commitReceipt"])
     )
 
-    # The approved check turned red after the allow: the guard code of the check comes back.
+    # A file the guard never measured turns the approved check red: the commit never runs.
     red = guarded_run(
         run,
         os.path.join(base, "red"),
@@ -740,78 +666,83 @@ def test_an_allow_does_not_execute_against_changed_or_failed_evidence(run, tmp_p
             'import os, sys; sys.exit(1 if os.path.exists("src/red.txt") else 0)',
         ),
     )
-    status, output, error = open_commit(run, red)
-    assert status == 0, (
-        "T39: the red fixture could not open its operation: " + repr(output) + " " + repr(error)
-    )
-    status, output, error = decide(run, red, "O-1", allowing(base, "allow-red.json"))
-    assert status == 0, "T39: the red fixture could not decide: " + repr(output) + " " + repr(error)
     with open(os.path.join(red["repo"], "src", "red.txt"), "w", encoding="utf-8") as handle:
         handle.write("the check now fails\n")
-    status, output, error = execute(run, red)
+    status, output, error = commit_now(run, red, request_id="C-1")
     assert status == 1, (
-        "T39: the execute over a red check exited " + str(status) + ": " + repr(output)
+        "T39: the commit over the unsealed file exited " + str(status) + ": " + repr(output)
     )
-    assert code_of(output) == "CHECK_FAILED", "T39: the red check carries " + repr(code_of(output))
+    assert code_of(output) == "WORKSPACE_MISMATCH", (
+        "T39: the unsealed file carries " + repr(code_of(output))
+    )
     assert git(red["repo"], "rev-parse", "HEAD") == red["head"], (
-        "T39: the machine committed with a red check"
+        "T39: the machine committed an unsealed file"
     )
-    assert document_of(red["run"])["pendingOperation"]["result"] is None, (
-        "T39: the red check recorded a result"
+    assert document_of(red["run"])["attempt"]["commitReceipt"] is None, (
+        "T39: the unsealed file was recorded as committed"
     )
 
-    # The measured diff changed after the allow: the evidence the seat saw is not the evidence now.
+    # The measured diff changed after the guard: the sealed evidence is not the evidence now.
     changed = guarded_run(run, os.path.join(base, "changed"))
-    status, output, error = open_commit(run, changed)
-    assert status == 0, (
-        "T39: the changed fixture could not open its operation: " + repr(output) + " " + repr(error)
-    )
-    status, output, error = decide(run, changed, "O-1", allowing(base, "allow-changed.json"))
-    assert status == 0, (
-        "T39: the changed fixture could not decide: " + repr(output) + " " + repr(error)
-    )
-    frozen_sha256 = document_of(changed["run"])["pendingOperation"]["frozenSha256"]
+    sealed_paths = list(document_of(changed["run"])["attempt"]["tree"]["paths"])
     with open(os.path.join(changed["repo"], "src", "example.py"), "a", encoding="utf-8") as handle:
-        handle.write("\n# a line the seat never saw\n")
-    status, output, error = execute(run, changed)
+        handle.write("\n# a line the guard never saw\n")
+    status, output, error = commit_now(run, changed, request_id="C-1")
     assert status == 1, (
-        "T39: the execute over changed evidence exited " + str(status) + ": " + repr(output)
+        "T39: the commit over changed evidence exited " + str(status) + ": " + repr(output)
     )
-    assert code_of(output) in ("WORKSPACE_MISMATCH", "DIFF_INVALID", "CHECK_FAILED"), (
+    assert code_of(output) == "WORKSPACE_MISMATCH", (
         "T39: the changed evidence carries " + repr(code_of(output))
     )
     assert git(changed["repo"], "rev-parse", "HEAD") == changed["head"], (
         "T39: the machine committed changed evidence"
     )
     document = document_of(changed["run"])
-    assert document["pendingOperation"]["result"] is None, (
-        "T39: the changed evidence recorded a result"
-    )
-    assert document["pendingOperation"]["frozenSha256"] == frozen_sha256, (
-        "T39: the frozen evidence moved"
+    assert document["attempt"]["tree"]["paths"] == sealed_paths, "T39: the sealed tree moved"
+    assert document["attempt"]["commitReceipt"] is None, (
+        "T39: the changed evidence recorded " + repr(document["attempt"]["commitReceipt"])
     )
     assert document["state"] == "guarded", (
         "T39: the changed evidence left " + repr(document["state"])
     )
 
 
-def test_a_decisive_denial_stops_the_mandatory_commit_and_closes_in_failure(run, tmp_path, monkeypatch):
-    """atelier operation T40: a decisive denial stops the mandatory commit and closes in failure"""
+def test_a_decisive_denial_stops_the_mandatory_operation_and_closes_in_failure(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T40: a decisive denial stops the mandatory operation and closes in failure"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t40-")
-    ctx = guarded_run(run, base)
-    status, output, error = open_commit(run, ctx)
+    operation = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    ctx = open_run(
+        run,
+        base,
+        allowed=("src", "notes.txt"),
+        operations=(operation,),
+        files={"src/keep.py": "def keep():\n    return 1\n"},
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T40: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = os.path.join(base, "delete.json")
+    write_json(path, operation)
+    status, output, error = change(
+        run, ctx["run"], "operation-open", "--operation", path, request_id="O-1"
+    )
     assert status == 0, (
         "T40: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    denial = response_file(base, "deny.json", {"O-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))})
+    denial = response_file(
+        base, "deny.json", {"O-1": answer(("allow", 0.05), ("deny", 0.9), ("uncertain", 0.05))}
+    )
     status, output, error = decide(run, ctx, "O-1", denial)
     assert status == 1, "T40: the denial exited " + str(status) + ": " + repr(output)
     receipt = json.loads(output)
     assert receipt["code"] == "CONFIRMATION_DENIED", "T40: the denial carries " + repr(receipt["code"])
     assert receipt["outcome"] == "rejected", "T40: the denial outcome is " + repr(receipt["outcome"])
-    assert receipt["decision"]["labels"]["O-1"] == "deny", (
-        "T40: the denial label is " + repr(receipt["decision"]["labels"])
+    assert receipt["decision"]["votes"]["O-1"]["label"] == "deny", (
+        "T40: the denial vote is " + repr(receipt["decision"]["votes"])
     )
     assert receipt["operation"]["status"] == "denied", (
         "T40: the denial operation is " + repr(receipt["operation"])
@@ -819,9 +750,8 @@ def test_a_decisive_denial_stops_the_mandatory_commit_and_closes_in_failure(run,
     document = document_of(ctx["run"])
     assert document["state"] == "failed", "T40: the denial left " + repr(document["state"])
     assert document["verdict"] == "failed", "T40: the denial left the verdict " + repr(document["verdict"])
-    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T40: the denial committed anyway"
-    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "0", (
-        "T40: the denial left commits behind"
+    assert os.path.exists(os.path.join(ctx["repo"], "notes.txt")), (
+        "T40: the denial removed the file anyway"
     )
     pending = document["pendingOperation"]
     assert len(pending["decisions"]) == 1, "T40: the denial recorded " + repr(pending["decisions"])
@@ -836,8 +766,8 @@ def test_a_decisive_denial_stops_the_mandatory_commit_and_closes_in_failure(run,
     assert code_of(output) == "RUN_COMPLETED", (
         "T40: the execute after the denial carries " + repr(code_of(output))
     )
-    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
-        "T40: the execute after the denial committed"
+    assert os.path.exists(os.path.join(ctx["repo"], "notes.txt")), (
+        "T40: the execute after the denial removed the file"
     )
     document = document_of(ctx["run"])
     assert document["state"] == "failed" and document["verdict"] == "failed", (
@@ -1181,13 +1111,15 @@ def test_the_pull_request_is_a_draft_of_the_registered_branch_against_the_regist
         "T44: the contract carries " + repr(machine.OPERATION_KINDS)
     )
     assert sorted(machine.OPERATION_KINDS) == [
-        "commit",
         "delete",
         "global-install",
         "open-pr",
         "push",
         "rebase",
     ], "T44: the kinds are " + repr(machine.OPERATION_KINDS)
+    assert "commit" not in machine.OPERATION_KINDS, (
+        "T44: the contract still carries the commit: " + repr(machine.OPERATION_KINDS)
+    )
     refused_merge = machine.parse_operation({"kind": "merge", "operationId": "O-1", "ref": "main"})
     assert isinstance(refused_merge, machine.Failure), "T44: the contract parsed a merge"
     assert refused_merge.code == "TOOL_REFUSED", "T44: the merge carries " + repr(refused_merge.code)
@@ -1448,52 +1380,6 @@ def test_an_execution_intent_is_reconciled_without_repeating_its_effect(run, tmp
     """atelier operation T46: an execution intent is reconciled without repeating its effect"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t46-")
-    # The commit happened while the document still carried only the intent.
-    crashed_commit = guarded_run(run, os.path.join(base, "commit"))
-    status, output, error = open_commit(run, crashed_commit)
-    assert status == 0, "T46: the commit fixture could not open: " + repr(output) + " " + repr(error)
-    status, output, error = decide(run, crashed_commit, "O-1", allowing(base, "allow-commit.json"))
-    assert status == 0, "T46: the commit fixture could not decide: " + repr(output) + " " + repr(error)
-    pending = document_of(crashed_commit["run"])["pendingOperation"]
-    assert pending["intent"] is not None and pending["result"] is None, (
-        "T46: the intent is " + repr(pending)
-    )
-    git(crashed_commit["repo"], "add", "-A")
-    git(
-        crashed_commit["repo"],
-        "-c",
-        "user.name=atelier",
-        "-c",
-        "user.email=atelier",
-        "commit",
-        "-q",
-        "-m",
-        pending["request"]["message"],
-    )
-    crashed_head = git(crashed_commit["repo"], "rev-parse", "HEAD")
-    status, output, error = execute(run, crashed_commit, request_id="O-9")
-    assert status == 0, (
-        "T46: the commit reconciliation exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    receipt = json.loads(output)
-    assert receipt["operation"]["status"] == "reconciled", (
-        "T46: the commit records " + repr(receipt["operation"])
-    )
-    document = document_of(crashed_commit["run"])
-    result = document["pendingOperation"]["result"]
-    assert result["status"] == "reconciled", "T46: the commit result is " + repr(result)
-    assert result["command"] == [], "T46: the reconciliation ran " + repr(result["command"])
-    assert git(crashed_commit["repo"], "rev-parse", "HEAD") == crashed_head, (
-        "T46: the reconciliation committed again"
-    )
-    assert git(crashed_commit["repo"], "rev-list", "--count", crashed_commit["head"] + "..HEAD") == "1", (
-        "T46: the reconciliation left a second commit"
-    )
-    assert document["repo"]["head"] == crashed_head, (
-        "T46: the registered head is " + repr(document["repo"]["head"])
-    )
-    assert document["state"] == "guarded", "T46: the reconciliation left " + repr(document["state"])
-
     # The push happened while the document still carried only the intent.
     push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
     crashed_push = verified_run(
@@ -1869,13 +1755,16 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
     base = "2" * 40
     run_dir = os.path.join(str(tmp_path), "run")
     os.makedirs(run_dir)
+    goal = goal_bytes(("src",), ("python3", "-V"))
     document = {
         "state": "verified",
         "repo": {"dir": run_dir, "branch": "run-branch", "head": head},
         "workspace": {"baseCommit": base},
+        "approvedPlanText": read_bytes(str(FIXTURES / "plan.txt")).decode("utf-8"),
+        "goalText": goal.decode("utf-8"),
         "receipts": [{"operation": {"operationId": "O-P", "kind": "push", "status": "executed"}}],
         "request": request_document(
-            "0" * 64,
+            hashlib.sha256(read_bytes(str(FIXTURES / "plan.txt"))).hexdigest(),
             base,
             ("python3", "-V"),
             ("src",),
@@ -1883,6 +1772,7 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
             "mode: tdd",
             "S12 pr-body-contract",
             "run-operation",
+            goal=goal,
         ),
     }
     answers = {
@@ -1997,17 +1887,7 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
 
     push, pull = published_operations()
     ctx = guarded_run(run, os.path.join(base, "repaired"), operations=(push, pull))
-    status, output, error = open_commit(run, ctx, request_id="C-1")
-    assert status == 0, (
-        "T148: the commit could not open: " + str(status) + " " + repr(output) + " " + repr(error)
-    )
-    status, output, error = decide(
-        run, ctx, "C-1", allowing(base, "allow-c1.json", operation_id="C-1"), request_id="C-2"
-    )
-    assert status == 0, (
-        "T148: the commit could not decide: " + str(status) + " " + repr(output) + " " + repr(error)
-    )
-    status, output, error = execute(run, ctx, request_id="C-3")
+    status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, (
         "T148: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -2035,14 +1915,15 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     assert status == 0, (
         "T148: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    manifest = os.path.join(base, "repair-manifest.json")
-    write_json(manifest, repair_document(ctx, [{"round": 1, "id": "M1"}]))
+    manifest = staged_json(
+        ctx, repair_document(ctx, [{"round": 1, "id": "M1"}]), "repair", "manifest.json"
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        str(FIXTURES / "workflow-repair-plan.md"),
+        staged_repair_plan(ctx),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -2063,27 +1944,7 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     assert status == 0, (
         "T148: the repair guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = open_commit(run, ctx, request_id="C-4")
-    assert status == 0, (
-        "T148: the repair commit could not open: "
-        + str(status)
-        + " "
-        + repr(output)
-        + " "
-        + repr(error)
-    )
-    status, output, error = decide(
-        run, ctx, "C-4", allowing(base, "allow-c4.json", operation_id="C-4"), request_id="C-5"
-    )
-    assert status == 0, (
-        "T148: the repair commit could not decide: "
-        + str(status)
-        + " "
-        + repr(output)
-        + " "
-        + repr(error)
-    )
-    status, output, error = execute(run, ctx, request_id="C-6")
+    status, output, error = commit_now(run, ctx, request_id="C-4")
     assert status == 0, (
         "T148: the repair commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -2221,7 +2082,6 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
         "T156: a guard with no check reads " + repr(evidence_text(bare_guard))
     )
 
-    commit = machine.Commit("O-1", "atelier: close the step [O-1]")
     delete = machine.Delete("O-2", ("src/a.py",))
     push = machine.Push("O-3", "origin")
     rebase = machine.Rebase("O-4", "main")
@@ -2239,14 +2099,9 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
         "diffSha256": "a" * 64,
         "checkSha256": "b" * 64,
     }
-    commit_frozen = dict(base_frozen, paths=["src/a.py", "src/b.py"])
     open_pr_frozen = dict(base_frozen, body="one body", bodySha256="c" * 64)
 
     facts = required("operation_facts")
-    assert facts(commit, commit_frozen) == (
-        "measured paths: src/a.py, src/b.py",
-        "their diff travels in the state",
-    ), "T156: the commit facts are " + repr(facts(commit, commit_frozen))
     assert facts(open_pr, open_pr_frozen) == (
         "the pull request body is the file pr-body.md",
         "and is one entry of the state diff",
@@ -2258,7 +2113,6 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
 
     operation_question = required("operation_question")
     for operation, frozen in (
-        (commit, commit_frozen),
         (delete, base_frozen),
         (push, base_frozen),
         (rebase, base_frozen),
@@ -2284,10 +2138,6 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
             "T156: the " + operation.kind + " criteria are " + repr(question.criteria)
         )
 
-    commit_text = operation_question(commit, commit_frozen, guard).instructions
-    assert "measured paths: src/a.py, src/b.py; their diff travels in the state." in commit_text, (
-        "T156: the commit question reads " + repr(commit_text)
-    )
     open_pr_text = operation_question(open_pr, open_pr_frozen, guard).instructions
     assert (
         "the pull request body is the file pr-body.md; and is one entry of the state diff."
@@ -2304,7 +2154,7 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
     )
 
     metadata = machine.operation_metadata(
-        {"runId": "run-t156", "state": "guarded"}, commit, commit_frozen, 1
+        {"runId": "run-t156", "state": "guarded"}, delete, base_frozen, 1
     )
     assert metadata["evidence"] == {"branch": BRANCH, "head": HEAD, "base": BASE}, (
         "T156: the metadata evidence is " + repr(metadata["evidence"])
@@ -2339,7 +2189,6 @@ def test_the_pull_request_body_is_one_file_of_the_projection_diff_and_the_budget
     assert len(body.encode("utf-8")) >= 2048, "T157: the body is " + str(len(body)) + " bytes"
 
     open_pr = machine.OpenPr("O-6", "the run", "pr-body.md")
-    commit = machine.Commit("O-1", "atelier: close the step [O-1]")
     document = {"runId": "run-t157", "state": "guarded"}
     frozen = {
         "state": "guarded",
@@ -2362,9 +2211,6 @@ def test_the_pull_request_body_is_one_file_of_the_projection_diff_and_the_budget
     assert machine.operation_diff(document, open_pr, missing, StubGit()) == (), (
         "T157: a missing body travelled anyway"
     )
-    assert machine.operation_diff(document, commit, frozen, StubGit()) == (
-        machine.DiffFile("src/a.py", "+one\n"),
-    ), "T157: the commit diff is " + repr(machine.operation_diff(document, commit, frozen, StubGit()))
 
     question = decision.DecisionQuestion(
         instructions="Decide the pull request.",
@@ -2419,8 +2265,15 @@ def test_every_decision_receipt_records_the_family_and_the_number_it_applied_and
             return decision.Failure("MODEL_UNAVAILABLE", "the transport was called")
 
     base = str(tmp_path)
-    ctx = guarded_run(run, base)
-    status, output, error = open_commit(run, ctx)
+    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    ctx = open_run(run, base, allowed=("src", "notes.txt"), operations=(removal,))
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, "T160: the baseline exited " + str(status) + ": " + repr(output)
+    path = os.path.join(base, "delete.json")
+    write_json(path, removal)
+    status, output, error = change(
+        run, ctx["run"], "operation-open", "--operation", path, request_id="O-1"
+    )
     assert status == 0, (
         "T160: operation-open exited " + str(status) + ": " + repr(output)
     )
@@ -2437,7 +2290,7 @@ def test_every_decision_receipt_records_the_family_and_the_number_it_applied_and
     assert evidence["threshold"] == 0.7, (
         "T160: the receipt threshold is " + repr(evidence["threshold"])
     )
-    assert evidence.get("thresholdKind") == "commit", (
+    assert evidence.get("thresholdKind") == "delete", (
         "T160: the receipt family is " + repr(evidence.get("thresholdKind"))
     )
     keys = list(evidence)
@@ -2526,7 +2379,7 @@ def test_every_decision_receipt_records_the_family_and_the_number_it_applied_and
     listed = list(document)
     assert (
         listed.index("thresholdKind") == listed.index("threshold") + 1
-        and listed.index("thresholdKind") < listed.index("labels")
+        and listed.index("thresholdKind") < listed.index("votes")
     ), "T160: the evidence document lists " + repr(listed)
 
 
@@ -2578,8 +2431,8 @@ def test_a_non_commit_operation_decides_at_its_own_family_threshold(run, tmp_pat
     assert recorded["thresholdKind"] == "delete", (
         "T164: the receipt family is " + repr(recorded["thresholdKind"])
     )
-    assert recorded["labels"] == {"O-1": "uncertain"}, (
-        "T164: the receipt labels are " + repr(recorded["labels"])
+    assert recorded["votes"] == {"O-1": {"label": "allow", "probability": 0.8}}, (
+        "T164: the receipt votes are " + repr(recorded["votes"])
     )
     assert pending["intent"] is None, "T164: the uncertain delete recorded an intent"
     assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
@@ -2647,7 +2500,7 @@ def test_a_red_check_and_a_timed_out_check_of_the_same_command_hash_to_different
 
 
 def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tmp_path, monkeypatch):
-    """atelier operation T255: the mandatory commit of a run whose check prints a different line on every run executes once"""
+    """atelier operation T255: the commit of a run whose check prints a different line on every run executes once"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t255-")
     ctx = guarded_run(
@@ -2659,28 +2512,26 @@ def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tm
             "import os, time; print('pid', os.getpid(), 'at', time.time())",
         ),
     )
-    status, output, error = open_commit(run, ctx)
+    sealed = dict(document_of(ctx["run"])["attempt"]["tree"])
+    status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, (
-        "T255: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = decide(run, ctx, "O-1", allowing(base))
-    assert status == 0, (
-        "T255: operation-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    status, output, error = execute(run, ctx)
-    assert status == 0, (
-        "T255: operation-execute exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        "T255: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     head = git(ctx["repo"], "rev-parse", "HEAD")
     assert head != ctx["head"], "T255: the commit left HEAD at " + head
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
-        "T255: the operation made more than one commit"
+        "T255: the commit made more than one commit"
     )
-    pending = document_of(ctx["run"])["pendingOperation"]
-    assert pending["result"]["status"] == "executed", "T255: the result is " + repr(pending["result"])
-    detail = pending["guard"]["checks"][2]["detail"]
-    printed = [line for line in detail.splitlines() if re.match(r"^pid \d+ at [\d.]+$", line)]
-    assert len(printed) == 1, "T255: the recorded output is " + repr(detail)
+    tree = document_of(ctx["run"])["attempt"]["tree"]
+    assert tree["checkSha256"] == sealed["checkSha256"], (
+        "T255: the printed output moved the fingerprint from "
+        + repr(sealed["checkSha256"])
+        + " to "
+        + repr(tree["checkSha256"])
+    )
+    assert tree["diffSha256"] == sealed["diffSha256"] and tree["paths"] == sealed["paths"], (
+        "T255: the tree identity moved to " + repr(tree)
+    )
 
 
 def test_complete_refuses_while_a_declared_publication_operation_is_pending(run, tmp_path, monkeypatch):
@@ -2748,36 +2599,6 @@ def test_complete_refuses_while_a_declared_publication_operation_is_pending(run,
     )
 
 
-def test_a_commit_message_that_holds_the_operation_id_without_its_marker_never_counts_as_the_commit(tmp_path):
-    """atelier operation T266: a commit message holding the operation id without its bracket marker never counts as the commit"""
-    repo = str(tmp_path / "probe-repo")
-    os.makedirs(repo)
-    git(repo, "init", "-q")
-    git(repo, "config", "user.name", "atelier")
-    git(repo, "config", "user.email", "atelier")
-    write_text(os.path.join(repo, "notes.txt"), "base\n")
-    git(repo, "add", "notes.txt")
-    git(repo, "commit", "-q", "-m", "chore: mention C-1 and the approved step [C-10] in the past")
-    base = git(repo, "rev-parse", "HEAD")
-    runner = machine.SubprocessGitRunner(repo)
-    operation = machine.Commit("C-1", "the approved step")
-    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
-    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
-    assert resolved.value == {"status": "absent", "head": None}, (
-        "T266: the substring match is " + repr(resolved.value)
-    )
-    os.makedirs(os.path.join(repo, "src"), exist_ok=True)
-    write_text(os.path.join(repo, "src", "example.py"), "def example():\n    return 1\n")
-    git(repo, "add", "src/example.py")
-    git(repo, "commit", "-q", "-m", "atelier: the approved step [C-1]")
-    head = git(repo, "rev-parse", "HEAD")
-    resolved = machine.probe_commit({}, operation, {"base": base, "paths": ["src/example.py"]}, runner)
-    assert isinstance(resolved, machine.Pass), "T266: probe_commit returned " + repr(resolved)
-    assert resolved.value["status"] == "present" and resolved.value["head"] == head, (
-        "T266: the marker commit is " + repr(resolved.value)
-    )
-
-
 def test_an_open_pr_body_file_may_not_sit_under_the_refactor_directory(run, tmp_path, monkeypatch):
     """atelier operation T277: an open-pr body file may not sit under the refactor directory"""
     operation_environment(monkeypatch)
@@ -2837,3 +2658,151 @@ def test_an_open_pr_body_file_may_not_sit_under_the_refactor_directory(run, tmp_
     assert pr_body_helpers.store_of(run_dir) == before, (
         "T277: the refused pr-body changed the run store"
     )
+
+
+def unproven_shim(base, monkeypatch):
+    """An npm stand-in whose install succeeds and whose verify probe never finds the package."""
+    directory = os.path.join(base, "npm-bin")
+    state = os.path.join(base, "npm-state")
+    os.makedirs(directory, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
+    body = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "printf \"%s\\n\" \"$*\" >> \"" + state + "/calls.log\"",
+            "if [ \"$1\" = \"install\" ]; then exit 0; fi",
+            "exit 1",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "npm")
+    write_text(shim, body)
+    os.chmod(shim, 0o755)
+    monkeypatch.setenv("PATH", directory + os.pathsep + os.environ.get("PATH", ""))
+    return state
+
+
+def test_an_unproven_post_state_is_recorded_unconfirmed_never_uncertain(run, tmp_path, monkeypatch):
+    """atelier operation T165: an operation whose post-state is not proven is recorded unconfirmed"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t165-")
+    operation = {
+        "kind": "global-install",
+        "operationId": "O-1",
+        "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+        "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+    }
+    ctx = open_run(run, base, operations=(operation,))
+    state = unproven_shim(base, monkeypatch)
+    path = os.path.join(base, "install.json")
+    write_json(path, operation)
+    status, output, error = change(
+        run, ctx["run"], "operation-open", "--operation", path, request_id="O-1"
+    )
+    assert status == 0, (
+        "T165: the install could not open: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    status, output, error = decide(run, ctx, "O-1", allowing(base, "allow-install.json"))
+    assert status == 0, (
+        "T165: the install could not decide: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    status, output, error = execute(run, ctx)
+    assert status == 0, (
+        "T165: the executed install exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["operation"]["status"] == "unconfirmed", (
+        "T165: the unproven post-state is recorded " + repr(receipt["operation"])
+    )
+    document = document_of(ctx["run"])
+    result = document["pendingOperation"]["result"]
+    assert result["status"] == "unconfirmed", "T165: the result reads " + repr(result)
+    assert result["probe"] == "absent", "T165: the post-state probe reads " + repr(result)
+    statuses = [
+        receipt["operation"]["status"]
+        for receipt in document["receipts"]
+        if isinstance(receipt.get("operation"), dict)
+    ]
+    assert "uncertain" not in statuses, "T165: the receipt statuses read " + repr(statuses)
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    assert [line for line in calls if line.startswith("install")] == [
+        "install --global example-tool@1.2.3 --ignore-scripts"
+    ], "T165: the tool ran " + repr(calls)
+
+
+def test_the_commit_asks_no_model_and_ends_with_its_marker(run, tmp_path, monkeypatch):
+    """atelier operation T19: the commit asks no model and ends with its marker"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t19-")
+    ctx = guarded_run(run, base)
+    for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    spent = document_of(ctx["run"])["attempts"]["decision"]
+    status, output, error = commit_now(run, ctx, request_id="C-1")
+    assert status == 0, "T19: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["decision"] is None, "T19: the commit carries the decision " + repr(
+        receipt["decision"]
+    )
+    subject = git(ctx["repo"], "log", "-1", "--format=%s")
+    assert subject == "atelier: step 1 Close the kernel vocabulary and the shapes the run parses [C-1]", (
+        "T19: the subject is " + repr(subject)
+    )
+    assert subject.endswith(" [C-1]"), "T19: the subject is " + repr(subject)
+    assert document_of(ctx["run"])["attempts"]["decision"] == spent, (
+        "T19: the commit spent a decision: the run holds "
+        + repr(document_of(ctx["run"])["attempts"]["decision"])
+        + " and it held "
+        + repr(spent)
+    )
+
+
+def test_a_commit_after_the_tree_moved_is_refused(run, tmp_path, monkeypatch):
+    """atelier operation T20: a commit after the tree moved is refused"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t20-")
+    ctx = guarded_run(run, base)
+    with open(os.path.join(ctx["repo"], "src", "late.py"), "w", encoding="utf-8") as handle:
+        handle.write("def late():\n    return 2\n")
+    status, output, error = commit_now(run, ctx, request_id="C-1")
+    assert status == 1, "T20: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert code_of(output) == "WORKSPACE_MISMATCH", "T20: the moved tree carries " + repr(
+        code_of(output)
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T20: the commit moved HEAD anyway"
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "0", (
+        "T20: the refused commit left commits behind"
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T20: the refused commit left " + repr(document["state"])
+    assert document["attempt"]["commitReceipt"] is None, (
+        "T20: the refused commit registered " + repr(document["attempt"]["commitReceipt"])
+    )
+
+
+def test_the_operation_contract_no_longer_commits(run, tmp_path, monkeypatch):
+    """atelier operation T21: the operation contract no longer commits"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t21-")
+    ctx = guarded_run(run, base)
+    revision = revision_of(ctx["run"])
+    status, output, error = open_commit(run, ctx)
+    assert status == 2, "T21: operation-open --kind commit exited " + str(status) + ": " + repr(
+        output
+    ) + " " + repr(error)
+    assert document_of(ctx["run"])["revision"] == revision, (
+        "T21: the refused opening left revision " + repr(document_of(ctx["run"])["revision"])
+    )
+    assert document_of(ctx["run"])["pendingOperation"] is None, (
+        "T21: the refused opening registered " + repr(document_of(ctx["run"])["pendingOperation"])
+    )
+    path = os.path.join(base, "commit.json")
+    write_json(path, {"kind": "commit", "operationId": "O-1", "message": "the approved step"})
+    status, output, error = change(
+        run, ctx["run"], "operation-open", "--operation", path, request_id="O-2"
+    )
+    assert status == 1, "T21: the commit operation exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "TOOL_REFUSED", "T21: the commit operation carries " + repr(
+        code_of(output)
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T21: the refused commit moved HEAD"

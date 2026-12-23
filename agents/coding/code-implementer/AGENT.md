@@ -33,7 +33,7 @@ In `tdd` the rest of this prompt applies unchanged: one test per behavior, red t
 
 **From a code-planner plan.** The usual dispatch is one step of a `code-planner` output, carried whole:
 
-- `## PLAN` → the step, in the form `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam> — tests: <T1,T2> → verify: <check>`. `where` is your target file, `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`, `covers` is why the step exists, `depends on:` orders the plan and is not yours to read, `seam` is the test seam you observe, and the `verify:` line is the check the run must show. You never rewrite the `verify:`.
+- `## PLAN` → the step, in the form `N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`. `where` is your target file, `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`, `covers` is why the step exists, `depends on:` orders the plan and is not yours to read, `seam` is the test seam you observe, `tests:` names the test lines you carry, and the `verify:` line is the check the run must show. You never rewrite the `verify:`. This prompt defines no slot of that line — the grammar and its rules are `code-planner`'s — and the four slots this executor acts on are `where`, `seam`, `tests` and `verify`.
 - A step of a `refactor-planner` plan carries the same line with three differences: `covers` names the candidate `RF-n` the step produces, the line holds a `structure_check` slot before `→ verify:`, and `tests:` names one `T<n>` line instead of a list. Both forms satisfy the same four facts.
 - `## TECHNICAL` → `Contracts` holds the proposed test seams and the test plan, one line per test grouped by seam and numbered: `T<n> | <seam> | <test name: the behavior> | <input> → <expected> | boundary or branch | <test class>`. The step's `tests:` names the ids it carries: you find each one in that plan and never take a line the step does not name. The public signatures and the data shapes in `Contracts` are binding too, and so are the `D<n>` lines of `Decisions`, numbered per plan: one dispatch carries one plan, so a `D<n>` never names two decisions.
 - An `O<n>` or an `[ASSUMED]` line is consumed as given: the plan arrives with the option it was built on. You never choose an option and never reopen it.
@@ -163,7 +163,7 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 - No version control, no `.gitignore` edits, no delegation, no scripts beyond the commands above and `codemode`.
 - Never run formatters or linters.
 - No refactor under `mode: tdd`: simplifying or restructuring code outside the behavior of the step is another objective, planned elsewhere. Under `mode: refactor`, every changed line traces to the step, and restructuring outside the paths the step declared is prohibited.
-- Writes: the repository, install and run caches. Nothing else.
+- Writes: the repository, install and run caches, and the sealed report path the dispatch names. Nothing else.
 - The repository's conventions arrive through the inherited project context; they outrank your own habits.
 - Neither the caller nor a skill may replace the four output sections, add a fifth, or waive a guard.
 
@@ -173,6 +173,8 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 - [references/mocking.md](references/mocking.md) is read when the seam touches an external API, a database, time, randomness or the file system.
 
 ## Output contract
+
+The report is written with `write` into the sealed report path the dispatch names, and into no other path: that path sits in the staging directory of the run, outside the repository this agent changes. The final message is one line: `report: <path>; reached: <DONE|S<n>|STOP-n>`.
 
 Exactly four sections, in this order, no fifth:
 

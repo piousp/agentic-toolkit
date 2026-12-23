@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "runId": "run-fixture",
   "approvedPlan": {
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -7,30 +7,10 @@
   },
   "steps": [
     {
-      "number": 1,
-      "ticket": {
-        "id": "T-1",
-        "title": "kernel",
-        "objective": "close the kernel vocabulary",
-        "testIntent": "a path outside the repository is refused",
-        "allowedPaths": [
-          "skills/coding/pablo-atelier/scripts"
-        ],
-        "contextPaths": [],
-        "check": {
-          "argv": [
-            "python3",
-            "-m",
-            "pytest",
-            "tests/atelier",
-            "-q"
-          ],
-          "cwd": ".",
-          "timeoutMs": 300000
-        }
-      },
-      "dispatch": "mode: tdd",
-      "seam": "S1 goal-projection"
+      "allowedPaths": [
+        "skills/coding/pablo-atelier/scripts"
+      ],
+      "contextPaths": []
     }
   ],
   "workspace": {

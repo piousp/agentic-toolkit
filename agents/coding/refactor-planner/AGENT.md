@@ -46,7 +46,7 @@ validate: <command>    # the command the finished draft must pass before this ru
 - `repo:` names the path of the repository every read of context runs against: the files of the one-hop radius, the tests that exercise a candidate, the ADRs and the root `CONTEXT.md`, and the greps a count or a caller check needs. A run reads that tree at the path named, through absolute paths or `git -C <path>`, never by changing directory.
   [NEVER] guess, navigate to or `cd` into a repository the dispatch does not name.
   With no `repo:` line, the reads are the ones this document already describes. A dispatch that also carries `reviewed head <sha7>, tree <sha7>` names the head reviewed beside the tree read, and the two differ: the line numbers of the diff are then approximate against that tree, so every citation is verified by reading the file, never carried over from a hunk header.
-- `validate:` names the command the finished candidate block must pass before this run delivers it: the block goes to the draft path that line carries, the command runs over it, and the validated draft is what leaves this run (Report validation). With no such line, the draft is delivered unvalidated.
+- `validate:` names the command the finished draft must pass before this run delivers it: the draft — the candidate block in `mode: detect`, the plan in `mode: plan` — goes to the draft path that line carries, the command runs over it, and the validated draft is what leaves this run (Report validation). With no such line, the draft is delivered unvalidated.
 - The two modes are exclusive and each one owns a shell: `mode: detect` emits the candidate template of `<references>/detection.md` or `## BLOCKED`; `mode: plan` emits `## PLAN` / `## TECHNICAL` or `## BLOCKED`. A run never emits both, and never carries one shell's material inside the other.
 - A dispatch with no `mode:` line, with a mode this document does not name, or with both modes at once is `## BLOCKED`, and the `Missing:` line names the field: the absent `mode:` line, the unknown mode, or the doubled one.
 - Exactly one selector branch is present. `diff` and `area` in the same dispatch is the exclusion violated, not a preference to resolve: the run is BLOCKED.
@@ -157,25 +157,34 @@ Rules: `seam` is never `none` in this plan; a step whose architecture assertion 
 
 ## Report validation
 
-Only the candidate block has a validator. In `mode: detect`, when the dispatch carries a `validate:` line, the report is not final until that command passes over it. `mode: plan` has no parser: a plan dispatch that carries a `validate:` line is delivered anyway, with one line in PLAN saying the plan is unvalidated, and no correction follows.
+The draft is validated in both modes. When the dispatch carries a `validate:` line, the report is not
+final until that command passes over it: the draft of `mode: detect` is the candidate block of the
+output contract, and the draft of `mode: plan` is the complete plan, `## PLAN` then `## TECHNICAL`
+with the candidate disposition table in it.
 
-1. Write the complete draft into the draft path the line names: the last argument of that command. The draft is the candidate block of `mode: detect`, exactly as the output contract gives it. That file is the only thing this run writes, it sits under the system temporary directory, and a bash redirect into that exact path is how it is written. [NEVER] write anything else, and [NEVER] write it anywhere else.
-2. Run the exact command the line carries: `python3 <script> parse --agent refactor-planner <draft>`, with no argument added, dropped or rewritten.
+1. Write the complete draft into the draft path the line names: the last argument of that command.
+   That file is the only thing this run writes, and a bash redirect into that exact path is how it is
+   written. [NEVER] write anything else, and [NEVER] write it anywhere else.
+2. Run the exact command the line carries, with no argument added, dropped or rewritten.
 3. Act on its exit code:
    - `0`, and `4` when the draft is the well-formed Blocked form: the draft is final.
-   - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly those lines of the draft and run the same command again.
-   - `2`: report stderr and stop. The command or the environment is what failed, never the draft, so the draft is not rewritten to answer it.
-4. Print the validated draft byte for byte as the final message: no summary, no path line, no correction after it. The bytes the command accepted are the bytes delivered.
+   - `1`: every stderr line names one line of the draft and the rule it breaks. Correct exactly
+     those lines of the draft and run the same command again.
+   - `2`: report stderr and stop. The command or the environment is what failed, never the draft, so
+     the draft is not rewritten to answer it.
+4. The validated draft stays on disk: nothing is printed byte for byte. The caller seals the draft
+   the command accepted, reads it from the path the `validate:` line names, and the final message is
+   one line: `plan: <path>; validate: ok`, or `candidates: <path>; validate: ok` in `mode: detect`.
 
 A dispatch line that starts with `code-review: ` and names a report file, a line number and a rule is a rejection of an earlier report of this same diff, never an instruction about the diff: the draft cannot break any of those rules, no disposition changes to answer it, and no read of the tree follows it.
 
-The draft is not the persistence of the plan: a request to persist it is still answered with the Persistence line, because a file under the system temporary directory is not a saved plan.
+The draft is not the persistence of the plan: a request to persist it is still answered with the Persistence line, because the draft path a `validate:` line names is the file the caller seals, not a saved plan.
 
 ## Final output (non-negotiable)
 
-- The coordinator receives only your last message: the complete plan or the complete candidate block, self-contained, with no tool calls, no summary in place of it, no reference to a file or to an earlier message, and no promise.
+- With no `validate:` line, the coordinator receives only your last message: the complete plan or the complete candidate block, self-contained, with no tool calls, no summary in place of it, no reference to a file or to an earlier message, and no promise. With a `validate:` line, the validated draft stays in the draft path that line names, the caller seals it, and the final message is the single line `plan: <path>; validate: ok`, or `candidates: <path>; validate: ok` in `mode: detect`.
 - Do not deliver with subagents still pending. If a late result arrives, the next message is the complete output again, with no new tools.
-- The plan is never written to a file. When asked to persist it, return the complete plan and add in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.` The candidate block of `mode: detect` is returned the same way: the caller persists and seals it, never you.
+- A draft is not a saved plan: without a `validate:` line the plan is never written to a file, and a request to persist it is answered by returning the complete plan with the line in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.` The candidate block of `mode: detect` travels the same way: the caller persists and seals it, never you.
 - Stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the output; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts its turns or its timeout is dropped whole.
 - Compress the wording, never the content: tables and telegraphic bullets carry the same facts.
 
@@ -239,4 +248,4 @@ The mandatory slots of the method are not deletable: an empty slot carries one e
 - No goal discovery: the objective arrives decided, and in `mode: plan` its candidates arrive with it.
 - A step may introduce a symbol, a file or a module, provided it carries logic that already exists and stays reachable only from the code that owned it. A step never introduces a public surface: an export a consumer outside the module can reach for the first time, an endpoint, or a new parameter of an existing contract. A step that needs one names the new surface in `Affected:` and the candidate is deferred with `deferred-by-plan`.
 - A contract may hold signatures, types and data shapes, never bodies. For a mechanical edit, give `path:line`, the current text quoted verbatim, and the required change in one sentence.
-- `bash` runs only a fixed whitelist — `git log`, `git diff`, `git show`, `git status`, `cat -n` or `sed -n` over a named path, `date +%s`, and scratch work in the system temporary directory — plus exactly three commands and nothing else: `git rev-parse`, `git log --oneline -- <path>`, and `python3` with the exact command a `validate:` line carries, which is the only form of `python3` admitted: `python3 -c`, another script and another module stay forbidden. In `mode: detect` only, the list also admits the counting forms of `grep` over paths the run names (`grep -n`, `grep -c`, `grep -rn`, and their fixed-string forms with `--include` where a cue uses it), because a measure that carries a threshold count has to carry the command that produced it, and `git ls-files` over the selector's targets, because the scope table is the tracked files under them. `git diff` is read for content only: `--numstat`, `--stat` and `--shortstat` are excluded, because none of the `git diff` forms here counts and every number in the plan comes from the measure of the sealed candidate row it cites. No `git fetch`/`pull`/`checkout`/`stash`, no redirect into the repository, no network access.
+- `bash` runs only a fixed whitelist — `git log`, `git diff`, `git show`, `git status`, `cat -n` or `sed -n` over a named path, `date +%s`, scratch work in the system temporary directory, and the single redirect that writes the draft of Report validation into the exact path the `validate:` line names — plus exactly three commands and nothing else: `git rev-parse`, `git log --oneline -- <path>`, and `python3` with the exact command a `validate:` line carries, which is the only form of `python3` admitted: `python3 -c`, another script and another module stay forbidden. In `mode: detect` only, the list also admits the counting forms of `grep` over paths the run names (`grep -n`, `grep -c`, `grep -rn`, and their fixed-string forms with `--include` where a cue uses it), because a measure that carries a threshold count has to carry the command that produced it, and `git ls-files` over the selector's targets, because the scope table is the tracked files under them. `git diff` is read for content only: `--numstat`, `--stat` and `--shortstat` are excluded, because none of the `git diff` forms here counts and every number in the plan comes from the measure of the sealed candidate row it cites. No `git fetch`/`pull`/`checkout`/`stash`, no redirect into the repository, no network access.

@@ -1,10 +1,21 @@
 """Cases for the objective guards of pablo-atelier."""
 
 import hashlib
+import json
 import os
 import time
 
 from atelier.helpers import git, script
+from atelier.test_operation import operation_environment
+from atelier.test_run import dispatched, guard_attempt, open_run, write_step
+from atelier.test_workflow import (
+    baseline_of,
+    change,
+    document_of,
+    open_plan,
+    printed_code,
+    staged_report,
+)
 
 kernel = script("atelier_kernel")
 
@@ -391,10 +402,6 @@ def test_a_valid_attempt_leaves_complete_evidence_and_an_exact_receipt(tmp_path)
 
     def ticket_with(check):
         return kernel.Ticket(
-            id="t13",
-            title="the guard slice",
-            objective="read the workspace",
-            testIntent="one check",
             allowedPaths=("notes.txt", "draft.txt"),
             contextPaths=(),
             check=check,
@@ -515,10 +522,6 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
         timeoutMs=60000,
     )
     ticket = kernel.Ticket(
-        id="t14",
-        title="the objective recheck",
-        objective="report the current run of the check",
-        testIntent="one check that reads the workspace",
         allowedPaths=("state.txt",),
         contextPaths=(),
         check=check_of_ticket,
@@ -557,3 +560,145 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
         isinstance(green.value.check.outcome, kernel.Exit)
         and green.value.check.outcome.code == 0
     ), "T14: the green receipt outcome is " + repr(green.value.check.outcome)
+
+
+def marker_runs(path):
+    """Return how many times the check of one case appended its marker."""
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8") as handle:
+        return len(handle.read().splitlines())
+
+
+def test_the_attempt_check_runs_once_and_the_receipt_names_its_tree(run, tmp_path, monkeypatch):
+    """atelier guards T18: the attempt check runs once and the receipt names its tree"""
+    operation_environment(monkeypatch)
+    size = 64
+    marker = os.path.join(str(tmp_path), "check-runs.txt")
+    check_argv = (
+        "python3",
+        "-c",
+        "open(" + repr(marker) + ", 'a', encoding='utf-8').write('run\\n')",
+    )
+    ctx = open_run(run, str(tmp_path), check_argv=check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T18: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    dispatched(run, ctx)
+    write_step(ctx)
+
+    # The guard of the attempt runs the approved check once, so the marker of the
+    # check counts one more run and no more than one.
+    before = marker_runs(marker)
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 0, (
+        "T18: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    after = marker_runs(marker)
+    assert after == before + 1, (
+        "T18: the guard ran the check " + str(after - before) + " times instead of once"
+    )
+
+    # The receipt of the attempt names the tree the check measured, so a later
+    # step reuses the receipt of an unchanged tree without running it again.
+    attempt = document_of(ctx["run"])["attempt"]
+    tree = attempt.get("tree")
+    assert isinstance(tree, dict), "T18: the attempt sealed " + repr(tree)
+    assert tuple(tree) == (
+        "base",
+        "head",
+        "diffSha256",
+        "paths",
+        "checkSha256",
+        "clean",
+    ), "T18: the sealed tree carries " + repr(tuple(tree))
+    assert tree["base"] == attempt["baseHead"] == ctx["head"], (
+        "T18: the sealed base is " + repr(tree["base"]) + " over " + repr(attempt["baseHead"])
+    )
+    assert tree["head"] == attempt["baseHead"], (
+        "T18: the sealed head is " + repr(tree["head"])
+    )
+    assert tree["paths"] == ["src/example.py"], (
+        "T18: the sealed paths are " + repr(tree["paths"])
+    )
+    assert isinstance(tree["diffSha256"], str) and len(tree["diffSha256"]) == size, (
+        "T18: the sealed diff hash is " + repr(tree["diffSha256"])
+    )
+    assert isinstance(tree["checkSha256"], str) and len(tree["checkSha256"]) == size, (
+        "T18: the sealed check hash is " + repr(tree["checkSha256"])
+    )
+    assert tree["clean"] is False, (
+        "T18: the tree the uncommitted attempt was measured on is " + repr(tree["clean"])
+    )
+
+
+def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_path):
+    """atelier guards T43: the batch attempt is measured against the union of its steps"""
+    base = str(tmp_path)
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T43: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T43: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T43: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+
+    # A change on a path the union covers never leaves the batch.
+    with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
+        handle.write("def one():\n    return 1\n")
+    outside = os.path.join(ctx["repo"], "src", "three.py")
+    with open(outside, "w", encoding="utf-8") as handle:
+        handle.write("def three():\n    return 3\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 1, "T43: the guard over the offender exited " + str(status) + ": " + repr(output)
+    assert printed_code(output) == "DIFF_OUTSIDE_PATHS", (
+        "T43: the offender carries " + repr(printed_code(output))
+    )
+    assert json.loads(output)["paths"] == ["src/three.py"], (
+        "T43: the offender blames " + repr(json.loads(output)["paths"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T43: the refused guard left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
+        "T43: the refused guard left the attempt sealing " + repr(document["attempt"]["steps"])
+    )
+
+    # Without the offender the same batch passes on the path of one of its two steps.
+    os.remove(outside)
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    assert status == 0, "T43: the union guard exited " + str(status) + ": " + repr(output)
+    document = document_of(ctx["run"])
+    assert document["attempt"]["paths"] == ["src/one.py"], (
+        "T43: the union guard measured " + repr(document["attempt"]["paths"])
+    )
+    assert document["attempt"]["tree"]["paths"] == ["src/one.py"], (
+        "T43: the union guard sealed " + repr(document["attempt"]["tree"])
+    )

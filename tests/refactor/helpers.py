@@ -13,9 +13,9 @@ FIXTURES = FIX / "pablo-refactor"
 STATE_FILE = "refactor-state.json"
 CONVENTIONS = FIXTURES / "conventions.json"
 DIFF_FILE = FIXTURES / "diff.patch"
-CANDIDATES = FIXTURES / "candidates.json"
+CANDIDATES = FIXTURES / "candidates.md"
 SELECTION = FIXTURES / "selection.json"
-DISPOSITIONS = FIXTURES / "dispositions.json"
+PLAN = FIXTURES / "plan.md"
 
 
 def machine(run, artifacts, *args, cwd=None):
@@ -73,9 +73,9 @@ def select(run, artifacts, selection):
     return machine(run, artifacts, "select", "--selection", selection)
 
 
-def plan(run, artifacts, dispositions):
-    """Run plan over one dispositions document."""
-    return machine(run, artifacts, "plan", "--dispositions", dispositions)
+def plan(run, artifacts, plan_file):
+    """Run plan over one plan document."""
+    return machine(run, artifacts, "plan", "--plan", plan_file)
 
 
 def seeded(run, artifacts, candidates=CANDIDATES):

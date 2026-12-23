@@ -151,8 +151,13 @@ def test_the_projection_is_canonical_and_carries_no_credential(monkeypatch):
         assert "ATELIER_DECISION" not in text, (
             "T21: " + carrier + " carries an environment name: " + repr(text)
         )
-    assert outcome.evidence.labels == {"q1": "allow", "q2": "deny"}, (
-        "T21: the labels are " + repr(outcome.evidence.labels)
+    assert {
+        question_id: vote.as_document() for question_id, vote in outcome.evidence.votes.items()
+    } == {
+        "q1": {"label": "allow", "probability": 0.9},
+        "q2": {"label": "deny", "probability": 0.9},
+    }, (
+        "T21: the votes are " + repr(outcome.evidence.votes)
     )
 
 
@@ -635,7 +640,11 @@ def test_the_state_carries_metadata_and_diff_only_and_the_questions_travel_once(
         "T155: the over-budget metadata was projected anyway: " + repr(stopped)
     )
     assert stopped.code == "EVIDENCE_TOO_LARGE", "T155: the rejection is " + repr(stopped.code)
-    assert stopped.detail == "the fixed metadata alone is " + str(fixed) + " bytes, the budget is 1 bytes", (
+    assert stopped.detail == (
+        "the fixed metadata alone is "
+        + str(fixed)
+        + " bytes, the budget is 1 bytes: reduce the evidence and repeat the same pass"
+    ), (
         "T155: the refusal detail is " + repr(stopped.detail)
     )
 
@@ -680,7 +689,9 @@ def test_a_question_over_the_pass_budget_is_refused_before_any_call():
         "T162: the first pass cut " + repr(projected.value.record.omittedFiles)
     )
 
-    second = machine.second_pass_question(first, ("src/a.py",), {"src/a.py": patch})
+    second = decision.DecisionQuestion(
+        instructions=first.instructions + " " + "x" * 4000, criteria=criteria
+    )
     document = {
         "q1": {
             "type": "choice",
@@ -703,7 +714,11 @@ def test_a_question_over_the_pass_budget_is_refused_before_any_call():
     assert refused.code == "EVIDENCE_TOO_LARGE", (
         "T162: the question refusal carries " + repr(refused.code)
     )
-    assert refused.detail == "the questions alone are " + str(size) + " bytes, the budget is 1024 bytes", (
+    assert refused.detail == (
+        "the questions alone are "
+        + str(size)
+        + " bytes, the budget is 1024 bytes: reduce the evidence and repeat the same pass"
+    ), (
         "T162: the question refusal detail is " + repr(refused.detail)
     )
 

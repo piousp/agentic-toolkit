@@ -71,9 +71,13 @@ def prompt_problems(check):
         if check == "validation-section":
             if body is None:
                 found.append(f"{agent}: no ## Report validation section")
-            elif "parse --agent" not in body or "byte for byte" not in body:
+            elif (
+                "parse --agent" not in body
+                or "report: <draft path>; validate: ok" not in body
+                or "validate: declined" not in body
+            ):
                 found.append(
-                    f"{agent}: the section names neither the validation command nor the byte-for-byte delivery"
+                    f"{agent}: the section names neither the validation command nor the one-line report delivery"
                 )
         elif check == "validation-order":
             if body is None:
@@ -170,7 +174,7 @@ def document_problems(check):
             "the file the agent wrote at the path its dispatch names in `validate:`",
             "say so in one line to the user and keep the validated draft",
             "A dispatch with no `validate:` line has no draft",
-            "its final message is saved byte for byte",
+            "one line naming that path and the validator's result, never a copy of the draft",
         ):
             if needle not in skill:
                 found.append(f"SKILL.md: does not name '{needle}'")

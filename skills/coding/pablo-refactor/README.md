@@ -2,9 +2,9 @@
 
 The driver of one refactor cycle. It declares a scope, seals it, has the refactor candidates in that
 scope detected, records which of them the decision seat selected for planning, and closes the plan.
-The plan comes back in the conversation; the script writes a single state file, and the driver also
-keeps, in the artifact directory, the documents each state needs: the diff, the conventions, the
-candidate block, the partition and the disposition manifest.
+The script writes a single state file, and the artifact directory also holds the documents each state
+needs: the diff and the conventions the caller writes, the candidate block and the plan the agent
+writes as validated drafts, and the partition the decision seat decided.
 
 The work of finding candidates and the work of planning from them belong to
 [`refactor-planner`](../../../agents/coding/refactor-planner/README.md), which runs in two modes.
@@ -64,7 +64,8 @@ each one prints its message and exits `1`, and no state changes.
 | `plan` from `plan`, after the cycle closed | `refactor-machine: illegal transition: plan runs only from select, the machine is in plan` | 1 |
 | `freeze` with both selector branches at once | `refactor-machine: the exclusion is violated: pass exactly one selector branch, diff or area` | 1 |
 | `freeze` without one of the four `conventions` facts | `refactor-machine: conventions is missing the fact: <fact>` | 1 |
-| `plan` whose disposition rows do not match the registered selection or the sealed block | `refactor-machine: coverage mismatch: <the row and the way it disagrees>` | 1 |
+| `plan` whose disposition rows do not match the registered selection or the sealed block | `refactor-machine: coverage mismatch: <the row and the way it disagrees>`, `refactor-machine: disposition for <id> is neither dispatched nor deferred` | 1 |
+| `detect` over a candidate row that carries no id, no category or no evidence, an id that is not `RF-<n>`, a priority other than `P1`, `P2` or `P3`, or an id the block already gave | `refactor-machine: candidates[<n>] ...`, `refactor-machine: candidate id <id> appears twice` | 1 |
 | any transition whose input cannot be read or parsed | `refactor-machine: cannot read <path>`, `refactor-machine: invalid JSON in <path>`, `refactor-machine: cannot parse the state file <path>` | 2 |
 
 Exit `0` is the accepted transition. `1` is a violated guard and `2` an invocation or an environment
@@ -92,17 +93,21 @@ The artifact directory is the session directory, resolved once with
    Leaves `refactor-state.json` in state `freeze`, holding the selector, its `sealed` digest and the
    `conventions`, and prints that digest.
 
-2. **Detect.** Dispatch `refactor-planner` in `mode: detect` with the sealed scope, and transcribe
-   every `RF-n` row of the answer into `<artifacts-dir>/refactor-candidates.json`, id, category,
-   priority and evidence verbatim.
+2. **Detect.** Dispatch `refactor-planner` in `mode: detect` with the sealed scope, and a
+   `validate:` line whose last argument is `<artifacts-dir>/refactor-candidates.md`. The agent writes
+   the complete candidate block there, corrects the lines the command's exit `1` names until it
+   passes, and answers with the single line `candidates: <path>; validate: ok`. There is no row to
+   transcribe: the block is read as it stands.
 
    ```bash
    python3 scripts/refactor_machine.py <artifacts-dir> detect \
-     --candidates <artifacts-dir>/refactor-candidates.json
+     --candidates <artifacts-dir>/refactor-candidates.md
    ```
 
-   Leaves the state in `detect`, holding the candidate block and its `candidates_seal`. An empty
-   block is accepted and closes nothing: the cycle still walks on.
+   The machine reads the `RF-n` rows, their category, their priority and their evidence off the
+   block, validates them and seals its bytes; the digest it prints is the `candidates_seal`. Leaves
+   the state in `detect`, holding the candidate block and its seal. An empty block is accepted and
+   closes nothing: the cycle still walks on.
 
 3. **Select.** Ask the decision seat, one `allow`/`deny` question per sealed candidate row under the
    threshold family `refactor`, and write both halves of the partition its labels spell into
@@ -118,41 +123,47 @@ The artifact directory is the session directory, resolved once with
    `select` runs from `detect` and from `select`.
 
 4. **Plan.** Dispatch `refactor-planner` in `mode: plan` with the sealed scope, the selected
-   candidates and the `conventions` that `status --json` returns. Extract its disposition manifest
-   into `<artifacts-dir>/refactor-dispositions.json`, one row per selected candidate, carrying the id,
-   category and priority copied from the seal and its disposition.
+   candidates and the `conventions` that `status --json` returns, and a `validate:` line whose last
+   argument is `<artifacts-dir>/refactor-plan.md`. The agent writes the complete plan there,
+   `## PLAN` then `## TECHNICAL` with the candidate disposition table, corrects it until the command
+   passes, and answers with the single line `plan: <path>; validate: ok`. There is no manifest to
+   extract: the machine reads the disposition of every selected candidate off that table.
 
    ```bash
    python3 scripts/refactor_machine.py <artifacts-dir> plan \
-     --dispositions <artifacts-dir>/refactor-dispositions.json
+     --plan <artifacts-dir>/refactor-plan.md
    ```
 
    Leaves the state in `plan`, holding the dispositions, with coverage exact: every selected
-   candidate has one row, and no unselected candidate has any. Then the plan is returned to the user
-   verbatim. It is not a file.
+   candidate has one row, and no unselected candidate has any. The validated plan file is the plan
+   the cycle closes.
 
 `status` reads the position at any point, and `status --json` prints the whole document, which is
 also how a plan dispatch receives the `conventions` sealed at the freeze.
 
 ## What it produces
 
-- One consolidated `refactor-planner` plan in the conversation: the disposition per candidate, the
-  ordered steps with their `where:`, their seam, their test line and their `verify:`, and the open
-  questions and assumptions the plan carries. This is the deliverable, and it is returned whole.
+- One consolidated `refactor-planner` plan, the validated draft in `<artifacts-dir>/refactor-plan.md`:
+  the disposition per candidate, the ordered steps with their `where:`, their seam, their test line
+  and their `verify:`, and the open questions and assumptions the plan carries. This is the
+  deliverable, and the machine closes the cycle on it.
 - One `refactor-state.json` per cycle, the record of four accepted transitions over one scope.
 - The input documents the cycle needed, in the artifact directory, so a later reader can see what
-  was sealed and what was partitioned.
+  was sealed and what was partitioned: the diff, the conventions, the validated candidate block,
+  the plan and the partition.
 
 ## What it never does
 
 - It never detects, plans, measures or applies a refactor. Those are the agent's runs and the
-  executor's runs; the driver seals inputs, records transitions and relays outputs.
+  executor's runs; the driver seals the drafts a validator accepted and records transitions.
 - It never dispatches the agent before the transition that opens its run is registered.
 - It never picks a candidate itself, and never reads a presented block as an accepted one.
 - It never restates the detection law or the planning law: no category rows, no thresholds, no
   filter rows, no plan steps, no seams are written here, because a second copy of a law goes stale
   the first time the law changes.
-- It never writes the plan anywhere, and never edits the state file by hand.
+- It never writes the candidate block or the plan: each dispatch's `validate:` line names the draft
+  path the agent writes, and the driver seals the bytes of that file once the command accepted it.
+  The state file is the script's, and no hand edit reaches it.
 - It never walks back. `plan` is terminal, `detect` runs only from `freeze`, and a scope that turned
   out wrong is a new cycle in a clean directory, not a transition out of the one recorded.
 
@@ -164,10 +175,10 @@ also how a plan dispatch receives the `conventions` sealed at the freeze.
   changes after the freeze is a different scope, and the digest is what makes that visible.
 - Reusing one artifact directory for a second cycle and clearing the state file by hand. The file is
   the record; archiving it is what lets `freeze` start again.
-- Transcribing the candidate block into shape, tidying a category or a priority along the way. The
-  seal covers the text, and a disposition row that disagrees with it is refused at `plan`.
+- Editing the candidate block or the plan after its dispatch validated it. The seal covers the
+  bytes the file holds, and a row that disagrees with it is refused at `detect` or at `plan`.
 - Sending the whole candidate block to the planning dispatch instead of the selected half. The
   disposition rows are checked against the registered selection, not against what the plan happened
   to answer.
-- Asking the plan for a file, or asking this cycle to apply what it planned. The plan has one home,
-  the conversation, and the applying pass is a different artifact.
+- Asking this cycle to apply what it planned. The plan has one home,
+  `<artifacts-dir>/refactor-plan.md`, and the applying pass is a different artifact.

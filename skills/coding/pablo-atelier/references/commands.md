@@ -1,0 +1,65 @@
+# Commands and exit codes
+
+`M` stands for `python3 scripts/atelier_machine.py <run-dir>`. `G` stands for
+`python3 scripts/atelier_goal.py`, which takes no run directory and never writes.
+
+Every writer command carries `--request-id ID --expected-revision N`, where `N` is the
+`revision` the last read printed; `init` starts from `0`. The request id is the run's
+idempotency key: a repeated id with the same payload returns the receipt it already has
+and writes nothing, and the same id with another payload is `REQUEST_ID_CONFLICT`. `M
+status` is a reader, and `M pr-body` writes the body file beside the run without a
+receipt or a revision move, so neither takes the writer flags.
+
+## Commands
+
+| Command | What it asks for |
+|---|---|
+| `G plan-dispatch --goal FILE` | print the offline dispatch the coordinator hands to `code-planner` from `goal.md`; never writes |
+| `M status [--json]` | read the state or the whole validated document; never writes. `M status --json` returns the sealed dispatch, review and pending operation |
+| `M init --repo DIR --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan, the goal and the schema-3 manifest; derive steps from the plan block, freeze `config.json` |
+| `M baseline` | run the approved check on the clean base and record its receipt, once coverage of the plan by the goal is sealed |
+| `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
+| `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
+| `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch, and print its dispatch verbatim |
+| `M implement-record --step N [--report FILE]` | seal a closed S7 report for open step N; the flag defaults to `<run-dir>/staging/step-<N>/report.md` |
+| `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
+| `M commit [--step N]` | commit the measured paths of the guarded attempt without a model; `--step` names one step of a multi-step batch |
+| `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/` and its staged paths |
+| `M refactor-detect [--candidates FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json`; an empty block closes the stage |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
+| `M refactor-plan [--plan FILE] [--manifest FILE]` | seal the refactor plan and optional manifest from their staged paths; with a manifest dispatch one attempt of kind `refactor`, without one close the stage |
+| `M review-start` | seal the round, head, objective and output directory of the next review after all steps are committed and the refactor stage is closed |
+| `M review-record --work DIR` | validate freshness and record the gate of that review |
+| `M repair-open` | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
+| `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left |
+| `M repair-record --reports DIR` | seal exactly one closed report per step the repair plan sealed |
+| `M fix-start [--manifest FILE]` | seal the direct fix of a blocked second pass from `<run-dir>/staging/fix/manifest.json` |
+| `M verify` | repeat containment of the committed range and objective verification, reusing the green receipt of the committed tree when it covers it; produce `verified` |
+| `M complete` | close the run on its branch from `verified` with a clean tree and no pending publication |
+| `M operation-open --kind KIND \| --operation FILE` | validate one approved operation and freeze what the seat will see; `KIND` is one of `delete`, `push`, `rebase`, `global-install`, `open-pr` (no `commit`) |
+| `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
+| `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
+| `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | settle a discrepancy with the coordinator's label and reason, recording both votes |
+| `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | one analyst call sealing the rows; the flag defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to the coordinator |
+| `M pr-body` | project the verified ledger into the body of the pull request at the sealed `bodyFile` and write it beside the run |
+
+## Exit codes
+
+Every machine command returns one of three codes:
+
+- `0`: the transition was accepted, or the request is a replay of one already committed,
+  whose receipt it returns; a reader prints the snapshot, and `pr-body` wrote the body.
+- `1`: a domain rejection, with the receipt committed. A refused guard, a denial, an
+  unavailable or malformed model answer, an exhausted budget, a `STEP_OVERLAP`, an
+  invalid transition and an open decision all land here. A domain rejection increments the
+  revision and keeps the state, unless its transition fails the run.
+- `2`: the invocation, the input, the lock, the store or the protocol is wrong: invalid
+  arguments, an unreadable file, a missing directory, a lock taken (`RUN_BUSY`), a revision
+  or request conflict, an unsupported schema, a corrupt document, or a refused protocol
+  condition such as `STAGING_PATH_MISMATCH` or `EVIDENCE_TOO_LARGE`. Nothing is mutated,
+  no call is paid and no pass opens; the coordinator corrects the invocation or cuts the
+  evidence and repeats the same pass.
+
+When `status` reports a corrupt store, report it and stop: the script never resets,
+repairs or archives the document. See [refusals.md](refusals.md) for the complete
+condition table.

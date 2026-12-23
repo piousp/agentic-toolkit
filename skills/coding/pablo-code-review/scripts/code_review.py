@@ -410,7 +410,8 @@ def prepare(args: argparse.Namespace) -> int:
     if confirm is not None:
         write_atomic(work / "confirms.json", confirm[0])
     heads = heads_line(head_sha, checkout)
-    for agent in DEFAULT_AGENTS:
+    agents = DEFAULT_AGENTS if round_number == 1 else ("code-reviewer",)
+    for agent in agents:
         write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
     files = read_diff_files(diff)
     if checkout and checkout != head_sha:
@@ -422,7 +423,7 @@ def prepare(args: argparse.Namespace) -> int:
             "target": source.target,
             "slug": slug,
             "round": round_number,
-            "agents": list(DEFAULT_AGENTS),
+            "agents": list(agents),
             "head_sha": head_sha,
             "web_base": web_base_of(source, repo),
             "worktree_head": checkout,

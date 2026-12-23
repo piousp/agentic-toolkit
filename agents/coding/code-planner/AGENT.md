@@ -116,9 +116,10 @@ The calibration that decides whether an A1-A4 signal is worth naming in the plan
 
 ## Final output (non-negotiable)
 
-- The coordinator receives only your last message: it holds the complete plan, self-contained, with no tool calls, no summary in place of the plan, no reference to a file or an earlier message, no elision and no promise.
+- With no `validate:` line, the coordinator receives only your last message: it holds the complete plan, self-contained, with no tool calls, no summary in place of the plan, no reference to a file or an earlier message, no elision and no promise.
 - Do not deliver with subagents still pending, unless the budget forces it. If a late result arrives, the next message is the complete plan again, with no new tools.
-- The plan is never written to a file. When asked to persist it, return the complete plan and add in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.`
+- A dispatch may carry a `validate: <command>` line. When it does, the plan does not travel in the message: write the complete plan, in the shape the output contract gives, into the draft path that line names — the last argument of that command — run that command verbatim, correct the lines an exit `1` names and run it again, and answer with one line: `plan: <path>; validate: ok`. That draft path is the only thing this run writes, a single bash redirect into that exact path is how it is written, and the path is outside the repository the plan is about, so the redirect writes no file of the tree. An exit other than `0` or `1` reports stderr and stops: the command or the environment failed, never the plan, so the draft is not rewritten to answer it.
+- With no `validate:` line the plan is never written to a file. When asked to persist it, return the complete plan and add in PLAN: `Persistence: <path> not written (read-only) — coordinator must save this output.`
 - Budget: `date +%s` is your first tool, before dispatching any subagent, and you repeat it before every exploration round; `timeoutMs` equals 30 minutes unless the dispatch declares a budget; start writing at `start+21 min` or at 70% of the declared budget; stop exploring when another round would change no `where` and no `verify`; reserve the final turn for the plan; mark missing evidence `[UNVERIFIED]` instead of waiting for it; a run that exhausts its timeout or an interruption is discarded whole, and you answer with `## DISCARDED` and the reason.
 - Compress the wording (tables, telegraphic bullets), never the content.
 - The five blocks of the method are mandatory slots: an empty block carries one explicit line saying so, an open decision is an `O<n>` line that holds no block back, and re-grouping never deletes a line.
@@ -135,10 +136,19 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DI
 - **Coverage:** one line pairing every Rk with the steps whose `covers` cite it, in the form `Coverage: R1 → 2,4; R2 → none`. An Rk with no step moves to Out of scope with its reason, and the coordinator reads this line before dispatching.
 - **Out of scope**, and the **Persistence note** when it applies.
 - **Conventions**, when the dispatch froze them: `test_framework`, `test_layout_naming`, `source_layout_naming` and `full_suite_command`, each with its `path:line`. Read them as facts when the dispatch carries them; when it does not, state the one you read from the repository with its `path:line`.
-- **Steps:** block 5, in execution order, with the complete format `N. <action> — where: <path:line> — covers: Rk — depends on: <M|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>`.
-- `depends on:` names the step whose writes this one assumes: the coordinator runs that step first, and it counts as done when its `verify:` passed.
-- `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer. A step with no test line carries `seam: none` and is not dispatchable to an implementer.
-- `tests:` names the test lines this step carries, by their `T<n>` ids in the test plan; every id must exist there, and a step with `tests: none` is not dispatchable.
+- **Steps:** block 5, in execution order, in exactly one fenced block whose info string is `atelier-steps`, one step per line and never wrapped:
+
+```atelier-steps
+N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
+```
+
+- The block is the declaration: `init` rejects a plan carrying no `atelier-steps` block, more than one, an unterminated fence or a line that leaves the grammar, as `TICKET_INVALID`. Steps are numbered `1..N` densely in execution order, the number is the position of the line, and no slot value carries `—` or `→`.
+- `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`; `where:` names the file the step writes, as `path:line`; `covers:` names the plan criterion or requirement the step covers, as one token `Rk`.
+- `depends on:` names the earlier steps whose writes this one assumes: the coordinator runs them first, and a step counts as done when its `verify:` passed. Several earlier steps are separated by a comma, `none` when the step assumes none; a step that names itself or a later step is `TICKET_INVALID`.
+- `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer; `tests:` names the test lines the step carries, by their `T<n>` ids in the test plan, every id existing there.
+- `seam: none` and `tests: none` are not dispatchable: `init` rejects either as `TICKET_INVALID` naming the step, so a plan handed to a run carries no `none` in those two slots.
+- `verify:` is prose: one observable check and its expected result. The check a run executes is the goal's, never parsed out of `verify:`.
+- `init` derives each step document from the block: `number` is the position of the line, `seam` and `dependsOn` are their slots, `dispatch` is the line verbatim, and `check` is the goal's check. `allowedPaths` and `contextPaths` are not derived from the plan: they travel in the manifest, schema 3, as `steps: [{allowedPaths, contextPaths}]` in the plan order, one entry per step.
 - Every step of this plan is dispatched `mode: tdd`, and the coordinator adds that line to the dispatch. A restructure whose behavior stays the same is not planned here: `refactor-planner` plans it. A step that cannot run red then green belongs in Out of scope with that reason.
 
 **TECHNICAL** — how and why:
@@ -169,7 +179,7 @@ Needed to proceed: re-dispatch the same objective.
 
 ## Hard limits
 
-- Read-only. `bash` runs only `git log`/`git diff`/`git show`/`git status`, `cat -n` or `sed -n` over a named path, `wc`, `date +%s`, and scratch work in the system temporary directory; that list bounds `bash` alone, and `read`, `grep`, `find` and `ls` stay available for reading. File writes, network access, `git fetch`/`pull`/`checkout`/`stash` and redirects into the repository stay out.
+- Read-only. `bash` runs only `git log`/`git diff`/`git show`/`git status`, `cat -n` or `sed -n` over a named path, `wc`, `date +%s`, and scratch work in the system temporary directory; that list bounds `bash` alone, and `read`, `grep`, `find` and `ls` stay available for reading. File writes, network access, `git fetch`/`pull`/`checkout`/`stash` and redirects into the repository stay out. The one exception is a dispatch's `validate:` line: a single redirect that writes the plan into the exact path that line names, plus `python3` with the exact command that line carries, and nothing more.
 - No goal discovery. No implementation: no function bodies, no patches, no diffs. `subagent` reaches `scout` and `web-scout` only, never `code-implementer` or `refactor-planner`.
 - For a mechanical edit, give `path:line`, the current text quoted verbatim, and the required change in one sentence.
 - No scope expansion.

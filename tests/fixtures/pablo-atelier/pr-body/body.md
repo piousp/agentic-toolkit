@@ -1,18 +1,14 @@
 # atelier run PR-1
 
-plan sha256: 2f32c8b3d8e82a4bf439bf976136595257f1c1dbcb81b655747d63dabe3d6eb4
+plan sha256: 540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837
 goal sha256: 6b99df35495e5c7cca65c8bbdc4e7bbf8f2ce9ec78e4da0c55ef3f63e16583c4
 goal coverage: allowed
 plan area scope: skills/coding/pablo-atelier, tests/fixtures/pablo-atelier/pr-body
 sealed steps: 2
-step 1: seam S12 pr-body-contract
-  ticket: PR-1
-  ticket title: the verified ledger becomes a bounded body
-  ticket objective: project a verified ledger into the pull request body behind a white list
-step 2: seam S10 single-review
-  ticket: PR-2
-  ticket title: one review round covers the whole plan
-  ticket objective: review the whole plan once and repair it inside the same round
+step 1: seam S1
+  depends on: none
+step 2: seam S2
+  depends on: 1
 
 ## baseline
 
@@ -98,7 +94,7 @@ decision 1 (operation-decide, revision 8):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question C-1: label allow, probabilities allow=0.9 deny=0.05
+  question C-1: label allow, probability 0.9
   requestSha256: b6c623bb33fa00148a5a5b689b2c9e46fa91e0212b2591aec16c23b0e42532aa
   responseSha256: 027800ba078e626b4010f881f577f7d331f4ef7d483a11b6168610517c2303e1
 decision 2 (operation-decide, revision 17):
@@ -106,7 +102,7 @@ decision 2 (operation-decide, revision 17):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question C-2: label allow, probabilities allow=0.85 deny=0.1
+  question C-2: label allow, probability 0.85
   requestSha256: 94fde1a17d46a7f8f01a8affe9d7259ef82671e378bec61a37e2c062b131c0ab
   responseSha256: 52f3d96a9221bff176bbaa8abcfc6bdf522280f6379ce9b753bdcc32116d9e14
 decision 3 (operation-decide, revision 23):
@@ -114,7 +110,7 @@ decision 3 (operation-decide, revision 23):
   model: not recorded (response-file)
   pass: 1
   threshold: 0.7
-  question P-1: label allow, probabilities allow=0.95 deny=0.03
+  question P-1: label allow, probability 0.95
   requestSha256: fd328a306bc8bb094170d50ce5a77bed19e4a8ad4a276f7893642c1cd780d0d3
   responseSha256: 75050fcd3f632dbae63af658e324cad40251896bfbd67c0ae034735a7413ddbb
 
@@ -132,4 +128,4 @@ state: verified
 
 ## binding
 
-evidenceSha256: e3e8663ec4305d060e66988ad9d94b1e137a387be61da881ba4ebb1c11c7f913
+evidenceSha256: ff2e0e10a0028bbe16becb5ef1c8ac04e4434c3cae81227bc51e7c10979885ca

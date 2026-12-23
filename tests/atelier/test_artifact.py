@@ -456,13 +456,11 @@ def configuration_goal():
     )
 
 
-def configuration_manifest(
-    plan_bytes, head, *, run_id, ticket_id, title, objective, intent, seam, operations=()
-):
+def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
     """The run request a configuration case seals: one approved plan bound to one goal, one step and one workspace."""
     goal_bytes = configuration_goal().encode("utf-8")
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "runId": run_id,
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -470,18 +468,8 @@ def configuration_manifest(
         },
         "steps": [
             {
-                "number": 1,
-                "ticket": {
-                    "id": ticket_id,
-                    "title": title,
-                    "objective": objective,
-                    "testIntent": intent,
-                    "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
-                    "contextPaths": [],
-                    "check": CONFIGURATION_CHECK,
-                },
-                "dispatch": "mode: tdd",
-                "seam": seam,
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "contextPaths": [],
             }
         ],
         "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
@@ -629,7 +617,6 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "pending 2 KiB",
         "## blocking findings",
         "ANALYST_ROUND_PENDING",
-        "analyst-round",
         "and never a byte of its two streams",
         "config.json",
         "DECISION_PENDING",
@@ -665,9 +652,12 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "README.md",
         "SKILL.md",
         "references/configuration.md",
+        "references/commands.md",
         "references/decision-seat.md",
         "references/operations.md",
         "references/pr-body.md",
+        "references/refusals.md",
+        "references/sequence.md",
         "scripts/atelier_decision.py",
         "scripts/atelier_goal.py",
         "scripts/atelier_kernel.py",
@@ -985,11 +975,6 @@ def test_init_freezes_the_default_configuration_when_only_the_account_variables_
         plan_bytes,
         head,
         run_id="run-default-config",
-        ticket_id="T-106",
-        title="default configuration",
-        objective="freeze the four defaults at init",
-        intent="only the account variables are set",
-        seam="S5 configuration",
     )
 
     status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
@@ -1017,11 +1002,6 @@ def test_init_freezes_the_defaults_when_only_the_model_variable_is_set(run, tmp_
         plan_bytes,
         head,
         run_id="run-model-only-config",
-        ticket_id="T-107",
-        title="model-only configuration",
-        objective="freeze the four defaults at init",
-        intent="only the model is set",
-        seam="S5 configuration",
     )
 
     status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
@@ -1050,12 +1030,7 @@ def test_init_always_freezes_the_configuration_including_with_an_empty_decision_
         plan_bytes,
         head,
         run_id="run-empty-decision-environment",
-        ticket_id="T-110",
-        title="empty decision environment",
-        objective="freeze the four code defaults at init",
-        intent="the environment names no decision variable",
-        seam="S5 configuration",
-        operations=[{"kind": "commit", "operationId": "O-1", "message": "record the change"}],
+        operations=[{"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}],
     )
 
     status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
@@ -1080,11 +1055,6 @@ def test_the_base_url_and_the_key_each_turn_the_frozen_configuration_on(run, tmp
         plan_bytes,
         head,
         run_id="run-one-operand-config",
-        ticket_id="T-111",
-        title="one operand",
-        objective="freeze the four values from one account variable",
-        intent="the base URL alone and the key alone",
-        seam="S5 configuration",
     )
 
     for label, name, value in SINGLE_VARIABLES:
@@ -1133,11 +1103,6 @@ def test_a_run_whose_configuration_was_frozen_at_init_reaches_its_baseline(run, 
         plan_bytes,
         head,
         run_id="run-frozen-configuration-baseline",
-        ticket_id="T-112",
-        title="baseline of a frozen run",
-        objective="reach the baseline of a run whose configuration was frozen at init",
-        intent="the frozen configuration is read and the baseline advances",
-        seam="S5 baseline",
     )
 
     status, output, error = machine_init(run, run_dir, repo, request_path, plan_path)
@@ -1188,11 +1153,6 @@ def test_an_empty_or_unparsable_numeric_decision_value_refuses_init_with_decisio
         plan_bytes,
         head,
         run_id="run-unreadable-decision-value",
-        ticket_id="T-113",
-        title="unreadable decision value",
-        objective="refuse a numeric decision value that init cannot read",
-        intent="an empty numeric value and an unparsable threshold",
-        seam="S5 configuration",
     )
 
     for position, (name, value, expected) in enumerate(OPERANDS):

@@ -10,11 +10,10 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary with ANALYST_ROUND_PENDING first and 31 codes"""
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 31 codes"""
     # The two families as they are specified apart from the module: the 31 domain
-    # codes, the three additions among them, and the 4 protocol codes.
+    # codes, the four additions among them, and the 4 protocol codes.
     domain = (
-        "ANALYST_ROUND_PENDING",
         "ATTEMPT_BUDGET_EXHAUSTED",
         "ATTEMPT_IN_FLIGHT",
         "BASELINE_FAILED",
@@ -40,6 +39,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "REVIEW_BLOCKED",
         "RUN_COMPLETED",
         "SCHEMA_UNSUPPORTED",
+        "STEP_OVERLAP",
         "TICKET_INVALID",
         "TICKET_OUTSIDE_GOAL",
         "TOOL_ENV_MISSING",
@@ -50,6 +50,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "RUN_BUSY",
         "REQUEST_ID_CONFLICT",
         "REVISION_CONFLICT",
+        "STAGING_PATH_MISMATCH",
         "STORE_INCONSISTENT",
     )
     assert tuple(kernel.DOMAIN_REJECTION_CODES) == domain, (
@@ -456,29 +457,33 @@ def test_a_step_whose_path_contains_a_forbidden_path_is_outside_the_goal():
     )
 
 
-def test_the_run_request_at_schema_two_binds_the_plan_to_the_goal():
-    """atelier kernel T170: the run request at schema two binds the plan to the goal"""
+def test_the_run_request_at_schema_three_binds_the_plan_to_the_goal():
+    """atelier kernel T170: the run request at schema three binds the plan to the goal"""
     assert tuple(kernel.APPROVED_PLAN_KEYS) == ("sha256", "goalSha256"), (
         "T170: the approved plan keys are " + repr(tuple(kernel.APPROVED_PLAN_KEYS))
     )
     assert "steps" in kernel.RUN_REQUEST_KEYS, (
         "T170: the request keys are " + repr(tuple(kernel.RUN_REQUEST_KEYS))
     )
+    assert kernel.SCHEMA_VERSION == 3, "T170: the schema version is " + repr(kernel.SCHEMA_VERSION)
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
     accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
     assert isinstance(accepted, kernel.Pass), "T170: the valid request gave " + repr(accepted)
     request = accepted.value
-    assert request.schemaVersion == 2, "T170: schemaVersion is " + repr(request.schemaVersion)
+    assert request.schemaVersion == 3, "T170: schemaVersion is " + repr(request.schemaVersion)
     assert request.approvedPlan == kernel.ApprovedPlan(
         sha256=hashlib.sha256(plan).hexdigest(),
         goalSha256=hashlib.sha256(goal).hexdigest(),
     ), "T170: approvedPlan is " + repr(request.approvedPlan)
     numbers = tuple(step.number for step in request.steps)
-    assert numbers == (1, 2), "T170: the sealed steps are " + repr(numbers)
-    assert request.steps[1].seam == "S3 run-request", (
-        "T170: the second step seam is " + repr(request.steps[1].seam)
+    assert numbers == (1,), "T170: the sealed steps are " + repr(numbers)
+    assert request.steps[0].seam == "S1 goal-projection", (
+        "T170: the first step seam is " + repr(request.steps[0].seam)
+    )
+    assert request.steps[0].dispatch in plan.decode("utf-8"), (
+        "T170: the dispatch is " + repr(request.steps[0].dispatch)
     )
     # The goal hash is the half of the seal the plan bytes cannot prove on their own.
     wrong = json.loads(fixture("request-valid.json"))
@@ -489,8 +494,8 @@ def test_the_run_request_at_schema_two_binds_the_plan_to_the_goal():
     )
 
 
-def test_a_request_carrying_schema_one_or_an_approval_is_refused():
-    """atelier kernel T171: a request carrying schema one or an approval is refused"""
+def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
+    """atelier kernel T171: a request carrying an older schema or an approval is refused"""
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
@@ -499,10 +504,10 @@ def test_a_request_carrying_schema_one_or_an_approval_is_refused():
         "T171: a schema-1 request gave " + repr(schema_one)
     )
     approval = kernel.parse_run_request(fixture("request-schema-2.json"), plan, goal, identity)
-    assert isinstance(approval, kernel.Failure) and approval.code == "GOAL_INVALID", (
+    assert isinstance(approval, kernel.Failure) and approval.code == "SCHEMA_UNSUPPORTED", (
         "T171: a request carrying an approval gave " + repr(approval)
     )
-    assert "approval" in approval.detail, (
+    assert "schemaVersion must be exactly 3" in approval.detail, (
         "T171: the approval refusal is " + repr(approval.detail)
     )
     # Every step is measured against the goal area, its forbidden paths and its check.
@@ -521,47 +526,64 @@ def test_a_request_carrying_schema_one_or_an_approval_is_refused():
             ["skills/coding/pablo-atelier/SKILL.md"],
             "pathForbidden",
         ),
-        (
-            "a step with another check",
-            1,
-            "check",
-            {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
-            "checkMismatch",
-        ),
     ):
         manifest = json.loads(fixture("request-valid.json"))
-        manifest["steps"][index]["ticket"][field] = value
+        manifest["steps"][index][field] = value
         refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_OUTSIDE_GOAL", (
             "T171: " + name + " gave " + repr(refused)
         )
         assert reason in refused.detail, "T171: " + name + " reported " + repr(refused.detail)
+    # A step that declares a check of its own is refused: the check is the goal's.
+    declared = json.loads(fixture("request-valid.json"))
+    declared["steps"][0]["check"] = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    refused = kernel.parse_run_request(json.dumps(declared), plan, goal, identity)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T171: a step declaring its own check gave " + repr(refused)
+    )
+    assert "step 1 carries the unknown field: check" in refused.detail, (
+        "T171: the declared check reported " + repr(refused.detail)
+    )
 
 
-def test_the_sealed_steps_are_numbered_one_to_n_in_order():
-    """atelier kernel T198: the steps a request seals are numbered 1..N in order"""
-    plan = fixture("plan.txt").encode("utf-8")
+def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_request():
+    """atelier kernel T198: the steps of a request are numbered by the plan and never by the request"""
+    plan = (
+        "# Approved plan\n\nThe plan declares two steps.\n\n```atelier-steps\n"
+        + "\n".join(
+            str(number)
+            + ". Close the step "
+            + str(number)
+            + " \u2014 where: skills/coding/pablo-atelier/scripts"
+            + " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S1 goal-projection"
+            + " \u2014 tests: T1 \u2192 verify: python3 -V"
+            for number in (1, 2)
+        )
+        + "\n```\n"
+    ).encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
-    assert isinstance(accepted, kernel.Pass), "T198: the unchanged request gave " + repr(accepted)
+    base = json.loads(fixture("request-valid.json"))
+    base["approvedPlan"]["sha256"] = hashlib.sha256(plan).hexdigest()
+    base["steps"] = [
+        {"allowedPaths": ["skills/coding/pablo-atelier/scripts"], "contextPaths": []}
+    ] * 2
+    accepted = kernel.parse_run_request(json.dumps(base), plan, goal, identity)
+    assert isinstance(accepted, kernel.Pass), "T198: the two-step request gave " + repr(accepted)
+    assert tuple(step.number for step in accepted.value.steps) == (1, 2), (
+        "T198: the derived steps are " + repr(tuple(step.number for step in accepted.value.steps))
+    )
     for name, index, number in (
         ("a first step that is numbered three", 0, 3),
         ("a second step that is numbered one", 1, 1),
     ):
-        manifest = json.loads(fixture("request-valid.json"))
+        manifest = json.loads(json.dumps(base))
         manifest["steps"][index]["number"] = number
         refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
             "T198: " + name + " gave " + repr(refused)
         )
-        assert refused.detail == (
-            "the steps are numbered 1..2 in order, and step "
-            + str(index + 1)
-            + " carries number "
-            + str(number)
-        ), "T198: " + name + " reported " + repr(refused.detail)
-        assert "numbered 1.." in refused.detail, (
+        assert refused.detail == "step " + str(index + 1) + " carries the unknown field: number", (
             "T198: " + name + " reported " + repr(refused.detail)
         )
 
@@ -610,6 +632,60 @@ def test_the_steps_of_a_request_are_a_non_empty_array():
         )
 
 
+def test_the_receipt_applies_only_to_the_tree_it_measured():
+    """atelier kernel T17: the receipt applies only to the tree it measured"""
+    identity_type = getattr(kernel, "TreeIdentity", None)
+    applies = getattr(kernel, "check_receipt_applies", None)
+    assert identity_type is not None, "T17: the kernel exposes no TreeIdentity: " + repr(identity_type)
+    assert callable(applies), "T17: the kernel exposes no check_receipt_applies: " + repr(applies)
+    assert identity_type.__dataclass_params__.frozen is True, (
+        "T17: the tree identity is not frozen: " + repr(identity_type.__dataclass_params__)
+    )
+    # One tree and the receipt the guard sealed beside it: the same base, head,
+    # paths and check are the same tree.
+    identity = identity_type(
+        base="a" * 40,
+        head="1" * 40,
+        diffSha256="d" * 64,
+        paths=("src/example.py", "tests/atelier/test_kernel.py"),
+        checkSha256="c" * 64,
+        clean=False,
+    )
+    sealed = {
+        "base": "a" * 40,
+        "head": "1" * 40,
+        "diffSha256": "d" * 64,
+        "paths": ["src/example.py", "tests/atelier/test_kernel.py"],
+        "checkSha256": "c" * 64,
+        "clean": False,
+    }
+    assert applies(identity, sealed) is True, (
+        "T17: the tree the receipt measured was refused: " + repr(applies(identity, sealed))
+    )
+    # One commit, one path, one check or the cleanliness of the tree differing is
+    # another tree, and the receipt of the first one never applies to it.
+    for label, changed in (
+        ("another base", {"base": "b" * 40}),
+        ("another head", {"head": "2" * 40}),
+        ("another diff", {"diffSha256": "e" * 64}),
+        ("another check", {"checkSha256": "f" * 64}),
+        ("one path fewer", {"paths": ["src/example.py"]}),
+        (
+            "one path more",
+            {"paths": ["src/example.py", "tests/atelier/test_kernel.py", "notes.txt"]},
+        ),
+        ("a path only renamed", {"paths": ["src/other.py", "tests/atelier/test_kernel.py"]}),
+        ("a clean tree", {"clean": True}),
+        ("a base that is absent", {"base": None}),
+        ("paths that are absent", {"paths": None}),
+    ):
+        other = dict(sealed)
+        other.update(changed)
+        assert applies(identity, other) is False, (
+            "T17: " + label + " was accepted as the tree the receipt measured: " + repr(other)
+        )
+
+
 def test_a_declared_area_or_forbidden_path_with_a_trailing_separator_contains_as_without_one():
     """atelier kernel T268: a declared area or forbidden path with a trailing separator contains as without one"""
 
@@ -639,4 +715,229 @@ def test_a_declared_area_or_forbidden_path_with_a_trailing_separator_contains_as
     assert crossed.reason == "pathForbidden", "T268: the crossing reason is " + repr(crossed.reason)
     assert crossed.paths == ("skills/coding/pablo-atelier/references/tests.md",), (
         "T268: the crossing blames " + repr(crossed.paths)
+    )
+
+
+def plan_step_line(
+    number,
+    action="Do the step",
+    where="skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+    covers="R1",
+    depends="none",
+    seam="atelier_kernel module",
+    tests="T1",
+    verify="python3 -V",
+):
+    """Return one line of an atelier-steps block, with the grammar's separators."""
+    return (
+        str(number)
+        + ". "
+        + action
+        + " \u2014 where: "
+        + where
+        + " \u2014 covers: "
+        + covers
+        + " \u2014 depends on: "
+        + depends
+        + " \u2014 seam: "
+        + seam
+        + " \u2014 tests: "
+        + tests
+        + " \u2192 verify: "
+        + verify
+    )
+
+
+def plan_with_steps(*lines):
+    """Return a plan document that declares the given step lines in its atelier-steps block."""
+    return (
+        "# Approved plan\n"
+        "\n"
+        "The steps the plan declares sit in the fenced block below.\n"
+        "\n"
+        "```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+    )
+
+
+def test_a_fenced_step_line_yields_every_field_it_declares():
+    """atelier kernel T31: a fenced step line yields every field it declares"""
+    parse_plan_steps = getattr(kernel, "parse_plan_steps", None)
+    assert callable(parse_plan_steps), (
+        "T31: the kernel exposes no parse_plan_steps parser: " + repr(parse_plan_steps)
+    )
+    line = plan_step_line(
+        number=1,
+        action="Parse the plan's step lines and derive the step documents",
+        where="skills/coding/pablo-atelier/scripts/atelier_kernel.py",
+        covers="R8",
+        depends="none",
+        seam="atelier_kernel module",
+        tests="T31,T32",
+        verify="python3 -m pytest tests/atelier/test_kernel.py -q",
+    )
+    accepted = parse_plan_steps(plan_with_steps(line))
+    assert isinstance(accepted, kernel.Pass), "T31: the one-line plan gave " + repr(accepted)
+    steps = accepted.value
+    assert len(steps) == 1, "T31: the one-line plan yielded " + repr(steps)
+    step = steps[0]
+    fields = (
+        ("number", step.number, 1),
+        ("dispatch", step.dispatch, line),
+        ("action", step.action, "Parse the plan's step lines and derive the step documents"),
+        ("where", step.where, "skills/coding/pablo-atelier/scripts/atelier_kernel.py"),
+        ("covers", step.covers, "R8"),
+        ("dependsOn", step.dependsOn, ()),
+        ("seam", step.seam, "atelier_kernel module"),
+        ("tests", tuple(step.tests), ("T31", "T32")),
+        ("verify", step.verify, "python3 -m pytest tests/atelier/test_kernel.py -q"),
+    )
+    for label, observed, expected in fields:
+        assert observed == expected, "T31: " + label + " is " + repr(observed)
+
+
+def test_a_plan_without_the_fence_or_with_a_gap_is_refused():
+    """atelier kernel T32: a plan without the fence or with a gap is refused"""
+    refused = (
+        (
+            "a plan with no fenced block",
+            "# Approved plan\n" "\n" "The plan declares its steps in prose only.\n",
+            "no atelier-steps fenced block",
+        ),
+        (
+            "a plan whose numbers run 1 and 3",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(3, "Do the third step"),
+            ),
+            "step 2 carries number 3",
+        ),
+    )
+    for label, text, defect in refused:
+        result = kernel.parse_plan_steps(text)
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T32: " + label + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T32: " + label + " reported " + repr(result.detail)
+
+
+def test_a_dependency_on_a_later_or_equal_step_is_refused():
+    """atelier kernel T33: a dependency on a later or equal step is refused"""
+    refused = (
+        (
+            "a step that depends on a later step",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(2, "Do the second step", depends="3"),
+            ),
+            "step 2 depends on step 3",
+        ),
+        (
+            "a step that depends on itself",
+            plan_with_steps(plan_step_line(1, "Do the first step", depends="1")),
+            "step 1 depends on step 1",
+        ),
+    )
+    for label, text, defect in refused:
+        result = kernel.parse_plan_steps(text)
+        assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
+            "T33: " + label + " gave " + repr(result)
+        )
+        assert defect in result.detail, "T33: " + label + " reported " + repr(result.detail)
+
+
+def test_the_same_plan_bytes_derive_the_same_dispatch_bytes():
+    """atelier kernel T34: the same plan bytes derive the same dispatch bytes"""
+    derive_steps = getattr(kernel, "derive_steps", None)
+    assert callable(derive_steps), (
+        "T34: the kernel exposes no derive_steps derivation: " + repr(derive_steps)
+    )
+    goal_check = kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
+    )
+    lines = (
+        plan_step_line(1, "Do the first step"),
+        plan_step_line(2, "Do the second step", depends="1", tests="T2,T3"),
+    )
+    declared = (
+        {
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
+            "contextPaths": [],
+        },
+        {
+            "allowedPaths": ["tests/atelier/test_kernel.py"],
+            "contextPaths": ["skills/coding/pablo-atelier/SKILL.md"],
+        },
+    )
+    text = plan_with_steps(*lines)
+    first = derive_steps(text, declared, goal_check)
+    second = derive_steps(text, declared, goal_check)
+    assert isinstance(first, kernel.Pass), "T34: the plan gave " + repr(first)
+    assert first.value == second.value, (
+        "T34: two derivations of the same plan bytes differ: " + repr((first.value, second.value))
+    )
+    assert json.dumps(first.value, sort_keys=True) == json.dumps(second.value, sort_keys=True), (
+        "T34: two derivations of the same plan bytes serialize differently: "
+        + json.dumps(first.value, sort_keys=True)
+    )
+    assert tuple(document["dispatch"] for document in first.value) == lines, (
+        "T34: the derived dispatches are "
+        + repr(tuple(document["dispatch"] for document in first.value))
+    )
+    assert tuple(document["number"] for document in first.value) == (1, 2), (
+        "T34: the derived numbers are "
+        + repr(tuple(document["number"] for document in first.value))
+    )
+    assert tuple(tuple(document["dependsOn"]) for document in first.value) == ((), (1,)), (
+        "T34: the derived dependencies are "
+        + repr(tuple(document["dependsOn"] for document in first.value))
+    )
+    assert first.value[0]["ticket"]["allowedPaths"] == [
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
+    ], "T34: the first ticket allows " + repr(first.value[0]["ticket"]["allowedPaths"])
+    for document in first.value:
+        read_back = kernel.parse_ticket_check(json.dumps(document["ticket"]["check"]))
+        assert isinstance(read_back, kernel.Pass) and read_back.value == goal_check, (
+            "T34: the derived check of step "
+            + str(document["number"])
+            + " is "
+            + repr(read_back)
+        )
+
+
+def test_a_step_without_a_seam_or_without_tests_is_refused():
+    """atelier kernel T35: a step without a seam or without tests is refused"""
+    goal_check = kernel.TicketCheck(argv=("python3", "-V"), cwd=".", timeoutMs=30000)
+    no_seam = plan_with_steps(plan_step_line(1, "Do the first step", seam="none"))
+    refused = (
+        ("a step that declares no seam", no_seam, "step 1 declares seam: none"),
+        (
+            "a step that declares no tests",
+            plan_with_steps(
+                plan_step_line(1, "Do the first step"),
+                plan_step_line(2, "Do the second step", depends="1", tests="none"),
+            ),
+            "step 2 declares tests: none",
+        ),
+    )
+    for label, text, defect in refused:
+        parsed = kernel.parse_plan_steps(text)
+        assert isinstance(parsed, kernel.Failure) and parsed.code == "TICKET_INVALID", (
+            "T35: " + label + " gave " + repr(parsed)
+        )
+        assert defect in parsed.detail, "T35: " + label + " reported " + repr(parsed.detail)
+    derived = kernel.derive_steps(
+        no_seam,
+        (
+            {
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
+                "contextPaths": [],
+            },
+        ),
+        goal_check,
+    )
+    assert isinstance(derived, kernel.Failure) and derived.code == "TICKET_INVALID", (
+        "T35: the derivation of the seamless plan gave " + repr(derived)
+    )
+    assert "step 1" in derived.detail, (
+        "T35: the derivation of the seamless plan reported " + repr(derived.detail)
     )

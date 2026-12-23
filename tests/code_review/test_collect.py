@@ -1,5 +1,6 @@
 """Cases for `collect` and `diff_files` of skills/coding/pablo-code-review/scripts/code_review.py."""
 
+import json
 import shutil
 
 from code_review.helpers import (
@@ -450,6 +451,23 @@ def test_a_tests_reviewer_finding_outside_the_diff_becomes_a_question(run, tmp_p
     )
 
     assert got == ("QUESTION", "BLOCK", "HIGH", None), f"got {got!r}, {result}"
+
+
+def test_a_one_agent_round_collects_and_finalizes(run, tmp_path):
+    """pablo-code-review collect: a one-agent round collects and finalizes"""
+    work = work_of(tmp_path, "one-agent")
+    manifest = document(work / "manifest.json")
+    manifest.update({"agents": ["code-reviewer"], "round": 2})
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for agent in ("code-qa", "tests-reviewer"):
+        (work / f"{agent}.md").unlink()
+    collected = code_review(run, "collect", work)
+    finalized = code_review(run, "finalize", work)
+
+    assert collected.code == 0, str(collected)
+    assert finalized.code == 0, str(finalized)
+    agents = sorted(document(work / "records.json")["agents"])
+    assert agents == ["code-reviewer"], f"agents {agents!r}, {collected}"
 
 
 def test_the_round_carries_the_residual_risk_the_tests_reviewer_reported(run, tmp_path):
