@@ -642,7 +642,10 @@ def derived_step_document(
 
 
 def _derived_ticket(
-    number: int, declared: Any, goal_check: TicketCheck
+    number: int,
+    declared: Any,
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]],
 ) -> Union[Tuple[str, Ticket], Failure]:
     """Return the repository and the ticket of one derived step: its declared paths and the goal check."""
     label = "step " + str(number)
@@ -654,6 +657,10 @@ def _derived_ticket(
     repo = _read_non_empty_string(declared, "repo", label, details)
     if repo is not None and (not is_safe_repository_path(repo) or "/" in repo):
         details.append(label + ".repo must be a repository name, got " + repo)
+    elif repo is not None and workspaces is not None and repo not in workspaces:
+        details.append(
+            label + " names the repository " + repo + ", which the run does not declare"
+        )
     allowed = _read_paths(declared, "allowedPaths", label, details, allow_empty=False)
     context = _read_paths(declared, "contextPaths", label, details, allow_empty=True)
     if details:
@@ -662,7 +669,10 @@ def _derived_ticket(
 
 
 def derive_steps(
-    plan_text: str, declared: Sequence[Mapping[str, Any]], goal_check: TicketCheck
+    plan_text: str,
+    declared: Sequence[Mapping[str, Any]],
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]] = None,
 ) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
     """Return one step document per step an approved plan declares."""
     parsed = parse_plan_steps(plan_text)
@@ -680,7 +690,7 @@ def derive_steps(
         )
     documents: List[Mapping[str, Any]] = []
     for step, entry in zip(steps, declared):
-        derived = _derived_ticket(step.number, entry, goal_check)
+        derived = _derived_ticket(step.number, entry, goal_check, workspaces)
         if isinstance(derived, Failure):
             return derived
         repo, ticket = derived
@@ -756,14 +766,17 @@ def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
 
 
 def _derived_steps(
-    approved_plan_bytes: bytes, declared: Sequence[Mapping[str, Any]], goal_check: TicketCheck
+    approved_plan_bytes: bytes,
+    declared: Sequence[Mapping[str, Any]],
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]],
 ) -> Union[Pass[Tuple[ApprovedStep, ...]], Failure]:
     """Return the steps the approved plan derives from its own bytes and the declared paths."""
     try:
         plan_text = approved_plan_bytes.decode("utf-8")
     except UnicodeDecodeError:
         return Failure("TICKET_INVALID", "the approved plan is not UTF-8")
-    derived = derive_steps(plan_text, declared, goal_check)
+    derived = derive_steps(plan_text, declared, goal_check, workspaces)
     if isinstance(derived, Failure):
         return derived
     return Pass(tuple(_approved_step(document) for document in derived.value))
@@ -899,6 +912,8 @@ def _contain_sealed_steps(
             contained.code or "TICKET_OUTSIDE_GOAL",
             "step "
             + str(step.number)
+            + " of repository "
+            + step.repo
             + " is not contained by the goal: "
             + str(contained.reason)
             + blamed,
@@ -957,7 +972,12 @@ def parse_run_request(
     goal = _goal_of(goal_bytes)
     if isinstance(goal, Failure):
         return goal
-    steps = _derived_steps(approved_plan_bytes, declared, goal.check)
+    steps = _derived_steps(
+        approved_plan_bytes,
+        declared,
+        goal.check,
+        tuple(workspace.repo for workspace in workspaces),
+    )
     if isinstance(steps, Failure):
         return steps
     outside = _contain_sealed_steps(steps.value, goal)

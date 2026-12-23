@@ -1347,6 +1347,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
     manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
+    manifest["steps"][0]["repo"] = "repo"
     manifest["workspaces"] = [{"repo": "repo", "branch": "run-branch", "baseCommit": head}]
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
@@ -1444,6 +1445,7 @@ def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
     manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
+    manifest["steps"][0]["repo"] = "repo"
     manifest["workspaces"] = [{"repo": "repo", "branch": "run-branch", "baseCommit": head}]
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)

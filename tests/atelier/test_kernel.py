@@ -1063,3 +1063,85 @@ def test_a_request_that_declares_the_same_repository_twice_is_refused():
     assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
         "T4: the request that repeats a repository gave " + repr(refused)
     )
+
+
+def test_a_step_that_names_a_repository_the_run_does_not_declare_is_refused():
+    """atelier kernel T8: a step belongs to a declared repository"""
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["steps"] = [
+        {
+            "repo": "repo-c",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40}
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identities = (kernel.RepoIdentity(repo="repo-a", branch="run-a"),)
+    refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T8: a step of an undeclared repository gave " + repr(refused)
+    )
+    assert "step 1" in refused.detail and "repo-c" in refused.detail, (
+        "T8: the refusal names " + repr(refused.detail)
+    )
+
+
+def test_the_goal_area_is_measured_in_the_repository_the_step_names():
+    """atelier kernel T9: containment applies in the path space of the step's repository"""
+    goal = (
+        "# Goal: one area and one forbidden path\n"
+        "\n"
+        "```atelier-goal\n"
+        + json.dumps(
+            {
+                "areaScope": ["src"],
+                "forbiddenPaths": ["src/secret"],
+                "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+                "successCriteria": [
+                    {"id": "SC-1", "observation": "every step stays inside src"}
+                ],
+            },
+            indent=2,
+        )
+        + "\n```\n"
+    ).encode("utf-8")
+    plan = plan_with_steps(
+        plan_step_line(1, action="Do the first step"),
+        plan_step_line(2, action="Do the second step", depends="1", tests="T9"),
+    ).encode("utf-8")
+    identities = (kernel.RepoIdentity(repo="repo-b", branch="run-b"),)
+
+    def request(paths_first):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["approvedPlan"] = {
+            "sha256": hashlib.sha256(plan).hexdigest(),
+            "goalSha256": hashlib.sha256(goal).hexdigest(),
+        }
+        manifest["steps"] = [
+            {"repo": "repo-b", "allowedPaths": [path], "contextPaths": []}
+            for path in (paths_first, "src/x")
+        ]
+        manifest["workspaces"] = [
+            {"repo": "repo-b", "branch": "run-b", "baseCommit": "2" * 40}
+        ]
+        return json.dumps(manifest)
+
+    outside = kernel.parse_run_request(request("docs/x"), plan, goal, identities)
+    assert isinstance(outside, kernel.Failure) and outside.code == "TICKET_OUTSIDE_GOAL", (
+        "T9: a step outside the area of its repository gave " + repr(outside)
+    )
+    assert (
+        "step 1" in outside.detail and "repo-b" in outside.detail and "docs/x" in outside.detail
+    ), "T9: the refusal names " + repr(outside.detail)
+    accepted = kernel.parse_run_request(request("src/x"), plan, goal, identities)
+    assert isinstance(accepted, kernel.Pass), "T9: a step inside the area gave " + repr(accepted)
+    assert tuple(step.repo for step in accepted.value.steps) == ("repo-b", "repo-b"), (
+        "T9: the sealed steps belong to " + repr(tuple(step.repo for step in accepted.value.steps))
+    )
+    assert accepted.value.steps[1].ticket.allowedPaths == ("src/x",), (
+        "T9: the second step allows " + repr(accepted.value.steps[1].ticket.allowedPaths)
+    )
