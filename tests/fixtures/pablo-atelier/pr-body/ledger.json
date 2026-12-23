@@ -1,14 +1,8 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "runId": "PR-1",
-  "repo": {
-    "name": "agentic-toolkit",
-    "dir": "/run/atelier/PR-1/repo",
-    "branch": "atelier/workflow",
-    "head": "3333333333333333333333333333333333333333"
-  },
   "request": {
-    "schemaVersion": 3,
+    "schemaVersion": 4,
     "runId": "PR-1",
     "approvedPlan": {
       "sha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
@@ -22,7 +16,8 @@
         ],
         "contextPaths": [
           "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
-        ]
+        ],
+        "repo": "agentic-toolkit"
       },
       {
         "allowedPaths": [
@@ -31,14 +26,10 @@
         ],
         "contextPaths": [
           "tests/atelier/test_pr_body.py"
-        ]
+        ],
+        "repo": "agentic-toolkit"
       }
     ],
-    "workspace": {
-      "repo": "agentic-toolkit",
-      "branch": "atelier/workflow",
-      "baseCommit": "1111111111111111111111111111111111111111"
-    },
     "planQuestions": [],
     "operations": [
       {
@@ -52,9 +43,16 @@
         "title": "the bounded pull request body",
         "bodyFile": "pr-body.md"
       }
+    ],
+    "workspaces": [
+      {
+        "repo": "agentic-toolkit",
+        "branch": "atelier/workflow",
+        "baseCommit": "1111111111111111111111111111111111111111"
+      }
     ]
   },
-  "requestSha256": "d744011f6b617031d65c6a408016b53cfaf3607cbc6a3f56b65448f294079ed6",
+  "requestSha256": "5f1713aac338ae9755469442471677324448bffa111a14f25927186574bfacd6",
   "approvedPlanText": "# Approved plan\n\nOne step projects the verified ledger into the body of its pull request, and\none review round covers the whole plan.\n\n```atelier-steps\n1. project the verified ledger into a bounded body — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R10 — depends on: none — seam: S1 — tests: T61,T62 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n2. review the whole plan once and repair it inside the same round — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R11 — depends on: 1 — seam: S2 — tests: T66,T67 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n```\n",
   "approvedPlanSha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
   "goalText": "# Goal: a verified ledger becomes the body of its pull request\n\nThe atelier reads this document before any run exists. It declares the area the\nplan may touch and the check that proves the work of every step.\n\n```atelier-goal\n{\n  \"areaScope\": [\n    \"skills/coding/pablo-atelier\",\n    \"tests/fixtures/pablo-atelier/pr-body\"\n  ],\n  \"forbiddenPaths\": [],\n  \"check\": {\n    \"argv\": [\n      \"python3\",\n      \"-m\",\n      \"pytest\",\n      \"tests/atelier/test_pr_body.py\",\n      \"-q\"\n    ],\n    \"cwd\": \".\",\n    \"timeoutMs\": 420000\n  },\n  \"successCriteria\": [\n    {\n      \"id\": \"SC-1\",\n      \"observation\": \"the verified ledger projects into a bounded pull request body\"\n    },\n    {\n      \"id\": \"SC-2\",\n      \"observation\": \"every section of the body stays inside its byte budget\"\n    }\n  ]\n}\n```\n",
@@ -97,17 +95,12 @@
       "analyst": null
     }
   },
-  "workspace": {
-    "repo": "agentic-toolkit",
-    "branch": "atelier/workflow",
-    "baseCommit": "1111111111111111111111111111111111111111"
-  },
   "state": "verified",
   "revision": 26,
   "receipts": [
     {
       "requestId": "R-1",
-      "payloadSha256": "45637a8001a2c1a8e6f918da3fa2bb87374b5dcb56badac15698155930d1ecee",
+      "payloadSha256": "85d709ea87ec7677ba9b4ecdac9497ddb49b825e4669c021d960fd30987f6d35",
       "revision": 1,
       "from": null,
       "requested": "init",
@@ -1318,5 +1311,20 @@
     "status": "empty"
   },
   "pendingOperation": null,
-  "verdict": "verified"
+  "verdict": "verified",
+  "repos": [
+    {
+      "name": "agentic-toolkit",
+      "dir": "/run/atelier/PR-1/repo",
+      "branch": "atelier/workflow",
+      "head": "3333333333333333333333333333333333333333"
+    }
+  ],
+  "workspaces": [
+    {
+      "repo": "agentic-toolkit",
+      "branch": "atelier/workflow",
+      "baseCommit": "1111111111111111111111111111111111111111"
+    }
+  ]
 }

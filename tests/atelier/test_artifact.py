@@ -460,7 +460,7 @@ def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
     """The run request a configuration case seals: one approved plan bound to one goal, one step and one workspace."""
     goal_bytes = configuration_goal().encode("utf-8")
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -468,11 +468,12 @@ def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
                 "contextPaths": [],
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": ["Q-1"],
         "operations": list(operations),
     }

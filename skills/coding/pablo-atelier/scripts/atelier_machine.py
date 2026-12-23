@@ -101,9 +101,14 @@ from atelier_kernel import (
     parse_run_request,
     recheck_objective,
     parse_ticket_check,
+    repositories,
+    repository_named,
     run_check,
     sha256_hex,
+    sole_repository,
+    sole_workspace,
     ticket_document,
+    workspace_of,
 )
 from atelier_pr_body import (
     EvidenceBundle,
@@ -133,13 +138,13 @@ FROZEN_KEYS: Tuple[str, ...] = ("stateBytes", "stateBytesSecond", "thresholds", 
 
 INIT_PAYLOAD_KEYS: Tuple[str, ...] = (
     "approvedPlanSha256",
-    "branch",
     "command",
     "config",
-    "head",
-    "repo",
+    "repos",
     "requestSha256",
 )
+
+INIT_REPO_KEYS: Tuple[str, ...] = ("name", "branch", "head")
 
 LOCK_FILE = "run.lock"
 
@@ -148,7 +153,7 @@ STORE_FILES: Tuple[str, ...] = (DOCUMENT_FILE, CONFIG_FILE, LOCK_FILE)
 RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "schemaVersion",
     "runId",
-    "repo",
+    "repos",
     "request",
     "requestSha256",
     "approvedPlanText",
@@ -156,7 +161,7 @@ RUN_DOCUMENT_KEYS: Tuple[str, ...] = (
     "goalText",
     "goalSha256",
     "coverageDecision",
-    "workspace",
+    "workspaces",
     "state",
     "revision",
     "receipts",
@@ -436,7 +441,7 @@ def document_core_sha256(document: Mapping[str, Any]) -> str:
             "runId",
             "requestSha256",
             "approvedPlanSha256",
-            "workspace",
+            "workspaces",
             "state",
             "revision",
         )
@@ -482,7 +487,7 @@ def initial_document(
     manifest: Mapping[str, Any],
     plan_text: str,
     goal_text: str,
-    measured: MeasuredRepository,
+    measured: Sequence[MeasuredRepository],
 ) -> Dict[str, Any]:
     """Return revision 1 of the run document, sealed from the approved artifacts."""
     plan_sha256 = sha256_hex(plan_text)
@@ -490,12 +495,15 @@ def initial_document(
     return {
         "schemaVersion": SCHEMA_VERSION,
         "runId": request.runId,
-        "repo": {
-            "name": measured.name,
-            "dir": measured.directory,
-            "branch": measured.branch,
-            "head": measured.head,
-        },
+        "repos": [
+            {
+                "name": entry.name,
+                "dir": entry.directory,
+                "branch": entry.branch,
+                "head": entry.head,
+            }
+            for entry in measured
+        ],
         "request": manifest,
         "requestSha256": request_sha256(manifest),
         "approvedPlanText": plan_text,
@@ -503,11 +511,14 @@ def initial_document(
         "goalText": goal_text,
         "goalSha256": goal_sha256,
         "coverageDecision": initial_coverage_decision(goal_sha256, plan_sha256),
-        "workspace": {
-            "repo": request.workspace.repo,
-            "branch": request.workspace.branch,
-            "baseCommit": request.workspace.baseCommit,
-        },
+        "workspaces": [
+            {
+                "repo": workspace.repo,
+                "branch": workspace.branch,
+                "baseCommit": workspace.baseCommit,
+            }
+            for workspace in request.workspaces
+        ],
         "state": "initialized",
         "revision": 1,
         "receipts": [],
@@ -570,22 +581,27 @@ def commit_document(
 
 
 def init_payload(
-    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Mapping[str, Any]
+    document: Mapping[str, Any],
+    measured: Sequence[MeasuredRepository],
+    frozen: Mapping[str, Any],
 ) -> Mapping[str, Any]:
-    """Return what an init request means: the plan, the request, the measured repository and the frozen values."""
+    """Return what an init request means: the plan, the request, the measured repositories and the frozen values."""
     return {
         "command": "init",
         "approvedPlanSha256": document["approvedPlanSha256"],
         "config": dict(frozen),
         "requestSha256": document["requestSha256"],
-        "repo": measured.name,
-        "branch": measured.branch,
-        "head": measured.head,
+        "repos": [
+            {"name": entry.name, "branch": entry.branch, "head": entry.head}
+            for entry in measured
+        ],
     }
 
 
 def sealed_config(
-    document: Mapping[str, Any], measured: MeasuredRepository, frozen: Mapping[str, Any]
+    document: Mapping[str, Any],
+    measured: Sequence[MeasuredRepository],
+    frozen: Mapping[str, Any],
 ) -> Dict[str, Any]:
     """Return the configuration a run freezes: the four values, and the payload whose hash seals them."""
     return {"config": dict(frozen), "sealed": dict(init_payload(document, measured, frozen))}
@@ -758,12 +774,31 @@ def validate_config(value: Any, document: Mapping[str, Any]) -> List[str]:
             sealed_normalized.value
         ) != canonical_json(resolved):
             details.append("sealed does not carry the frozen values")
-    repo = document.get("repo")
-    if not _is_record(repo):
+    repos = document.get("repos")
+    sealed_repos = payload.get("repos")
+    if not isinstance(repos, list) or not repos:
         details.append("the run document carries no repository")
+    elif not isinstance(sealed_repos, list) or not sealed_repos:
+        details.append("sealed.repos must be a non-empty array of JSON objects")
     else:
-        if payload.get("repo") != repo.get("name") or payload.get("branch") != repo.get("branch"):
-            details.append("sealed does not carry the repository of the run")
+        for index, entry in enumerate(sealed_repos):
+            label = "sealed.repos[" + str(index) + "]"
+            if not _is_record(entry):
+                details.append(label + " must be a JSON object")
+                continue
+            for key in _unknown_fields(entry, INIT_REPO_KEYS):
+                details.append(label + " carries the unknown field: " + key)
+            for key in INIT_REPO_KEYS:
+                if key not in entry:
+                    details.append(label + " is missing the field: " + key)
+        if len(sealed_repos) != len(repos):
+            details.append("sealed does not carry the repositories of the run")
+        else:
+            for entry, repo in zip(sealed_repos, repos):
+                if not _is_record(entry) or not _is_record(repo):
+                    continue
+                if entry.get("name") != repo.get("name") or entry.get("branch") != repo.get("branch"):
+                    details.append("sealed does not carry the repository of the run")
     receipts = document.get("receipts")
     first = receipts[0] if isinstance(receipts, list) and receipts else None
     if not _is_record(first):
@@ -1093,6 +1128,43 @@ def _validate_refactor(value: Any, details: List[str]) -> None:
         details.append("refactor.planSha256 must be null or a sha256 in lowercase hex")
 
 
+def _validate_workspace_lists(value: Mapping[str, Any], details: List[str]) -> None:
+    """Record every defect of the repositories and workspaces the run document seals."""
+    repos = value.get("repos")
+    workspaces = value.get("workspaces")
+    if not isinstance(repos, list) or not repos:
+        details.append("repos must be a non-empty array of JSON objects")
+        repos = []
+    else:
+        for index, repo in enumerate(repos):
+            _validate_record(repo, "repos[" + str(index) + "]", REPO_KEYS, details)
+    if not isinstance(workspaces, list) or not workspaces:
+        details.append("workspaces must be a non-empty array of JSON objects")
+        workspaces = []
+    else:
+        for index, workspace in enumerate(workspaces):
+            _validate_record(workspace, "workspaces[" + str(index) + "]", WORKSPACE_KEYS, details)
+    names = [repo.get("name") for repo in repos if _is_record(repo)]
+    if len(set(names)) != len(names):
+        details.append("repos repeat a repository name")
+    declared = [workspace.get("repo") for workspace in workspaces if _is_record(workspace)]
+    if len(set(declared)) != len(declared):
+        details.append("workspaces repeat a repository name")
+    if repos and workspaces and len(repos) != len(workspaces):
+        details.append("repos and workspaces do not carry the same repositories")
+    for index, (repo, workspace) in enumerate(zip(repos, workspaces)):
+        if not _is_record(repo) or not _is_record(workspace):
+            continue
+        if repo.get("name") != workspace.get("repo"):
+            details.append(
+                "repos[" + str(index) + "].name does not match workspaces[" + str(index) + "].repo"
+            )
+        if repo.get("branch") != workspace.get("branch"):
+            details.append(
+                "repos[" + str(index) + "].branch does not match workspaces[" + str(index) + "].branch"
+            )
+
+
 def validate_document(value: Any) -> List[str]:
     """Return every defect the run document carries, empty when the document is closed.
 
@@ -1117,7 +1189,7 @@ def validate_document(value: Any) -> List[str]:
         )
     if not isinstance(value.get("runId"), str) or value.get("runId") == "":
         details.append("runId must be a non-empty string")
-    _validate_record(value.get("repo"), "repo", REPO_KEYS, details)
+    _validate_workspace_lists(value, details)
     request = value.get("request")
     if not _is_record(request):
         details.append("request must be a JSON object")
@@ -1139,7 +1211,6 @@ def validate_document(value: Any) -> List[str]:
         value.get("approvedPlanSha256"),
         details,
     )
-    _validate_record(value.get("workspace"), "workspace", WORKSPACE_KEYS, details)
     if value.get("state") not in RUN_STATES:
         details.append("state is not a state of the workflow: " + repr(value.get("state")))
     revision = value.get("revision")
@@ -1268,7 +1339,7 @@ def resolve_request(
 
 def command_init(
     run_dir: str,
-    repo: str,
+    repos: Sequence[str],
     request_path: str,
     plan_path: str,
     goal_path: str,
@@ -1279,8 +1350,9 @@ def command_init(
     """Create revision 1 of a run document, or refuse the invocation that asked for it."""
     if not os.path.isdir(run_dir):
         return refuse(None, "the run directory does not exist: " + run_dir)
-    if not os.path.isdir(repo):
-        return refuse(None, "the repository directory does not exist: " + repo)
+    for directory in repos:
+        if not os.path.isdir(directory):
+            return refuse(None, "the repository directory does not exist: " + directory)
     plan = read_bytes(plan_path)
     if isinstance(plan, Refusal):
         return refuse(plan.code, plan.detail)
@@ -1296,11 +1368,22 @@ def command_init(
     request_text = read_text(request_path, "the run request")
     if isinstance(request_text, Refusal):
         return refuse(request_text.code, request_text.detail)
-    measured = measure_repository(repo, SubprocessGitRunner(repo))
-    if isinstance(measured, Refusal):
-        return refuse(measured.code, measured.detail)
+    measured: List[MeasuredRepository] = []
+    for directory in repos:
+        entry = measure_repository(directory, SubprocessGitRunner(directory))
+        if isinstance(entry, Refusal):
+            return refuse(entry.code, entry.detail)
+        measured.append(entry.value)
+    names = [entry.name for entry in measured]
+    if len(set(names)) != len(names):
+        return refuse(
+            "TICKET_INVALID", "the same repository is measured more than once: " + ", ".join(names)
+        )
     parsed = parse_run_request(
-        request_text.value, plan.value, goal.value, measured.value.identity()
+        request_text.value,
+        plan.value,
+        goal.value,
+        tuple(entry.identity() for entry in measured),
     )
     if isinstance(parsed, Failure):
         return refuse(parsed.code, parsed.detail)
@@ -1309,8 +1392,22 @@ def command_init(
         return refuse(
             "TICKET_INVALID", "the run request that opens a run declares no resolvedFindings"
         )
+    by_name = {entry.name: entry for entry in measured}
+    for workspace in parsed.value.workspaces:
+        head = by_name[workspace.repo].head
+        if workspace.baseCommit != head:
+            return refuse(
+                "WORKSPACE_MISMATCH",
+                "repository "
+                + workspace.repo
+                + " carries HEAD "
+                + head
+                + ", the request declares baseCommit "
+                + workspace.baseCommit,
+            )
+    ordered = tuple(by_name[workspace.repo] for workspace in parsed.value.workspaces)
     document = initial_document(
-        parsed.value, manifest, plan_text.value, goal_text.value, measured.value
+        parsed.value, manifest, plan_text.value, goal_text.value, ordered
     )
     resolved_config = frozen_configuration(os.environ)
     if isinstance(resolved_config, Failure):
@@ -1319,7 +1416,13 @@ def command_init(
     try:
         with run_lock(run_dir):
             return initialize(
-                run_dir, document, measured.value, frozen, request_id, expected_revision, created_at
+                run_dir,
+                document,
+                ordered,
+                frozen,
+                request_id,
+                expected_revision,
+                created_at,
             )
     except LockHeld:
         return refuse(
@@ -1330,7 +1433,7 @@ def command_init(
 def initialize(
     run_dir: str,
     document: Dict[str, Any],
-    measured: MeasuredRepository,
+    measured: Sequence[MeasuredRepository],
     frozen: Mapping[str, Any],
     request_id: str,
     expected_revision: int,
@@ -1396,12 +1499,16 @@ def command_status(run_dir: str, as_json: bool) -> Outcome:
 
 def baseline_payload(
     document: Mapping[str, Any], check: TicketCheck
-) -> Mapping[str, Any]:
+) -> Union[Mapping[str, Any], Failure]:
     """Return what a baseline request means: the approved check on the sealed base."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     return {
         "command": "baseline",
-        "baseCommit": document["workspace"]["baseCommit"],
-        "head": document["repo"]["head"],
+        "baseCommit": workspace["baseCommit"],
+        "head": repo["head"],
         "check": {
             "argv": list(check.argv),
             "cwd": check.cwd,
@@ -1483,7 +1590,10 @@ def baseline_locked(
     check = approved_check(document)
     if isinstance(check, Failure):
         return refuse(check.code, check.detail)
-    payload_sha256 = sha256_hex(canonical_json(baseline_payload(document, check.value)))
+    payload = baseline_payload(document, check.value)
+    if isinstance(payload, Failure):
+        return refuse(payload.code, payload.detail)
+    payload_sha256 = sha256_hex(canonical_json(payload))
     resolved = resolve_request(document, request_id, payload_sha256, expected_revision)
     if isinstance(resolved, Failure):
         return refuse(resolved.code, resolved.detail)
@@ -1531,7 +1641,10 @@ def baseline_check(
 ) -> Outcome:
     """Run the approved check and commit either its evidence or the rejection it produced."""
     revision = document["revision"] + 1
-    executed = run_check(check, SubprocessCommandRunner(document["repo"]["dir"]))
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
+    executed = run_check(check, SubprocessCommandRunner(sole.value["dir"]))
     if not executed.ok:
         error = executed.error[0]
         receipt = build_receipt(
@@ -2007,6 +2120,10 @@ def implement_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     blocked = coverage_seal_refusal(document)
     if blocked is not None:
         payload_sha256 = request_payload(
@@ -2073,14 +2190,14 @@ def implement_start_locked(
     dispatch = step["dispatch"]
     if replay:
         return Outcome(0, dispatch)
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
     if isinstance(measured, Refusal):
         return refuse(measured.code, measured.detail)
     expected_head = (
-        document["workspace"]["baseCommit"]
+        workspace["baseCommit"]
         if step_number == 1
-        else str(document["repo"]["head"])
+        else str(repo["head"])
     )
     if measured.value.head != expected_head:
         return reject_transition(
@@ -2537,14 +2654,17 @@ def guard_locked(
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
-    repo_dir = document["repo"]["dir"]
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
+    repo_dir = sole.value["dir"]
     git_runner = SubprocessGitRunner(repo_dir)
     outcome = evaluate_implementation(
         ImplementationInput(
             ticket=ticket.value,
             git=git_runner,
             runner=SubprocessCommandRunner(repo_dir),
-            recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            recorded=WorkspaceRecord(sole.value["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
             forbiddenPaths=goal.value.forbiddenPaths,
@@ -2870,6 +2990,10 @@ def refactor_open_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     attempt = document["attempt"]
     extra = {
         "attempt": attempt.get("number") if _is_record(attempt) else None,
@@ -2953,7 +3077,7 @@ def refactor_open_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
     if head_result.status != 0:
         return refuse(
@@ -2974,7 +3098,7 @@ def refactor_open_locked(
     os.makedirs(os.path.dirname(staged["candidates"]), exist_ok=True)
     stage = {
         "dir": stage_dir,
-        "diffSpec": document["workspace"]["baseCommit"] + ".." + head,
+        "diffSpec": workspace["baseCommit"] + ".." + head,
         "baseHead": head,
         "staging": staged,
         "candidates": None,
@@ -3031,6 +3155,10 @@ def refactor_plan_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     stage = document["refactor"]
     staged_plan = sealed_staged_path(stage, "staging", "plan")
     staged_manifest = sealed_staged_path(stage, "staging", "manifest")
@@ -3123,7 +3251,7 @@ def refactor_plan_locked(
         manifest_text,
         plan.value.encode("utf-8"),
         document["goalText"].encode("utf-8"),
-        RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
+        (RepoIdentity(repo["name"], repo["branch"]),),
     )
     if isinstance(parsed, Failure):
         return reject_transition(
@@ -3194,7 +3322,7 @@ def refactor_plan_locked(
                 created_at,
                 paths=contained.paths,
             )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
     if head_result.status != 0:
         return refuse(
@@ -3205,7 +3333,7 @@ def refactor_plan_locked(
             + head_result.stderr.strip(),
         )
     head = head_result.stdout.strip()
-    if refactor.workspace.baseCommit != head:
+    if refactor.workspaces[0].baseCommit != head:
         return reject_transition(
             run_dir,
             document,
@@ -3213,7 +3341,7 @@ def refactor_plan_locked(
             payload_sha256,
             "refactor-plan",
             "WORKSPACE_MISMATCH",
-            "the refactor plan starts from " + refactor.workspace.baseCommit + ", HEAD is " + head,
+            "the refactor plan starts from " + refactor.workspaces[0].baseCommit + ", HEAD is " + head,
             created_at,
         )
     attempt = attempt_document(
@@ -3264,6 +3392,10 @@ def review_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     attempt = document["attempt"]
     extra = {
         "attempt": attempt.get("number") if _is_record(attempt) else None,
@@ -3349,7 +3481,7 @@ def review_start_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     git = SubprocessGitRunner(repo_dir)
     status = git.run(("status", "--porcelain", "--untracked-files=all"))
     if status.status != 0:
@@ -3393,7 +3525,7 @@ def review_start_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
-    base = document["workspace"]["baseCommit"]
+    base = workspace["baseCommit"]
     attempts = dict(document["attempts"])
     attempts["review"] += 1
     round_number = attempts["review"]
@@ -3989,6 +4121,9 @@ def review_record_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     resolved = os.path.realpath(work)
     payload_sha256 = request_payload("review-record", {"work": resolved})
     planned = plan_mutation(
@@ -4012,7 +4147,7 @@ def review_record_locked(
     review = document["review"]
     if not _is_record(review):
         return refuse("STORE_INCONSISTENT", "the open review is not a sealed review")
-    evaluated = review_evidence(document, resolved, SubprocessGitRunner(document["repo"]["dir"]))
+    evaluated = review_evidence(document, resolved, SubprocessGitRunner(sole.value["dir"]))
     if isinstance(evaluated, Failure):
         return reject_transition(
             run_dir,
@@ -4209,6 +4344,10 @@ def repair_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     staged_plan = sealed_staged_path(document["review"], "staging", "repair", "plan")
     staged_manifest = sealed_staged_path(document["review"], "staging", "repair", "manifest")
     if staged_plan is None or staged_manifest is None:
@@ -4255,7 +4394,7 @@ def repair_start_locked(
         manifest.value,
         plan.value.encode("utf-8"),
         goal_text.encode("utf-8"),
-        RepoIdentity(document["repo"]["name"], document["repo"]["branch"]),
+        (RepoIdentity(repo["name"], repo["branch"]),),
     )
     if isinstance(parsed, Failure):
         return reject_transition(
@@ -4362,7 +4501,7 @@ def repair_start_locked(
             unresolved,
             created_at,
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
     if head_result.status != 0:
         return refuse(
@@ -4370,7 +4509,7 @@ def repair_start_locked(
             "git rev-parse HEAD exited " + str(head_result.status) + ": " + head_result.stderr.strip(),
         )
     head = head_result.stdout.strip()
-    if repair.workspace.baseCommit != head:
+    if repair.workspaces[0].baseCommit != head:
         return reject_transition(
             run_dir,
             document,
@@ -4378,7 +4517,7 @@ def repair_start_locked(
             payload_sha256,
             "repair-start",
             "WORKSPACE_MISMATCH",
-            "the repair starts from " + repair.workspace.baseCommit + ", HEAD is " + head,
+            "the repair starts from " + repair.workspaces[0].baseCommit + ", HEAD is " + head,
             created_at,
         )
     attempt = attempt_document(
@@ -4560,6 +4699,9 @@ def fix_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     review = document["review"]
     staged_manifest = sealed_staged_path(review, "staging", "fixManifest")
     if staged_manifest is None:
@@ -4648,7 +4790,7 @@ def fix_start_locked(
             unresolved,
             created_at,
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = sole.value["dir"]
     head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
     if head_result.status != 0:
         return refuse(
@@ -5182,6 +5324,9 @@ def implementation_evidence(
     document: Mapping[str, Any], git: GitRunner, runner: CommandRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return the measured evidence of the open attempt, or the rejection of its guard."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     attempt = document["attempt"]
     if not _is_record(attempt):
         return Failure("STORE_INCONSISTENT", "the run carries no attempt to measure")
@@ -5196,7 +5341,7 @@ def implementation_evidence(
             ticket=ticket.value,
             git=git,
             runner=runner,
-            recorded=WorkspaceRecord(document["repo"]["branch"], attempt["baseHead"]),
+            recorded=WorkspaceRecord(sole.value["branch"], attempt["baseHead"]),
             baseRef=attempt["baseHead"],
             baseline=BaselineEvidence(ticket.value.check.argv, Exit(0)),
             forbiddenPaths=goal.value.forbiddenPaths,
@@ -5228,7 +5373,7 @@ def implementation_evidence(
         )
     diff = measured.evidence.diff
     head = attempt["baseHead"]
-    branch = document["repo"]["branch"]
+    branch = sole.value["branch"]
     return Pass(
         {
             "ok": True,
@@ -5246,6 +5391,12 @@ def guard_delete(
     document: Mapping[str, Any], operation: Delete, git: GitRunner, runner: CommandRunner
 ) -> OperationGuard:
     """Return the guard of a delete: exact tracked files, inside the scope, clean in HEAD."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", pair.code + ": " + pair.detail),), {}
+        )
+    repo, workspace = pair.value
     if document["state"] not in ("baselined", "repair-open"):
         return operation_guard(
             (
@@ -5310,7 +5461,7 @@ def guard_delete(
         return operation_guard(
             (GuardCheckEntry("identity", "failed", failure.code + ": " + failure.detail),), {}
         )
-    if branch.value != document["repo"]["branch"]:
+    if branch.value != repo["branch"]:
         entries.append(
             GuardCheckEntry(
                 "identity",
@@ -5318,7 +5469,7 @@ def guard_delete(
                 "WORKSPACE_MISMATCH: the repository is on "
                 + branch.value
                 + ", the run branch is "
-                + document["repo"]["branch"],
+                + repo["branch"],
             )
         )
     if entries:
@@ -5342,13 +5493,16 @@ def probe_delete(
     document: Mapping[str, Any], operation: Delete, frozen: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return what the post-state of a delete says: absent files, present files, or nothing readable."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     gone: List[str] = []
     present: List[str] = []
     for path in operation.paths:
         listed = git_text(git, ("ls-files", "--", path))
         if isinstance(listed, Failure):
             return listed
-        if listed.value == "" and not os.path.exists(os.path.join(document["repo"]["dir"], path)):
+        if listed.value == "" and not os.path.exists(os.path.join(sole.value["dir"], path)):
             gone.append(path)
         else:
             present.append(path)
@@ -5376,6 +5530,12 @@ def guard_push(
     document: Mapping[str, Any], operation: Push, git: GitRunner, runner: CommandRunner
 ) -> OperationGuard:
     """Return the guard of a push: the registered branch and head, clean, green, unforced."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", pair.code + ": " + pair.detail),), {}
+        )
+    repo, workspace = pair.value
     if document["state"] != "verified":
         return operation_guard(
             (
@@ -5409,7 +5569,7 @@ def guard_push(
         return operation_guard(
             (GuardCheckEntry("identity", "failed", failure.code + ": " + failure.detail),), {}
         )
-    if branch.value != document["repo"]["branch"] or head.value != document["repo"]["head"]:
+    if branch.value != repo["branch"] or head.value != repo["head"]:
         entries.append(
             GuardCheckEntry(
                 "identity",
@@ -5419,9 +5579,9 @@ def guard_push(
                 + " at "
                 + head.value
                 + ", the run registered "
-                + document["repo"]["branch"]
+                + repo["branch"]
                 + " at "
-                + document["repo"]["head"],
+                + repo["head"],
             )
         )
     status = repository_status(git)
@@ -5449,7 +5609,7 @@ def guard_push(
         )
     if entries:
         return operation_guard(tuple(entries), {})
-    refspec = document["repo"]["branch"] + ":" + document["repo"]["branch"]
+    refspec = repo["branch"] + ":" + repo["branch"]
     dry = git.run(("push", "--dry-run", APPROVED_REMOTE, refspec))
     if dry.status != 0:
         return operation_guard(
@@ -5495,7 +5655,10 @@ def probe_push(
     document: Mapping[str, Any], operation: Push, frozen: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return what the post-state of a push says: the remote value, its absence, or nothing readable."""
-    listed = git_text(git, ("ls-remote", operation.remote, "refs/heads/" + document["repo"]["branch"]))
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
+    listed = git_text(git, ("ls-remote", operation.remote, "refs/heads/" + sole.value["branch"]))
     if isinstance(listed, Failure):
         return listed
     if listed.value == "":
@@ -5510,7 +5673,10 @@ def effect_push(
     document: Mapping[str, Any], operation: Push, frozen: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Push the run branch to the approved remote with one refspec and never a force."""
-    refspec = document["repo"]["branch"] + ":" + document["repo"]["branch"]
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
+    refspec = sole.value["branch"] + ":" + sole.value["branch"]
     pushed = git.run(("push", operation.remote, refspec))
     if pushed.status != 0:
         return Failure(
@@ -5524,13 +5690,16 @@ def verified_identity(
     document: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Tuple[str, str, Tuple[GuardCheckEntry, ...]]], Failure]:
     """Return the branch and head of a verified run, or the entries that reject them."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     branch = repository_branch(git)
     head = repository_head(git)
     if isinstance(branch, Failure) or isinstance(head, Failure):
         failure = branch if isinstance(branch, Failure) else head
         return failure
     entries: Tuple[GuardCheckEntry, ...] = ()
-    if branch.value != document["repo"]["branch"] or head.value != document["repo"]["head"]:
+    if branch.value != sole.value["branch"] or head.value != sole.value["head"]:
         entries = (
             GuardCheckEntry(
                 "identity",
@@ -5540,9 +5709,9 @@ def verified_identity(
                 + " at "
                 + head.value
                 + ", the run registered "
-                + document["repo"]["branch"]
+                + sole.value["branch"]
                 + " at "
-                + document["repo"]["head"],
+                + sole.value["head"],
             ),
         )
     return Pass((branch.value, head.value, entries))
@@ -5579,6 +5748,12 @@ def guard_rebase(
     document: Mapping[str, Any], operation: Rebase, git: GitRunner, runner: CommandRunner
 ) -> OperationGuard:
     """Return the guard of a rebase: the run branch, clean, green, onto an approved base it comes from."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", pair.code + ": " + pair.detail),), {}
+        )
+    repo, workspace = pair.value
     if document["state"] != "verified":
         return operation_guard(
             (
@@ -5614,7 +5789,7 @@ def guard_rebase(
         )
     else:
         common = git_text(git, ("merge-base", operation.baseRef, head))
-        registered = document["workspace"]["baseCommit"]
+        registered = workspace["baseCommit"]
         if isinstance(common, Failure) or common.value != registered:
             entries.append(
                 GuardCheckEntry(
@@ -5690,13 +5865,17 @@ def registered_base(
     document: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[str], Failure]:
     """Return the one branch of this repository that carries the registered base commit."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     listed = git_text(
         git,
         (
             "for-each-ref",
             "--format=%(refname:short)",
             "--points-at",
-            document["workspace"]["baseCommit"],
+            workspace["baseCommit"],
             "refs/heads",
         ),
     )
@@ -5705,7 +5884,7 @@ def registered_base(
     branches = [
         name
         for name in listed.value.split("\n")
-        if name and name != document["repo"]["branch"]
+        if name and name != repo["branch"]
     ]
     if len(branches) != 1:
         return Failure(
@@ -5752,6 +5931,9 @@ def pull_request(
     document: Mapping[str, Any], operation: OpenPr, runner: CommandRunner
 ) -> Union[Pass[Any], Failure]:
     """Return what the approved tool says about the pull request of the run branch."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     ticket = step_ticket(document)
     timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
     result = runner.run(
@@ -5761,11 +5943,11 @@ def pull_request(
                 "pr",
                 "list",
                 "--head",
-                document["repo"]["branch"],
+                sole.value["branch"],
                 "--json",
                 "number,url,baseRefName",
             ),
-            document["repo"]["dir"],
+            sole.value["dir"],
             timeout,
         )
     )
@@ -5817,6 +5999,11 @@ def guard_open_pr(
     runner: CommandRunner,
 ) -> OperationGuard:
     """Return the guard of a pull request: the pushed branch, the registered base, no merge."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return operation_guard(
+            (GuardCheckEntry("identity", "failed", sole.code + ": " + sole.detail),), {}
+        )
     if document["state"] != "verified":
         return operation_guard(
             (
@@ -5882,7 +6069,7 @@ def guard_open_pr(
         else:
             verified_body = checked.value.text
             verified_evidence = checked.value.evidenceSha256
-    remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + document["repo"]["branch"]))
+    remote = git_text(git, ("ls-remote", APPROVED_REMOTE, "refs/heads/" + sole.value["branch"]))
     if isinstance(remote, Failure):
         entries.append(GuardCheckEntry("push", "failed", remote.code + ": " + remote.detail))
     elif remote.value == "" or remote.value.split()[0] != head:
@@ -5970,6 +6157,9 @@ def effect_open_pr(
     runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Open the draft pull request of the run branch against the registered base, once."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     ticket = step_ticket(document)
     timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
     body = frozen.get("body")
@@ -5985,7 +6175,7 @@ def effect_open_pr(
         "create",
         "--draft",
         "--head",
-        document["repo"]["branch"],
+        sole.value["branch"],
         "--base",
         str(frozen.get("baseRef", "")),
         "--title",
@@ -5993,7 +6183,7 @@ def effect_open_pr(
         "--body-file",
         located.value,
     )
-    created = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
+    created = runner.run(CommandRequest(argv, sole.value["dir"], timeout))
     if not isinstance(created.outcome, Exit) or created.outcome.code != 0:
         return Failure(
             "TOOL_REFUSED",
@@ -6045,9 +6235,12 @@ def run_argv(
     document: Mapping[str, Any], argv: Tuple[str, ...], runner: CommandRunner
 ) -> Union[Pass[CommandResult], Failure]:
     """Run one approved argument vector from the repository root."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     ticket = step_ticket(document)
     timeout = ticket.value.check.timeoutMs if isinstance(ticket, Pass) else 30000
-    result = runner.run(CommandRequest(argv, document["repo"]["dir"], timeout))
+    result = runner.run(CommandRequest(argv, sole.value["dir"], timeout))
     if not isinstance(result.outcome, Exit):
         return Failure("TOOL_ENV_MISSING", "the approved tool could not be run: " + " ".join(argv))
     return Pass(result)
@@ -6455,8 +6648,14 @@ def coverage_files(document: Mapping[str, Any]) -> Union[Pass[Tuple[DiffFile, ..
     return Pass((DiffFile("goal.md", goal_text), DiffFile("approved-plan.md", plan_text)))
 
 
-def coverage_metadata(document: Mapping[str, Any], pass_number: int) -> Mapping[str, Any]:
+def coverage_metadata(
+    document: Mapping[str, Any], pass_number: int
+) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one coverage projection, written by code before any byte of evidence."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     return {
         "runId": document["runId"],
         "state": document["state"],
@@ -6465,9 +6664,9 @@ def coverage_metadata(document: Mapping[str, Any], pass_number: int) -> Mapping[
         "goal": {"sha256": document["goalSha256"]},
         "plan": {"sha256": document["approvedPlanSha256"]},
         "evidence": {
-            "branch": str(document["repo"]["branch"]),
-            "head": str(document["repo"]["head"]),
-            "base": str(document["workspace"]["baseCommit"]),
+            "branch": str(repo["branch"]),
+            "head": str(repo["head"]),
+            "base": str(workspace["baseCommit"]),
         },
     }
 
@@ -6480,10 +6679,10 @@ def coverage_state(
     budget: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the coverage question sends, under the budget the run froze."""
-    return project_state(
-        ProjectionInput(coverage_metadata(document, pass_number), questions, files),
-        budget,
-    )
+    metadata = coverage_metadata(document, pass_number)
+    if isinstance(metadata, Failure):
+        return metadata
+    return project_state(ProjectionInput(metadata, questions, files), budget)
 
 
 def refactor_question(row: Mapping[str, Any]) -> DecisionQuestion:
@@ -6547,8 +6746,12 @@ def refactor_questions(
 
 def refactor_metadata(
     document: Mapping[str, Any], diff_spec: str, pass_number: int
-) -> Mapping[str, Any]:
+) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one selection projection, written by code before any byte of evidence."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     return {
         "runId": document["runId"],
         "state": document["state"],
@@ -6556,9 +6759,9 @@ def refactor_metadata(
         "scope": REFACTOR_KIND,
         "diff": diff_spec,
         "evidence": {
-            "branch": str(document["repo"]["branch"]),
-            "head": str(document["repo"]["head"]),
-            "base": str(document["workspace"]["baseCommit"]),
+            "branch": str(repo["branch"]),
+            "head": str(repo["head"]),
+            "base": str(workspace["baseCommit"]),
         },
     }
 
@@ -6572,10 +6775,10 @@ def refactor_state(
     pass_number: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the selection sends, under the budget the run froze."""
-    return project_state(
-        ProjectionInput(refactor_metadata(document, diff_spec, pass_number), questions, files),
-        budget,
-    )
+    metadata = refactor_metadata(document, diff_spec, pass_number)
+    if isinstance(metadata, Failure):
+        return metadata
+    return project_state(ProjectionInput(metadata, questions, files), budget)
 
 
 def refactor_selection(ids: Sequence[str], labels: Mapping[str, str]) -> Dict[str, List[str]]:
@@ -6852,6 +7055,9 @@ def operation_open_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     text = read_text(operation_path, "the operation")
     if isinstance(text, Refusal):
         return refuse(text.code, text.detail)
@@ -6875,7 +7081,7 @@ def operation_open_locked(
             approved.code, approved.detail, created_at,
         )
     operation = approved.value
-    repo_dir = document["repo"]["dir"]
+    repo_dir = sole.value["dir"]
     git = SubprocessGitRunner(repo_dir)
     runner = SubprocessCommandRunner(repo_dir)
     guard = guard_operation(run_dir, document, operation, git, runner)
@@ -7044,6 +7250,9 @@ def operation_pass(
     second budget, with the question reformulated over the votes of the first pass
     and the guard of the operation.
     """
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     frozen = pending.get("frozen") or {}
     first = operation_question(operation, frozen, pending.get("guard") or {})
     if pass_number == 1:
@@ -7051,7 +7260,7 @@ def operation_pass(
     question = second_pass_question(
         first, recorded_votes(document, operation.operationId)
     )
-    git = SubprocessGitRunner(document["repo"]["dir"])
+    git = SubprocessGitRunner(sole.value["dir"])
     projected = operation_state(
         document, operation, frozen, git, budget, {operation.operationId: question}, 2
     )
@@ -7487,16 +7696,20 @@ def plan_number(document: Mapping[str, Any]) -> Any:
 
 def plan_question(
     question_id: str, document: Mapping[str, Any], extension: Sequence[str]
-) -> DecisionQuestion:
+) -> Union[DecisionQuestion, Failure]:
     """Return one plan question, written by code from the sealed request and the approved area."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     return DecisionQuestion(
         question_id
         + ": resolve the plan question the run declared before implementation. paths an answer may choose: "
         + (", ".join(extension) if extension else "none")
         + ". branch "
-        + str(document["repo"]["branch"])
+        + str(repo["branch"])
         + ", base "
-        + str(document["workspace"]["baseCommit"])
+        + str(workspace["baseCommit"])
         + ", step "
         + str(plan_number(document))
         + ".",
@@ -7506,15 +7719,25 @@ def plan_question(
 
 def plan_questions(
     ids: Sequence[str], document: Mapping[str, Any], extension: Sequence[str]
-) -> Dict[str, DecisionQuestion]:
+) -> Union[Dict[str, DecisionQuestion], Failure]:
     """Return the questions of one pass of the plan batch."""
-    return {question_id: plan_question(question_id, document, extension) for question_id in ids}
+    questions: Dict[str, DecisionQuestion] = {}
+    for question_id in ids:
+        question = plan_question(question_id, document, extension)
+        if isinstance(question, Failure):
+            return question
+        questions[question_id] = question
+    return questions
 
 
 def plan_metadata(
     document: Mapping[str, Any], extension: Sequence[str], pass_number: int
-) -> Mapping[str, Any]:
+) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one plan projection, written by code before any byte of evidence."""
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
     return {
         "runId": document["runId"],
         "state": document["state"],
@@ -7525,18 +7748,22 @@ def plan_metadata(
             "paths": list(extension),
         },
         "evidence": {
-            "branch": str(document["repo"]["branch"]),
-            "head": str(document["repo"]["head"]),
-            "base": str(document["workspace"]["baseCommit"]),
+            "branch": str(repo["branch"]),
+            "head": str(repo["head"]),
+            "base": str(workspace["baseCommit"]),
         },
     }
 
 
 def plan_diff(
     document: Mapping[str, Any], extension: Sequence[str], git: GitRunner
-) -> Tuple[DiffFile, ...]:
+) -> Union[Tuple[DiffFile, ...], Failure]:
     """Return the files the approved area already holds, one whole section each."""
-    base = str(document["workspace"]["baseCommit"])
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
+    base = str(workspace["baseCommit"])
     listed = git.run(("ls-tree", "-r", "--name-only", base, "--") + tuple(extension))
     if listed.status != 0:
         return ()
@@ -7557,10 +7784,10 @@ def plan_state(
     pass_number: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the plan batch sends, under the budget the run froze."""
-    return project_state(
-        ProjectionInput(plan_metadata(document, extension, pass_number), questions, files),
-        budget,
-    )
+    metadata = plan_metadata(document, extension, pass_number)
+    if isinstance(metadata, Failure):
+        return metadata
+    return project_state(ProjectionInput(metadata, questions, files), budget)
 
 
 def plan_decision_refusal(
@@ -7855,6 +8082,9 @@ def refactor_decide_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     stage, decision, ids, rows = refactor_stage_decision(document)
     response_sha256 = ""
     if response_file is not None:
@@ -7911,7 +8141,7 @@ def refactor_decide_locked(
     files = (refactor_candidates_file(rows),)
     if pass_number == 2:
         ranged = refactor_range_files(
-            str(stage["diffSpec"]), SubprocessGitRunner(document["repo"]["dir"])
+            str(stage["diffSpec"]), SubprocessGitRunner(sole.value["dir"])
         )
         if isinstance(ranged, Failure):
             return reject_transition(
@@ -8055,6 +8285,9 @@ def plan_decide_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     ids = tuple(document["request"].get("planQuestions") or ())
     response_sha256 = ""
     if response_file is not None:
@@ -8112,7 +8345,7 @@ def plan_decide_locked(
     admitted = decision_pass(run_dir, document, pass_number, response_file)
     if isinstance(admitted, Failure):
         return refuse(admitted.code, admitted.detail)
-    git = SubprocessGitRunner(document["repo"]["dir"])
+    git = SubprocessGitRunner(sole.value["dir"])
     previous: Mapping[str, Any] = {}
     if pass_number == 2:
         previous = escalation["projections"][0] if escalation.get("projections") else {}
@@ -8128,9 +8361,12 @@ def plan_decide_locked(
                 created_at,
             )
     files = plan_diff(document, paths.value, git)
-    questions = pass_questions(
-        plan_questions(open_ids, document, paths.value), document, pass_number
-    )
+    if isinstance(files, Failure):
+        return refuse(files.code, files.detail)
+    asked = plan_questions(open_ids, document, paths.value)
+    if isinstance(asked, Failure):
+        return refuse(asked.code, asked.detail)
+    questions = pass_questions(asked, document, pass_number)
     projected = plan_state(
         document, paths.value, files, admitted.value.budget, questions, pass_number
     )
@@ -9148,6 +9384,9 @@ def remeasured_tree(
     document: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Dict[str, Any]], Failure]:
     """Return the identity of the tree of the open attempt, measured again without its check."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
     attempt = document["attempt"]
     if not _is_record(attempt):
         return Failure("STORE_INCONSISTENT", "the run carries no attempt to measure")
@@ -9159,7 +9398,7 @@ def remeasured_tree(
     measured = evaluate_workspace(
         WorkspaceInput(
             WorkspaceRecord(
-                document["repo"]["branch"],
+                sole.value["branch"],
                 head if isinstance(head, str) else attempt["baseHead"],
             ),
             attempt["baseHead"],
@@ -9180,7 +9419,7 @@ def remeasured_tree(
             "head": evidence.head,
             "diffSha256": sha256_hex(evidence.patch),
             "paths": list(sorted(set(evidence.changedFiles) | set(evidence.untrackedFiles))),
-            "checkSha256": sealed_check_fingerprint(ticket.value.check, document["repo"]["dir"]),
+            "checkSha256": sealed_check_fingerprint(ticket.value.check, sole.value["dir"]),
             "clean": status.value == "",
         }
     )
@@ -9353,6 +9592,10 @@ def commit_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     payload_sha256 = request_payload("commit", {"step": step_number})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "commit", created_at
@@ -9361,7 +9604,7 @@ def commit_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     git = SubprocessGitRunner(repo_dir)
     guard = commit_guard(document, git, step_number)
     guard_doc = guard_document(guard, "commit")
@@ -9416,7 +9659,7 @@ def commit_locked(
     if all(_is_record(row) and row.get("commitReceipt") for row in sealed["steps"]):
         sealed["commitReceipt"] = request_id
         sealed["commitHead"] = head
-    repository = dict(document["repo"])
+    repository = dict(repo)
     repository["head"] = head
     return commit_transition(
         run_dir,
@@ -9431,7 +9674,7 @@ def commit_locked(
         "the measured paths of the attempt are committed on the run branch",
         paths,
         created_at,
-        updates={"repo": repository, "attempt": sealed},
+        updates={"repos": [repository], "attempt": sealed},
         attempt_ref=reference,
     )
 
@@ -9486,15 +9729,18 @@ def effect_operation(
 
 def operation_updates(
     document: Mapping[str, Any], operation: Operation, post: Mapping[str, Any], request_id: str
-) -> Tuple[str, Dict[str, Any]]:
+) -> Union[Tuple[str, Dict[str, Any]], Failure]:
     """Return the state and the fields one executed operation leaves in the document."""
     updates: Dict[str, Any] = {}
     state = document["state"]
     if isinstance(operation, Rebase):
-        repository = dict(document["repo"])
+        sole = sole_repository(document)
+        if isinstance(sole, Failure):
+            return sole
+        repository = dict(sole.value)
         if post.get("head"):
             repository["head"] = post["head"]
-        updates["repo"] = repository
+        updates["repos"] = [repository]
         updates["review"] = None
         updates["verdict"] = None
         state = "guarded"
@@ -9521,6 +9767,9 @@ def operation_execute_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
     resolved = pending_operation_of(document)
     if isinstance(resolved, Failure):
         return reject_transition(
@@ -9599,7 +9848,7 @@ def operation_execute_locked(
             created_at,
             guard=guard_doc,
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = sole.value["dir"]
     git = SubprocessGitRunner(repo_dir)
     runner = SubprocessCommandRunner(repo_dir)
     frozen = pending.get("frozen") or {}
@@ -9701,7 +9950,10 @@ def operation_execute_locked(
     }
     updated = dict(pending)
     updated["result"] = result
-    state, updates = operation_updates(document, operation, post, request_id)
+    prepared = operation_updates(document, operation, post, request_id)
+    if isinstance(prepared, Failure):
+        return refuse(prepared.code, prepared.detail)
+    state, updates = prepared
     updates["pendingOperation"] = updated
     return commit_transition(
         run_dir,
@@ -9813,7 +10065,11 @@ def committed_range_paths(
     document: Mapping[str, Any], git: GitRunner
 ) -> Union[Pass[Tuple[str, ...]], Failure]:
     """Return the paths the committed range of the run touches, or the rejection of the read."""
-    base = document["workspace"]["baseCommit"]
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return pair
+    repo, workspace = pair.value
+    base = workspace["baseCommit"]
     head = repository_head(git)
     if isinstance(head, Failure):
         return head
@@ -9858,7 +10114,11 @@ def verify_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    payload_sha256 = request_payload("verify", {"head": document["repo"]["head"]})
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
+    payload_sha256 = request_payload("verify", {"head": repo["head"]})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "verify", created_at
     )
@@ -9878,7 +10138,7 @@ def verify_locked(
             + document["state"],
             created_at,
         )
-    repo_dir = document["repo"]["dir"]
+    repo_dir = repo["dir"]
     changed = committed_range_paths(document, SubprocessGitRunner(repo_dir))
     if isinstance(changed, Failure):
         return reject_transition(
@@ -10021,7 +10281,11 @@ def complete_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    payload_sha256 = request_payload("complete", {"head": document["repo"]["head"]})
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
+    payload_sha256 = request_payload("complete", {"head": repo["head"]})
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "complete", created_at
     )
@@ -10040,7 +10304,7 @@ def complete_locked(
             "the run closes from verified, the run is " + document["state"],
             created_at,
         )
-    git = SubprocessGitRunner(document["repo"]["dir"])
+    git = SubprocessGitRunner(repo["dir"])
     entries: List[GuardCheckEntry] = []
     identity = verified_identity(document, git)
     if isinstance(identity, Failure):
@@ -10194,7 +10458,7 @@ def build_parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="read the document without writing it")
     status.add_argument("--json", action="store_true", dest="as_json")
     init = commands.add_parser("init", help="create revision 1 from the approved plan")
-    init.add_argument("--repo", required=True, dest="repo")
+    init.add_argument("--repo", required=True, dest="repo", action="append")
     init.add_argument("--request", required=True, dest="request")
     init.add_argument("--plan", required=True, dest="plan")
     init.add_argument("--goal", required=True, dest="goal")

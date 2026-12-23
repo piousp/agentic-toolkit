@@ -96,7 +96,7 @@ def request_document(
 ):
     """The run request the escalation cases seal: one approved plan bound to one goal, one step and one workspace."""
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -104,11 +104,12 @@ def request_document(
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": list(allowed),
                 "contextPaths": list(context),
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": list(questions),
         "operations": [dict(operation) for operation in operations],
     }
@@ -1641,10 +1642,12 @@ def test_the_plan_question_carries_the_area_the_branch_the_base_and_the_step_and
             + "\n```\n"
         ),
         "goalText": goal_bytes(("src",)).decode("utf-8"),
-        "request": {"steps": [{"allowedPaths": ["src"], "contextPaths": []}] * 3},
+        "request": {
+            "steps": [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": []}] * 3
+        },
         "attempt": {"steps": [{"number": 3}]},
-        "repo": {"branch": "run-branch", "head": "1" * 40},
-        "workspace": {"baseCommit": BASE},
+        "repos": [{"name": "repo", "branch": "run-branch", "head": "1" * 40}],
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": BASE}],
     }
 
     asked = machine.plan_question("Q-1", document, ("src",))

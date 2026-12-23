@@ -116,11 +116,11 @@ def test_the_run_request_refuses_an_unsupported_or_unknown_shape():
         ("request-hash-mismatch.json", "GOAL_INVALID"),
     )
     for name, code in refused:
-        result = kernel.parse_run_request(fixture(name), plan, goal, identity)
+        result = kernel.parse_run_request(fixture(name), plan, goal, (identity,))
         assert isinstance(result, kernel.Failure) and result.code == code, (
             "T4: " + name + " gave " + repr(result)
         )
-    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, (identity,))
     assert isinstance(accepted, kernel.Pass), "T4: the valid request gave " + repr(accepted)
     assert accepted.value.runId == "run-fixture", "T4: runId is " + repr(accepted.value.runId)
     assert accepted.value.steps[0].ticket.allowedPaths == (
@@ -221,12 +221,12 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, goal, identity)
+    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, goal, (identity,))
     assert isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted)
     assert accepted.value.resolvedFindings == (kernel.FindingIdentity(1, "H1"),), (
         "T128: the declared findings are " + repr(accepted.value.resolvedFindings)
     )
-    absent = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    absent = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, (identity,))
     assert isinstance(absent, kernel.Pass), "T128: the absent declaration gave " + repr(absent)
     assert absent.value.resolvedFindings == (), (
         "T128: the absent declaration is " + repr(absent.value.resolvedFindings)
@@ -245,7 +245,7 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
         ("an id without a round", [{"id": "H1"}]),
     )
     for name, rows in refused:
-        result = kernel.parse_run_request(request(rows), plan, goal, identity)
+        result = kernel.parse_run_request(request(rows), plan, goal, (identity,))
         assert isinstance(result, kernel.Failure) and result.code == "TICKET_INVALID", (
             "T128: " + name + " gave " + repr(result)
         )
@@ -274,7 +274,7 @@ def test_the_finding_identity_is_spelled_by_one_helper():
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
     manifest = json.loads(fixture("request-valid.json"))
     manifest["resolvedFindings"] = [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]
-    repeated = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+    repeated = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
     assert (
         isinstance(repeated, kernel.Failure)
         and repeated.code == "TICKET_INVALID"
@@ -457,22 +457,22 @@ def test_a_step_whose_path_contains_a_forbidden_path_is_outside_the_goal():
     )
 
 
-def test_the_run_request_at_schema_three_binds_the_plan_to_the_goal():
-    """atelier kernel T170: the run request at schema three binds the plan to the goal"""
+def test_the_run_request_at_schema_four_binds_the_plan_to_the_goal():
+    """atelier kernel T170: the run request at schema four binds the plan to the goal"""
     assert tuple(kernel.APPROVED_PLAN_KEYS) == ("sha256", "goalSha256"), (
         "T170: the approved plan keys are " + repr(tuple(kernel.APPROVED_PLAN_KEYS))
     )
     assert "steps" in kernel.RUN_REQUEST_KEYS, (
         "T170: the request keys are " + repr(tuple(kernel.RUN_REQUEST_KEYS))
     )
-    assert kernel.SCHEMA_VERSION == 3, "T170: the schema version is " + repr(kernel.SCHEMA_VERSION)
+    assert kernel.SCHEMA_VERSION == 4, "T170: the schema version is " + repr(kernel.SCHEMA_VERSION)
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, identity)
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, (identity,))
     assert isinstance(accepted, kernel.Pass), "T170: the valid request gave " + repr(accepted)
     request = accepted.value
-    assert request.schemaVersion == 3, "T170: schemaVersion is " + repr(request.schemaVersion)
+    assert request.schemaVersion == 4, "T170: schemaVersion is " + repr(request.schemaVersion)
     assert request.approvedPlan == kernel.ApprovedPlan(
         sha256=hashlib.sha256(plan).hexdigest(),
         goalSha256=hashlib.sha256(goal).hexdigest(),
@@ -488,7 +488,7 @@ def test_the_run_request_at_schema_three_binds_the_plan_to_the_goal():
     # The goal hash is the half of the seal the plan bytes cannot prove on their own.
     wrong = json.loads(fixture("request-valid.json"))
     wrong["approvedPlan"]["goalSha256"] = "0" * 64
-    refused = kernel.parse_run_request(json.dumps(wrong), plan, goal, identity)
+    refused = kernel.parse_run_request(json.dumps(wrong), plan, goal, (identity,))
     assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
         "T170: a wrong goalSha256 gave " + repr(refused)
     )
@@ -499,15 +499,15 @@ def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    schema_one = kernel.parse_run_request(fixture("request-schema-1.json"), plan, goal, identity)
+    schema_one = kernel.parse_run_request(fixture("request-schema-1.json"), plan, goal, (identity,))
     assert isinstance(schema_one, kernel.Failure) and schema_one.code == "SCHEMA_UNSUPPORTED", (
         "T171: a schema-1 request gave " + repr(schema_one)
     )
-    approval = kernel.parse_run_request(fixture("request-schema-2.json"), plan, goal, identity)
+    approval = kernel.parse_run_request(fixture("request-schema-2.json"), plan, goal, (identity,))
     assert isinstance(approval, kernel.Failure) and approval.code == "SCHEMA_UNSUPPORTED", (
         "T171: a request carrying an approval gave " + repr(approval)
     )
-    assert "schemaVersion must be exactly 3" in approval.detail, (
+    assert "schemaVersion must be exactly 4" in approval.detail, (
         "T171: the approval refusal is " + repr(approval.detail)
     )
     # Every step is measured against the goal area, its forbidden paths and its check.
@@ -529,7 +529,7 @@ def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
     ):
         manifest = json.loads(fixture("request-valid.json"))
         manifest["steps"][index][field] = value
-        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_OUTSIDE_GOAL", (
             "T171: " + name + " gave " + repr(refused)
         )
@@ -537,7 +537,7 @@ def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
     # A step that declares a check of its own is refused: the check is the goal's.
     declared = json.loads(fixture("request-valid.json"))
     declared["steps"][0]["check"] = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
-    refused = kernel.parse_run_request(json.dumps(declared), plan, goal, identity)
+    refused = kernel.parse_run_request(json.dumps(declared), plan, goal, (identity,))
     assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
         "T171: a step declaring its own check gave " + repr(refused)
     )
@@ -566,9 +566,13 @@ def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_reques
     base = json.loads(fixture("request-valid.json"))
     base["approvedPlan"]["sha256"] = hashlib.sha256(plan).hexdigest()
     base["steps"] = [
-        {"allowedPaths": ["skills/coding/pablo-atelier/scripts"], "contextPaths": []}
+        {
+            "repo": "agentic-toolkit",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
     ] * 2
-    accepted = kernel.parse_run_request(json.dumps(base), plan, goal, identity)
+    accepted = kernel.parse_run_request(json.dumps(base), plan, goal, (identity,))
     assert isinstance(accepted, kernel.Pass), "T198: the two-step request gave " + repr(accepted)
     assert tuple(step.number for step in accepted.value.steps) == (1, 2), (
         "T198: the derived steps are " + repr(tuple(step.number for step in accepted.value.steps))
@@ -579,7 +583,7 @@ def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_reques
     ):
         manifest = json.loads(json.dumps(base))
         manifest["steps"][index]["number"] = number
-        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identity)
+        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
             "T198: " + name + " gave " + repr(refused)
         )
@@ -626,7 +630,7 @@ def test_the_steps_of_a_request_are_a_non_empty_array():
     ):
         request = json.loads(json.dumps(valid))
         mutate(request)
-        refused = kernel.parse_run_request(json.dumps(request), plan, goal, identity)
+        refused = kernel.parse_run_request(json.dumps(request), plan, goal, (identity,))
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
             "T207: " + label + " gave " + repr(refused)
         )
@@ -860,10 +864,12 @@ def test_the_same_plan_bytes_derive_the_same_dispatch_bytes():
     )
     declared = (
         {
+            "repo": "repo",
             "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         },
         {
+            "repo": "repo",
             "allowedPaths": ["tests/atelier/test_kernel.py"],
             "contextPaths": ["skills/coding/pablo-atelier/SKILL.md"],
         },
@@ -929,6 +935,7 @@ def test_a_step_without_a_seam_or_without_tests_is_refused():
         no_seam,
         (
             {
+                "repo": "repo",
                 "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
                 "contextPaths": [],
             },
@@ -940,4 +947,119 @@ def test_a_step_without_a_seam_or_without_tests_is_refused():
     )
     assert "step 1" in derived.detail, (
         "T35: the derivation of the seamless plan reported " + repr(derived.detail)
+    )
+
+
+def test_the_previous_schema_version_is_refused_as_unsupported():
+    """atelier kernel T5: the previous schema version is refused as unsupported"""
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    result = kernel.parse_run_request(fixture("request-schema-3.json"), plan, goal, (identity,))
+    assert isinstance(result, kernel.Failure) and result.code == "SCHEMA_UNSUPPORTED", (
+        "T5: a schema-3 request gave " + repr(result)
+    )
+
+
+def test_a_request_that_declares_two_workspaces_is_accepted_against_both_measured_repositories():
+    """atelier kernel T1: a request naming two workspaces is read against the two measured repositories"""
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["steps"] = [
+        {
+            "repo": "repo-a",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": "2" * 40},
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identities = (
+        kernel.RepoIdentity(repo="repo-a", branch="run-a"),
+        kernel.RepoIdentity(repo="repo-b", branch="run-b"),
+    )
+    accepted = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(accepted, kernel.Pass), "T1: the two-workspace request gave " + repr(accepted)
+    assert accepted.value.workspaces == (
+        kernel.Workspace(repo="repo-a", branch="run-a", baseCommit="1" * 40),
+        kernel.Workspace(repo="repo-b", branch="run-b", baseCommit="2" * 40),
+    ), "T1: the sealed workspaces are " + repr(accepted.value.workspaces)
+
+
+def test_a_workspace_on_a_branch_its_repository_does_not_carry_is_refused():
+    """atelier kernel T2: the declared branch must be the measured branch"""
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["steps"] = [
+        {
+            "repo": "repo-b",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-b", "branch": "other-branch", "baseCommit": "1" * 40}
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identities = (kernel.RepoIdentity(repo="repo-b", branch="run-b"),)
+    refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T2: a workspace on another branch gave " + repr(refused)
+    )
+    assert (
+        "repo-b" in refused.detail
+        and "other-branch" in refused.detail
+        and "run-b" in refused.detail
+    ), "T2: the refusal names " + repr(refused.detail)
+
+
+def test_a_measured_repository_the_request_leaves_out_is_refused():
+    """atelier kernel T3: every measured repository is declared"""
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["steps"] = [
+        {
+            "repo": "repo-a",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40}
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identities = (
+        kernel.RepoIdentity(repo="repo-a", branch="run-a"),
+        kernel.RepoIdentity(repo="repo-b", branch="run-b"),
+    )
+    refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T3: the request that leaves out a measured repository gave " + repr(refused)
+    )
+    assert "repo-b" in refused.detail, "T3: the refusal names " + repr(refused.detail)
+
+
+def test_a_request_that_declares_the_same_repository_twice_is_refused():
+    """atelier kernel T4: a repository is named once"""
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["steps"] = [
+        {
+            "repo": "repo-a",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40},
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40},
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identities = (kernel.RepoIdentity(repo="repo-a", branch="run-a"),)
+    refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T4: the request that repeats a repository gave " + repr(refused)
     )

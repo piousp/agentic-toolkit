@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "runId": "run-fixture",
   "approvedPlan": {
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -10,16 +10,19 @@
       "allowedPaths": [
         "skills/coding/pablo-atelier/scripts"
       ],
-      "contextPaths": []
+      "contextPaths": [],
+      "repo": "agentic-toolkit"
     }
   ],
-  "workspace": {
-    "repo": "agentic-toolkit",
-    "branch": "atelier/workflow",
-    "baseCommit": "b4f1c2a"
-  },
   "planQuestions": [
     "PQ-1"
   ],
-  "operations": []
+  "operations": [],
+  "workspaces": [
+    {
+      "repo": "agentic-toolkit",
+      "branch": "atelier/workflow",
+      "baseCommit": "b4f1c2a"
+    }
+  ]
 }

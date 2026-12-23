@@ -117,9 +117,9 @@ def goal_bytes(area, check_argv, forbidden=()):
     ).encode("utf-8")
 
 
-def intent_step(number, allowed, context=()):
-    """One step of a run request: the two path lists its plan line is approved with."""
-    return {"allowedPaths": list(allowed), "contextPaths": list(context)}
+def intent_step(number, allowed, context=(), repo="repo"):
+    """One step of a run request: the repository and the two path lists its plan line is approved with."""
+    return {"repo": repo, "allowedPaths": list(allowed), "contextPaths": list(context)}
 
 
 def plan_step_line(
@@ -168,11 +168,11 @@ def approved_plan(*lines):
 def plan_request(plan_sha256, goal_sha256, head, steps, questions, run_id):
     """The run request the workflow cases seal: one approved plan bound to one goal, its steps and one workspace."""
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {"sha256": plan_sha256, "goalSha256": goal_sha256},
         "steps": [dict(step) for step in steps],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": list(questions),
         "operations": [],
     }
@@ -2318,21 +2318,21 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
 
     def step_document(outside):
         """One step of the sealed plan, with the paths the case hands it."""
-        return {"allowedPaths": [outside], "contextPaths": []}
+        return {"repo": "repo", "allowedPaths": [outside], "contextPaths": []}
 
     run_id = "run-workflow"
     request_path = os.path.join(base, "request.json")
     write_json(
         request_path,
         {
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "runId": run_id,
             "approvedPlan": {
                 "sha256": hashlib.sha256(plan).hexdigest(),
                 "goalSha256": goal_sha256,
             },
             "steps": [step_document(step_area)],
-            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
             "planQuestions": [],
             "operations": [],
         },
@@ -2376,11 +2376,11 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         return staged_json(
             {"run": run_dir},
             {
-                "schemaVersion": 3,
+                "schemaVersion": 4,
                 "runId": run_id,
                 "approvedPlan": {"sha256": repair_sha256, "goalSha256": goal_sha256},
                 "steps": [step_document(outside)],
-                "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+                "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
                 "planQuestions": [],
                 "operations": [],
                 "resolvedFindings": [],
@@ -2526,8 +2526,8 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
     assert document["attempt"]["commitReceipt"] == "WF-COMMIT-S1", (
         "T187: the commit of the first step registered " + repr(document["attempt"]["commitReceipt"])
     )
-    assert document["repo"]["head"] == committed, (
-        "T187: the commit of the first step left the head " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == committed, (
+        "T187: the commit of the first step left the head " + repr(document["repos"][0]["head"])
     )
 
     # A step beyond the next one in the sealed order never opens.
@@ -4755,7 +4755,7 @@ def test_the_commit_pins_the_head_it_produced_on_the_attempt_it_closed(run, tmp_
     assert status == 0, "T302: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     committed = commit_attempt(run, ctx, "WF-COMMIT-S1")
     document = status_document(run, ctx)
-    head = document["repo"]["head"]
+    head = document["repos"][0]["head"]
     assert head == committed, (
         "T302: the commit of the first step left the head " + repr(head) + " and " + repr(committed)
     )
@@ -5126,9 +5126,9 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
         + " with the verdict "
         + repr(document["verdict"])
     )
-    assert document["repo"]["head"] != document["review"]["head"], (
+    assert document["repos"][0]["head"] != document["review"]["head"], (
         "T309: the committed fix left the registered head at the head the review read: "
-        + repr(document["repo"]["head"])
+        + repr(document["repos"][0]["head"])
     )
     artifacts = machine.linked_artifacts(document)
     assert isinstance(artifacts, machine.Pass), (
@@ -5491,7 +5491,7 @@ def test_the_sealed_request_derives_the_dispatch_from_the_plan_bytes(run, tmp_pa
     base = str(tmp_path)
     ctx = open_run(run, base)
     declared = document_of(ctx["run"])["request"]["steps"]
-    assert declared == [{"allowedPaths": ["src"], "contextPaths": []}], (
+    assert declared == [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": []}], (
         "T38: the sealed request carries " + repr(declared)
     )
     status, output, error = baseline_of(run, ctx)
@@ -5794,8 +5794,8 @@ def test_a_batch_attempt_commits_one_step_at_a_time(run, tmp_path):
     assert attempt["commitReceipt"] == "WF-COMMIT-S2" and attempt["commitHead"] == second, (
         "T42: the closed batch carries " + repr(attempt)
     )
-    assert document["repo"]["head"] == second, (
-        "T42: the run head is " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == second, (
+        "T42: the run head is " + repr(document["repos"][0]["head"])
     )
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "2", (
         "T42: the batch left "
