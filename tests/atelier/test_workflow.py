@@ -6596,3 +6596,193 @@ def test_complete_refuses_a_run_whose_second_repository_is_dirty(run, tmp_path):
     assert document["state"] == "verified", (
         "T22: the refused close left " + repr(document["state"])
     )
+
+
+def refactor_pair_committed(run, base, check_argv=("python3", "-V")):
+    """A run of two repositories whose two sealed steps are committed, at the open the refactor stage reads."""
+    ctx = two_repository_attempt(run, base, check_argv)
+    for number, name in ((1, "repo-a"), (2, "repo-b")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "the commit of "
+            + name
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+    return ctx
+
+
+def test_refactor_open_seals_the_committed_range_of_every_declared_repository(run, tmp_path):
+    """atelier workflow T23: the stage reads each repository's range"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    head_b = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T23: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T23: the open left the run in " + repr(document["state"])
+    )
+    stage = document["refactor"]
+    assert stage.get("ranges") == [
+        {
+            "repo": "repo-a",
+            "diffSpec": ctx["heads"]["repo-a"] + ".." + head_a,
+            "baseHead": head_a,
+        },
+        {
+            "repo": "repo-b",
+            "diffSpec": ctx["heads"]["repo-b"] + ".." + head_b,
+            "baseHead": head_b,
+        },
+    ], "T23: the stage sealed the ranges " + repr(stage.get("ranges"))
+    assert stage["status"] == "open", "T23: the stage sealed " + repr(stage["status"])
+
+
+def refactor_pair_selected(run, ctx, request_id="F"):
+    """Open the refactor stage of a committed pair run and put it at the selection its plan is sealed from."""
+    status, output, error = change(
+        run, ctx["run"], "refactor-open", request_id=request_id + "-open"
+    )
+    assert status == 0, (
+        "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, candidate_rows())
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
+    )
+    assert status == 0, (
+        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    # The two-pass selection of a run of several repositories is sealed by a later step of
+    # the plan, so the case puts the stage at the selection its plan is sealed from.
+    document = document_of(ctx["run"])
+    document["refactor"]["decision"] = {"closed": True}
+    document["refactor"]["selection"] = {"selected": ["RF-1"], "not_selected": ["RF-2"]}
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    return ctx
+
+
+def refactor_pair_manifest(ctx, steps, omitted=()):
+    """A refactor manifest of the shape the run request has, staged where the refactor stage reserves it."""
+    plan = refactor_plan_bytes()
+    workspaces = [
+        {
+            "repo": name,
+            "branch": branch,
+            "baseCommit": git(ctx["repos"][name], "rev-parse", "HEAD"),
+        }
+        for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b"))
+        if name not in omitted
+    ]
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal_bytes(("src", "lib"), ("python3", "-V"))).hexdigest(),
+        workspaces[0]["baseCommit"],
+        steps,
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = workspaces
+    return staged_json(ctx, manifest, "refactor", "manifest.json")
+
+
+def test_a_refactor_step_outside_the_plan_scope_of_its_repository_is_refused_with_ticket_outside_goal(
+    run, tmp_path
+):
+    """atelier workflow T24: the widening check is per repository"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    # repo-a is the step whose sealed paths hold src; the refactor step of repo-b names a
+    # src path, which the union of the sealed steps holds and the scope of repo-b does not.
+    manifest = refactor_pair_manifest(
+        ctx, [intent_step(1, ("src/x.py",), repo="repo-b")]
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T24: the widened refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T24: the widened refactor plan carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"] and "src/x.py" in receipt["reason"], (
+        "T24: the widened refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T24: the widened refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T24: the widened refactor plan dispatched " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_manifest_names_the_workspaces_it_runs_on(run, tmp_path):
+    """atelier workflow T25: the refactor manifest is a schema-4 request"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    manifest = refactor_pair_manifest(
+        ctx, [intent_step(1, ("lib",), repo="repo-b")], omitted=("repo-b",)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T25: the refactor manifest of one workspace exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T25: the refactor manifest of one workspace carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"], (
+        "T25: the refused refactor manifest reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T25: the refused refactor manifest left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T25: the refused refactor manifest dispatched " + repr(document["attempt"])
+    )

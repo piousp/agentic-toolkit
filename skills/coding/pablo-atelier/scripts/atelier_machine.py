@@ -299,6 +299,7 @@ REFACTOR_KEYS: Tuple[str, ...] = (
     "dir",
     "diffSpec",
     "baseHead",
+    "ranges",
     "staging",
     "candidates",
     "decision",
@@ -308,6 +309,8 @@ REFACTOR_KEYS: Tuple[str, ...] = (
 )
 
 REFACTOR_STAGING_KEYS: Tuple[str, ...] = ("candidates", "plan", "manifest")
+
+REFACTOR_RANGE_KEYS: Tuple[str, ...] = ("repo", "diffSpec", "baseHead")
 
 REFACTOR_STATUSES: Tuple[str, ...] = ("open", "empty", "planned")
 
@@ -1082,6 +1085,24 @@ def _validate_coverage_decision(
     _validate_escalation(value.get("escalation"), label + ".escalation", details)
 
 
+def _validate_refactor_ranges(ranges: Any, details: List[str]) -> None:
+    """Record every defect of the per-repository ranges a refactor stage seals."""
+    if not isinstance(ranges, list) or ranges == []:
+        details.append("refactor.ranges must be a non-empty array of JSON objects")
+        return
+    for index, row in enumerate(ranges):
+        label = "refactor.ranges[" + str(index) + "]"
+        if not _is_record(row):
+            details.append(label + " must be a JSON object")
+            continue
+        for key in _unknown_fields(row, REFACTOR_RANGE_KEYS):
+            details.append(label + " carries the unknown field: " + key)
+        for key in REFACTOR_RANGE_KEYS:
+            entry = row.get(key)
+            if not isinstance(entry, str) or entry == "":
+                details.append(label + "." + key + " must be a non-empty string")
+
+
 def _validate_refactor(value: Any, details: List[str]) -> None:
     """Record every defect of the record the refactor stage of a run seals."""
     if value is None:
@@ -1092,12 +1113,23 @@ def _validate_refactor(value: Any, details: List[str]) -> None:
     for key in _unknown_fields(value, REFACTOR_KEYS):
         details.append("refactor carries the unknown field: " + key)
     for key in REFACTOR_KEYS:
+        if key == "ranges":
+            continue
         if key not in value:
             details.append("refactor is missing the field: " + key)
-    for key in ("dir", "diffSpec", "baseHead"):
+    directory = value.get("dir")
+    if not isinstance(directory, str) or directory == "":
+        details.append("refactor.dir must be a non-empty string")
+    ranges = value.get("ranges")
+    for key in ("diffSpec", "baseHead"):
         entry = value.get(key)
-        if not isinstance(entry, str) or entry == "":
-            details.append("refactor." + key + " must be a non-empty string")
+        if ranges is None:
+            if not isinstance(entry, str) or entry == "":
+                details.append("refactor." + key + " must be a non-empty string")
+        elif entry is not None and (not isinstance(entry, str) or entry == ""):
+            details.append("refactor." + key + " must be null or a non-empty string")
+    if ranges is not None:
+        _validate_refactor_ranges(ranges, details)
     staging = value.get("staging")
     if not _is_record(staging):
         details.append("refactor.staging must be a JSON object")
@@ -3111,7 +3143,7 @@ def refactor_detect_locked(
             "the refactor stage sealed "
             + str(len(rows.value))
             + " candidate(s) over "
-            + stage["diffSpec"],
+            + refactor_ranges_text(stage),
             (),
             created_at,
             updates={"refactor": sealed},
@@ -3153,6 +3185,14 @@ def refactor_closed(document: Mapping[str, Any]) -> bool:
 def refactor_dir(run_dir: str) -> str:
     """Return the directory the refactor stage of one run writes to, inside the run directory."""
     return os.path.join(os.path.realpath(run_dir), REFACTOR_DIR)
+
+
+def refactor_ranges_text(stage: Mapping[str, Any]) -> str:
+    """Return the committed ranges the refactor stage sealed, as one text for its receipts."""
+    ranges = stage.get("ranges")
+    if isinstance(ranges, list):
+        return ", ".join(str(row.get("diffSpec")) for row in ranges if _is_record(row))
+    return str(stage.get("diffSpec"))
 
 
 def command_refactor_open(
@@ -3257,21 +3297,26 @@ def refactor_open_locked(
             created_at,
             attempt_ref=attempt_ref(attempt),
         )
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
-    repo_dir = repo["dir"]
-    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
-    if head_result.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited "
-            + str(head_result.status)
-            + ": "
-            + head_result.stderr.strip(),
+    declared = repositories(document)
+    if not declared:
+        return refuse("STORE_INCONSISTENT", "the run declares no repository")
+    ranges: List[Dict[str, Any]] = []
+    for repo in declared:
+        name = str(repo.get("name"))
+        workspace = workspace_of(document, name)
+        if isinstance(workspace, Failure):
+            return refuse(workspace.code, workspace.detail)
+        directory = str(repo["dir"])
+        measured = measure_repository(directory, SubprocessGitRunner(directory))
+        if isinstance(measured, Refusal):
+            return refuse("WORKSPACE_MISMATCH", measured.detail)
+        ranges.append(
+            {
+                "repo": name,
+                "diffSpec": str(workspace.value["baseCommit"]) + ".." + measured.value.head,
+                "baseHead": measured.value.head,
+            }
         )
-    head = head_result.stdout.strip()
     stage_dir = refactor_dir(run_dir)
     os.makedirs(stage_dir, exist_ok=True)
     staged = {
@@ -3282,8 +3327,8 @@ def refactor_open_locked(
     os.makedirs(os.path.dirname(staged["candidates"]), exist_ok=True)
     stage = {
         "dir": stage_dir,
-        "diffSpec": workspace["baseCommit"] + ".." + head,
-        "baseHead": head,
+        "diffSpec": ranges[0]["diffSpec"] if len(ranges) == 1 else None,
+        "baseHead": ranges[0]["baseHead"] if len(ranges) == 1 else None,
         "staging": staged,
         "candidates": None,
         "decision": None,
@@ -3291,6 +3336,8 @@ def refactor_open_locked(
         "planSha256": None,
         "status": "open",
     }
+    if len(ranges) > 1:
+        stage["ranges"] = ranges
     return commit_transition(
         run_dir,
         document,
@@ -3301,7 +3348,7 @@ def refactor_open_locked(
         "advanced",
         None,
         None,
-        "the refactor stage was opened over " + stage["diffSpec"],
+        "the refactor stage was opened over " + refactor_ranges_text(stage),
         (),
         created_at,
         updates={"refactor": stage},
@@ -3339,10 +3386,9 @@ def refactor_plan_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
+    declared = repositories(document)
+    if not declared:
+        return refuse("STORE_INCONSISTENT", "the run declares no repository")
     stage = document["refactor"]
     staged_plan = sealed_staged_path(stage, "staging", "plan")
     staged_manifest = sealed_staged_path(stage, "staging", "manifest")
@@ -3435,7 +3481,9 @@ def refactor_plan_locked(
         manifest_text,
         plan.value.encode("utf-8"),
         document["goalText"].encode("utf-8"),
-        (RepoIdentity(repo["name"], repo["branch"]),),
+        tuple(
+            RepoIdentity(str(entry["name"]), str(entry["branch"])) for entry in declared
+        ),
     )
     if isinstance(parsed, Failure):
         return reject_transition(
@@ -3460,18 +3508,6 @@ def refactor_plan_locked(
             "the refactor manifest belongs to the run " + refactor.runId,
             created_at,
         )
-    scope = plan_scope(document)
-    if isinstance(scope, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "refactor-plan",
-            scope.code,
-            scope.detail,
-            created_at,
-        )
     for step in refactor.steps:
         if dispatch_mode(step.dispatch) != REFACTOR_KIND:
             return reject_transition(
@@ -3482,6 +3518,21 @@ def refactor_plan_locked(
                 "refactor-plan",
                 "TICKET_INVALID",
                 "the refactor dispatch is not a refactor dispatch: " + step.dispatch,
+                created_at,
+            )
+        named = step_repository(step.document())
+        if isinstance(named, Failure):
+            return refuse(named.code, named.detail)
+        scope = plan_scope(document, named.value)
+        if isinstance(scope, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                scope.code,
+                scope.detail,
                 created_at,
             )
         contained = contain_step(
@@ -3500,43 +3551,48 @@ def refactor_plan_locked(
                 payload_sha256,
                 "refactor-plan",
                 contained.code or "TICKET_OUTSIDE_GOAL",
-                "the refactor plan widens the sealed plan: "
+                "the refactor plan widens the sealed plan of "
+                + named.value
+                + ": "
                 + str(contained.reason)
                 + blamed,
                 created_at,
                 paths=contained.paths,
             )
-    repo_dir = repo["dir"]
-    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
-    if head_result.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited "
-            + str(head_result.status)
-            + ": "
-            + head_result.stderr.strip(),
-        )
-    head = head_result.stdout.strip()
-    if refactor.workspaces[0].baseCommit != head:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "refactor-plan",
-            "WORKSPACE_MISMATCH",
-            "the refactor plan starts from " + refactor.workspaces[0].baseCommit + ", HEAD is " + head,
-            created_at,
-        )
+    heads: Dict[str, str] = {}
+    for entry in declared:
+        directory = str(entry["dir"])
+        measured = measure_repository(directory, SubprocessGitRunner(directory))
+        if isinstance(measured, Refusal):
+            return refuse("WORKSPACE_MISMATCH", measured.detail)
+        heads[str(entry["name"])] = measured.value.head
+    for sealed in refactor.workspaces:
+        head = heads.get(sealed.repo, "")
+        if sealed.baseCommit != head:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                "WORKSPACE_MISMATCH",
+                "the refactor plan starts from "
+                + sealed.baseCommit
+                + " in "
+                + sealed.repo
+                + ", HEAD is "
+                + head,
+                created_at,
+            )
     attempt = attempt_document(
         REFACTOR_KIND,
         1,
-        head,
+        heads[str(refactor.steps[0].repo)],
         refactor.steps[0].dispatch,
         refactor.steps[0].seam,
         [attempt_step(step.document()) for step in refactor.steps],
         created_at,
-        {str(repo["name"]): head},
+        heads,
         plan_sha256=sha256_hex(plan.value),
         manifest_sha256=sha256_hex(manifest_text),
     )
