@@ -302,6 +302,89 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     return open_plan(run, base, check_argv, area, questions, [tuple(allowed)])
 
 
+def repository_at(base, name, branch):
+    """One repository the run declares: its directory on its own branch and the base head it carries."""
+    directory = os.path.join(base, name)
+    os.makedirs(directory)
+    git(directory, "init", "-q")
+    git(directory, "config", "user.name", "atelier")
+    git(directory, "config", "user.email", "atelier")
+    git(directory, "checkout", "-q", "-b", branch)
+    with open(os.path.join(directory, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(directory, "add", "notes.txt")
+    git(directory, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    return directory, git(directory, "rev-parse", "HEAD")
+
+
+def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
+    """Two repositories on their run branches, an approved one-step plan and the coverage that opens the run."""
+    repo_a, head_a = repository_at(base, "repo-a", "run-a")
+    repo_b, head_b = repository_at(base, "repo-b", "run-b")
+    plan = approved_plan(
+        plan_step_line(
+            1,
+            action="run the baseline in every declared repository",
+            covers="R4",
+            where="src/example.py",
+            tests="T10",
+        )
+    )
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(area, check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal).hexdigest(),
+        head_a,
+        [intent_step(1, allowed, repo="repo-a")],
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": head_b},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo_a,
+        "--repo",
+        repo_b,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the pair run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    ctx = {
+        "base": base,
+        "run": run_dir,
+        "repos": {"repo-a": repo_a, "repo-b": repo_b},
+        "heads": {"repo-a": head_a, "repo-b": head_b},
+    }
+    coverage_of(run, ctx)
+    return ctx
+
+
 def baseline_of(run, ctx, request_id="B-1"):
     """Measure the approved check of an initialized run."""
     return change(run, ctx["run"], "baseline", request_id=request_id)
@@ -5826,3 +5909,73 @@ def test_the_workflow_cases_dispatch_the_machine_in_process(run, tmp_path, monke
     )
     named = [argv for argv in spawned if any("atelier_machine.py" in part for part in argv)]
     assert not named, "T11: the case spawned the machine: " + repr(named)
+
+
+def test_baseline_runs_the_approved_check_in_every_declared_repository(run, tmp_path):
+    """atelier workflow T10: the baseline check runs once in every declared repository"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os; print(os.getcwd(), file=open('cwd.txt', 'a', encoding='utf-8'))",
+    )
+    ctx = open_pair(run, base, check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T10: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "baselined", "T10: the baseline left " + repr(document["state"])
+    for name, directory in ctx["repos"].items():
+        with open(os.path.join(directory, "cwd.txt"), encoding="utf-8") as handle:
+            observed = handle.read().splitlines()
+        assert observed == [os.path.realpath(directory)], (
+            "T10: the check recorded " + repr(observed) + " in " + name
+        )
+    guard = document["receipts"][-1]["guard"]
+    assert guard["status"] == "passed", "T10: the guard is " + repr(guard)
+    checks = guard["checks"]
+    assert len(checks) == 2, "T10: the guard records " + repr(checks)
+    assert [entry["detail"].split(": ", 1)[0] for entry in checks] == ["repo-a", "repo-b"], (
+        "T10: the guard entries name " + repr([entry["detail"] for entry in checks])
+    )
+
+
+def test_a_red_baseline_in_any_repository_stops_the_run_before_a_step_opens(run, tmp_path):
+    """atelier workflow T11: a red baseline in a repository stops the run before a step opens"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.basename(os.getcwd()) == 'repo-b' else 0)",
+    )
+    ctx = open_pair(run, base, check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 1, (
+        "T11: the red baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T11: the red baseline reported " + repr(receipt["code"])
+    )
+    entries = receipt["guard"]["checks"]
+    assert len(entries) == 2, "T11: the guard records " + repr(entries)
+    assert entries[-1]["status"] == "failed" and entries[-1]["detail"].startswith("repo-b: "), (
+        "T11: the failing entry is " + repr(entries[-1])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "initialized", (
+        "T11: the red baseline left " + repr(document["state"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 1, (
+        "T11: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T11: implement-start reported " + repr(output)
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "T11: implement-start left " + repr(document_of(ctx["run"])["state"])
+    )

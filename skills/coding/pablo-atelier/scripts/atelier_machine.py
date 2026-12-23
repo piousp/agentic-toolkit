@@ -1500,21 +1500,34 @@ def command_status(run_dir: str, as_json: bool) -> Outcome:
 def baseline_payload(
     document: Mapping[str, Any], check: TicketCheck
 ) -> Union[Mapping[str, Any], Failure]:
-    """Return what a baseline request means: the approved check on the sealed base."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
-    return {
+    """Return what a baseline request means: the approved check on every sealed base."""
+    declared = repositories(document)
+    bases: List[Mapping[str, Any]] = []
+    for repo in declared:
+        workspace = workspace_of(document, str(repo.get("name")))
+        if isinstance(workspace, Failure):
+            return workspace
+        bases.append(
+            {
+                "repo": str(repo.get("name")),
+                "baseCommit": workspace.value["baseCommit"],
+                "head": repo["head"],
+            }
+        )
+    payload: Dict[str, Any] = {
         "command": "baseline",
-        "baseCommit": workspace["baseCommit"],
-        "head": repo["head"],
         "check": {
             "argv": list(check.argv),
             "cwd": check.cwd,
             "timeoutMs": check.timeoutMs,
         },
     }
+    if len(bases) == 1:
+        payload["baseCommit"] = bases[0]["baseCommit"]
+        payload["head"] = bases[0]["head"]
+    else:
+        payload["repositories"] = bases
+    return payload
 
 
 def goal_projection(document: Mapping[str, Any]) -> Union[Pass[GoalProjection], Failure]:
@@ -1536,19 +1549,26 @@ def approved_check(document: Mapping[str, Any]) -> Union[Pass[TicketCheck], Fail
     return Pass(projection.value.check)
 
 
-def check_guard(entry: GuardCheckEntry) -> Mapping[str, Any]:
-    """Return the guard one classified check leaves behind."""
+def check_guard(entries: Sequence[GuardCheckEntry]) -> Mapping[str, Any]:
+    """Return the guard the classified checks of the declared repositories leave behind."""
+    status = "passed" if all(entry.status == "passed" for entry in entries) else "failed"
     return {
         "name": "baseline",
-        "status": entry.status,
+        "status": status,
         "checks": [
             {"name": entry.name, "status": entry.status, "detail": entry.detail}
+            for entry in entries
         ],
     }
 
 
-def refusal_guard(code: str, detail: str) -> Mapping[str, Any]:
+def refusal_guard(
+    code: str, detail: str, repository: Optional[str] = None
+) -> Mapping[str, Any]:
     """Return the guard a check that never ran to completion leaves behind."""
+    recorded = code + ": " + detail
+    if repository is not None:
+        recorded = repository + ": " + recorded
     return {
         "name": "baseline",
         "status": "failed",
@@ -1556,7 +1576,7 @@ def refusal_guard(code: str, detail: str) -> Mapping[str, Any]:
             {
                 "name": "baseline",
                 "status": "failed",
-                "detail": code + ": " + detail,
+                "detail": recorded,
             }
         ],
     }
@@ -1639,48 +1659,54 @@ def baseline_check(
     payload_sha256: str,
     created_at: str,
 ) -> Outcome:
-    """Run the approved check and commit either its evidence or the rejection it produced."""
+    """Run the approved check in every declared repository and commit either its evidence or the rejection it produced."""
     revision = document["revision"] + 1
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
-    executed = run_check(check, SubprocessCommandRunner(sole.value["dir"]))
-    if not executed.ok:
-        error = executed.error[0]
-        receipt = build_receipt(
-            request_id,
-            payload_sha256,
-            revision,
-            document["state"],
-            "baseline",
-            "rejected",
-            error.code,
-            refusal_guard(error.code, error.detail),
-            "the approved check could not be read on the clean base: " + error.detail,
-            (),
-            created_at,
+    declared = repositories(document)
+    several = len(declared) > 1
+    entries: List[GuardCheckEntry] = []
+    for repo in declared:
+        repository = str(repo.get("name"))
+        executed = run_check(check, SubprocessCommandRunner(str(repo["dir"])))
+        if not executed.ok:
+            error = executed.error[0]
+            receipt = build_receipt(
+                request_id,
+                payload_sha256,
+                revision,
+                document["state"],
+                "baseline",
+                "rejected",
+                error.code,
+                refusal_guard(error.code, error.detail, repository if several else None),
+                "the approved check could not be read on the clean base: " + error.detail,
+                (),
+                created_at,
+            )
+            commit_document(run_dir, document, receipt, document["state"])
+            return Outcome(1, receipt)
+        classified = classify_check(executed.value)
+        detail = (
+            repository + ": " + classified.entry.detail
+            if several
+            else classified.entry.detail
         )
-        commit_document(run_dir, document, receipt, document["state"])
-        return Outcome(1, receipt)
-    classified = classify_check(executed.value)
-    guard = check_guard(classified.entry)
-    if classified.error is not None:
-        receipt = build_receipt(
-            request_id,
-            payload_sha256,
-            revision,
-            document["state"],
-            "baseline",
-            "rejected",
-            "BASELINE_FAILED",
-            guard,
-            "the approved check did not pass on the clean base: "
-            + classified.entry.detail,
-            (),
-            created_at,
-        )
-        commit_document(run_dir, document, receipt, document["state"])
-        return Outcome(1, receipt)
+        entries.append(GuardCheckEntry(classified.entry.name, classified.entry.status, detail))
+        if classified.error is not None:
+            receipt = build_receipt(
+                request_id,
+                payload_sha256,
+                revision,
+                document["state"],
+                "baseline",
+                "rejected",
+                "BASELINE_FAILED",
+                check_guard(tuple(entries)),
+                "the approved check did not pass on the clean base: " + detail,
+                (),
+                created_at,
+            )
+            commit_document(run_dir, document, receipt, document["state"])
+            return Outcome(1, receipt)
     receipt = build_receipt(
         request_id,
         payload_sha256,
@@ -1689,7 +1715,7 @@ def baseline_check(
         "baseline",
         "advanced",
         None,
-        guard,
+        check_guard(tuple(entries)),
         "the approved check passed on the clean base",
         (),
         created_at,
@@ -2120,10 +2146,6 @@ def implement_start_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
     blocked = coverage_seal_refusal(document)
     if blocked is not None:
         payload_sha256 = request_payload(
@@ -2190,6 +2212,10 @@ def implement_start_locked(
     dispatch = step["dispatch"]
     if replay:
         return Outcome(0, dispatch)
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return refuse(pair.code, pair.detail)
+    repo, workspace = pair.value
     repo_dir = repo["dir"]
     measured = measure_repository(repo_dir, SubprocessGitRunner(repo_dir))
     if isinstance(measured, Refusal):
@@ -6652,10 +6678,27 @@ def coverage_metadata(
     document: Mapping[str, Any], pass_number: int
 ) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one coverage projection, written by code before any byte of evidence."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
+    rows: List[Mapping[str, Any]] = []
+    for repo in repositories(document):
+        workspace = workspace_of(document, str(repo.get("name")))
+        if isinstance(workspace, Failure):
+            return workspace
+        rows.append(
+            {
+                "name": str(repo.get("name")),
+                "branch": str(repo["branch"]),
+                "head": str(repo["head"]),
+                "base": str(workspace.value["baseCommit"]),
+            }
+        )
+    if len(rows) == 1:
+        evidence: Mapping[str, Any] = {
+            "branch": rows[0]["branch"],
+            "head": rows[0]["head"],
+            "base": rows[0]["base"],
+        }
+    else:
+        evidence = {"repositories": rows}
     return {
         "runId": document["runId"],
         "state": document["state"],
@@ -6663,11 +6706,7 @@ def coverage_metadata(
         "scope": "coverage",
         "goal": {"sha256": document["goalSha256"]},
         "plan": {"sha256": document["approvedPlanSha256"]},
-        "evidence": {
-            "branch": str(repo["branch"]),
-            "head": str(repo["head"]),
-            "base": str(workspace["baseCommit"]),
-        },
+        "evidence": evidence,
     }
 
 
