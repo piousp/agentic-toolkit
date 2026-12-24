@@ -30,6 +30,7 @@ The list below is generated from each `AGENT.md`; rules for adding one are in
 | [`refactor-planner`](./coding/refactor-planner/AGENT.md) | `coding` | Detects refactor candidates in a sealed scope, or plans from them. |
 | [`tests-reviewer`](./coding/tests-reviewer/AGENT.md) | `coding` | Judges the tests that exercise a diff, at every level; names the mutation that turns each red. |
 | [`analyst`](./general/analyst/AGENT.md) | `general` | Reviews an artifact against explicit criteria and labels every claim. |
+| [`atelier-master`](./general/atelier-master/AGENT.md) | `general` | Drives one atelier run from a goal document to a draft pull request. |
 | [`builder`](./general/builder/AGENT.md) | `general` | Runs one build, test or tooling command and reports its exit code. |
 | [`planner`](./general/planner/AGENT.md) | `general` | Plans non-code work: tasks, projects, research, documents, writing. |
 | [`worker`](./general/worker/AGENT.md) | `general` | Executes one delegated non-code task end to end and reports what it did. |

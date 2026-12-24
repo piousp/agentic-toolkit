@@ -76,6 +76,7 @@ python3 -m pytest -n auto --dist worksteal
 - `agents/coding/refactor-planner/AGENT.md`
 - `agents/coding/tests-reviewer/AGENT.md`
 - `agents/general/analyst/AGENT.md`
+- `agents/general/atelier-master/AGENT.md`
 - `agents/general/builder/AGENT.md`
 - `agents/general/planner/AGENT.md`
 - `agents/general/worker/AGENT.md`
