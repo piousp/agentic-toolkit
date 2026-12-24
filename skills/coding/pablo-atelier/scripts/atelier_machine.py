@@ -1543,22 +1543,35 @@ def _declared_workspaces(
     return Pass(tuple(pairs))
 
 
+def declared_repository_rows(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return one row per declared repository: its branch, its head and the base commit of the run."""
+    walked = _declared_workspaces(document)
+    if isinstance(walked, Failure):
+        return walked
+    if not walked.value:
+        return Failure("STORE_INCONSISTENT", "the run declares no repository to project")
+    return Pass(
+        tuple(
+            {
+                "repo": str(repo.get("name")),
+                "branch": str(repo["branch"]),
+                "head": str(repo["head"]),
+                "baseCommit": str(workspace["baseCommit"]),
+            }
+            for repo, workspace in walked.value
+        )
+    )
+
+
 def baseline_payload(
     document: Mapping[str, Any], check: TicketCheck
 ) -> Union[Mapping[str, Any], Failure]:
     """Return what a baseline request means: the approved check on every sealed base."""
-    walked = _declared_workspaces(document)
-    if isinstance(walked, Failure):
-        return walked
-    bases: List[Mapping[str, Any]] = []
-    for repo, workspace in walked.value:
-        bases.append(
-            {
-                "repo": str(repo.get("name")),
-                "baseCommit": workspace["baseCommit"],
-                "head": repo["head"],
-            }
-        )
+    rows = declared_repository_rows(document)
+    if isinstance(rows, Failure):
+        return rows
     payload: Dict[str, Any] = {
         "command": "baseline",
         "check": {
@@ -1567,11 +1580,11 @@ def baseline_payload(
             "timeoutMs": check.timeoutMs,
         },
     }
-    if len(bases) == 1:
-        payload["baseCommit"] = bases[0]["baseCommit"]
-        payload["head"] = bases[0]["head"]
+    if len(rows.value) == 1:
+        payload["baseCommit"] = rows.value[0]["baseCommit"]
+        payload["head"] = rows.value[0]["head"]
     else:
-        payload["repositories"] = bases
+        payload["repositories"] = [dict(row) for row in rows.value]
     return payload
 
 
@@ -2353,7 +2366,8 @@ def implement_start_locked(
             payload_sha256,
             "implement-start",
             "WORKSPACE_MISMATCH",
-            "HEAD is "
+            _repository_prefix(document, named.value)
+            + "HEAD is "
             + str(opening_head)
             + ", step "
             + str(step_number)
@@ -3613,7 +3627,8 @@ def refactor_plan_locked(
                 payload_sha256,
                 "refactor-plan",
                 "WORKSPACE_MISMATCH",
-                "the refactor plan starts from "
+                _repository_prefix(document, sealed.repo)
+                + "the refactor plan starts from "
                 + sealed.baseCommit
                 + " in "
                 + sealed.repo
@@ -3806,7 +3821,8 @@ def review_start_locked(
                 + head_result.stderr.strip(),
             )
         head = head_result.stdout.strip()
-        if head == attempt_base_head(attempt, name):
+        base = workspace.value["baseCommit"]
+        if head == base:
             return reject_transition(
                 run_dir,
                 document,
@@ -3815,13 +3831,12 @@ def review_start_locked(
                 "review-start",
                 "WORKSPACE_MISMATCH",
                 prefix
-                + "HEAD is still the base of the attempt at "
+                + "HEAD is still the base commit of the run at "
                 + head
                 + ", so no commit is there to review",
                 created_at,
                 attempt_ref=attempt_ref(attempt),
             )
-        base = workspace.value["baseCommit"]
         range_base = (sealed_target_head(sealed_before, name) or base) if confirms else base
         target_out_dir = (
             os.path.join(review_out_dir(run_dir), name) if several else review_out_dir(run_dir)
@@ -4331,7 +4346,7 @@ def target_review_evidence(
     if not _is_integer(round_number) or round_number < 1:
         return Failure("STORE_INCONSISTENT", "the sealed review carries no round")
     resolved = os.path.realpath(work)
-    out_dir = os.path.realpath(str(sealed.get("outDir", "")))
+    out_dir = os.path.realpath(str(target.get("outDir") or sealed.get("outDir", "")))
     if not resolved.startswith(out_dir + os.sep):
         return Failure(
             "REVIEW_BLOCKED",
@@ -4474,6 +4489,21 @@ def review_record_locked(
     if several:
         return record_repository_review(
             run_dir, document, works, request_id, payload_sha256, created_at
+        )
+    if len(works) != 1:
+        detail = (
+            "the review of 1 repository records one work dir: " + str(len(works)) + " were given"
+        )
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "review-record",
+            "REVIEW_BLOCKED",
+            detail,
+            created_at,
+            guard=review_gate_guard(None, (GuardCheckEntry("freshness", "failed", detail),)),
         )
     sole = sole_repository(document)
     if isinstance(sole, Failure):
@@ -7136,27 +7166,17 @@ def coverage_metadata(
     document: Mapping[str, Any], pass_number: int
 ) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one coverage projection, written by code before any byte of evidence."""
-    walked = _declared_workspaces(document)
-    if isinstance(walked, Failure):
-        return walked
-    rows: List[Mapping[str, Any]] = []
-    for repo, workspace in walked.value:
-        rows.append(
-            {
-                "name": str(repo.get("name")),
-                "branch": str(repo["branch"]),
-                "head": str(repo["head"]),
-                "base": str(workspace["baseCommit"]),
-            }
-        )
-    if len(rows) == 1:
+    rows = declared_repository_rows(document)
+    if isinstance(rows, Failure):
+        return rows
+    if len(rows.value) == 1:
         evidence: Mapping[str, Any] = {
-            "branch": rows[0]["branch"],
-            "head": rows[0]["head"],
-            "base": rows[0]["base"],
+            "branch": rows.value[0]["branch"],
+            "head": rows.value[0]["head"],
+            "base": rows.value[0]["baseCommit"],
         }
     else:
-        evidence = {"repositories": rows}
+        evidence = {"repositories": [dict(row) for row in rows.value]}
     return {
         "runId": document["runId"],
         "state": document["state"],
@@ -7207,8 +7227,39 @@ def refactor_candidates_file(rows: Sequence[Mapping[str, Any]]) -> DiffFile:
     return DiffFile(REFACTOR_CANDIDATES_FILE, refactor_candidates_text(rows))
 
 
+def refactor_stage_ranges(
+    document: Mapping[str, Any], stage: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the committed ranges the refactor stage sealed, one per declared repository."""
+    sealed = stage.get("ranges")
+    if isinstance(sealed, list):
+        rows = tuple(dict(row) for row in sealed if _is_record(row))
+        if rows:
+            return Pass(rows)
+        return Failure("STORE_INCONSISTENT", "the refactor stage sealed no committed range")
+    declared = repositories(document)
+    if len(declared) != 1:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the refactor stage of a run of "
+            + str(len(declared))
+            + " repositories sealed no range per repository",
+        )
+    if not isinstance(stage.get("diffSpec"), str) or not isinstance(stage.get("baseHead"), str):
+        return Failure("STORE_INCONSISTENT", "the refactor stage sealed no committed range")
+    return Pass(
+        (
+            {
+                "repo": str(declared[0].get("name")),
+                "diffSpec": str(stage["diffSpec"]),
+                "baseHead": str(stage["baseHead"]),
+            },
+        )
+    )
+
+
 def refactor_range_files(
-    diff_spec: str, git: GitRunner
+    diff_spec: str, git: GitRunner, prefix: str = ""
 ) -> Union[Pass[Tuple[DiffFile, ...]], Failure]:
     """Return one diff file per file the committed range changed, or the rejection that names the git failure."""
     listed = git_text(git, ("diff", "--name-only", "--no-ext-diff", diff_spec))
@@ -7229,7 +7280,7 @@ def refactor_range_files(
             )
         )
         if shown.status == 0 and shown.stdout:
-            files.append(DiffFile(path, shown.stdout))
+            files.append(DiffFile(prefix + path, shown.stdout))
     return Pass(tuple(files))
 
 
@@ -7242,37 +7293,41 @@ def refactor_questions(
 
 
 def refactor_metadata(
-    document: Mapping[str, Any], diff_spec: str, pass_number: int
+    document: Mapping[str, Any], ranges: Sequence[Mapping[str, Any]], pass_number: int
 ) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one selection projection, written by code before any byte of evidence."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
-    return {
+    rows = declared_repository_rows(document)
+    if isinstance(rows, Failure):
+        return rows
+    metadata: Dict[str, Any] = {
         "runId": document["runId"],
         "state": document["state"],
         "pass": pass_number,
         "scope": REFACTOR_KIND,
-        "diff": diff_spec,
-        "evidence": {
-            "branch": str(repo["branch"]),
-            "head": str(repo["head"]),
-            "base": str(workspace["baseCommit"]),
-        },
+        "diff": refactor_ranges_text({"ranges": [dict(row) for row in ranges]}),
     }
+    if len(rows.value) == 1:
+        row = rows.value[0]
+        metadata["evidence"] = {
+            "branch": row["branch"],
+            "head": row["head"],
+            "base": row["baseCommit"],
+        }
+    else:
+        metadata["evidence"] = {"repositories": [dict(row) for row in rows.value]}
+    return metadata
 
 
 def refactor_state(
     document: Mapping[str, Any],
-    diff_spec: str,
+    ranges: Sequence[Mapping[str, Any]],
     files: Tuple[DiffFile, ...],
     budget: int,
     questions: Mapping[str, DecisionQuestion],
     pass_number: int,
 ) -> Union[Pass[Any], Failure]:
     """Return the state one pass of the selection sends, under the budget the run froze."""
-    metadata = refactor_metadata(document, diff_spec, pass_number)
+    metadata = refactor_metadata(document, ranges, pass_number)
     if isinstance(metadata, Failure):
         return metadata
     return project_state(ProjectionInput(metadata, questions, files), budget)
@@ -8196,21 +8251,34 @@ def plan_question(
     question_id: str, document: Mapping[str, Any], extension: Sequence[str]
 ) -> Union[DecisionQuestion, Failure]:
     """Return one plan question, written by code from the sealed request and the approved area."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
+    rows = declared_repository_rows(document)
+    if isinstance(rows, Failure):
+        return rows
+    if len(rows.value) == 1:
+        row = rows.value[0]
+        clause = (
+            "branch "
+            + row["branch"]
+            + ", base "
+            + row["baseCommit"]
+            + ", step "
+            + str(plan_number(document))
+            + "."
+        )
+    else:
+        clause = (
+            "; ".join(
+                row["repo"] + " on " + row["branch"] + ", base " + row["baseCommit"]
+                for row in rows.value
+            )
+            + "."
+        )
     return DecisionQuestion(
         question_id
         + ": resolve the plan question the run declared before implementation. paths an answer may choose: "
         + (", ".join(extension) if extension else "none")
-        + ". branch "
-        + str(repo["branch"])
-        + ", base "
-        + str(workspace["baseCommit"])
-        + ", step "
-        + str(plan_number(document))
-        + ".",
+        + ". "
+        + clause,
         dict(PLAN_CRITERIA),
     )
 
@@ -8232,11 +8300,10 @@ def plan_metadata(
     document: Mapping[str, Any], extension: Sequence[str], pass_number: int
 ) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one plan projection, written by code before any byte of evidence."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
-    return {
+    rows = declared_repository_rows(document)
+    if isinstance(rows, Failure):
+        return rows
+    metadata: Dict[str, Any] = {
         "runId": document["runId"],
         "state": document["state"],
         "pass": pass_number,
@@ -8245,31 +8312,40 @@ def plan_metadata(
             "step": plan_number(document),
             "paths": list(extension),
         },
-        "evidence": {
-            "branch": str(repo["branch"]),
-            "head": str(repo["head"]),
-            "base": str(workspace["baseCommit"]),
-        },
     }
+    if len(rows.value) == 1:
+        row = rows.value[0]
+        metadata["evidence"] = {
+            "branch": row["branch"],
+            "head": row["head"],
+            "base": row["baseCommit"],
+        }
+    else:
+        metadata["evidence"] = {"repositories": [dict(row) for row in rows.value]}
+    return metadata
 
 
 def plan_diff(
-    document: Mapping[str, Any], extension: Sequence[str], git: GitRunner
+    document: Mapping[str, Any], extension: Sequence[str]
 ) -> Union[Tuple[DiffFile, ...], Failure]:
     """Return the files the approved area already holds, one whole section each."""
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return pair
-    repo, workspace = pair.value
-    base = str(workspace["baseCommit"])
-    listed = git.run(("ls-tree", "-r", "--name-only", base, "--") + tuple(extension))
-    if listed.status != 0:
-        return ()
+    walked = _declared_workspaces(document)
+    if isinstance(walked, Failure):
+        return walked
+    several = len(walked.value) > 1
     files: List[DiffFile] = []
-    for path in sorted(name for name in listed.stdout.split("\n") if name):
-        shown = git.run(("show", base + ":" + path))
-        if shown.status == 0 and shown.stdout:
-            files.append(DiffFile(path, shown.stdout))
+    for repo, workspace in walked.value:
+        base = str(workspace["baseCommit"])
+        git = SubprocessGitRunner(str(repo["dir"]))
+        listed = git.run(("ls-tree", "-r", "--name-only", base, "--") + tuple(extension))
+        if listed.status != 0:
+            continue
+        for path in sorted(name for name in listed.stdout.split("\n") if name):
+            shown = git.run(("show", base + ":" + path))
+            if shown.status == 0 and shown.stdout:
+                files.append(
+                    DiffFile(str(repo.get("name")) + "/" + path if several else path, shown.stdout)
+                )
     return tuple(files)
 
 
@@ -8580,9 +8656,6 @@ def refactor_decide_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
     stage, decision, ids, rows = refactor_stage_decision(document)
     response_sha256 = ""
     if response_file is not None:
@@ -8637,25 +8710,36 @@ def refactor_decide_locked(
                 created_at,
             )
     files = (refactor_candidates_file(rows),)
+    sealed = refactor_stage_ranges(document, stage)
+    if isinstance(sealed, Failure):
+        return refuse(sealed.code, sealed.detail)
+    ranges = sealed.value
     if pass_number == 2:
-        ranged = refactor_range_files(
-            str(stage["diffSpec"]), SubprocessGitRunner(sole.value["dir"])
-        )
-        if isinstance(ranged, Failure):
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "refactor-decide",
-                ranged.code,
-                ranged.detail,
-                created_at,
+        several = len(repositories(document)) > 1
+        for row in ranges:
+            repository = repository_named(document, str(row["repo"]))
+            if isinstance(repository, Failure):
+                return refuse(repository.code, repository.detail)
+            ranged = refactor_range_files(
+                str(row["diffSpec"]),
+                SubprocessGitRunner(str(repository.value["dir"])),
+                str(row["repo"]) + "/" if several else "",
             )
-        files = files + ranged.value
+            if isinstance(ranged, Failure):
+                return reject_transition(
+                    run_dir,
+                    document,
+                    request_id,
+                    payload_sha256,
+                    "refactor-decide",
+                    ranged.code,
+                    ranged.detail,
+                    created_at,
+                )
+            files = files + ranged.value
     questions = pass_questions(refactor_questions(open_ids, rows), document, pass_number)
     projected = refactor_state(
-        document, str(stage["diffSpec"]), files, admitted.value.budget, questions, pass_number
+        document, ranges, files, admitted.value.budget, questions, pass_number
     )
     if isinstance(projected, Failure):
         return refuse(projected.code, projected.detail)
@@ -8783,9 +8867,6 @@ def plan_decide_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
     ids = tuple(document["request"].get("planQuestions") or ())
     response_sha256 = ""
     if response_file is not None:
@@ -8843,7 +8924,6 @@ def plan_decide_locked(
     admitted = decision_pass(run_dir, document, pass_number, response_file)
     if isinstance(admitted, Failure):
         return refuse(admitted.code, admitted.detail)
-    git = SubprocessGitRunner(sole.value["dir"])
     previous: Mapping[str, Any] = {}
     if pass_number == 2:
         previous = escalation["projections"][0] if escalation.get("projections") else {}
@@ -8858,7 +8938,7 @@ def plan_decide_locked(
                 "the second pass needs the state of the first one",
                 created_at,
             )
-    files = plan_diff(document, paths.value, git)
+    files = plan_diff(document, paths.value)
     if isinstance(files, Failure):
         return refuse(files.code, files.detail)
     asked = plan_questions(open_ids, document, paths.value)

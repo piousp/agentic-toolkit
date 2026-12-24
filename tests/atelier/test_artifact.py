@@ -386,6 +386,47 @@ def multi_repository_problems(documents):
     return problems
 
 
+OPERATION_SENTENCE_NEEDLES = ("every operation", "of a run of several repositories")
+OPERATION_SENTENCE_CODES = ("`sole_repository`", "`STORE_INCONSISTENT`")
+
+
+def sentences(text):
+    """The sentences of a markdown document, whitespace collapsed."""
+    return [part for part in re.split(r"(?<=[.;])\s+", flat(text)) if part]
+
+
+def publication_only_sentence(sentence):
+    """Whether a sentence refuses only a publication operation over several repositories."""
+    return "publication operation" in sentence.lower() and "`sole_repository`" in sentence
+
+
+def operation_vocabulary_sentence(sentence):
+    """Whether a sentence resolves every operation of a run of several repositories and refuses it."""
+    lowered = sentence.lower()
+    return (
+        "refus" in lowered
+        and all(needle in lowered for needle in OPERATION_SENTENCE_NEEDLES)
+        and all(code in sentence for code in OPERATION_SENTENCE_CODES)
+    )
+
+
+def operation_vocabulary_problems(documents):
+    """One line per way a runbook document fails to refuse every operation of several repositories."""
+    problems = []
+    for name, text in sorted(documents.items()):
+        parts = sentences(text)
+        if not any(operation_vocabulary_sentence(part) for part in parts):
+            problems.append(
+                name
+                + " states no sentence resolving every operation of a run of several "
+                + "repositories through `sole_repository` and refusing it"
+            )
+        for part in parts:
+            if publication_only_sentence(part):
+                problems.append(name + " still refuses only a publication operation: " + part)
+    return problems
+
+
 def command_cell(text, name):
     """The command cell of the table row of the subcommand `name`, or None without one."""
     for line in text.split("\n"):
@@ -949,6 +990,41 @@ def test_the_runbook_states_the_multi_repository_contract_of_a_run():
     )
     for label, mutated in mutants:
         assert multi_repository_problems(mutated), "T30: the check stays green with " + label
+
+
+def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_resolves_through_sole_repository():
+    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
+    }
+    problems = operation_vocabulary_problems(documents)
+    assert not problems, "\n".join("T12: " + problem for problem in problems)
+
+    commands_text = documents["references/commands.md"]
+    mutants = (
+        (
+            "the publication-only refusal restored",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"]
+                + "\nPublication operations, `M pr-body` and the repair and fix commands resolve"
+                + " through `sole_repository` and refuse a run of several repositories with"
+                + " `STORE_INCONSISTENT`.\n",
+            },
+        ),
+        (
+            "the whole operation vocabulary unresolvable",
+            {
+                **documents,
+                "references/commands.md": commands_text.replace(
+                    "`sole_repository`", "`sole_workspace`"
+                ),
+            },
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T12: the mutant " + label + " changes nothing"
+        assert operation_vocabulary_problems(mutated), "T12: the check stays green with " + label
 
 
 def test_the_command_rows_name_the_multi_repository_flags():
@@ -1740,6 +1816,20 @@ def atelier_master_multi_repo_problems(text):
     return problems
 
 
+def atelier_master_operation_problems(text):
+    """One line per way the atelier-master agent fails to refuse every operation of several repositories."""
+    body = agent_body(text)
+    problems = operation_vocabulary_problems({ATELIER_MASTER_NAME: body})
+    fields, error = check_repo_module().parse_frontmatter(text)
+    if error is not None or not isinstance(fields, dict):
+        problems.append(ATELIER_MASTER_NAME + " frontmatter does not parse: " + str(error))
+    elif fields.get("summary") != ATELIER_MASTER_SUMMARY:
+        problems.append(
+            ATELIER_MASTER_NAME + " changes its frontmatter summary to " + repr(fields.get("summary"))
+        )
+    return problems
+
+
 def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
     """atelier artifact T32: the coordinator contract is multi-repository"""
     text = atelier_master_text()
@@ -1758,4 +1848,30 @@ def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
         assert mutated != text, "T32: the mutant " + label + " changes nothing"
         assert atelier_master_multi_repo_problems(mutated), (
             "T32: the check stays green with " + label
+        )
+
+
+def test_the_atelier_master_agent_states_every_operation_of_a_run_of_several_repositories_refuses():
+    """atelier artifact T13: the coordinator contract covers the whole operation vocabulary"""
+    text = atelier_master_text()
+    problems = atelier_master_operation_problems(text)
+    assert not problems, "\n".join("T13: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the publication-only refusal restored",
+            text.replace(
+                "Every operation of a run of several repositories,", "Publication operations,"
+            ),
+        ),
+        (
+            "the whole operation vocabulary unresolvable",
+            text.replace("`sole_repository`", "`sole_workspace`"),
+        ),
+        ("the frontmatter summary changed", text.replace(ATELIER_MASTER_SUMMARY, "Drives a run.")),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T13: the mutant " + label + " changes nothing"
+        assert atelier_master_operation_problems(mutated), (
+            "T13: the check stays green with " + label
         )

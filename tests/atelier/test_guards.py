@@ -12,10 +12,17 @@ from atelier.test_workflow import (
     baseline_of,
     change,
     document_of,
+    intent_step,
     open_plan,
     open_repository_plan,
     printed_code,
+    read_json,
+    refactor_pair_committed,
+    refactor_pair_manifest,
+    refactor_pair_selected,
+    staged_refactor_plan,
     staged_report,
+    write_json,
 )
 
 kernel = script("atelier_kernel")
@@ -763,6 +770,47 @@ def test_the_guard_measures_each_repository_against_the_union_of_the_paths_its_s
     )
     assert trees["repo-b"]["paths"] == ["lib/y.py"], (
         "T14: the tree of repo-b measured " + repr(trees["repo-b"])
+    )
+
+
+def test_the_refactor_manifest_is_refused_naming_the_repository_that_stands_at_another_base(
+    run, tmp_path
+):
+    """atelier guards T7: the refactor manifest is measured against every declared repository"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    manifest = refactor_pair_manifest(ctx, [intent_step(1, ("lib",), repo="repo-b")])
+    staged = read_json(manifest)
+    staged["workspaces"][1]["baseCommit"] = ctx["heads"]["repo-b"]
+    write_json(manifest, staged)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T7: the refactor plan over another base exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "WORKSPACE_MISMATCH", (
+        "T7: the refactor plan over another base carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T7: the refused refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T7: the refused refactor plan left the run in " + repr(document["state"])
     )
 
 

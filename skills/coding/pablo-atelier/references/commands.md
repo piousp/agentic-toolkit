@@ -19,9 +19,9 @@ its sealed steps declare there, the commit commits one repository per invocation
 registered branch with its own receipt, verify runs the approved check in every declared
 repository, the refactor stage seals `ranges` per declared repository and the review seals
 `targets` per declared repository; a run of one repository keeps its one range, one
-commit per step and one receipt per commit. Publication operations, `M pr-body` and the
-repair and fix commands resolve through `sole_repository` and refuse a run of several
-repositories with `STORE_INCONSISTENT`.
+commit per step and one receipt per commit. Every operation of a run of several
+repositories, `M pr-body` and the repair and fix commands resolve through `sole_repository`
+and are refused with `STORE_INCONSISTENT`.
 
 ## Commands
 

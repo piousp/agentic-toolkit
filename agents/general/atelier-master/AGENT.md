@@ -141,8 +141,8 @@ resume at the state it records.
    `M repair-record`; a blocked second pass takes the direct fix through `M fix-start`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
     repository and the objective verification, running the approved check in each repository root.
-11. **Publication and close.** Publication operations, `M pr-body` and the repair and fix commands of
-    a run of several repositories resolve through `sole_repository` and are refused with
+11. **Publication and close.** Every operation of a run of several repositories, `M pr-body`
+    and the repair and fix commands resolve through `sole_repository` and are refused with
     `STORE_INCONSISTENT`; a run of one repository keeps its shape and behaviour. A run whose
     manifest declares publication operations runs the approved `push`, then `M pr-body`, then the
     approved `open-pr`, and closes `completed` when the pull request is recorded. A run whose

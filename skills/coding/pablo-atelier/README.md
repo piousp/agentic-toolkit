@@ -317,9 +317,9 @@ before executing; if the workspace evidence changed, the authorization is void w
 [references/operations.md](references/operations.md).
 
 A global uninstall is refused with `TOOL_REFUSED` before any model is consulted, always. A merge to
-the trunk is not an operation of this contract: the run ends at a draft pull request. Publication
-operations, `M pr-body` and the repair and fix commands resolve through `sole_repository` and refuse
-a run of several repositories with `STORE_INCONSISTENT`. After a crash,
+the trunk is not an operation of this contract: the run ends at a draft pull request. Every
+operation of a run of several repositories, `M pr-body` and the repair and fix commands resolve
+through `sole_repository` and are refused with `STORE_INCONSISTENT`. After a crash,
 the effect is reconciled against an objective probe of the post-state, never repeated blindly, and an
 unconfirmed publication does not count as executed.
 

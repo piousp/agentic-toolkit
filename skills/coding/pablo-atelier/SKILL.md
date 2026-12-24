@@ -136,10 +136,10 @@ Full contract in [references/sequence.md](references/sequence.md):
    `review-start` seals `targets` per declared repository and `review-record` validates each work
    dir against its own target and aggregates one gate, one verdict and one counts block; one repair
    cycle or the direct fix.
-7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; publication
-   operations, `pr-body` and the repair and fix commands resolve through `sole_repository` and
-   refuse a run of several repositories with `STORE_INCONSISTENT`; a run that declares no
-   publication closes with `M complete` from `verified`.
+7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; every
+   operation of a run of several repositories, `pr-body` and the repair and fix commands
+   resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`; a run that
+   declares no publication closes with `M complete` from `verified`.
 
 ### 8. Review
 

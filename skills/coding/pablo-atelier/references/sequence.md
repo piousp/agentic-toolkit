@@ -373,8 +373,8 @@ only after every declared `push` and `open-pr` carries an executed or reconciled
 
 The approved operations that publish are `push` and `open-pr`, each opened, decided and
 executed through the operation contract, the push before the pull request that needs it.
-Publication operations, `M pr-body` and the repair and fix commands resolve through
-`sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`.
+Every operation of a run of several repositories, `M pr-body` and the repair and fix
+commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`.
 Push publishes the registered branch and nothing else; the draft pull request opens from
 that branch against the single local branch that carries the registered base commit. A
 discrepancy of the operation is resolved with `M decision-resolve --scope operation`, and
