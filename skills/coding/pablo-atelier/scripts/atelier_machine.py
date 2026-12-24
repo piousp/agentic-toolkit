@@ -4459,12 +4459,9 @@ def review_record_locked(
     if not declared:
         return refuse("STORE_INCONSISTENT", "the run declares no repository")
     several = len(declared) > 1
-    if several:
-        payload_sha256 = request_payload(
-            "review-record", {"works": [os.path.realpath(work) for work in works]}
-        )
-    else:
-        payload_sha256 = request_payload("review-record", {"work": os.path.realpath(works[0])})
+    payload_sha256 = request_payload(
+        "review-record", {"works": [os.path.realpath(work) for work in works]}
+    )
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, "review-record", created_at
     )

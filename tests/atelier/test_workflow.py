@@ -7731,3 +7731,71 @@ def test_the_guard_of_a_baseline_that_cannot_read_its_check_carries_its_reposito
     assert detail.startswith("EVIDENCE_TOO_LARGE: "), (
         "T317: the guard detail of a one-repository run is " + repr(detail)
     )
+
+
+def test_the_request_fingerprint_of_a_review_record_folds_every_work_dir(run, tmp_path):
+    """atelier workflow T318: the request fingerprint of a review-record folds every work dir"""
+    ctx = review_ready(run, str(tmp_path))
+    work = review_work(ctx, 1, ctx["items"])
+    other = os.path.join(ctx["run"], "review", "second.work")
+    os.makedirs(other, exist_ok=True)
+    for name in ("diff.patch", "items.json", "manifest.json"):
+        shutil.copyfile(os.path.join(work, name), os.path.join(other, name))
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, "--work", other, request_id="W-1"
+    )
+    assert status == 1, (
+        "T318: the review of one repository handed two work dirs exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "REVIEW_BLOCKED", (
+        "T318: the review of one repository handed two work dirs carries "
+        + repr(printed_code(output))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T318: the refused review left the run in " + repr(document["state"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 2, (
+        "T318: the corrected review under the same request id exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "REQUEST_ID_CONFLICT", (
+        "T318: the corrected review under the same request id carries " + repr(output)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T318: the conflicting retry left the run in " + repr(document["state"])
+    )
+    assert document["review"]["gate"] is None, (
+        "T318: the conflicting retry recorded the gate " + repr(document["review"]["gate"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-2"
+    )
+    assert status == 0, (
+        "T318: the corrected review under a fresh request id exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T318: the corrected review left the run in " + repr(document["state"])
+    )
+    assert document["review"]["gate"] == "clean", (
+        "T318: the corrected review recorded the gate " + repr(document["review"]["gate"])
+    )
