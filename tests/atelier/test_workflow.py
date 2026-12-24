@@ -7079,3 +7079,188 @@ def test_a_run_of_one_repository_keeps_one_range_one_commit_per_step_and_one_rec
         "T29: the verification of one repository left the run in "
         + repr(document_of(ctx["run"])["state"])
     )
+
+
+def test_a_run_of_two_repositories_closes_verified_with_one_commit_receipt_each(
+    run, tmp_path
+):
+    """atelier workflow T33: the whole chain of a two-repository run"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+
+    # The guarded ledger of the attempt names both repositories, their branches and their steps.
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T33: the guard left the run in " + repr(document["state"])
+    )
+    assert [
+        (repo["name"], repo["dir"], repo["branch"], repo["head"])
+        for repo in document["repos"]
+    ] == [
+        (name, os.path.realpath(ctx["repos"][name]), branch, ctx["heads"][name])
+        for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b"))
+    ], "T33: the guarded ledger names the repositories " + repr(document["repos"])
+    attempt = document["attempt"]
+    assert [(row["number"], row["repo"]) for row in attempt["steps"]] == [
+        (1, "repo-a"),
+        (2, "repo-b"),
+    ], "T33: the guarded attempt sealed the steps " + repr(attempt["steps"])
+    assert attempt["paths"] == ["src/x.py", "lib/y.py"], (
+        "T33: the guarded attempt measured " + repr(attempt.get("paths"))
+    )
+    assert [attempt["trees"][name]["paths"] for name in ("repo-a", "repo-b")] == [
+        ["src/x.py"],
+        ["lib/y.py"],
+    ], "T33: the guarded attempt sealed the trees " + repr(attempt.get("trees"))
+
+    # Each repository commits the step of its own paths, on the branch init registered for it.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T33: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-2"
+    )
+    assert status == 0, (
+        "T33: the commit of repo-b exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    heads = {
+        name: git(ctx["repos"][name], "rev-parse", "HEAD") for name in ("repo-a", "repo-b")
+    }
+    for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b")):
+        assert git(ctx["repos"][name], "rev-parse", "--abbrev-ref", "HEAD") == branch, (
+            "T33: " + name + " is on " + repr(git(ctx["repos"][name], "rev-parse", "--abbrev-ref", "HEAD"))
+        )
+        assert git(ctx["repos"][name], "rev-list", "--count", ctx["heads"][name] + "..HEAD") == "1", (
+            "T33: "
+            + name
+            + " carries "
+            + repr(git(ctx["repos"][name], "rev-list", "--count", ctx["heads"][name] + "..HEAD"))
+            + " commits"
+        )
+    document = document_of(ctx["run"])
+    steps = document["attempt"]["steps"]
+    assert steps[0]["commitReceipts"] == [
+        {"repo": "repo-a", "requestId": "CM-1", "paths": ["src/x.py"], "head": heads["repo-a"]}
+    ], "T33: the receipt of repo-a is " + repr(steps[0].get("commitReceipts"))
+    assert steps[1]["commitReceipts"] == [
+        {"repo": "repo-b", "requestId": "CM-2", "paths": ["lib/y.py"], "head": heads["repo-b"]}
+    ], "T33: the receipt of repo-b is " + repr(steps[1].get("commitReceipts"))
+    assert [repo["head"] for repo in document["repos"]] == [
+        heads["repo-a"],
+        heads["repo-b"],
+    ], "T33: the registered heads are " + repr([repo["head"] for repo in document["repos"]])
+
+    # The refactor stage closes on an empty candidate block over the range of both repositories.
+    refactor_closed(run, ctx, request_id="F-9")
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T33: the empty refactor closure left the run in " + repr(document["state"])
+    )
+    stage = document["refactor"]
+    assert stage["status"] == "empty" and stage["candidates"] == [], (
+        "T33: the refactor stage closed on " + repr(stage)
+    )
+    assert [row["repo"] for row in stage["ranges"]] == ["repo-a", "repo-b"], (
+        "T33: the refactor stage read the ranges " + repr(stage.get("ranges"))
+    )
+
+    # One review round over both repositories aggregates into one clean gate.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T33: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T33: review-start left the run in " + repr(document["state"])
+    )
+    assert [target["repo"] for target in document["review"]["targets"]] == [
+        "repo-a",
+        "repo-b",
+    ], "T33: the review sealed the targets " + repr(document["review"].get("targets"))
+    work_a = pair_review_work(
+        ctx,
+        "repo-a",
+        1,
+        review_items(
+            [
+                review_item("A1", "LOW", "src/x.py", "the low item of repo-a"),
+                review_item("A2", "NIT", "src/x.py", "the nit item of repo-a"),
+            ]
+        ),
+    )
+    work_b = pair_review_work(
+        ctx,
+        "repo-b",
+        1,
+        review_items([review_item("B1", "LOW", "lib/y.py", "the low item of repo-b")]),
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 0, (
+        "T33: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T33: the clean review left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    assert review["gate"] == "clean" and review["verdict"] == "PASS", (
+        "T33: the aggregate sealed the gate "
+        + repr(review.get("gate"))
+        + " and the verdict "
+        + repr(review.get("verdict"))
+    )
+    assert review["counts"] == {
+        "BLOCK": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 2,
+        "NIT": 1,
+        "GAP": 0,
+        "QUESTION": 0,
+        "FYI": 0,
+    }, "T33: the aggregate sealed the counts " + repr(review.get("counts"))
+    assert [row["repo"] for row in review["workDirs"]] == ["repo-a", "repo-b"], (
+        "T33: the aggregate sealed the work dirs " + repr(review.get("workDirs"))
+    )
+    assert review["findings"] == [], (
+        "T33: the clean aggregate sealed the findings " + repr(review.get("findings"))
+    )
+
+    # The verification and the close walk both repositories and end the run verified.
+    status, output, error = change(run, ctx["run"], "verify", request_id="Y-1")
+    assert status == 0, (
+        "T33: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified" and document["verdict"] == "verified", (
+        "T33: the verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+    status, output, error = change(run, ctx["run"], "complete", request_id="Z-1")
+    assert status == 0, (
+        "T33: complete exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert json.loads(output)["code"] is None, (
+        "T33: complete carries " + repr(json.loads(output)["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "completed" and document["verdict"] == "verified", (
+        "T33: complete left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+    assert [repo["head"] for repo in document["repos"]] == [
+        heads["repo-a"],
+        heads["repo-b"],
+    ], "T33: the closed run holds the heads " + repr([repo["head"] for repo in document["repos"]])
+    assert document["attempt"]["commitReceipts"] == steps[0]["commitReceipts"] + steps[1]["commitReceipts"], (
+        "T33: the closed run holds one commit receipt per repository "
+        + repr(document["attempt"].get("commitReceipts"))
+    )
