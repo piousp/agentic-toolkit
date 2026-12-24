@@ -45,6 +45,35 @@ RETIRED_PROHIBITIONS = (
     "one of the two repair cycles",
 )
 GUARD_UNION_RULE = "the union of the paths its sealed steps declare"
+MULTI_REPO_DOCUMENTS = (
+    "SKILL.md",
+    "README.md",
+    "references/sequence.md",
+    "references/commands.md",
+    "references/refusals.md",
+)
+MULTI_REPO_RULES = (
+    ("the workspaces list", ("`workspaces`", "baseCommit")),
+    ("the step's repository", ("`repo`", "allowedPaths")),
+    ("the per-repository guard", ("guard", "each repository")),
+    ("the per-repository commit", ("commit", "registered branch")),
+    ("the per-repository verify", ("verify", "every declared repository")),
+    ("the per-repository refactor", ("refactor", "ranges")),
+    ("the per-repository review", ("review", "targets")),
+)
+MULTI_REPO_RETIRED = (
+    "one branch",
+    "schema-3",
+    "`workspace`:",
+    "`schemaVersion` exactly `3`",
+    "manifest is exactly `schemaVersion` 3",
+    "the branch must be the one the repository is on",
+)
+MULTI_REPO_FLAGS = (
+    ("init", ("--repo DIR", "[--repo DIR ...]")),
+    ("commit", ("--repo NAME",)),
+    ("review-record", ("--work DIR", "[--work DIR ...]")),
+)
 UNDOCUMENTED = "t60-synthetic-command"
 COMMAND_ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
 MODEL_VALUE = "atelier-synthetic-primary-model-value"
@@ -340,6 +369,47 @@ def refactor_contract_problems(skill_text, reference_texts):
 def command_rows(text):
     """The repair-start command rows of a document, whitespace collapsed."""
     return [flat(line) for line in text.split("\n") if flat(line).startswith(REPAIR_START_ROW)]
+
+
+def multi_repository_problems(documents):
+    """One line per way a runbook document fails to state the multi-repository contract."""
+    problems = []
+    for name, text in sorted(documents.items()):
+        body = flat(text)
+        for rule, needles in MULTI_REPO_RULES:
+            missing = [needle for needle in needles if needle not in body]
+            if missing:
+                problems.append(name + " does not state " + rule + ": missing " + repr(missing))
+        for retired in MULTI_REPO_RETIRED:
+            if retired in body:
+                problems.append(name + " still states " + repr(retired))
+    return problems
+
+
+def command_cell(text, name):
+    """The command cell of the table row of the subcommand `name`, or None without one."""
+    for line in text.split("\n"):
+        columns = re.split(r"(?<!\\)\|", line)
+        if not line.startswith("|") or len(columns) <= 2:
+            continue
+        found = COMMAND_ROW.search(columns[1])
+        if found and found.group(1) == name:
+            return flat(columns[1])
+    return None
+
+
+def multi_repository_flag_problems(name, text):
+    """One line per multi-repository flag the command rows of `text` fail to carry."""
+    problems = []
+    for command, needles in MULTI_REPO_FLAGS:
+        cell = command_cell(text, command)
+        if cell is None:
+            problems.append(name + " documents no command row for " + command)
+            continue
+        missing = [needle for needle in needles if needle not in cell]
+        if missing:
+            problems.append(name + " row of " + command + " misses " + repr(missing) + ": " + cell)
+    return problems
 
 
 def value_hits(paths):
@@ -851,6 +921,77 @@ def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contra
     )
     for label, found in mutants:
         assert found, "T299: the check stays green with " + label
+
+
+def test_the_runbook_states_the_multi_repository_contract_of_a_run():
+    """atelier artifact T30: the runbook states the multi-repository contract of a run"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
+    }
+    problems = multi_repository_problems(documents)
+    assert not problems, "\n".join("T30: " + problem for problem in problems)
+
+    skill_text = documents["SKILL.md"]
+    commands_text = documents["references/commands.md"]
+    mutants = (
+        (
+            "the contract absent",
+            {**documents, "SKILL.md": "One run is one approved plan."},
+        ),
+        (
+            "the retired single-repository phrase restored",
+            {**documents, "SKILL.md": skill_text + "\nThe run holds one branch.\n"},
+        ),
+        (
+            "the per-repository refactor needle removed",
+            {**documents, "references/commands.md": commands_text.replace("ranges", "rows")},
+        ),
+    )
+    for label, mutated in mutants:
+        assert multi_repository_problems(mutated), "T30: the check stays green with " + label
+
+
+def test_the_command_rows_name_the_multi_repository_flags():
+    """atelier artifact T31: the command rows name the multi-repository flags"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name))
+        for name in ("SKILL.md", "references/commands.md")
+    }
+    problems = []
+    for name, text in sorted(documents.items()):
+        problems += multi_repository_flag_problems(name, text)
+    assert not problems, "\n".join("T31: " + problem for problem in problems)
+
+    skill_text = documents["SKILL.md"]
+    commands_text = documents["references/commands.md"]
+    mutants = (
+        (
+            "the repeated init flag removed",
+            {
+                "SKILL.md": skill_text.replace("[--repo DIR ...]", "--repo DIR"),
+                "references/commands.md": commands_text,
+            },
+        ),
+        (
+            "the commit repository flag removed",
+            {
+                "SKILL.md": skill_text,
+                "references/commands.md": commands_text.replace("--repo NAME", "REPO"),
+            },
+        ),
+        (
+            "the repeated review work flag removed",
+            {
+                "SKILL.md": skill_text.replace("[--work DIR ...]", ""),
+                "references/commands.md": commands_text,
+            },
+        ),
+    )
+    for label, mutated in mutants:
+        found = []
+        for name, text in sorted(mutated.items()):
+            found += multi_repository_flag_problems(name, text)
+        assert found, "T31: the check stays green with " + label
 
 
 def test_the_runbook_states_the_guard_measures_the_attempt_against_the_union_of_its_sealed_steps():

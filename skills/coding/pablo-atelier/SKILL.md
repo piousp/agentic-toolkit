@@ -14,7 +14,8 @@ summary: "Runs one approved plan in pi under guard: planner dispatch, refactor s
 
 # pablo-atelier
 
-One run is one approved plan: one goal, the N steps the plan sealed, one branch, one state document.
+One run is one approved plan: one goal, the N steps the plan sealed, one state document, and the
+repositories its request declares, each on its own registered branch.
 A run walks one chain, task → `goal.md` → `plan-dispatch` → coverage → run → draft PR. It writes no
 step of its own: the plan is the one `code-planner` returned and the run's coordinator approved,
 and the review is `skill:pablo-code-review`. It consumes the plan's closed `O<n>` options as given
@@ -53,19 +54,22 @@ request.
   `mode: tdd` or `mode: refactor`), `analyst` (an open question).
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
 - The entry contract: the session produces `goal.md` with the user and hands over that goal file,
-  the repository, the branch and the run's approved operations (possibly none). `G plan-dispatch
-  --goal FILE` prints the dispatch for `code-planner`; the run's coordinator hands it over
-  verbatim, approves the plan the planner returns, composes the schema-3 manifest and runs
-  `init`. A plan that leaves a success criterion uncovered, steps outside the area, crosses a
-  forbidden path, or carries a step without a seam or without tests is another dispatch to
-  `code-planner`: the run never edits the bytes of a plan.
+  the repositories with their branches and base commits and the run's approved operations
+  (possibly none). `G plan-dispatch --goal FILE` prints the dispatch for `code-planner`; the run's
+  coordinator hands it over verbatim, approves the plan the planner returns, composes the schema-4
+  manifest and runs `init`. The manifest declares a non-empty `workspaces` list of
+  `{repo, branch, baseCommit}` rows, and each step's path document names its `repo` beside its
+  `allowedPaths` and `contextPaths`. A plan that leaves a success criterion uncovered, steps outside
+  the area, crosses a forbidden path, or carries a step without a seam or without tests is another
+  dispatch to `code-planner`: the run never edits the bytes of a plan.
 - Nothing else: `git` goes through the script; `gh` and `npm` only by approved operation.
 
 ## Run directory
 
 Resolve `<artifacts-dir>` with `skill:find-pi-session`, work in `<run-dir>` =
 `<artifacts-dir>/atelier/<runId>/`, beside the session, never inside the repository; create it
-before `init`. `run.json` holds state, `request.json` the schema-3 manifest, `plan.md` the bytes of
+before `init`. `run.json` holds state beside the sealed `repos: [{name, dir, branch, head}]` and the
+`workspaces` list in the same order, `request.json` the schema-4 manifest, `plan.md` the bytes of
 the approved plan bound to `approvedPlan.sha256`, `config.json` the frozen configuration, `review/`
 the rounds, `staging/` the sealed agent writes named in
 [references/sequence.md](references/sequence.md).
@@ -80,20 +84,20 @@ first and resume at the recorded state.
 |---|---|
 | `G plan-dispatch --goal FILE` | `code-planner` dispatch |
 | `M status [--json]` | read state |
-| `M init --repo DIR --request FILE --plan FILE --goal FILE` | seal revision 1 |
+| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 |
 | `M baseline` | clean-base check |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | coverage pass |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | questions pass |
 | `M implement-start --step N` | open step |
 | `M implement-record --step N [--report FILE]` | seal report |
 | `M guard --scope attempt` | measure attempt |
-| `M commit [--step N]` | commit, no model |
+| `M commit [--step N] [--repo NAME]` | commit, no model |
 | `M refactor-open` | open refactor stage |
 | `M refactor-detect [--candidates FILE]` | seal candidates |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | decide selection |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal refactor plan |
 | `M review-start` | seal review |
-| `M review-record --work DIR` | record gate |
+| `M review-record --work DIR [--work DIR ...]` | record gate |
 | `M repair-open` | open repair cycle |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal plan with `resolvedFindings` |
 | `M repair-record --reports DIR` | seal reports |
@@ -112,24 +116,41 @@ first and resume at the recorded state.
 Full contract in [references/sequence.md](references/sequence.md):
 
 1. Preconditions: the three rules above, the session, the goal, the plan the run's coordinator
-   approved, the schema-3 manifest it composed and the configuration.
-2. `init`: derive `atelier-steps`, hash plan and `goalSha256`, seal revision 1, freeze `config.json`.
-3. Coverage, baseline and the single batch of plan questions; a red baseline stops the run.
-4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt; dispatch
-   `code-implementer` with `mode: tdd` and `seam confirmed: <seam>`.
-5. Guards and commit: `guard --scope attempt` measures against the union of the paths its sealed steps
-   declare; `M commit [--step N]` commits the guarded tree per step, no model.
-6. Review and repair: the refactor stage, at most two passes, one repair cycle or the direct fix.
-7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; a run that
-   declares no publication closes with `M complete` from `verified`.
+   approved, the schema-4 manifest it composed with its `workspaces` list and the configuration.
+2. `init`: `--repo DIR` repeated once per declared repository measures each repository and refuses a
+   `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact; derive
+   `atelier-steps`, hash plan and `goalSha256`, seal `repos` and `workspaces` in order, seal revision
+   1, freeze `config.json`.
+3. Coverage, baseline and the single batch of plan questions; the baseline runs the approved check
+   in every declared repository and a red baseline in any repository stops the run with
+   `BASELINE_FAILED` leaving the run initialized.
+4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt and
+   `implement-start` seals the base head of every declared repository in `baseHeads`, judging
+   overlap inside one repository; dispatch `code-implementer` with `mode: tdd` and
+   `seam confirmed: <seam>`.
+5. Guards and commit: `guard --scope attempt` measures each repository against the union of the paths its sealed steps
+   declare there and runs the approved check per repository; `M commit [--step N] [--repo NAME]`
+   commits one repository per invocation on its registered branch with its own receipt, and a step
+   counts as committed only when every repository its paths name carries a receipt; no model.
+6. Review and repair: the refactor stage seals `ranges` per declared repository, at most two passes,
+   `review-start` seals `targets` per declared repository and `review-record` validates each work
+   dir against its own target and aggregates one gate, one verdict and one counts block; one repair
+   cycle or the direct fix.
+7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; publication
+   operations, `pr-body` and the repair and fix commands resolve through `sole_repository` and
+   refuse a run of several repositories with `STORE_INCONSISTENT`; a run that declares no
+   publication closes with `M complete` from `verified`.
 
 ### 8. Review
 
 The refactor stage runs once between the last commit and the review, through `refactor-open`,
-`refactor-detect`, `refactor-decide` and `refactor-plan`; an empty block closes it at `guarded`. The
-review takes at most two passes: round 1 dispatches `code-reviewer`, `code-qa` and `tests-reviewer`
-over `<baseCommit>..<head>`, a delta round `code-reviewer` alone over `<previous head>..<head>`;
-`review-record` seals the gate; absent, stale or mismatched is `REVIEW_BLOCKED`.
+`refactor-detect`, `refactor-decide` and `refactor-plan`; `refactor-open` seals `ranges`, one row per
+declared repository, and a run of one keeps `diffSpec` and `baseHead`; an empty block closes it at
+`guarded`. The review takes at most two passes: `review-start` seals `targets`, one per declared
+repository; round 1 dispatches `code-reviewer`, `code-qa` and `tests-reviewer` over
+`<baseCommit>..<head>`, a delta round `code-reviewer` alone over `<previous head>..<head>`;
+`review-record --work DIR` repeated validates each work dir against its own target and aggregates
+the items into one gate, verdict and counts; absent, stale or mismatched is `REVIEW_BLOCKED`.
 
 ### 9. Repair
 
@@ -137,7 +158,8 @@ A blocking item or a verdict other than `PASS` blocks. After a blocked first pas
 opens the single repair cycle; `repair-start` seals a manifest naming in `resolvedFindings` every
 blocking finding, and a manifest that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`.
 A blocked second pass is the direct fix: `fix-start` seals a `mode: tdd` dispatch inside the union of
-plan and refactor.
+plan and refactor. `repair-start`, `fix-start` and the repair and fix manifests resolve through
+`sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`.
 
 ## Configuration
 

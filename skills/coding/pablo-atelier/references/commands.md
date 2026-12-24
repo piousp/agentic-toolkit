@@ -10,32 +10,45 @@ and writes nothing, and the same id with another payload is `REQUEST_ID_CONFLICT
 status` is a reader, and `M pr-body` writes the body file beside the run without a
 receipt or a revision move, so neither takes the writer flags.
 
+The run spans every repository its schema-4 request declares in the non-empty `workspaces`
+list of `{repo, branch, baseCommit}` rows, and each step's path document names its `repo`
+beside `allowedPaths` and `contextPaths`; the run document seals
+`repos: [{name, dir, branch, head}]` beside the `workspaces` list. The commands name the
+repository they act on: the guard measures each repository against the union of the paths
+its sealed steps declare there, the commit commits one repository per invocation on its
+registered branch with its own receipt, verify runs the approved check in every declared
+repository, the refactor stage seals `ranges` per declared repository and the review seals
+`targets` per declared repository; a run of one repository keeps its one range, one
+commit per step and one receipt per commit. Publication operations, `M pr-body` and the
+repair and fix commands resolve through `sole_repository` and refuse a run of several
+repositories with `STORE_INCONSISTENT`.
+
 ## Commands
 
 | Command | What it asks for |
 |---|---|
 | `G plan-dispatch --goal FILE` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`; never writes |
 | `M status [--json]` | read the state or the whole validated document; never writes. `M status --json` returns the sealed dispatch, review and pending operation |
-| `M init --repo DIR --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan, the goal and the schema-3 manifest; derive steps from the plan block, freeze `config.json` |
-| `M baseline` | run the approved check on the clean base and record its receipt, once coverage of the plan by the goal is sealed |
+| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan, the goal and the schema-4 manifest; `--repo DIR` is repeated once per declared repository, measuring each repository and refusing a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact, derive steps from the plan block, freeze `config.json` |
+| `M baseline` | run the approved check once in every declared repository on the clean base and record one guard entry per repository, once coverage of the plan by the goal is sealed |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
-| `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch, and print its dispatch verbatim |
+| `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch of its own repository, seal the base head of every declared repository in `baseHeads`, and print its dispatch verbatim |
 | `M implement-record --step N [--report FILE]` | seal a closed S7 report for open step N; the flag defaults to `<run-dir>/staging/step-<N>/report.md` |
-| `M guard --scope attempt` | measure the current attempt against the union of the paths its sealed steps declare |
-| `M commit [--step N]` | commit the measured paths of the guarded attempt without a model; `--step` names one step of a multi-step batch |
-| `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/` and its staged paths |
+| `M guard --scope attempt` | measure each repository of the current attempt against the union of the paths its sealed steps declare there and run the approved check in each repository root |
+| `M commit [--step N] [--repo NAME]` | commit the measured paths of one repository of the guarded attempt on its registered branch without a model, with its own receipt; `--repo NAME` names the repository the commit lands in and `--step` names one step of a multi-step batch |
+| `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/`, one `ranges` row per declared repository and its staged paths |
 | `M refactor-detect [--candidates FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json`; an empty block closes the stage |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal the refactor plan and optional manifest from their staged paths; with a manifest dispatch one attempt of kind `refactor`, without one close the stage |
-| `M review-start` | seal the round, head, objective and output directory of the next review after all steps are committed and the refactor stage is closed |
-| `M review-record --work DIR` | validate freshness and record the gate of that review |
+| `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed |
+| `M review-record --work DIR [--work DIR ...]` | validate freshness against each work directory's own repository target and aggregate the items of every declared repository into one gate, one verdict and one set of counts; one `--work` per declared repository |
 | `M repair-open` | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left |
 | `M repair-record --reports DIR` | seal exactly one closed report per step the repair plan sealed |
 | `M fix-start [--manifest FILE]` | seal the direct fix of a blocked second pass from `<run-dir>/staging/fix/manifest.json` |
-| `M verify` | repeat containment of the committed range and objective verification, reusing the green receipt of the committed tree when it covers it; produce `verified` |
-| `M complete` | close the run on its branch from `verified` with a clean tree and no pending publication |
+| `M verify` | repeat containment of the committed range of every declared repository against the paths its own steps declare there and objective verification, reusing each repository's green receipt of its committed tree when it covers it; produce `verified` |
+| `M complete` | close the run from `verified` with every declared repository on its registered branch at its recorded head, a clean tree and no pending publication |
 | `M operation-open --kind KIND \| --operation FILE` | validate one approved operation and freeze what the seat will see; `KIND` is one of `delete`, `push`, `rebase`, `global-install`, `open-pr` (no `commit`) |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the frozen operation |
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |

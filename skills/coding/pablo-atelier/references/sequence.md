@@ -53,17 +53,20 @@ malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal
 prints the task `code-planner` receives and writes nothing; an unreadable or non-UTF-8
 goal is refused with `GOAL_INVALID` in the error document.
 
-The manifest is the request the run was approved with, at `schemaVersion` exactly `3`:
+The manifest is the request the run was approved with, at `schemaVersion` exactly `4`:
 
 - `runId`;
 - `approvedPlan`, with the SHA-256 of the plan and `goalSha256`;
-- `steps`, one path document per step of the plan, each closed to `allowedPaths` and
-  `contextPaths`; `number`, `action`, `dispatch`, `seam`, `dependsOn` and `verify` are
+- `steps`, one path document per step of the plan, each closed to `repo`, `allowedPaths`
+  and `contextPaths`; `number`, `action`, `dispatch`, `seam`, `dependsOn` and `verify` are
   derived from the plan, never written in the manifest;
-- `workspace`: the repository, the branch and the base commit;
+- `workspaces`: the non-empty list of `{repo, branch, baseCommit}` rows, one per declared
+  repository, each naming a repository the run measures and the branch it carries;
 - the predeclared `planQuestions` and the approved `operations`.
 
-Schema `2` and schema `1` are refused with `SCHEMA_UNSUPPORTED`, and no stored document
+The run document seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list
+in the same order, and a run of one repository declares one workspaces entry. Schema `3`,
+schema `2` and schema `1` are refused with `SCHEMA_UNSUPPORTED`, and no stored document
 is migrated. A run request that opens a run refuses a `resolvedFindings` field with
 `TICKET_INVALID`, an empty array included; the findings a repair resolves are declared in
 the manifest `repair-start` or `fix-start` seals. The plan handed to `init` must carry
@@ -81,24 +84,30 @@ derives from that block: `number`, `action`, `dispatch`, `seam`, `dependsOn` (th
 missing or malformed block, an unknown path field or a step count mismatch is
 `TICKET_INVALID`. The run document seals the goal text beside `goalSha256`. A step's
 `allowedPaths` must stay inside the goal `areaScope` and out of its `forbiddenPaths`; a
-path under a forbidden path or containing one crosses it. A step that leaves that
-containment is `TICKET_OUTSIDE_GOAL` with the reason, before any run artifact exists. The
-plan file must hash to the SHA-256 the manifest declares, the goal file to its
-`goalSha256`, and the branch must be the one the repository is on.
+path under a forbidden path or containing one crosses it. The containment of a step is
+measured in the path space of the step's own repository, named by its `repo` field, and a
+step that leaves it is `TICKET_OUTSIDE_GOAL` with the reason, before any run artifact
+exists. The plan file must hash to the SHA-256 the manifest declares, the goal file to its
+`goalSha256`, and each repository's registered branch must be the one it is on.
 
 ### 2. init
 
 ```bash
-python3 scripts/atelier_machine.py <run-dir> init --repo DIR --request FILE --plan FILE --goal FILE \
+python3 scripts/atelier_machine.py <run-dir> init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE \
   --request-id ID --expected-revision 0
 ```
 
-`init` reads the goal and the plan first and hashes both, derives the sealed steps from the
-plan bytes, runs the goal containment of every step, and refuses the run before any
-artifact exists when the manifest, the plan, the goal or either hash is off. It then
-measures the repository, seals revision 1 and freezes the decision configuration in
-`<run-dir>/config.json` unconditionally, as [configuration.md](configuration.md) states.
-The run directory must exist before `init`.
+`--repo DIR` is repeated once per declared repository: `init` measures each repository and
+refuses the same repository measured twice with `TICKET_INVALID`. `init` reads the goal
+and the plan first and hashes both, derives the sealed steps from the plan bytes in the
+path space of the step's repository, runs the goal containment of every step, and refuses
+the run before any artifact exists when the manifest, the plan, the goal or either hash is
+off. A workspace `baseCommit` that is not the measured HEAD of its repository is
+`WORKSPACE_MISMATCH` before any artifact exists, naming the repository. It then seals the
+measured `repos` list, the `workspaces` list in the order the request declared them,
+revision 1, and freezes the decision configuration in `<run-dir>/config.json`
+unconditionally, as [configuration.md](configuration.md) states. The run directory must
+exist before `init`.
 
 ### 3. The coverage of the approved plan by the goal, and the baseline
 
@@ -137,8 +146,10 @@ is in, `initialized` or `baselined`; once the first step opens it is refused wit
 `INVALID_TRANSITION`.
 
 `baseline` and `implement-start` each require that seal. `M baseline` runs the approved
-check on the sealed base. A red baseline stops the run before any implementation: report
-the code, correct the environment and run it again. [DO NOT] implement on a red base.
+check once in every declared repository, in that repository's root, and records one guard
+entry per repository naming it. A red baseline in any repository stops the run with
+`BASELINE_FAILED` before any implementation and leaves the run initialized: report the
+code, correct the environment and run it again. [DO NOT] implement on a red base.
 
 ### 4. The batch of plan questions
 
@@ -156,10 +167,15 @@ whose batch is still open with `DECISION_PENDING`.
 
 `M implement-start --step N` seals the N-th derived step and prints its dispatch bytes.
 The steps open by their dependencies: step N opens only once every step its `dependsOn`
-declares already carries its commit receipt. A batch of ready steps whose `allowedPaths`
-are disjoint may open in the same attempt; `atelier-master` opens each one with
-`implement-start` and dispatches all of their dispatches in one turn. A step whose allowed
-paths overlap a step already sealed in the attempt is refused with `STEP_OVERLAP`. A step
+declares already carries its commit receipt. `implement-start` seals in the attempt the
+base head of every declared repository as `baseHeads`, opens each step on the registered
+head of its own repository, and refuses a repository that left that head with
+`WORKSPACE_MISMATCH`. A batch of ready steps whose `allowedPaths` are disjoint may open
+in the same attempt; `atelier-master` opens each one with `implement-start` and dispatches
+all of their dispatches in one turn. A step whose allowed paths overlap a step already
+sealed in the attempt in the same repository is refused with `STEP_OVERLAP`: overlap is
+judged inside the repository of the steps, so two steps of different repositories never
+overlap. A step
 already opened, already committed or not admitted by its dependencies is refused with
 `INVALID_TRANSITION`. Steps run without worktrees; the guard and the commit stay
 serialized by the run lock.
@@ -184,14 +200,17 @@ no step closes the stage with only its `planSha256` sealed and no attempt.
 ### 6. Guards
 
 `M guard --scope attempt` measures the attempt: the diff, the paths it touches and the
-approved check. The attempt is measured against the union of the paths its sealed steps
-declare: an implementation attempt seals one or more steps and a repair attempt seals every
-step of its repair plan, so the paths are the `allowedPaths` and the `contextPaths` of
-every sealed step of the attempt, never one step's ticket. A change outside those
+approved check. It measures each repository the attempt's sealed steps name against the
+union of the paths its sealed steps declare there: an implementation attempt seals one or
+more steps and a repair attempt seals every step of its repair plan, so the paths of one
+repository are the `allowedPaths` and the `contextPaths` of every sealed step of the
+attempt that names that repository, never one step's ticket. A change outside those
 `allowedPaths`, a change touching any of those `contextPaths` entries, and a change to a
-path the goal forbids, whatever directory the step allows, is `DIFF_OUTSIDE_PATHS`. That
-refusal, an empty attempt, a binary or damaged diff, a moved workspace identity and a
-failed check stop the run there. Correct the tree and take the guard again.
+path the goal forbids in the step's repository, whatever directory the step allows, is
+`DIFF_OUTSIDE_PATHS` naming the repository. The guard runs the approved check once in
+each repository's own root and seals one tree identity per repository. That refusal, an
+empty attempt, a binary or damaged diff, a moved workspace identity and a failed check
+stop the run there. Correct the tree and take the guard again.
 
 ### 7. The mandatory commit
 
@@ -199,44 +218,56 @@ Every review reads a committed range and every step closes before its dependents
 the run commits after the guard of each sealed step without asking any model:
 
 ```bash
-M commit --step N --request-id C-1 --expected-revision N
+M commit --step N --repo NAME --request-id C-1 --expected-revision N
 ```
 
-`M commit [--step N]` runs from `guarded` on the tree the guard sealed and re-measures it.
-For an implementation attempt that seals one step, `--step` is optional; when the attempt
-seals several steps, `--step N` names the one this commit carries and each step takes its
-own commit and commit receipt. For a repair, refactor or direct-fix attempt, the commit
-carries every measured path of the attempt. The command commits only paths inside the
-named step's `allowedPaths` and writes the message from the step action with the request
-id as the bracketed marker its subject ends with. It is not an operation: no question, no
-decision pass and no `operation-open`, `operation-decide` or `operation-execute` is run
-for it. A commit receipt is what admits the next dependent step, the refactor stage and
-the review.
+`M commit [--step N] [--repo NAME]` runs from `guarded` on the tree the guard sealed and
+re-measures it. It commits one repository per invocation on that repository's registered
+branch with its own receipt naming the repository, the paths and the head; `--repo NAME`
+names the repository the commit lands in, and a run of one repository takes none. For an
+implementation attempt that seals one step, `--step` is optional; when the attempt seals
+several steps, `--step N` names the one this commit carries and each step takes its own
+commit and commit receipt per repository. For a repair, refactor or direct-fix attempt,
+the commit carries every measured path of the attempt in that repository. The command
+commits only paths inside the named step's `allowedPaths` and writes the message from the
+step action with the request id as the bracketed marker its subject ends with. A step
+counts as committed only when every repository its paths name carries a receipt, so
+`refactor-open` and the dependent steps wait while one repository of the step carries
+none. It is not an operation: no question, no decision pass and no `operation-open`,
+`operation-decide` or `operation-execute` is run for it. A commit receipt is what admits
+the next dependent step, the refactor stage and the review.
 
 ### 8. Review
 
 The run refactors once before it reviews, between the commit of the last sealed step and
 `review-start`: `M refactor-open` opens the stage from `guarded` after every sealed step
-is committed, seals its directory `<run-dir>/refactor/`, the selector `<baseCommit>..<head>`
-and the staged paths `<run-dir>/staging/refactor/candidates.json`, `plan.md` and
-`manifest.json`. The cycle that runs in that directory is the one `pablo-refactor` owns,
+is committed, seals its directory `<run-dir>/refactor/`, the committed range of every
+declared repository as one `ranges` row per repository, and the staged paths
+`<run-dir>/staging/refactor/candidates.json`, `plan.md` and `manifest.json`. A run of one
+repository keeps `diffSpec` and `baseHead` instead of the `ranges` rows. The cycle that runs in that directory is the one `pablo-refactor` owns,
 and the machine seals only what it is handed: `M refactor-detect [--candidates FILE]`
 seals the candidate block the detection returned; `M refactor-decide --pass 1|2
 [--response-file FILE]` records one pass of the decision seat over that block, one
 `allow`/`deny` question per sealed candidate row in the `refactor` threshold family, and
 writes the partition the labels spell to `<run-dir>/refactor/refactor-selection.json`;
 `M refactor-plan [--plan FILE] [--manifest FILE]` seals the plan of the stage once the
-selection is closed. An empty candidate block and a selection that keeps nothing each
+selection is closed; a refactor manifest is read against every declared repository, so a
+manifest that omits one is `TICKET_INVALID` naming it, and a refactor step whose paths
+leave the plan scope of its own repository is refused with `TICKET_OUTSIDE_GOAL` naming
+that repository. An empty candidate block and a selection that keeps nothing each
 close the stage with `status: "empty"` and admit the review at once. The stage opens once
 per run and never after a repair: `review-start` refuses a run whose refactor stage is
 still open, and `refactor-open` refuses any run that is not `guarded`, that already sealed
 the stage, or that sealed a review round already.
 
 `M review-start` seals the round, the committed head and the objective of the next
-review, and registers the sealed output directory `<run-dir>/review/`. It is admitted from
-`guarded` only when every sealed step of the plan was opened and committed, the tree is
-clean, and the refactor stage of the run is closed. The run reviews its committed range in
-at most two passes. Round 1 reads the whole approved range, `<baseCommit>..<head>`, and
+review per declared repository as one `targets` row per repository under
+`<run-dir>/review/<repo>/`, and registers the sealed output directory
+`<run-dir>/review/`. A run of one repository keeps the single objective, `rangeBase`,
+`head` and `outDir`. It is admitted from `guarded` only when every sealed step of the plan
+was opened and committed, the trees are clean, and the refactor stage of the run is
+closed. The run reviews the committed range of every declared repository in at most two
+passes. Round 1 reads the whole approved range, `<baseCommit>..<head>` of its target, and
 confirms nothing: `review.rangeBase` is the approved base, `review.confirms` is `[]` and no
 confirm input is written. A round after a repair whose blocking round left findings reads
 only the delta `<previous sealed head>..<head>` and `review.confirms` holds the findings
@@ -261,11 +292,15 @@ Run `skill:pablo-code-review` in mode `code-review` exactly, in this order:
    the round was asked to confirm;
 8. `findings`.
 
-`M review-record --work <work>` seals the gate over a fresh round: the work directory must
-sit inside the sealed output directory, its manifest must name the sealed objective and
-head, its diff must be the diff of the sealed range as the repository holds it now, its
-`items.json` must be readable, and `items.json.confirmations` must carry exactly one row
-per finding the sealed round was asked to confirm. A missing, stale or mismatched gate is
+`M review-record --work DIR [--work DIR ...]` takes one work directory per declared
+repository and seals the gate over a fresh round: each work directory is validated
+against its own repository target, sits inside the sealed output directory, and its
+manifest must name the sealed objective and head of that target, its diff must be the diff
+of that sealed range as the repository holds it now, its `items.json` must be readable,
+and `items.json.confirmations` must carry exactly one row per finding the sealed round
+was asked to confirm. The command aggregates the items of every declared repository into
+one gate, one verdict and one set of counts; a run of one takes one `--work` and keeps
+one work directory. A missing, stale or mismatched gate is
 `REVIEW_BLOCKED`, never clean, and so is a round whose `confirmations` leaves a finding
 unanswered, answers a finding it was not asked about or carries a malformed row. A clean
 gate moves the run to `review-clean`. The record seals in `review.findings` the blocking
@@ -288,10 +323,11 @@ pass only. Then, in this order:
    scope, and let it write one repair plan and its manifest to the sealed staging paths.
 3. `M repair-start [--plan FILE] [--manifest FILE]` seals that plan and its manifest
    before any step of it runs; the flags default to the sealed paths. The manifest has the
-   run's schema-3 request shape, names the same `runId`, declares a `tdd` dispatch, names
+   run's schema-4 request shape, names the same `runId`, declares a `tdd` dispatch, names
    in `resolvedFindings` the blocking findings of the round that blocked as `{round, id}`
    rows and keeps every path inside the approved area and off the `contextPaths` of the
-   sealed plan. Those findings are the rows `review.findings` holds, a confirmation the
+   sealed plan. `repair-start`, `fix-start` and the manifest they seal resolve through
+   `sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`. Those findings are the rows `review.findings` holds, a confirmation the
    round answered `open` included, each with the round that left it. A manifest that does
    not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
    the approved area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
@@ -320,14 +356,16 @@ closes it from `verified`.
 
 ### 10. Verify and close
 
-`M verify` repeats the containment of the complete committed range and the objective
-verification, and produces the `verified` verdict. The committed range is measured against
-the union of the `allowedPaths` and `contextPaths` of every sealed step, never against one
-step's ticket, and a committed path the goal forbids is `DIFF_OUTSIDE_PATHS`. When a green
-check receipt covers the committed tree, `verify` reuses that receipt instead of running
-the approved check again; otherwise it runs the check fresh. `M complete` then closes the
-run on its branch, from `verified` with a clean tree, with `code: null`. A run that
-publishes nothing ends here. A run whose manifest declared a publication operation closes
+`M verify` repeats the containment of the complete committed range of every declared
+repository and the objective verification, and produces the `verified` verdict. Each
+repository's committed range is measured against the union of the `allowedPaths` and
+`contextPaths` of every sealed step that names it, never against one step's ticket, and a
+committed path the goal forbids is `DIFF_OUTSIDE_PATHS` naming the repository. `verify`
+runs the approved check once in every declared repository, in that repository's root, and
+reuses that repository's green check receipt when one covers its committed tree;
+otherwise it runs the check fresh. `M complete` then closes the run from `verified` with
+every declared repository on its registered branch at its recorded head and a clean tree,
+with `code: null`. A run that publishes nothing ends here. A run whose manifest declared a publication operation closes
 only after every declared `push` and `open-pr` carries an executed or reconciled receipt;
 `complete` refuses with `INVALID_TRANSITION` while one is pending.
 
@@ -335,8 +373,10 @@ only after every declared `push` and `open-pr` carries an executed or reconciled
 
 The approved operations that publish are `push` and `open-pr`, each opened, decided and
 executed through the operation contract, the push before the pull request that needs it.
-Push publishes the run branch and nothing else; the draft pull request opens from that
-branch against the single local branch that carries the registered base commit. A
+Publication operations, `M pr-body` and the repair and fix commands resolve through
+`sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`.
+Push publishes the registered branch and nothing else; the draft pull request opens from
+that branch against the single local branch that carries the registered base commit. A
 discrepancy of the operation is resolved with `M decision-resolve --scope operation`, and
 a question a lone vote leaves open goes to `analyst` once; an `Unverified` row returns it
 to `atelier-master`. The run closes `completed` with the `verified` verdict when the pull
