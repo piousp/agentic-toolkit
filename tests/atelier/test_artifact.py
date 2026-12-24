@@ -1704,3 +1704,58 @@ def test_the_generated_catalog_lists_the_atelier_master_with_its_summary(run):
         assert atelier_master_catalog_problems(
             mutated_agents, mutated_tree, mutated_overview, mutated_skills
         ), "T8: the check stays green with " + label
+
+
+ATELIER_MASTER_NAME = "agents/general/atelier-master/AGENT.md"
+ATELIER_MASTER_SUMMARY = "Drives one atelier run from a goal document to a draft pull request."
+
+
+def agent_body(text):
+    """The document text of `text` after its frontmatter block, or all of it without one."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return text
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            return "\n".join(lines[index + 1:])
+    return text
+
+
+def atelier_master_multi_repo_problems(text):
+    """One line per way the atelier-master agent fails to publish the multi-repository contract."""
+    body = agent_body(text)
+    problems = multi_repository_problems({ATELIER_MASTER_NAME: body})
+    flat_body = flat(body)
+    for command, needles in MULTI_REPO_FLAGS:
+        missing = [needle for needle in needles if needle not in flat_body]
+        if missing:
+            problems.append(ATELIER_MASTER_NAME + " names " + command + " without " + repr(missing))
+    fields, error = check_repo_module().parse_frontmatter(text)
+    if error is not None or not isinstance(fields, dict):
+        problems.append(ATELIER_MASTER_NAME + " frontmatter does not parse: " + str(error))
+    elif fields.get("summary") != ATELIER_MASTER_SUMMARY:
+        problems.append(
+            ATELIER_MASTER_NAME + " changes its frontmatter summary to " + repr(fields.get("summary"))
+        )
+    return problems
+
+
+def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
+    """atelier artifact T32: the coordinator contract is multi-repository"""
+    text = atelier_master_text()
+    problems = atelier_master_multi_repo_problems(text)
+    assert not problems, "\n".join("T32: " + problem for problem in problems)
+
+    mutants = (
+        ("the retired single-repository run restored", text + "\nThe run holds one branch.\n"),
+        ("the schema-3 manifest restored", text.replace("schema-4", "schema-3")),
+        ("the workspaces list removed", text.replace("`workspaces`", "the repositories")),
+        ("the per-repository commit flag removed", text.replace("--repo NAME", "REPO")),
+        ("the repeated review work flag removed", text.replace("[--work DIR ...]", "")),
+        ("the frontmatter summary changed", text.replace(ATELIER_MASTER_SUMMARY, "Drives a run.")),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T32: the mutant " + label + " changes nothing"
+        assert atelier_master_multi_repo_problems(mutated), (
+            "T32: the check stays green with " + label
+        )
