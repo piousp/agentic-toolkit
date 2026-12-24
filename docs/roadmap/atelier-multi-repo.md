@@ -28,6 +28,15 @@ with `SCHEMA_UNSUPPORTED`.
   planner should keep the changelog entry in every step that changes a path, and the manifest
   should carry `CHANGELOG.md` in that step's `allowedPaths`.
 
+## Publication and pull requests
+
+- A run of several repositories must be able to publish one pull request per repository, each from
+  that repository's registered branch against the branch that carries its registered base commit,
+  instead of refusing every operation with `STORE_INCONSISTENT`.
+- The run ledger and the projection behind `pr-body` need one body per repository, each naming the
+  steps, findings and verification rows of its own repository, keeping the publication order `push`
+  then `pr-body` then `open-pr` for each repository.
+
 ## Test hygiene
 
 - Several tests under `tests/atelier` create temporary directories with `tempfile.mkdtemp` outside
