@@ -1530,20 +1530,32 @@ def command_status(run_dir: str, as_json: bool) -> Outcome:
     )
 
 
+def _declared_workspaces(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Tuple[Mapping[str, Any], Mapping[str, Any]], ...]], Failure]:
+    """Return every declared repository with its workspace, or the first workspace the run misses."""
+    pairs: List[Tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    for repo in repositories(document):
+        workspace = workspace_of(document, str(repo.get("name")))
+        if isinstance(workspace, Failure):
+            return workspace
+        pairs.append((repo, workspace.value))
+    return Pass(tuple(pairs))
+
+
 def baseline_payload(
     document: Mapping[str, Any], check: TicketCheck
 ) -> Union[Mapping[str, Any], Failure]:
     """Return what a baseline request means: the approved check on every sealed base."""
-    declared = repositories(document)
+    walked = _declared_workspaces(document)
+    if isinstance(walked, Failure):
+        return walked
     bases: List[Mapping[str, Any]] = []
-    for repo in declared:
-        workspace = workspace_of(document, str(repo.get("name")))
-        if isinstance(workspace, Failure):
-            return workspace
+    for repo, workspace in walked.value:
         bases.append(
             {
                 "repo": str(repo.get("name")),
-                "baseCommit": workspace.value["baseCommit"],
+                "baseCommit": workspace["baseCommit"],
                 "head": repo["head"],
             }
         )
@@ -1614,13 +1626,16 @@ def check_guard(entries: Sequence[GuardCheckEntry]) -> Mapping[str, Any]:
     }
 
 
+def _repository_prefix(document: Mapping[str, Any], name: str) -> str:
+    """Return the prefix a guard detail of one declared repository carries, or the empty string."""
+    return name + ": " if len(repositories(document)) > 1 else ""
+
+
 def refusal_guard(
-    code: str, detail: str, repository: Optional[str] = None
+    code: str, detail: str, prefix: str = ""
 ) -> Mapping[str, Any]:
     """Return the guard a check that never ran to completion leaves behind."""
-    recorded = code + ": " + detail
-    if repository is not None:
-        recorded = repository + ": " + recorded
+    recorded = prefix + code + ": " + detail
     return {
         "name": "baseline",
         "status": "failed",
@@ -1714,7 +1729,6 @@ def baseline_check(
     """Run the approved check in every declared repository and commit either its evidence or the rejection it produced."""
     revision = document["revision"] + 1
     declared = repositories(document)
-    several = len(declared) > 1
     entries: List[GuardCheckEntry] = []
     for repo in declared:
         repository = str(repo.get("name"))
@@ -1729,7 +1743,9 @@ def baseline_check(
                 "baseline",
                 "rejected",
                 error.code,
-                refusal_guard(error.code, error.detail, repository if several else None),
+                refusal_guard(
+                    error.code, error.detail, _repository_prefix(document, repository)
+                ),
                 "the approved check could not be read on the clean base: " + error.detail,
                 (),
                 created_at,
@@ -1737,11 +1753,7 @@ def baseline_check(
             commit_document(run_dir, document, receipt, document["state"])
             return Outcome(1, receipt)
         classified = classify_check(executed.value)
-        detail = (
-            repository + ": " + classified.entry.detail
-            if several
-            else classified.entry.detail
-        )
+        detail = _repository_prefix(document, repository) + classified.entry.detail
         entries.append(GuardCheckEntry(classified.entry.name, classified.entry.status, detail))
         if classified.error is not None:
             receipt = build_receipt(
@@ -2233,6 +2245,20 @@ def command_implement_start(
     )
 
 
+def _measured_heads(
+    declared: Sequence[Mapping[str, Any]]
+) -> Union[Pass[Dict[str, str]], Refusal]:
+    """Return the head of every declared repository, or the first measurement that refused."""
+    heads: Dict[str, str] = {}
+    for entry in declared:
+        directory = str(entry["dir"])
+        measured = measure_repository(directory, SubprocessGitRunner(directory))
+        if isinstance(measured, Refusal):
+            return measured
+        heads[str(entry.get("name"))] = measured.value.head
+    return Pass(heads)
+
+
 def implement_start_locked(
     run_dir: str, step_number: int, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -2313,13 +2339,10 @@ def implement_start_locked(
     repo = repository_named(document, named.value)
     if isinstance(repo, Failure):
         return refuse(repo.code, repo.detail)
-    base_heads: Dict[str, str] = {}
-    for declared in repositories(document):
-        directory = str(declared["dir"])
-        measured = measure_repository(directory, SubprocessGitRunner(directory))
-        if isinstance(measured, Refusal):
-            return refuse(measured.code, measured.detail)
-        base_heads[str(declared.get("name"))] = measured.value.head
+    measured_heads = _measured_heads(repositories(document))
+    if isinstance(measured_heads, Refusal):
+        return refuse(measured_heads.code, measured_heads.detail)
+    base_heads = measured_heads.value
     expected_head = str(repo.value["head"])
     opening_head = base_heads.get(named.value)
     if opening_head != expected_head:
@@ -2836,7 +2859,6 @@ def guard_locked(
     if isinstance(named, Failure):
         return refuse(named.code, named.detail)
     base_heads = attempt.get("baseHeads") if _is_record(attempt.get("baseHeads")) else {}
-    several = len(repositories(document)) > 1
     entries: List[GuardCheckEntry] = []
     trees: Dict[str, Dict[str, Any]] = {}
     failures: Tuple[GuardError, ...] = ()
@@ -2866,7 +2888,7 @@ def guard_locked(
             GuardCheckEntry(
                 entry.name,
                 entry.status,
-                name + ": " + entry.detail if several else entry.detail,
+                _repository_prefix(document, name) + entry.detail,
             )
             for entry in outcome.evidence.guard.checks
         )
@@ -2891,9 +2913,7 @@ def guard_locked(
     if failures:
         error = failures[0]
         blamed = tuple(path for entry in failures for path in entry.paths)
-        detail = (
-            str(failed_repository) + ": " + error.detail if several else error.detail
-        )
+        detail = _repository_prefix(document, str(failed_repository)) + error.detail
         return reject_transition(
             run_dir,
             document,
@@ -3579,13 +3599,10 @@ def refactor_plan_locked(
                 created_at,
                 paths=contained.paths,
             )
-    heads: Dict[str, str] = {}
-    for entry in declared:
-        directory = str(entry["dir"])
-        measured = measure_repository(directory, SubprocessGitRunner(directory))
-        if isinstance(measured, Refusal):
-            return refuse("WORKSPACE_MISMATCH", measured.detail)
-        heads[str(entry["name"])] = measured.value.head
+    measured_heads = _measured_heads(declared)
+    if isinstance(measured_heads, Refusal):
+        return refuse("WORKSPACE_MISMATCH", measured_heads.detail)
+    heads = measured_heads.value
     for sealed in refactor.workspaces:
         head = heads.get(sealed.repo, "")
         if sealed.baseCommit != head:
@@ -3756,7 +3773,7 @@ def review_start_locked(
             return refuse(workspace.code, workspace.detail)
         directory = str(repo["dir"])
         git = SubprocessGitRunner(directory)
-        prefix = name + ": " if several else ""
+        prefix = _repository_prefix(document, name)
         status = git.run(("status", "--porcelain", "--untracked-files=all"))
         if status.status != 0:
             return refuse(
@@ -7119,17 +7136,17 @@ def coverage_metadata(
     document: Mapping[str, Any], pass_number: int
 ) -> Union[Mapping[str, Any], Failure]:
     """Return the metadata of one coverage projection, written by code before any byte of evidence."""
+    walked = _declared_workspaces(document)
+    if isinstance(walked, Failure):
+        return walked
     rows: List[Mapping[str, Any]] = []
-    for repo in repositories(document):
-        workspace = workspace_of(document, str(repo.get("name")))
-        if isinstance(workspace, Failure):
-            return workspace
+    for repo, workspace in walked.value:
         rows.append(
             {
                 "name": str(repo.get("name")),
                 "branch": str(repo["branch"]),
                 "head": str(repo["head"]),
-                "base": str(workspace.value["baseCommit"]),
+                "base": str(workspace["baseCommit"]),
             }
         )
     if len(rows) == 1:
@@ -10791,14 +10808,13 @@ def verify_locked(
             created_at,
         )
     declared = repositories(document)
-    several = len(declared) > 1
     entries: List[GuardCheckEntry] = []
     changed_groups: List[Tuple[str, ...]] = []
     fresh = False
     for repo in declared:
         name = str(repo.get("name"))
         directory = str(repo["dir"])
-        prefix = name + ": " if several else ""
+        prefix = _repository_prefix(document, name)
         changed = committed_range_paths(document, SubprocessGitRunner(directory), name)
         if isinstance(changed, Failure):
             return reject_transition(
@@ -10960,12 +10976,11 @@ def complete_locked(
             created_at,
         )
     declared = repositories(document)
-    several = len(declared) > 1
     entries: List[GuardCheckEntry] = []
     failures: List[Tuple[str, str]] = []
     for repo in declared:
         name = str(repo.get("name"))
-        prefix = name + ": " if several else ""
+        prefix = _repository_prefix(document, name)
         git = SubprocessGitRunner(str(repo["dir"]))
         identity = verified_identity(document, git, name)
         if isinstance(identity, Failure):

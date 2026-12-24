@@ -1,6 +1,7 @@
 """Cases for the workflow transitions of pablo-atelier."""
 
 import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -7263,4 +7264,65 @@ def test_a_run_of_two_repositories_closes_verified_with_one_commit_receipt_each(
     assert document["attempt"]["commitReceipts"] == steps[0]["commitReceipts"] + steps[1]["commitReceipts"], (
         "T33: the closed run holds one commit receipt per repository "
         + repr(document["attempt"].get("commitReceipts"))
+    )
+
+
+def test_the_declared_repositories_are_walked_with_their_workspace_through_one_helper():
+    """atelier workflow T315: both callers read each declared repository with its workspace through one helper."""
+    baseline = inspect.getsource(machine.baseline_payload)
+    coverage = inspect.getsource(machine.coverage_metadata)
+    for name, source in (("baseline_payload", baseline), ("coverage_metadata", coverage)):
+        assert "_declared_workspaces(" in source, (
+            "T315: " + name + " does not read the declared workspaces through the helper: " + repr(source)
+        )
+        assert "workspace_of(" not in source, (
+            "T315: " + name + " still resolves a workspace on its own: " + repr(source)
+        )
+
+
+def test_both_head_reads_measure_the_declared_repositories_through_one_helper():
+    """atelier workflow T316: both transitions measure every declared repository through the one loop."""
+    implement = inspect.getsource(machine.implement_start_locked)
+    refactor = inspect.getsource(machine.refactor_plan_locked)
+    for name, source in (("implement_start_locked", implement), ("refactor_plan_locked", refactor)):
+        assert "_measured_heads(" in source, (
+            "T316: " + name + " does not measure the declared heads through the helper: " + repr(source)
+        )
+        assert "measure_repository(" not in source, (
+            "T316: " + name + " still measures a repository on its own: " + repr(source)
+        )
+
+
+def test_the_guard_of_a_baseline_that_cannot_read_its_check_carries_its_repository_name_only_when_several_are_declared(
+    run, tmp_path
+):
+    """atelier workflow T317: the per-repository guard detail names its repository only when the run declares several."""
+    oversize = ("python3", "-c", "import sys; sys.stdout.write('x' * 2000000)")
+    pair = open_pair(run, str(tmp_path / "pair"), oversize)
+    status, output, error = baseline_of(run, pair)
+    assert status == 1, (
+        "T317: the oversize baseline of two repositories exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    detail = json.loads(output)["guard"]["checks"][0]["detail"]
+    assert detail.startswith("repo-a: EVIDENCE_TOO_LARGE: "), (
+        "T317: the guard detail of a two-repository run is " + repr(detail)
+    )
+    single = open_run(run, str(tmp_path / "single"), check_argv=oversize)
+    status, output, error = baseline_of(run, single)
+    assert status == 1, (
+        "T317: the oversize baseline of one repository exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    detail = json.loads(output)["guard"]["checks"][0]["detail"]
+    assert detail.startswith("EVIDENCE_TOO_LARGE: "), (
+        "T317: the guard detail of a one-repository run is " + repr(detail)
     )
