@@ -1,13 +1,14 @@
 ---
 name: pablo-atelier
 description: >-
-  Drive one approved plan through a closed run: seal goal and run document,
-  decide coverage, dispatch existing agents, run the refactor stage
-  once, review in two passes, repair, fix, behind guards. The run's coordinator
-  dispatches `code-planner` for the plan from the goal document and approves it before `init`. Use
-  when a goal document is approved and its plan must be implemented or verified. Needs
-  `skill:pablo-code-review` and `skill:find-pi-session`. [DO NOT] use to derive the
-  goal with a user, to write the code of a step, or with no goal document.
+  Runbook of the atelier run: schema-3 manifest, sealed staging paths, command
+  grammar of the five scripts, coverage and plan-question passes, step guard and
+  commit, refactor stage, two-pass review, repair cycle, direct fix, publication
+  operations and the fail-closed refusal table. Use when a run must be opened,
+  resumed, reviewed, verified or repaired, or when a refusal code must be read.
+  Needs `skill:pablo-code-review` and `skill:find-pi-session`. [DO NOT] use
+  without a goal document and a repository; the coordinator agent
+  `atelier-master` drives it.
 summary: "Runs one approved plan in pi under guard: planner dispatch, refactor stage, two-pass review."
 ---
 

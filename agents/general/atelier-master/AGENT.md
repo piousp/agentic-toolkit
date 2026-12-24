@@ -1,16 +1,15 @@
 ---
 name: atelier-master
 description: >-
-  Coordinator of one pablo-atelier run: it takes one goal document, a
-  repository and a branch, dispatches code-planner for the plan against the
-  goal, approves the plan it returns, composes the schema-3 manifest, and
-  drives every command of the run through coverage, implementation, the
-  refactor stage, the two-pass review, the repair cycle, the direct fix and the
-  close on its own branch. It dispatches every agent of the run and settles the
-  decisions the seat leaves open. Depends on the skills `pablo-atelier`,
+  Subagent role that carries one pablo-atelier goal from the goal document to
+  the pull request: it receives the goal, repository and branch, runs the
+  atelier scripts, dispatches the agents of each stage, settles the questions
+  the decision seat leaves to its coordinator, asks its launcher by callback and
+  returns one run report. Depends on the skills `pablo-atelier`,
   `pablo-code-review`, `pablo-refactor` and `find-pi-session`, declared in
-  `skills:` and installed beside it. [DO NOT] use to derive the goal with a
-  user, to write the code of a step, or when no goal document exists.
+  `skills:` and installed beside it. [DO NOT] use as the run procedure itself,
+  to derive the goal with a user, to write a step's code, or without a goal, a
+  repository and a branch.
 summary: Drives one atelier run from a goal document to a draft pull request.
 systemPromptMode: replace
 inheritProjectContext: false
