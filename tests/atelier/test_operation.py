@@ -176,7 +176,7 @@ def request_document(
     if goal is None:
         goal = goal_bytes(area, check_argv)
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -184,11 +184,12 @@ def request_document(
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": list(allowed),
                 "contextPaths": list(context),
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": [],
         "operations": [dict(operation) for operation in operations],
     }
@@ -427,7 +428,7 @@ def verified_run(run, base, name, operations, remote=None, check_argv=("python3"
     )
     document = document_of(ctx["run"])
     assert document["state"] == "verified", "the verified fixture is " + repr(document["state"])
-    ctx["verifiedHead"] = document["repo"]["head"]
+    ctx["verifiedHead"] = document["repos"][0]["head"]
     return ctx
 
 
@@ -592,8 +593,8 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     )
     document = document_of(ctx["run"])
     assert document["state"] == "guarded", "T38: the commit left the run in " + repr(document["state"])
-    assert document["repo"]["head"] == head, (
-        "T38: the registered head is " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == head, (
+        "T38: the registered head is " + repr(document["repos"][0]["head"])
     )
     assert document["attempt"]["commitReceipt"] == "C-1", (
         "T38: the attempt registered " + repr(document["attempt"]["commitReceipt"])
@@ -1082,8 +1083,8 @@ def test_the_rebase_invalidates_the_review_without_resetting_its_repair_budget(
     assert {key: document["attempts"][key] for key in ("implementation", "repair", "review")} == {
         key: before[key] for key in ("implementation", "repair", "review")
     }, "T43: the rebase moved the counters to " + repr(document["attempts"])
-    assert document["repo"]["head"] == head, (
-        "T43: the registered head is " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == head, (
+        "T43: the registered head is " + repr(document["repos"][0]["head"])
     )
     assert document["revision"] == revision_before + 3, (
         "T43: the rebase left revision " + repr(document["revision"])
@@ -1761,8 +1762,8 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
     goal = goal_bytes(("src",), ("python3", "-V"))
     document = {
         "state": "verified",
-        "repo": {"dir": run_dir, "branch": "run-branch", "head": head},
-        "workspace": {"baseCommit": base},
+        "repos": [{"name": "repo", "dir": run_dir, "branch": "run-branch", "head": head}],
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": base}],
         "approvedPlanText": read_bytes(str(FIXTURES / "plan.txt")).decode("utf-8"),
         "goalText": goal.decode("utf-8"),
         "receipts": [{"operation": {"operationId": "O-P", "kind": "push", "status": "executed"}}],
@@ -1952,9 +1953,9 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
         "T148: the repair commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     repaired = git(ctx["repo"], "rev-parse", "HEAD")
-    assert document_of(ctx["run"])["repo"]["head"] == repaired, (
+    assert document_of(ctx["run"])["repos"][0]["head"] == repaired, (
         "T148: the repair registered "
-        + repr(document_of(ctx["run"])["repo"]["head"])
+        + repr(document_of(ctx["run"])["repos"][0]["head"])
         + ", the head is "
         + repaired
     )

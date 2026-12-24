@@ -117,9 +117,9 @@ def goal_bytes(area, check_argv, forbidden=()):
     ).encode("utf-8")
 
 
-def intent_step(number, allowed, context=()):
-    """One step of a run request: the two path lists its plan line is approved with."""
-    return {"allowedPaths": list(allowed), "contextPaths": list(context)}
+def intent_step(number, allowed, context=(), repo="repo"):
+    """One step of a run request: the repository and the two path lists its plan line is approved with."""
+    return {"repo": repo, "allowedPaths": list(allowed), "contextPaths": list(context)}
 
 
 def plan_step_line(
@@ -168,11 +168,11 @@ def approved_plan(*lines):
 def plan_request(plan_sha256, goal_sha256, head, steps, questions, run_id):
     """The run request the workflow cases seal: one approved plan bound to one goal, its steps and one workspace."""
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {"sha256": plan_sha256, "goalSha256": goal_sha256},
         "steps": [dict(step) for step in steps],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": list(questions),
         "operations": [],
     }
@@ -300,6 +300,166 @@ def coverage_of(run, ctx, request_id="C-1"):
 def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("src",), questions=()):
     """A repository on its run branch, its approved one-step plan, its goal and the coverage that opens it."""
     return open_plan(run, base, check_argv, area, questions, [tuple(allowed)])
+
+
+def repository_at(base, name, branch):
+    """One repository the run declares: its directory on its own branch and the base head it carries."""
+    directory = os.path.join(base, name)
+    os.makedirs(directory)
+    git(directory, "init", "-q")
+    git(directory, "config", "user.name", "atelier")
+    git(directory, "config", "user.email", "atelier")
+    git(directory, "checkout", "-q", "-b", branch)
+    with open(os.path.join(directory, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(directory, "add", "notes.txt")
+    git(directory, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    return directory, git(directory, "rev-parse", "HEAD")
+
+
+def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
+    """Two repositories on their run branches, an approved one-step plan and the coverage that opens the run."""
+    repo_a, head_a = repository_at(base, "repo-a", "run-a")
+    repo_b, head_b = repository_at(base, "repo-b", "run-b")
+    plan = approved_plan(
+        plan_step_line(
+            1,
+            action="run the baseline in every declared repository",
+            covers="R4",
+            where="src/example.py",
+            tests="T10",
+        )
+    )
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(area, check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal).hexdigest(),
+        head_a,
+        [intent_step(1, allowed, repo="repo-a")],
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": head_b},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo_a,
+        "--repo",
+        repo_b,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the pair run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    ctx = {
+        "base": base,
+        "run": run_dir,
+        "repos": {"repo-a": repo_a, "repo-b": repo_b},
+        "heads": {"repo-a": head_a, "repo-b": head_b},
+    }
+    coverage_of(run, ctx)
+    return ctx
+
+
+def open_repository_plan(run, base, check_argv, steps, area=("src",), depends=None):
+    """Two repositories on their run branches, an approved step per declared repository and paths, the dependency of every step and the coverage that opens the run."""
+    repos = {}
+    heads = {}
+    for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b")):
+        repos[name], heads[name] = repository_at(base, name, branch)
+    plan = approved_plan(
+        *[
+            plan_step_line(
+                number,
+                action="open a step of its own repository",
+                covers="R3",
+                where="src/example.py",
+                depends="none" if depends is None else depends[number - 1],
+                tests="T12",
+            )
+            for number, _ in enumerate(steps, start=1)
+        ]
+    )
+    plan_path = os.path.join(base, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(area, check_argv)
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal).hexdigest(),
+        heads["repo-a"],
+        [
+            intent_step(number, paths, repo=name)
+            for number, (name, paths) in enumerate(steps, start=1)
+        ],
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": heads["repo-a"]},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": heads["repo-b"]},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repos["repo-a"],
+        "--repo",
+        repos["repo-b"],
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the repository plan could not be opened: "
+        + str(status)
+        + " "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    ctx = {"base": base, "run": run_dir, "repos": repos, "heads": heads}
+    coverage_of(run, ctx)
+    return ctx
 
 
 def baseline_of(run, ctx, request_id="B-1"):
@@ -1114,6 +1274,41 @@ def test_block_high_and_a_gating_agent_verdict_block_and_a_stale_head_or_target_
         + repr(document["review"]["verdict"])
         + " and "
         + repr(document["attempts"])
+    )
+
+
+def test_a_run_of_one_repository_refuses_more_than_one_review_work_dir(run, tmp_path):
+    """atelier workflow T8: a run of one repository refuses more than one review work dir"""
+    ctx = review_ready(run, str(tmp_path))
+    work = review_work(ctx, 1, ctx["items"])
+    other = os.path.join(ctx["run"], "review", "second.work")
+    os.makedirs(other, exist_ok=True)
+    for name in ("diff.patch", "items.json", "manifest.json"):
+        shutil.copyfile(os.path.join(work, name), os.path.join(other, name))
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, "--work", other, request_id="W-1"
+    )
+    assert status == 1, (
+        "T8: the review of one repository handed two work dirs exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T8: the review of one repository handed two work dirs carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"] == "the review of 1 repository records one work dir: 2 were given", (
+        "T8: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T8: the refused review left the run in " + repr(document["state"])
+    )
+    assert document["review"]["gate"] is None, (
+        "T8: the refused review recorded the gate " + repr(document["review"]["gate"])
     )
 
 
@@ -2318,21 +2513,21 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
 
     def step_document(outside):
         """One step of the sealed plan, with the paths the case hands it."""
-        return {"allowedPaths": [outside], "contextPaths": []}
+        return {"repo": "repo", "allowedPaths": [outside], "contextPaths": []}
 
     run_id = "run-workflow"
     request_path = os.path.join(base, "request.json")
     write_json(
         request_path,
         {
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "runId": run_id,
             "approvedPlan": {
                 "sha256": hashlib.sha256(plan).hexdigest(),
                 "goalSha256": goal_sha256,
             },
             "steps": [step_document(step_area)],
-            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
             "planQuestions": [],
             "operations": [],
         },
@@ -2376,11 +2571,11 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         return staged_json(
             {"run": run_dir},
             {
-                "schemaVersion": 3,
+                "schemaVersion": 4,
                 "runId": run_id,
                 "approvedPlan": {"sha256": repair_sha256, "goalSha256": goal_sha256},
                 "steps": [step_document(outside)],
-                "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+                "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
                 "planQuestions": [],
                 "operations": [],
                 "resolvedFindings": [],
@@ -2526,8 +2721,8 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
     assert document["attempt"]["commitReceipt"] == "WF-COMMIT-S1", (
         "T187: the commit of the first step registered " + repr(document["attempt"]["commitReceipt"])
     )
-    assert document["repo"]["head"] == committed, (
-        "T187: the commit of the first step left the head " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == committed, (
+        "T187: the commit of the first step left the head " + repr(document["repos"][0]["head"])
     )
 
     # A step beyond the next one in the sealed order never opens.
@@ -4755,7 +4950,7 @@ def test_the_commit_pins_the_head_it_produced_on_the_attempt_it_closed(run, tmp_
     assert status == 0, "T302: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     committed = commit_attempt(run, ctx, "WF-COMMIT-S1")
     document = status_document(run, ctx)
-    head = document["repo"]["head"]
+    head = document["repos"][0]["head"]
     assert head == committed, (
         "T302: the commit of the first step left the head " + repr(head) + " and " + repr(committed)
     )
@@ -5126,9 +5321,9 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
         + " with the verdict "
         + repr(document["verdict"])
     )
-    assert document["repo"]["head"] != document["review"]["head"], (
+    assert document["repos"][0]["head"] != document["review"]["head"], (
         "T309: the committed fix left the registered head at the head the review read: "
-        + repr(document["repo"]["head"])
+        + repr(document["repos"][0]["head"])
     )
     artifacts = machine.linked_artifacts(document)
     assert isinstance(artifacts, machine.Pass), (
@@ -5491,7 +5686,7 @@ def test_the_sealed_request_derives_the_dispatch_from_the_plan_bytes(run, tmp_pa
     base = str(tmp_path)
     ctx = open_run(run, base)
     declared = document_of(ctx["run"])["request"]["steps"]
-    assert declared == [{"allowedPaths": ["src"], "contextPaths": []}], (
+    assert declared == [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": []}], (
         "T38: the sealed request carries " + repr(declared)
     )
     status, output, error = baseline_of(run, ctx)
@@ -5794,8 +5989,8 @@ def test_a_batch_attempt_commits_one_step_at_a_time(run, tmp_path):
     assert attempt["commitReceipt"] == "WF-COMMIT-S2" and attempt["commitHead"] == second, (
         "T42: the closed batch carries " + repr(attempt)
     )
-    assert document["repo"]["head"] == second, (
-        "T42: the run head is " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == second, (
+        "T42: the run head is " + repr(document["repos"][0]["head"])
     )
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "2", (
         "T42: the batch left "
@@ -5826,3 +6021,1781 @@ def test_the_workflow_cases_dispatch_the_machine_in_process(run, tmp_path, monke
     )
     named = [argv for argv in spawned if any("atelier_machine.py" in part for part in argv)]
     assert not named, "T11: the case spawned the machine: " + repr(named)
+
+
+def test_baseline_runs_the_approved_check_in_every_declared_repository(run, tmp_path):
+    """atelier workflow T10: the baseline check runs once in every declared repository"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os; print(os.getcwd(), file=open('cwd.txt', 'a', encoding='utf-8'))",
+    )
+    ctx = open_pair(run, base, check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T10: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "baselined", "T10: the baseline left " + repr(document["state"])
+    for name, directory in ctx["repos"].items():
+        with open(os.path.join(directory, "cwd.txt"), encoding="utf-8") as handle:
+            observed = handle.read().splitlines()
+        assert observed == [os.path.realpath(directory)], (
+            "T10: the check recorded " + repr(observed) + " in " + name
+        )
+    guard = document["receipts"][-1]["guard"]
+    assert guard["status"] == "passed", "T10: the guard is " + repr(guard)
+    checks = guard["checks"]
+    assert len(checks) == 2, "T10: the guard records " + repr(checks)
+    assert [entry["detail"].split(": ", 1)[0] for entry in checks] == ["repo-a", "repo-b"], (
+        "T10: the guard entries name " + repr([entry["detail"] for entry in checks])
+    )
+
+
+def test_a_red_baseline_in_any_repository_stops_the_run_before_a_step_opens(run, tmp_path):
+    """atelier workflow T11: a red baseline in a repository stops the run before a step opens"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.basename(os.getcwd()) == 'repo-b' else 0)",
+    )
+    ctx = open_pair(run, base, check_argv)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 1, (
+        "T11: the red baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T11: the red baseline reported " + repr(receipt["code"])
+    )
+    entries = receipt["guard"]["checks"]
+    assert len(entries) == 2, "T11: the guard records " + repr(entries)
+    assert entries[-1]["status"] == "failed" and entries[-1]["detail"].startswith("repo-b: "), (
+        "T11: the failing entry is " + repr(entries[-1])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "initialized", (
+        "T11: the red baseline left " + repr(document["state"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 1, (
+        "T11: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == "INVALID_TRANSITION", (
+        "T11: implement-start reported " + repr(output)
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "T11: implement-start left " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_a_step_opens_on_the_registered_head_of_its_own_repository(run, tmp_path):
+    """atelier workflow T12: the base of an attempt is each repository's head"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src/a",)), ("repo-b", ("src/b",)), ("repo-b", ("src/c",))],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # repo-a commits ahead of the base the run registered for it.
+    with open(os.path.join(ctx["repos"]["repo-a"], "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("ahead of the base\n")
+    git(ctx["repos"]["repo-a"], "add", "notes.txt")
+    git(
+        ctx["repos"]["repo-a"],
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "ahead",
+    )
+    ahead = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    assert ahead != ctx["heads"]["repo-a"], "T12: repo-a left its base at " + repr(ahead)
+
+    # The step of repo-b opens on its own registered head and the attempt seals both bases.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-1")
+    assert status == 0, (
+        "T12: the step of repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert attempt.get("baseHeads") == {
+        "repo-a": ahead,
+        "repo-b": ctx["heads"]["repo-b"],
+    }, "T12: the attempt sealed " + repr(attempt.get("baseHeads"))
+    assert [row["number"] for row in attempt["steps"]] == [2], (
+        "T12: the attempt sealed " + repr(attempt["steps"])
+    )
+
+    # Moving repo-b off its registered head stops the next step of repo-b.
+    with open(os.path.join(ctx["repos"]["repo-b"], "notes.txt"), "a", encoding="utf-8") as handle:
+        handle.write("off the registered head\n")
+    git(ctx["repos"]["repo-b"], "add", "notes.txt")
+    git(
+        ctx["repos"]["repo-b"],
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "moved",
+    )
+    moved = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "3", request_id="I-2")
+    assert status == 1, (
+        "T12: the moved repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "WORKSPACE_MISMATCH", (
+        "T12: the moved repo-b carries " + repr(printed_code(output))
+    )
+    assert moved in json.loads(output)["reason"], (
+        "T12: the refusal of the moved repo-b reasons " + repr(json.loads(output)["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", (
+        "T12: the refused step left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [2], (
+        "T12: the refused step sealed " + repr(document["attempt"]["steps"])
+    )
+
+
+def test_two_steps_of_different_repositories_share_one_attempt_without_overlapping(run, tmp_path):
+    """atelier workflow T13: overlap is judged inside one repository"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("src",)), ("repo-a", ("src/x",))],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T13: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # The step of repo-a and the step of repo-b declare the same paths and share the attempt.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T13: the step of repo-a exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
+    assert status == 0, (
+        "T13: the step of repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    attempt = document["attempt"]
+    assert [row["number"] for row in attempt["steps"]] == [1, 2], (
+        "T13: the attempt sealed " + repr(attempt["steps"])
+    )
+    assert [row["repo"] for row in attempt["steps"]] == ["repo-a", "repo-b"], (
+        "T13: the attempt sealed " + repr(attempt["steps"])
+    )
+    assert document["attempts"]["implementation"] == 1, (
+        "T13: the two steps opened " + repr(document["attempts"]["implementation"]) + " attempt(s)"
+    )
+
+    # A second step of repo-a overlapping the one repo-a sealed waits for another batch.
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "3", request_id="I-3")
+    assert status == 1, (
+        "T13: the overlapping step exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "STEP_OVERLAP", (
+        "T13: the overlapping step carries " + repr(printed_code(output))
+    )
+    assert "step 1" in json.loads(output)["reason"], (
+        "T13: the overlap reasons " + repr(json.loads(output)["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-open", (
+        "T13: the refused step left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
+        "T13: the refused step sealed " + repr(document["attempt"]["steps"])
+    )
+
+
+def two_repository_attempt(run, base, check_argv=("python3", "-V")):
+    """A guarded attempt of two steps, one in each of two repositories, each with one measured path."""
+    ctx = open_repository_plan(
+        run,
+        base,
+        check_argv,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-a"], "src", "x.py"), "w", encoding="utf-8") as handle:
+        handle.write("def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-b"], "lib", "y.py"), "w", encoding="utf-8") as handle:
+        handle.write("def y():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, (
+        "the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def test_the_commit_lands_in_each_touched_repository_on_its_registered_branch_with_its_own_receipt(
+    run, tmp_path
+):
+    """atelier workflow T17: one commit and one receipt per touched repository"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+    repo_a, repo_b = ctx["repos"]["repo-a"], ctx["repos"]["repo-b"]
+
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T17: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-2"
+    )
+    assert status == 0, (
+        "T17: the commit of repo-b exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    head_a = git(repo_a, "rev-parse", "HEAD")
+    head_b = git(repo_b, "rev-parse", "HEAD")
+    assert git(repo_a, "rev-parse", "--abbrev-ref", "HEAD") == "run-a", (
+        "T17: repo-a is on " + repr(git(repo_a, "rev-parse", "--abbrev-ref", "HEAD"))
+    )
+    assert git(repo_b, "rev-parse", "--abbrev-ref", "HEAD") == "run-b", (
+        "T17: repo-b is on " + repr(git(repo_b, "rev-parse", "--abbrev-ref", "HEAD"))
+    )
+    assert git(repo_a, "rev-list", "--count", ctx["heads"]["repo-a"] + "..HEAD") == "1", (
+        "T17: repo-a carries "
+        + repr(git(repo_a, "rev-list", "--count", ctx["heads"]["repo-a"] + "..HEAD"))
+        + " commits"
+    )
+    assert git(repo_b, "rev-list", "--count", ctx["heads"]["repo-b"] + "..HEAD") == "1", (
+        "T17: repo-b carries "
+        + repr(git(repo_b, "rev-list", "--count", ctx["heads"]["repo-b"] + "..HEAD"))
+        + " commits"
+    )
+    assert git(repo_a, "diff-tree", "--no-commit-id", "--name-only", "-r", head_a) == "src/x.py", (
+        "T17: the commit of repo-a holds "
+        + repr(git(repo_a, "diff-tree", "--no-commit-id", "--name-only", "-r", head_a))
+    )
+    assert git(repo_b, "diff-tree", "--no-commit-id", "--name-only", "-r", head_b) == "lib/y.py", (
+        "T17: the commit of repo-b holds "
+        + repr(git(repo_b, "diff-tree", "--no-commit-id", "--name-only", "-r", head_b))
+    )
+
+    document = document_of(ctx["run"])
+    steps = document["attempt"]["steps"]
+    assert steps[0].get("commitReceipts") == [
+        {"repo": "repo-a", "requestId": "CM-1", "paths": ["src/x.py"], "head": head_a}
+    ], "T17: the receipt of repo-a is " + repr(steps[0].get("commitReceipts"))
+    assert steps[1].get("commitReceipts") == [
+        {"repo": "repo-b", "requestId": "CM-2", "paths": ["lib/y.py"], "head": head_b}
+    ], "T17: the receipt of repo-b is " + repr(steps[1].get("commitReceipts"))
+    assert document["attempt"].get("commitReceipts") == (
+        steps[0]["commitReceipts"] + steps[1]["commitReceipts"]
+    ), "T17: the attempt carries " + repr(document["attempt"].get("commitReceipts"))
+    assert [repo.get("head") for repo in document["repos"]] == [head_a, head_b], (
+        "T17: the registered heads are " + repr([repo.get("head") for repo in document["repos"]])
+    )
+
+
+def test_a_step_stays_uncommitted_while_a_repository_its_paths_name_carries_no_receipt(
+    run, tmp_path
+):
+    """atelier workflow T18: the step is committed per repository"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+
+    # Only repo-a is committed, so step 2 of repo-b carries no receipt.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T18: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="CM-F1")
+    assert status == 1, (
+        "T18: the refactor stage over a half committed attempt exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "INVALID_TRANSITION", (
+        "T18: the refactor stage carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T18: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert "repo-b" in receipt["reason"], (
+        "T18: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T18: the refused refactor stage left " + repr(document["state"])
+    )
+    assert document["refactor"] is None, (
+        "T18: the refused refactor stage sealed " + repr(document["refactor"])
+    )
+    assert document["attempt"].get("commitReceipt") is None, (
+        "T18: the half committed attempt carries " + repr(document["attempt"].get("commitReceipt"))
+    )
+    assert list(document["attempt"]["steps"][1].get("commitReceipts") or []) == [], (
+        "T18: step 2 carries " + repr(document["attempt"]["steps"][1].get("commitReceipts"))
+    )
+
+
+def test_a_commit_refuses_a_repository_whose_index_holds_a_path_the_attempt_did_not_measure(
+    run, tmp_path
+):
+    """atelier workflow T19: a foreign staged path stops the commit"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+    repo_a, repo_b = ctx["repos"]["repo-a"], ctx["repos"]["repo-b"]
+
+    # repo-b's index holds a path the guarded attempt did not measure.
+    os.makedirs(os.path.join(repo_b, "other"), exist_ok=True)
+    with open(os.path.join(repo_b, "other", "z.py"), "w", encoding="utf-8") as handle:
+        handle.write("def z():\n    return 1\n")
+    git(repo_b, "add", "other/z.py")
+    head_a = git(repo_a, "rev-parse", "HEAD")
+    head_b = git(repo_b, "rev-parse", "HEAD")
+
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-1"
+    )
+    assert status == 1, (
+        "T19: the commit over the foreign staged path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T19: the commit over the foreign staged path carries " + repr(receipt["code"])
+    )
+    assert "other/z.py" in receipt["reason"], (
+        "T19: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert git(repo_a, "rev-parse", "HEAD") == head_a, (
+        "T19: repo-a moved its head to " + repr(git(repo_a, "rev-parse", "HEAD"))
+    )
+    assert git(repo_b, "rev-parse", "HEAD") == head_b, (
+        "T19: repo-b moved its head to " + repr(git(repo_b, "rev-parse", "HEAD"))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T19: the refused commit left " + repr(document["state"])
+    )
+    assert document["attempt"].get("commitReceipt") is None, (
+        "T19: the refused commit recorded " + repr(document["attempt"].get("commitReceipt"))
+    )
+    assert list(document["attempt"]["steps"][1].get("commitReceipts") or []) == [], (
+        "T19: step 2 carries " + repr(document["attempt"]["steps"][1].get("commitReceipts"))
+    )
+
+
+def committed_review_pair(run, base, check_argv=("python3", "-V")):
+    """A run of two repositories whose two sealed steps are committed, at the clean review verify follows."""
+    ctx = two_repository_attempt(run, base, check_argv)
+    for number, name in ((1, "repo-a"), (2, "repo-b")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "the commit of "
+            + name
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+    # The review round of a run of several repositories is sealed by a later step of
+    # the plan, so the case puts the run at the clean review the verification follows.
+    document = document_of(ctx["run"])
+    document["state"] = "review-clean"
+    document["review"] = {"round": 1, "gate": "clean"}
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    return ctx
+
+
+def test_verify_repeats_the_containment_over_the_committed_range_of_each_declared_repository(
+    run, tmp_path
+):
+    """atelier workflow T20: the committed range is contained per repository"""
+    ctx = committed_review_pair(run, str(tmp_path))
+    repo_b = ctx["repos"]["repo-b"]
+
+    # repo-b carries a commit of a path the step sealed in repo-b never declared.
+    os.makedirs(os.path.join(repo_b, "other"), exist_ok=True)
+    with open(os.path.join(repo_b, "other", "z.py"), "w", encoding="utf-8") as handle:
+        handle.write("def z():\n    return 1\n")
+    git(repo_b, "add", "other/z.py")
+    git(
+        repo_b,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "outside the sealed plan",
+    )
+
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 1, (
+        "T20: the verification over a path outside the sealed plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T20: the verification carries " + repr(receipt["code"])
+    )
+    assert "repo-b" in receipt["reason"] and "other/z.py" in receipt["reason"], (
+        "T20: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T20: the refused verification left " + repr(document["state"])
+    )
+
+
+def test_verify_runs_the_approved_check_in_every_declared_repository(run, tmp_path):
+    """atelier workflow T21: the verification check is each repository's"""
+    base = str(tmp_path)
+    check_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.basename(os.getcwd()) == 'repo-b' "
+        "and os.path.exists('verify-red.flag') else 0)",
+    )
+    ctx = committed_review_pair(run, base, check_argv)
+
+    # Both records of the attempt carry the tree the guard measured before the
+    # commit: its head is the base of the attempt and the tree is not clean, so no
+    # receipt names the committed tree of either repository.
+    document = document_of(ctx["run"])
+    for record in [document["attempt"]] + list(document["sealedAttempts"].values()):
+        for tree in (record.get("trees") or {}).values():
+            tree["head"] = tree["base"]
+            tree["clean"] = False
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+
+    # The approved check of repo-b is red when the verification runs.
+    flag = os.path.join(ctx["repos"]["repo-b"], "verify-red.flag")
+    with open(flag, "w", encoding="utf-8") as handle:
+        handle.write("red\n")
+
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 1, (
+        "T21: the verification over a red check in repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "CHECK_FAILED", (
+        "T21: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T21: the refusal reasons " + repr(receipt["reason"])
+    )
+    entries = receipt["guard"]["checks"]
+    assert entries[-1]["detail"].startswith("repo-b: CHECK_FAILED: "), (
+        "T21: the failing check entry is " + repr(entries[-1])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T21: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_complete_refuses_a_run_whose_second_repository_is_dirty(run, tmp_path):
+    """atelier workflow T22: the close reads every repository"""
+    ctx = committed_review_pair(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, (
+        "T22: the verification exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T22: the verification left " + repr(document_of(ctx["run"])["state"])
+    )
+
+    # repo-b holds a file the run never committed.
+    with open(os.path.join(ctx["repos"]["repo-b"], "notes.tmp"), "w", encoding="utf-8") as handle:
+        handle.write("untracked\n")
+
+    status, output, error = change(run, ctx["run"], "complete", request_id="Z-1")
+    assert status == 1, (
+        "T22: the close over a dirty repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T22: the close carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T22: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified", (
+        "T22: the refused close left " + repr(document["state"])
+    )
+
+
+def refactor_pair_committed(run, base, check_argv=("python3", "-V")):
+    """A run of two repositories whose two sealed steps are committed, at the open the refactor stage reads."""
+    ctx = two_repository_attempt(run, base, check_argv)
+    for number, name in ((1, "repo-a"), (2, "repo-b")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "the commit of "
+            + name
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+    return ctx
+
+
+def test_refactor_open_seals_the_committed_range_of_every_declared_repository(run, tmp_path):
+    """atelier workflow T23: the stage reads each repository's range"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    head_b = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T23: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T23: the open left the run in " + repr(document["state"])
+    )
+    stage = document["refactor"]
+    assert stage.get("ranges") == [
+        {
+            "repo": "repo-a",
+            "diffSpec": ctx["heads"]["repo-a"] + ".." + head_a,
+            "baseHead": head_a,
+        },
+        {
+            "repo": "repo-b",
+            "diffSpec": ctx["heads"]["repo-b"] + ".." + head_b,
+            "baseHead": head_b,
+        },
+    ], "T23: the stage sealed the ranges " + repr(stage.get("ranges"))
+    assert stage["status"] == "open", "T23: the stage sealed " + repr(stage["status"])
+
+
+def refactor_pair_selected(run, ctx, request_id="F"):
+    """Open the refactor stage of a committed pair run and put it at the selection its plan is sealed from."""
+    status, output, error = change(
+        run, ctx["run"], "refactor-open", request_id=request_id + "-open"
+    )
+    assert status == 0, (
+        "refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, candidate_rows())
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
+    )
+    assert status == 0, (
+        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    # The two-pass selection of a run of several repositories is sealed by a later step of
+    # the plan, so the case puts the stage at the selection its plan is sealed from.
+    document = document_of(ctx["run"])
+    document["refactor"]["decision"] = {"closed": True}
+    document["refactor"]["selection"] = {"selected": ["RF-1"], "not_selected": ["RF-2"]}
+    write_json(os.path.join(ctx["run"], "run.json"), document)
+    return ctx
+
+
+def test_the_candidate_selection_closes_on_a_run_of_several_repositories(run, tmp_path):
+    """atelier workflow T3: a run of several selects its sealed candidate block"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    rows = candidate_rows()
+    refactor_sealed(run, ctx, rows)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id="F-3",
+    )
+    assert status == 0, (
+        "T3: refactor-decide exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    stage = document["refactor"]
+    assert stage["decision"]["closed"] is True, (
+        "T3: the selection closed is " + repr(stage["decision"]["closed"])
+    )
+    projection = stage["decision"]["escalation"]["projections"][0]
+    evidence = json.loads(projection["state"])["metadata"]["evidence"]
+    assert evidence["repositories"] == [
+        {
+            "repo": "repo-a",
+            "branch": "run-a",
+            "head": git(ctx["repos"]["repo-a"], "rev-parse", "HEAD"),
+            "baseCommit": ctx["heads"]["repo-a"],
+        },
+        {
+            "repo": "repo-b",
+            "branch": "run-b",
+            "head": git(ctx["repos"]["repo-b"], "rev-parse", "HEAD"),
+            "baseCommit": ctx["heads"]["repo-b"],
+        },
+    ], "T3: the selection evidence reads " + repr(evidence)
+
+
+def test_the_second_selection_pass_reads_the_committed_range_of_every_declared_repository(
+    run, tmp_path
+):
+    """atelier workflow T4: the second selection pass reads the committed range of every declared repository"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    rows = candidate_rows()
+    refactor_sealed(run, ctx, rows)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-uncertain.json"),
+        request_id="F-3",
+    )
+    assert status == 1, (
+        "T4: the uncertain first pass exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "DECISION_PENDING", (
+        "T4: the uncertain first pass carries " + repr(printed_code(output))
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "2",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id="F-4",
+    )
+    assert status == 0, (
+        "T4: the second pass exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = status_document(run, ctx)
+    projections = document["refactor"]["decision"]["escalation"]["projections"]
+    assert projections[1]["includedFiles"] == [
+        "refactor-candidates.json",
+        "repo-a/src/x.py",
+        "repo-b/lib/y.py",
+    ], "T4: the second projection holds " + repr(projections[1]["includedFiles"])
+
+
+def refactor_pair_manifest(ctx, steps, omitted=()):
+    """A refactor manifest of the shape the run request has, staged where the refactor stage reserves it."""
+    plan = refactor_plan_bytes()
+    workspaces = [
+        {
+            "repo": name,
+            "branch": branch,
+            "baseCommit": git(ctx["repos"][name], "rev-parse", "HEAD"),
+        }
+        for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b"))
+        if name not in omitted
+    ]
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        hashlib.sha256(goal_bytes(("src", "lib"), ("python3", "-V"))).hexdigest(),
+        workspaces[0]["baseCommit"],
+        steps,
+        (),
+        "run-workflow",
+    )
+    manifest["workspaces"] = workspaces
+    return staged_json(ctx, manifest, "refactor", "manifest.json")
+
+
+def test_a_refactor_step_outside_the_plan_scope_of_its_repository_is_refused_with_ticket_outside_goal(
+    run, tmp_path
+):
+    """atelier workflow T24: the widening check is per repository"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    # repo-a is the step whose sealed paths hold src; the refactor step of repo-b names a
+    # src path, which the union of the sealed steps holds and the scope of repo-b does not.
+    manifest = refactor_pair_manifest(
+        ctx, [intent_step(1, ("src/x.py",), repo="repo-b")]
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T24: the widened refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
+        "T24: the widened refactor plan carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"] and "src/x.py" in receipt["reason"], (
+        "T24: the widened refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T24: the widened refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T24: the widened refactor plan dispatched " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_manifest_names_the_workspaces_it_runs_on(run, tmp_path):
+    """atelier workflow T25: the refactor manifest is a schema-4 request"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    manifest = refactor_pair_manifest(
+        ctx, [intent_step(1, ("lib",), repo="repo-b")], omitted=("repo-b",)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T25: the refactor manifest of one workspace exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T25: the refactor manifest of one workspace carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"], (
+        "T25: the refused refactor manifest reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T25: the refused refactor manifest left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T25: the refused refactor manifest dispatched " + repr(document["attempt"])
+    )
+
+
+def pair_review_ready(run, base, check_argv=("python3", "-V")):
+    """A committed run of two repositories whose refactor stage sealed an empty candidate block."""
+    ctx = refactor_pair_committed(run, base, check_argv)
+    refactor_closed(run, ctx, request_id="F-9")
+    return ctx
+
+
+def test_review_start_seals_the_committed_range_of_every_declared_repository(run, tmp_path):
+    """atelier workflow T26: the review seals one objective per declared repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    head_b = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T26: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T26: the review-start left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    review_dir = os.path.join(os.path.realpath(ctx["run"]), "review")
+    assert review.get("targets") == [
+        {
+            "repo": "repo-a",
+            "base": ctx["heads"]["repo-a"],
+            "rangeBase": ctx["heads"]["repo-a"],
+            "head": head_a,
+            "objective": ctx["heads"]["repo-a"] + ".." + head_a,
+            "outDir": os.path.join(review_dir, "repo-a"),
+        },
+        {
+            "repo": "repo-b",
+            "base": ctx["heads"]["repo-b"],
+            "rangeBase": ctx["heads"]["repo-b"],
+            "head": head_b,
+            "objective": ctx["heads"]["repo-b"] + ".." + head_b,
+            "outDir": os.path.join(review_dir, "repo-b"),
+        },
+    ], "T26: the review sealed the targets " + repr(review.get("targets"))
+    assert review["round"] == 1, "T26: the review sealed the round " + repr(review.get("round"))
+
+
+def test_review_start_admits_a_run_of_several_repositories_committed_in_different_attempts(
+    run, tmp_path
+):
+    """atelier workflow T5: each repository commit may belong to its own attempt"""
+    ctx = open_repository_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        depends=["none", "1"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T5: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+    # Each repository commits its step on an attempt of its own.
+    for number, name, relative in ((1, "repo-a", "src/x.py"), (2, "repo-b", "lib/y.py")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-start",
+            "--step",
+            str(number),
+            request_id="I-1-" + str(number),
+        )
+        assert status == 0, (
+            "T5: the open of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T5: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        path = os.path.join(ctx["repos"][name], relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("def step" + str(number) + "():\n    return " + str(number) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-" + str(number)
+        )
+        assert status == 0, (
+            "T5: the guard of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "T5: the commit of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+    refactor_closed(run, ctx, request_id="F")
+
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T5: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T5: the review-start left the run in " + repr(document["state"])
+    )
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    head_b = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+    review_dir = os.path.join(os.path.realpath(ctx["run"]), "review")
+    review = document["review"]
+    assert review.get("targets") == [
+        {
+            "repo": "repo-a",
+            "base": ctx["heads"]["repo-a"],
+            "rangeBase": ctx["heads"]["repo-a"],
+            "head": head_a,
+            "objective": ctx["heads"]["repo-a"] + ".." + head_a,
+            "outDir": os.path.join(review_dir, "repo-a"),
+        },
+        {
+            "repo": "repo-b",
+            "base": ctx["heads"]["repo-b"],
+            "rangeBase": ctx["heads"]["repo-b"],
+            "head": head_b,
+            "objective": ctx["heads"]["repo-b"] + ".." + head_b,
+            "outDir": os.path.join(review_dir, "repo-b"),
+        },
+    ], "T5: the review sealed the targets " + repr(review.get("targets"))
+
+
+def test_review_start_refuses_a_declared_repository_standing_at_the_base_commit_of_the_run(
+    run, tmp_path
+):
+    """atelier workflow T6: a repository with no commit is refused by name"""
+    ctx = open_repository_plan(
+        run, str(tmp_path), ("python3", "-V"), [("repo-a", ("src",))]
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T6: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1-1"
+    )
+    assert status == 0, (
+        "T6: the open of step 1 exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "implement-record",
+        "--step",
+        "1",
+        "--report",
+        staged_report(ctx, 1),
+        request_id="I-2-1",
+    )
+    assert status == 0, (
+        "T6: the report of step 1 exited " + str(status) + ": " + repr(output)
+    )
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    with open(
+        os.path.join(ctx["repos"]["repo-a"], "src", "x.py"), "w", encoding="utf-8"
+    ) as handle:
+        handle.write("def x():\n    return 1\n")
+    status, output, error = change(
+        run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1"
+    )
+    assert status == 0, (
+        "T6: the guard of step 1 exited " + str(status) + ": " + repr(output)
+    )
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T6: the commit of step 1 exited " + str(status) + ": " + repr(output)
+    )
+    refactor_closed(run, ctx, request_id="F")
+
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 1, (
+        "T6: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T6: the refused review carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"] == (
+        "repo-b: HEAD is still the base commit of the run at "
+        + ctx["heads"]["repo-b"]
+        + ", so no commit is there to review"
+    ), "T6: the refusal reasons " + repr(receipt["reason"])
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T6: the refused review left the run in " + repr(document["state"])
+    )
+
+
+def pair_review_work(ctx, name, round_number, items):
+    """The work dir one code-review round leaves for one repository of a pair run."""
+    head = git(ctx["repos"][name], "rev-parse", "HEAD")
+    base = ctx["heads"][name]
+    slug = name + "-" + base + ".." + head
+    work = os.path.join(ctx["run"], "review", name, slug + "-r" + str(round_number) + ".work")
+    os.makedirs(work, exist_ok=True)
+    patch = git_raw(
+        ctx["repos"][name],
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        base + ".." + head,
+    )
+    with open(os.path.join(work, "diff.patch"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(patch)
+    write_json(os.path.join(work, "items.json"), items)
+    write_json(
+        os.path.join(work, "manifest.json"),
+        {
+            "schema": "pablo-code-review/manifest/v1",
+            "target": {"kind": "range", "text": base + ".." + head, "repo": name},
+            "slug": slug,
+            "round": round_number,
+            "head_sha": head,
+            "worktree_head": head,
+            "diff": "diff.patch",
+            "files": [],
+            "prior": [],
+        },
+    )
+    return work
+
+
+def review_item(identifier, severity, path, title):
+    """One row of an item list: the id, the severity, where the review found it and its title."""
+    anchor = {"path": path, "start": 1, "end": 2}
+    return {
+        "id": identifier,
+        "severity": severity,
+        "title": title,
+        "location": anchor,
+        "locations": [anchor],
+        "sources": ["code-reviewer"],
+        "members": [],
+        "merge_reason": None,
+    }
+
+
+def review_items(rows):
+    """One item list of a review round, carrying the given items and the counts they leave."""
+    document = read_json(str(FIXTURES / "workflow-items-clean.json"))
+    counts = {name: 0 for name in document["counts"]}
+    for row in rows:
+        counts[row["severity"]] += 1
+    document["counts"] = counts
+    document["items"] = rows
+    return document
+
+
+def test_review_record_aggregates_the_items_of_every_repository_into_one_gate(run, tmp_path):
+    """atelier workflow T27: the review gate aggregates the items of every repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T27: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work_a = pair_review_work(
+        ctx,
+        "repo-a",
+        1,
+        review_items(
+            [
+                review_item("A1", "LOW", "src/x.py", "the low item of repo-a"),
+                review_item("A2", "NIT", "src/x.py", "the nit item of repo-a"),
+            ]
+        ),
+    )
+    work_b = pair_review_work(
+        ctx,
+        "repo-b",
+        1,
+        review_items([review_item("B1", "LOW", "lib/y.py", "the low item of repo-b")]),
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 0, (
+        "T27: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T27: the clean aggregate left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    assert review["gate"] == "clean", "T27: the aggregate sealed the gate " + repr(review["gate"])
+    assert review["verdict"] == "PASS", (
+        "T27: the aggregate sealed the verdict " + repr(review["verdict"])
+    )
+    assert review["counts"] == {
+        "BLOCK": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 2,
+        "NIT": 1,
+        "GAP": 0,
+        "QUESTION": 0,
+        "FYI": 0,
+    }, "T27: the aggregate sealed the counts " + repr(review["counts"])
+    assert review["workDirs"] == [
+        {
+            "repo": name,
+            "dir": os.path.realpath(work),
+            "itemsSha256": hashlib.sha256(read_bytes(os.path.join(work, "items.json"))).hexdigest(),
+        }
+        for name, work in (("repo-a", work_a), ("repo-b", work_b))
+    ], "T27: the aggregate sealed the work dirs " + repr(review["workDirs"])
+    assert review["findings"] == [], (
+        "T27: the clean aggregate sealed the findings " + repr(review["findings"])
+    )
+
+
+def test_a_review_work_dir_whose_manifest_names_another_repository_target_is_blocked(run, tmp_path):
+    """atelier workflow T28: each review work dir answers its own repository"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T28: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work_a = pair_review_work(ctx, "repo-a", 1, review_items([]))
+    work_b = pair_review_work(ctx, "repo-b", 1, review_items([]))
+    head_a = git(ctx["repos"]["repo-a"], "rev-parse", "HEAD")
+    manifest_path = os.path.join(work_b, "manifest.json")
+    manifest = read_json(manifest_path)
+    manifest["target"]["text"] = ctx["heads"]["repo-a"] + ".." + head_a
+    write_json(manifest_path, manifest)
+
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 1, (
+        "T28: the review of a work dir naming another repository exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T28: the review of a work dir naming another repository carries " + repr(receipt["code"])
+    )
+    assert "repo-b" in receipt["reason"], (
+        "T28: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T28: the refused review left the run in " + repr(document["state"])
+    )
+
+
+def test_a_review_work_dir_under_another_repository_output_directory_is_refused(run, tmp_path):
+    """atelier workflow T9: each work dir answers its own target"""
+    ctx = pair_review_ready(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T9: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work_a = pair_review_work(ctx, "repo-a", 1, review_items([]))
+    work_b = pair_review_work(ctx, "repo-b", 1, review_items([]))
+    review_dir = os.path.join(os.path.realpath(ctx["run"]), "review")
+    moved_b = os.path.join(review_dir, "repo-a", os.path.basename(work_b))
+    os.rename(work_b, moved_b)
+
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", moved_b, request_id="W-1"
+    )
+    assert status == 1, (
+        "T9: the review of a work dir under another repository output directory exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "REVIEW_BLOCKED", (
+        "T9: the review of a work dir of another target carries " + repr(receipt["code"])
+    )
+    assert os.path.join(review_dir, "repo-b") in receipt["reason"], (
+        "T9: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T9: the refused review left the run in " + repr(document["state"])
+    )
+
+
+def test_a_run_of_one_repository_keeps_one_range_one_commit_per_step_and_one_receipt(
+    run, tmp_path
+):
+    """atelier workflow T29: the single-repository run is unchanged"""
+    ctx = two_step_plan_commits(run, str(tmp_path), "T29")
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T29: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    path = candidates_file(ctx, [])
+    status, output, error = change(
+        run, ctx["run"], "refactor-detect", "--candidates", path, request_id="F-2"
+    )
+    assert status == 0, (
+        "T29: refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T29: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    review = document["review"]
+    assert review["objective"] == ctx["head"] + ".." + head, (
+        "T29: the review of one repository sealed the objective " + repr(review.get("objective"))
+    )
+    assert (
+        review["base"] == ctx["head"]
+        and review["rangeBase"] == ctx["head"]
+        and review["head"] == head
+    ), "T29: the review of one repository sealed the range " + repr(review)
+    assert "targets" not in review, (
+        "T29: the review of one repository sealed the targets " + repr(review.get("targets"))
+    )
+    assert "workDirs" not in review, (
+        "T29: the review of one repository sealed the work dirs " + repr(review.get("workDirs"))
+    )
+    assert review["outDir"] == os.path.join(os.path.realpath(ctx["run"]), "review"), (
+        "T29: the review of one repository sealed the directory " + repr(review.get("outDir"))
+    )
+    work = review_work(ctx, 1, "workflow-items-clean.json", head=head)
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 0, (
+        "T29: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T29: the clean review of one repository left the run in " + repr(document["state"])
+    )
+    assert document["review"]["workDir"] == os.path.realpath(work), (
+        "T29: the review of one repository sealed the work dir "
+        + repr(document["review"]["workDir"])
+    )
+    assert document["review"]["gate"] == "clean", (
+        "T29: the review of one repository sealed the gate " + repr(document["review"]["gate"])
+    )
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "2", (
+        "T29: the run committed "
+        + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
+        + " commits for its two steps"
+    )
+    assert [row["requestId"] for row in document["receipts"] if row["requested"] == "commit"] == [
+        "WF-COMMIT-S1",
+        "WF-COMMIT-S2",
+    ], "T29: the run committed with the receipts " + repr(
+        [row["requestId"] for row in document["receipts"] if row["requested"] == "commit"]
+    )
+    assert document["attempt"]["commitReceipts"] == [
+        {
+            "repo": "repo",
+            "requestId": "WF-COMMIT-S2",
+            "paths": ["src/two.py"],
+            "head": head,
+        }
+    ], "T29: the last commit of the run carries " + repr(document["attempt"]["commitReceipts"])
+    status, output, error = change(run, ctx["run"], "verify", request_id="Y-1")
+    assert status == 0, (
+        "T29: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T29: the verification of one repository left the run in "
+        + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_a_run_of_two_repositories_closes_verified_with_one_commit_receipt_each(
+    run, tmp_path
+):
+    """atelier workflow T33: the whole chain of a two-repository run"""
+    ctx = two_repository_attempt(run, str(tmp_path))
+
+    # The guarded ledger of the attempt names both repositories, their branches and their steps.
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T33: the guard left the run in " + repr(document["state"])
+    )
+    assert [
+        (repo["name"], repo["dir"], repo["branch"], repo["head"])
+        for repo in document["repos"]
+    ] == [
+        (name, os.path.realpath(ctx["repos"][name]), branch, ctx["heads"][name])
+        for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b"))
+    ], "T33: the guarded ledger names the repositories " + repr(document["repos"])
+    attempt = document["attempt"]
+    assert [(row["number"], row["repo"]) for row in attempt["steps"]] == [
+        (1, "repo-a"),
+        (2, "repo-b"),
+    ], "T33: the guarded attempt sealed the steps " + repr(attempt["steps"])
+    assert attempt["paths"] == ["src/x.py", "lib/y.py"], (
+        "T33: the guarded attempt measured " + repr(attempt.get("paths"))
+    )
+    assert [attempt["trees"][name]["paths"] for name in ("repo-a", "repo-b")] == [
+        ["src/x.py"],
+        ["lib/y.py"],
+    ], "T33: the guarded attempt sealed the trees " + repr(attempt.get("trees"))
+
+    # Each repository commits the step of its own paths, on the branch init registered for it.
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "1", "--repo", "repo-a", request_id="CM-1"
+    )
+    assert status == 0, (
+        "T33: the commit of repo-a exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "commit", "--step", "2", "--repo", "repo-b", request_id="CM-2"
+    )
+    assert status == 0, (
+        "T33: the commit of repo-b exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    heads = {
+        name: git(ctx["repos"][name], "rev-parse", "HEAD") for name in ("repo-a", "repo-b")
+    }
+    for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b")):
+        assert git(ctx["repos"][name], "rev-parse", "--abbrev-ref", "HEAD") == branch, (
+            "T33: " + name + " is on " + repr(git(ctx["repos"][name], "rev-parse", "--abbrev-ref", "HEAD"))
+        )
+        assert git(ctx["repos"][name], "rev-list", "--count", ctx["heads"][name] + "..HEAD") == "1", (
+            "T33: "
+            + name
+            + " carries "
+            + repr(git(ctx["repos"][name], "rev-list", "--count", ctx["heads"][name] + "..HEAD"))
+            + " commits"
+        )
+    document = document_of(ctx["run"])
+    steps = document["attempt"]["steps"]
+    assert steps[0]["commitReceipts"] == [
+        {"repo": "repo-a", "requestId": "CM-1", "paths": ["src/x.py"], "head": heads["repo-a"]}
+    ], "T33: the receipt of repo-a is " + repr(steps[0].get("commitReceipts"))
+    assert steps[1]["commitReceipts"] == [
+        {"repo": "repo-b", "requestId": "CM-2", "paths": ["lib/y.py"], "head": heads["repo-b"]}
+    ], "T33: the receipt of repo-b is " + repr(steps[1].get("commitReceipts"))
+    assert [repo["head"] for repo in document["repos"]] == [
+        heads["repo-a"],
+        heads["repo-b"],
+    ], "T33: the registered heads are " + repr([repo["head"] for repo in document["repos"]])
+
+    # The refactor stage closes on an empty candidate block over the range of both repositories.
+    refactor_closed(run, ctx, request_id="F-9")
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", (
+        "T33: the empty refactor closure left the run in " + repr(document["state"])
+    )
+    stage = document["refactor"]
+    assert stage["status"] == "empty" and stage["candidates"] == [], (
+        "T33: the refactor stage closed on " + repr(stage)
+    )
+    assert [row["repo"] for row in stage["ranges"]] == ["repo-a", "repo-b"], (
+        "T33: the refactor stage read the ranges " + repr(stage.get("ranges"))
+    )
+
+    # One review round over both repositories aggregates into one clean gate.
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T33: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T33: review-start left the run in " + repr(document["state"])
+    )
+    assert [target["repo"] for target in document["review"]["targets"]] == [
+        "repo-a",
+        "repo-b",
+    ], "T33: the review sealed the targets " + repr(document["review"].get("targets"))
+    work_a = pair_review_work(
+        ctx,
+        "repo-a",
+        1,
+        review_items(
+            [
+                review_item("A1", "LOW", "src/x.py", "the low item of repo-a"),
+                review_item("A2", "NIT", "src/x.py", "the nit item of repo-a"),
+            ]
+        ),
+    )
+    work_b = pair_review_work(
+        ctx,
+        "repo-b",
+        1,
+        review_items([review_item("B1", "LOW", "lib/y.py", "the low item of repo-b")]),
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work_a, "--work", work_b, request_id="W-1"
+    )
+    assert status == 0, (
+        "T33: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T33: the clean review left the run in " + repr(document["state"])
+    )
+    review = document["review"]
+    assert review["gate"] == "clean" and review["verdict"] == "PASS", (
+        "T33: the aggregate sealed the gate "
+        + repr(review.get("gate"))
+        + " and the verdict "
+        + repr(review.get("verdict"))
+    )
+    assert review["counts"] == {
+        "BLOCK": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 2,
+        "NIT": 1,
+        "GAP": 0,
+        "QUESTION": 0,
+        "FYI": 0,
+    }, "T33: the aggregate sealed the counts " + repr(review.get("counts"))
+    assert [row["repo"] for row in review["workDirs"]] == ["repo-a", "repo-b"], (
+        "T33: the aggregate sealed the work dirs " + repr(review.get("workDirs"))
+    )
+    assert review["findings"] == [], (
+        "T33: the clean aggregate sealed the findings " + repr(review.get("findings"))
+    )
+
+    # The verification and the close walk both repositories and end the run verified.
+    status, output, error = change(run, ctx["run"], "verify", request_id="Y-1")
+    assert status == 0, (
+        "T33: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified" and document["verdict"] == "verified", (
+        "T33: the verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+    status, output, error = change(run, ctx["run"], "complete", request_id="Z-1")
+    assert status == 0, (
+        "T33: complete exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert json.loads(output)["code"] is None, (
+        "T33: complete carries " + repr(json.loads(output)["code"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "completed" and document["verdict"] == "verified", (
+        "T33: complete left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+    assert [repo["head"] for repo in document["repos"]] == [
+        heads["repo-a"],
+        heads["repo-b"],
+    ], "T33: the closed run holds the heads " + repr([repo["head"] for repo in document["repos"]])
+    assert document["attempt"]["commitReceipts"] == steps[0]["commitReceipts"] + steps[1]["commitReceipts"], (
+        "T33: the closed run holds one commit receipt per repository "
+        + repr(document["attempt"].get("commitReceipts"))
+    )
+
+
+def test_the_baseline_payload_and_the_coverage_metadata_pair_each_repository_with_its_own_workspace(
+    tmp_path,
+):
+    """atelier workflow T10: one row per declared repository in both projections"""
+    goal_text = goal_bytes(("src",), ("python3", "-V")).decode("utf-8")
+    document = {
+        "schemaVersion": 4,
+        "runId": "run-multi",
+        "state": "baselined",
+        "goalText": goal_text,
+        "goalSha256": hashlib.sha256(goal_text.encode("utf-8")).hexdigest(),
+        "approvedPlanSha256": "0" * 64,
+        "repos": [
+            {
+                "name": "repo-a",
+                "dir": str(tmp_path / "repo-a"),
+                "branch": "run-a",
+                "head": "head-a",
+            },
+            {
+                "name": "repo-b",
+                "dir": str(tmp_path / "repo-b"),
+                "branch": "run-b",
+                "head": "head-b",
+            },
+        ],
+        "workspaces": [
+            {"repo": "repo-a", "branch": "run-a", "baseCommit": "base-a"},
+            {"repo": "repo-b", "branch": "run-b", "baseCommit": "base-b"},
+        ],
+    }
+    expected = [
+        {"repo": "repo-a", "branch": "run-a", "head": "head-a", "baseCommit": "base-a"},
+        {"repo": "repo-b", "branch": "run-b", "head": "head-b", "baseCommit": "base-b"},
+    ]
+    check = machine.approved_check(document)
+    assert isinstance(check, machine.Pass), (
+        "T10: the approved check of the run does not read: " + repr(check)
+    )
+    payload = machine.baseline_payload(document, check.value)
+    assert payload == {
+        "command": "baseline",
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+        "repositories": expected,
+    }, "T10: the baseline payload of the two repositories is " + repr(payload)
+    coverage = machine.coverage_metadata(document, 1)
+    assert coverage["evidence"] == {"repositories": expected}, (
+        "T10: the coverage evidence of the two repositories is " + repr(coverage["evidence"])
+    )
+
+
+def test_implement_start_names_the_repository_whose_head_is_not_the_one_the_step_opens_on(
+    run, tmp_path
+):
+    """atelier workflow T11: the refusal names the repository of the step"""
+    ctx = open_repository_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T11: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1-1"
+    )
+    assert status == 0, (
+        "T11: the open of step 1 exited " + str(status) + ": " + repr(output)
+    )
+    sealed = document_of(ctx["run"])["attempt"]["baseHeads"]
+    assert sealed == {
+        "repo-a": ctx["heads"]["repo-a"],
+        "repo-b": ctx["heads"]["repo-b"],
+    }, "T11: the attempt opened before the move sealed " + repr(sealed)
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    with open(
+        os.path.join(ctx["repos"]["repo-b"], "lib", "y.py"), "w", encoding="utf-8"
+    ) as handle:
+        handle.write("def y():\n    return 1\n")
+    git(ctx["repos"]["repo-b"], "add", "lib/y.py")
+    git(ctx["repos"]["repo-b"], "commit", "-q", "-m", "moved")
+    moved = git(ctx["repos"]["repo-b"], "rev-parse", "HEAD")
+
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "2", request_id="I-1-2"
+    )
+    assert status == 1, (
+        "T11: the open of step 2 exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "WORKSPACE_MISMATCH", (
+        "T11: the refused open of step 2 carries " + repr(receipt["code"])
+    )
+    assert receipt["reason"] == (
+        "repo-b: HEAD is " + moved + ", step 2 opens on " + ctx["heads"]["repo-b"]
+    ), "T11: the refusal reasons " + repr(receipt["reason"])
+
+
+def test_the_guard_of_a_baseline_that_cannot_read_its_check_carries_its_repository_name_only_when_several_are_declared(
+    run, tmp_path
+):
+    """atelier workflow T317: the per-repository guard detail names its repository only when the run declares several."""
+    oversize = ("python3", "-c", "import sys; sys.stdout.write('x' * 2000000)")
+    pair = open_pair(run, str(tmp_path / "pair"), oversize)
+    status, output, error = baseline_of(run, pair)
+    assert status == 1, (
+        "T317: the oversize baseline of two repositories exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    detail = json.loads(output)["guard"]["checks"][0]["detail"]
+    assert detail.startswith("repo-a: EVIDENCE_TOO_LARGE: "), (
+        "T317: the guard detail of a two-repository run is " + repr(detail)
+    )
+    single = open_run(run, str(tmp_path / "single"), check_argv=oversize)
+    status, output, error = baseline_of(run, single)
+    assert status == 1, (
+        "T317: the oversize baseline of one repository exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    detail = json.loads(output)["guard"]["checks"][0]["detail"]
+    assert detail.startswith("EVIDENCE_TOO_LARGE: "), (
+        "T317: the guard detail of a one-repository run is " + repr(detail)
+    )
+
+
+def test_the_request_fingerprint_of_a_review_record_folds_every_work_dir(run, tmp_path):
+    """atelier workflow T318: the request fingerprint of a review-record folds every work dir"""
+    ctx = review_ready(run, str(tmp_path))
+    work = review_work(ctx, 1, ctx["items"])
+    other = os.path.join(ctx["run"], "review", "second.work")
+    os.makedirs(other, exist_ok=True)
+    for name in ("diff.patch", "items.json", "manifest.json"):
+        shutil.copyfile(os.path.join(work, name), os.path.join(other, name))
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, "--work", other, request_id="W-1"
+    )
+    assert status == 1, (
+        "T318: the review of one repository handed two work dirs exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "REVIEW_BLOCKED", (
+        "T318: the review of one repository handed two work dirs carries "
+        + repr(printed_code(output))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T318: the refused review left the run in " + repr(document["state"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 2, (
+        "T318: the corrected review under the same request id exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "REQUEST_ID_CONFLICT", (
+        "T318: the corrected review under the same request id carries " + repr(output)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-open", (
+        "T318: the conflicting retry left the run in " + repr(document["state"])
+    )
+    assert document["review"]["gate"] is None, (
+        "T318: the conflicting retry recorded the gate " + repr(document["review"]["gate"])
+    )
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-2"
+    )
+    assert status == 0, (
+        "T318: the corrected review under a fresh request id exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T318: the corrected review left the run in " + repr(document["state"])
+    )
+    assert document["review"]["gate"] == "clean", (
+        "T318: the corrected review recorded the gate " + repr(document["review"]["gate"])
+    )

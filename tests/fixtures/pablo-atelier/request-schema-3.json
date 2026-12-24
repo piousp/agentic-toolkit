@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 3,
+  "runId": "run-fixture",
+  "approvedPlan": {
+    "sha256": "e56703000d57202f8843d3f2553c7923e23642cd5c376ca499c6f433c2c4c4e7",
+    "goalSha256": "a5c5d08727fcce9b804606bb1d56d7fb0e0dd9530f7af2994fdb965ec0b81690"
+  },
+  "steps": [
+    {
+      "allowedPaths": [
+        "skills/coding/pablo-atelier/scripts"
+      ],
+      "contextPaths": []
+    }
+  ],
+  "workspace": {
+    "repo": "agentic-toolkit",
+    "branch": "atelier/workflow",
+    "baseCommit": "b4f1c2a"
+  },
+  "planQuestions": [
+    "PQ-1"
+  ],
+  "operations": []
+}

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.in_process
 MACHINE = SCRIPTS / "atelier_machine.py"
 machine = script("atelier_machine")
 decision = script("atelier_decision")
-SCHEMA_THREE = 3
+SCHEMA_FOUR = 4
 
 
 def machine_run(run, run_dir, *args):
@@ -108,7 +108,7 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
     if goal_bytes is None:
         goal_bytes = goal_document(check).encode("utf-8")
     return {
-        "schemaVersion": SCHEMA_THREE,
+        "schemaVersion": SCHEMA_FOUR,
         "runId": "run-fixture",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -116,11 +116,12 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
                 "contextPaths": [],
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": [],
         "operations": [],
     }
@@ -164,7 +165,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     document_keys = (
         "schemaVersion",
         "runId",
-        "repo",
+        "repos",
         "request",
         "requestSha256",
         "approvedPlanText",
@@ -172,7 +173,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "goalText",
         "goalSha256",
         "coverageDecision",
-        "workspace",
+        "workspaces",
         "state",
         "revision",
         "receipts",
@@ -188,7 +189,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     assert sorted(document) == sorted(document_keys), (
         "T25: the document carries " + repr(sorted(document))
     )
-    assert document["schemaVersion"] == SCHEMA_THREE, (
+    assert document["schemaVersion"] == SCHEMA_FOUR, (
         "T25: schemaVersion is " + repr(document["schemaVersion"])
     )
     assert document["runId"] == "run-fixture", "T25: runId is " + repr(document["runId"])
@@ -218,16 +219,18 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     assert coverage["receiptRef"] is None and coverage["escalation"]["stage"] == "pass-1", (
         "T25: the coverage decision opens at " + repr(coverage)
     )
-    assert document["workspace"] == {
-        "repo": "repo",
-        "branch": "run-branch",
-        "baseCommit": head,
-    }, "T25: workspace is " + repr(document["workspace"])
+    assert document["workspaces"] == [
+        {
+            "repo": "repo",
+            "branch": "run-branch",
+            "baseCommit": head,
+        }
+    ], "T25: workspace is " + repr(document["workspaces"])
     assert (
-        document["repo"]["name"] == "repo"
-        and document["repo"]["branch"] == "run-branch"
-        and document["repo"]["head"] == head
-    ), "T25: the measured repository is " + repr(document["repo"])
+        document["repos"][0]["name"] == "repo"
+        and document["repos"][0]["branch"] == "run-branch"
+        and document["repos"][0]["head"] == head
+    ), "T25: the measured repository is " + repr(document["repos"])
     assert document["attempts"] == {
         "implementation": 0,
         "repair": 0,
@@ -933,7 +936,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
     plan_path, plan_bytes = approved_plan(base)
     goal_path, goal_bytes = approved_goal(base)
     manifest = {
-        "schemaVersion": SCHEMA_THREE,
+        "schemaVersion": SCHEMA_FOUR,
         "runId": "run-thresholds",
         "approvedPlan": {
             "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -941,11 +944,12 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
                 "contextPaths": [],
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": ["Q-1"],
         "operations": [],
     }
@@ -1130,11 +1134,9 @@ def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_
     }
     sealed = {
         "approvedPlanSha256": "1" * 64,
-        "branch": "run-branch",
         "command": "init",
         "config": legacy,
-        "head": "2" * 40,
-        "repo": "repo",
+        "repos": [{"name": "repo", "branch": "run-branch", "head": "2" * 40}],
         "requestSha256": "3" * 64,
     }
 
@@ -1156,7 +1158,8 @@ def test_a_frozen_configuration_written_before_the_threshold_families_reads_its_
         os.makedirs(directory)
         payload = dict(sealed, config=payload_frozen)
         document = {
-            "repo": {"name": "repo", "branch": "run-branch"},
+            "repos": [{"name": "repo", "branch": "run-branch"}],
+            "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": "2" * 40}],
             "receipts": [
                 {
                     "payloadSha256": hashlib.sha256(
@@ -1273,7 +1276,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         with open(goal_path, "wb") as handle:
             handle.write(goal_bytes)
         manifest = {
-            "schemaVersion": SCHEMA_THREE,
+            "schemaVersion": SCHEMA_FOUR,
             "runId": "run-goal-guard",
             "approvedPlan": {
                 "sha256": hashlib.sha256(plan_bytes).hexdigest(),
@@ -1281,11 +1284,12 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
             },
             "steps": [
                 {
+                    "repo": "repo",
                     "allowedPaths": [allowed],
                     "contextPaths": [],
                 }
             ],
-            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
             "planQuestions": [],
             "operations": [],
         }
@@ -1343,7 +1347,8 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
     manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
-    manifest["workspace"] = {"repo": "repo", "branch": "run-branch", "baseCommit": head}
+    manifest["steps"][0]["repo"] = "repo"
+    manifest["workspaces"] = [{"repo": "repo", "branch": "run-branch", "baseCommit": head}]
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -1375,7 +1380,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     document_keys = (
         "schemaVersion",
         "runId",
-        "repo",
+        "repos",
         "request",
         "requestSha256",
         "approvedPlanText",
@@ -1383,7 +1388,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
         "goalText",
         "goalSha256",
         "coverageDecision",
-        "workspace",
+        "workspaces",
         "state",
         "revision",
         "receipts",
@@ -1399,7 +1404,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     assert sorted(document) == sorted(document_keys), (
         "T172: the document carries " + repr(sorted(document))
     )
-    assert document["schemaVersion"] == SCHEMA_THREE, (
+    assert document["schemaVersion"] == SCHEMA_FOUR, (
         "T172: schemaVersion is " + repr(document["schemaVersion"])
     )
     assert "approval" not in document and "approvedAt" not in document, (
@@ -1440,7 +1445,8 @@ def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
     manifest = json.loads((FIXTURES / "request-valid.json").read_text(encoding="utf-8"))
-    manifest["workspace"] = {"repo": "repo", "branch": "run-branch", "baseCommit": head}
+    manifest["steps"][0]["repo"] = "repo"
+    manifest["workspaces"] = [{"repo": "repo", "branch": "run-branch", "baseCommit": head}]
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
@@ -1593,4 +1599,144 @@ def test_verify_runs_the_check_when_no_receipt_covers_the_committed_tree(
     detail = entries["ticket-check"]["detail"]
     assert "the green receipt of " not in detail and "finished with exit 0" in detail, (
         "T23: the verification guard is " + repr(detail)
+    )
+
+
+def run_repo(base, name, branch):
+    """A repository init measures: the directory name is its measured name and the branch is its run branch."""
+    directory = os.path.join(base, name)
+    os.makedirs(directory)
+    git(directory, "init", "-q")
+    git(directory, "config", "user.name", "atelier")
+    git(directory, "config", "user.email", "atelier")
+    git(directory, "checkout", "-q", "-b", branch)
+    with open(os.path.join(directory, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of the run\n")
+    git(directory, "add", "notes.txt")
+    git(directory, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    return directory, git(directory, "rev-parse", "HEAD")
+
+
+def test_init_seals_the_measured_identity_of_every_declared_repository(run, tmp_path):
+    """atelier state T6: init measures each repository it is handed"""
+    base = str(tmp_path)
+    repo_a, head_a = run_repo(base, "repo-a", "run-a")
+    repo_b, head_b = run_repo(base, "repo-b", "run-b")
+    plan_path, plan_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head_a, goal_bytes=goal_bytes)
+    manifest["steps"] = [
+        {
+            "repo": "repo-a",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": head_b},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo_b,
+        "--repo",
+        repo_a,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T6: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    assert document["repos"] == [
+        {
+            "name": "repo-a",
+            "dir": os.path.realpath(repo_a),
+            "branch": "run-a",
+            "head": head_a,
+        },
+        {
+            "name": "repo-b",
+            "dir": os.path.realpath(repo_b),
+            "branch": "run-b",
+            "head": head_b,
+        },
+    ], "T6: the measured repositories are " + repr(document["repos"])
+    assert document["workspaces"] == [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": head_b},
+    ], "T6: the sealed workspaces are " + repr(document["workspaces"])
+
+
+def test_init_refuses_a_base_commit_that_is_not_the_head_its_repository_carries(run, tmp_path):
+    """atelier state T7: a wrong base commit stops before any artifact"""
+    base = str(tmp_path)
+    repo_a, head_a = run_repo(base, "repo-a", "run-a")
+    repo_b, head_b = run_repo(base, "repo-b", "run-b")
+    plan_path, plan_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head_a, goal_bytes=goal_bytes)
+    manifest["steps"] = [
+        {
+            "repo": "repo-a",
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "contextPaths": [],
+        }
+    ]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": "0" * 40},
+    ]
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo_a,
+        "--repo",
+        repo_b,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 2, (
+        "T7: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    assert refusal_code(output) == "WORKSPACE_MISMATCH", (
+        "T7: the wrong base commit reported " + repr(output)
+    )
+    assert "repo-b" in json.loads(output)["error"]["detail"], (
+        "T7: the refusal names " + repr(json.loads(output)["error"]["detail"])
+    )
+    assert sorted(os.listdir(run_dir)) == [], (
+        "T7: the refused init sealed " + repr(sorted(os.listdir(run_dir)))
     )

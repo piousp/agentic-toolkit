@@ -23,6 +23,7 @@ from atelier_kernel import (
     derive_steps,
     parse_goal,
     sha256_hex,
+    sole_workspace,
 )
 
 PR_BODY_MAX_BYTES = 49152
@@ -437,8 +438,10 @@ def _baseline_section(document: Mapping[str, Any]) -> Section:
     """Return the section of the baseline check that ran on the clean base."""
     receipt = _effective_receipt(document, "baseline")
     guard = _guard_of(receipt) if receipt is not None else None
+    pair = sole_workspace(document)
+    base = pair.value[1]["baseCommit"] if isinstance(pair, Pass) else ""
     items = [
-        "base commit: " + inline(document["workspace"]["baseCommit"]),
+        "base commit: " + inline(base),
         "baseline receipt: "
         + _text(receipt.get("revision") if receipt else None)
         + ", outcome: "
@@ -739,13 +742,18 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
             "STORE_INCONSISTENT",
             "the run is verified with the verdict " + _text(document.get("verdict")),
         )
-    for key in ("repo", "workspace", "request", "attempts", "attempt", "sealedAttempts", "review"):
+    for key in ("repos", "workspaces"):
+        if not isinstance(document.get(key), list) or not document.get(key):
+            return Failure("STORE_INCONSISTENT", "the run document carries no " + key)
+    for key in ("request", "attempts", "attempt", "sealedAttempts", "review"):
         if not _is_record(document.get(key)):
             return Failure("STORE_INCONSISTENT", "the run document carries no " + key)
     if not isinstance(document.get("runId"), str) or document.get("runId") == "":
         return Failure("STORE_INCONSISTENT", "the run document carries no runId")
-    repo = document["repo"]
-    workspace = document["workspace"]
+    pair = sole_workspace(document)
+    if isinstance(pair, Failure):
+        return Failure("STORE_INCONSISTENT", pair.detail)
+    repo, workspace = pair.value
     if not isinstance(repo.get("head"), str) or repo.get("head") == "":
         return Failure("STORE_INCONSISTENT", "the run document carries no registered head")
     if not isinstance(workspace.get("baseCommit"), str) or workspace.get("baseCommit") == "":

@@ -907,17 +907,17 @@ def test_the_ledger_and_artifact_invariants_of_a_verified_run_are_refused(run, t
     refused(document, "INVALID_TRANSITION", "a run whose state is not verified")
 
     refused([], "STORE_INCONSISTENT", "a document that is not a JSON object")
-    for key in ("repo", "workspace", "request", "attempts", "attempt", "sealedAttempts", "review"):
+    for key in ("repos", "workspaces", "request", "attempts", "attempt", "sealedAttempts", "review"):
         document = ledger()
         document.pop(key)
         refused(document, "STORE_INCONSISTENT", "a document without " + key)
-    for path in (("runId",), ("repo", "head"), ("workspace", "baseCommit")):
+    for path in (("runId",), ("repos", 0, "head"), ("workspaces", 0, "baseCommit")):
         document = ledger()
         holder = document
         for name in path[:-1]:
             holder = holder[name]
         holder[path[-1]] = ""
-        refused(document, "STORE_INCONSISTENT", "a document with an empty " + ".".join(path))
+        refused(document, "STORE_INCONSISTENT", "a document with an empty " + ".".join(str(part) for part in path))
     document = ledger()
     document["verdict"] = "failed"
     refused(document, "STORE_INCONSISTENT", "a verified run whose verdict is failed")
@@ -2321,7 +2321,7 @@ def test_the_ledger_of_a_committed_direct_fix_projects_over_a_registered_head_pa
     fix["baseHead"] = document["review"]["head"]
     fix["commitHead"] = "4" * 40
     document["sealedAttempts"]["fix"] = copy_document(fix)
-    document["repo"]["head"] = fix["commitHead"]
+    document["repos"][0]["head"] = fix["commitHead"]
     run_dir = open_run(document, str(tmp_path / "moved-head"))
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, (
@@ -2340,7 +2340,7 @@ def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(r
     fix["baseHead"] = document["review"]["head"]
     fix["commitHead"] = "4" * 40
     document["sealedAttempts"]["fix"] = copy_document(fix)
-    document["repo"]["head"] = fix["commitHead"]
+    document["repos"][0]["head"] = fix["commitHead"]
     boundary = open_run(document, str(tmp_path / "head-of-fix"))
     status, output, error = call(run, boundary, "pr-body")
     assert status == 0, (
@@ -2352,7 +2352,7 @@ def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(r
         + repr(error)
     )
     elsewhere = copy_document(document)
-    elsewhere["repo"]["head"] = "5" * 40
+    elsewhere["repos"][0]["head"] = "5" * 40
     moved = open_run(elsewhere, str(tmp_path / "other-head"))
     status, output, error = call(run, moved, "pr-body")
     assert status == 2, (

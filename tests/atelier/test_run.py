@@ -219,7 +219,7 @@ def schema_init(run, base, version, steps, line=None):
                 "goalSha256": hashlib.sha256(goal).hexdigest(),
             },
             "steps": steps,
-            "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+            "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
             "planQuestions": [],
             "operations": [],
         },
@@ -369,7 +369,7 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
         "T53: the run branch is " + repr(git(ctx["repo"], "rev-parse", "--abbrev-ref", "HEAD"))
     )
     assert git(ctx["repo"], "rev-parse", "HEAD") == head, "T53: the closed run moved HEAD"
-    assert document["repo"]["head"] == head, "T53: the registered head is " + repr(document["repo"]["head"])
+    assert document["repos"][0]["head"] == head, "T53: the registered head is " + repr(document["repos"][0]["head"])
     assert git(ctx["repo"], "status", "--porcelain", "--untracked-files=all") == "", (
         "T53: the run branch holds " + repr(git(ctx["repo"], "status", "--porcelain", "--untracked-files=all"))
     )
@@ -776,9 +776,9 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
     )
 
 
-def test_a_schema_two_request_is_refused_and_a_schema_three_request_derives_its_steps(run, tmp_path):
-    """atelier run T36: a schema-two request is refused and a schema-three request derives its steps"""
-    declared = [{"allowedPaths": ["src"], "contextPaths": []}]
+def test_a_schema_two_request_is_refused_and_a_schema_four_request_derives_its_steps(run, tmp_path):
+    """atelier run T36: a schema-two request is refused and a schema-four request derives its steps"""
+    declared = [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": []}]
 
     # A manifest of the schema the run request carried before names its own steps.
     status, output, error, _ = schema_init(run, os.path.join(str(tmp_path), "two"), 2, declared)
@@ -787,17 +787,17 @@ def test_a_schema_two_request_is_refused_and_a_schema_three_request_derives_its_
     )
     refusal = refusal_of(output)
     assert refusal["code"] == "SCHEMA_UNSUPPORTED", "T36: the schema-two request refused with " + repr(refusal)
-    assert "schemaVersion must be exactly 3" in refusal["detail"], (
+    assert "schemaVersion must be exactly 4" in refusal["detail"], (
         "T36: the schema-two refusal is " + repr(refusal["detail"])
     )
 
     # A manifest at schema three hands over the two path lists of every step and nothing else.
-    status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), "three"), 3, declared)
+    status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), "four"), 4, declared)
     assert status == 0, (
-        "T36: the schema-three request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+        "T36: the schema-four request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
     )
     document = document_of(run_dir)
-    assert document["schemaVersion"] == 3, "T36: the run document is at schema " + repr(
+    assert document["schemaVersion"] == 4, "T36: the run document is at schema " + repr(
         document["schemaVersion"]
     )
     assert document["state"] == "initialized", "T36: the opened run is " + repr(document["state"])
@@ -808,7 +808,7 @@ def test_a_schema_two_request_is_refused_and_a_schema_three_request_derives_its_
     # The steps the run derives are the plan's own: a request that hands over another number of
     # path documents than the fenced block declares is refused.
     status, output, error, _ = schema_init(
-        run, os.path.join(str(tmp_path), "count"), 3, declared + declared
+        run, os.path.join(str(tmp_path), "count"), 4, declared + declared
     )
     assert status == 2, (
         "T36: the miscounted request exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -827,8 +827,8 @@ def test_a_manifest_that_transcribes_a_derived_field_is_refused(run, tmp_path):
         ("number", "number", 1),
         ("ticket", "ticket", {"allowedPaths": ["src"], "contextPaths": []}),
     ):
-        steps = [{"allowedPaths": ["src"], "contextPaths": [], field: value}]
-        status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), label), 3, steps)
+        steps = [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": [], field: value}]
+        status, output, error, run_dir = schema_init(run, os.path.join(str(tmp_path), label), 4, steps)
         assert status == 2, (
             "T37: the step carrying " + field + " exited " + str(status) + " printing " + repr(output)
         )

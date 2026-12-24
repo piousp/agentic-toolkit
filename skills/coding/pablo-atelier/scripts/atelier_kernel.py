@@ -94,20 +94,20 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
     "runId",
     "approvedPlan",
     "steps",
-    "workspace",
+    "workspaces",
     "planQuestions",
     "operations",
     "resolvedFindings",
 )
 RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
 APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
-STEP_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths")
+STEP_KEYS: Tuple[str, ...] = ("repo", "allowedPaths", "contextPaths")
 TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
 GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "successCriteria")
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 
-SCHEMA_VERSION: int = 3
+SCHEMA_VERSION: int = 4
 
 
 def is_safe_repository_path(path: str) -> bool:
@@ -221,6 +221,7 @@ class ApprovedStep:
     """One step the approved plan derives, with the dispatch and the seam it was approved with."""
 
     number: int
+    repo: str
     action: str
     dispatch: str
     seam: str
@@ -232,6 +233,7 @@ class ApprovedStep:
         """Return the step as the document the step line of the approved plan derives."""
         return derived_step_document(
             number=self.number,
+            repo=self.repo,
             action=self.action,
             dispatch=self.dispatch,
             seam=self.seam,
@@ -271,6 +273,60 @@ def finding_identity(round_number: int, identifier: str) -> str:
     return "r" + str(round_number) + ":" + identifier
 
 
+def repositories(document: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
+    """Return the repositories the run document seals, in the order it declared them."""
+    repos = document.get("repos")
+    if not isinstance(repos, list):
+        return ()
+    return tuple(repo for repo in repos if isinstance(repo, Mapping))
+
+
+def repository_named(
+    document: Mapping[str, Any], name: str
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the sealed repository one name selects, or the rejection of a run that carries none."""
+    for repo in repositories(document):
+        if repo.get("name") == name:
+            return Pass(repo)
+    return Failure("STORE_INCONSISTENT", "the run declares no repository named " + name)
+
+
+def workspace_of(
+    document: Mapping[str, Any], name: str
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the sealed workspace of one repository name, or the rejection of a run that carries none."""
+    workspaces = document.get("workspaces")
+    if isinstance(workspaces, list):
+        for workspace in workspaces:
+            if isinstance(workspace, Mapping) and workspace.get("repo") == name:
+                return Pass(workspace)
+    return Failure("STORE_INCONSISTENT", "the run declares no workspace for repository " + name)
+
+
+def sole_repository(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the one repository of a run of one, and refuse a run of several fail-closed."""
+    found = repositories(document)
+    if len(found) != 1:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the run declares " + str(len(found)) + " repositories and this command reads one",
+        )
+    return Pass(found[0])
+
+
+def sole_workspace(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], Mapping[str, Any]]], Failure]:
+    """Return the one repository and its workspace of a run of one, and refuse a run of several."""
+    repo = sole_repository(document)
+    if isinstance(repo, Failure):
+        return repo
+    workspace = workspace_of(document, str(repo.value.get("name")))
+    if isinstance(workspace, Failure):
+        return workspace
+    return Pass((repo.value, workspace.value))
+
+
 @dataclass(frozen=True)
 class RunRequest:
     """The artifact that opens one run."""
@@ -279,7 +335,7 @@ class RunRequest:
     runId: str
     approvedPlan: ApprovedPlan
     steps: Tuple[ApprovedStep, ...]
-    workspace: Workspace
+    workspaces: Tuple[Workspace, ...]
     planQuestions: Tuple[str, ...]
     operations: Tuple[Mapping[str, Any], ...]
     resolvedFindings: Tuple[FindingIdentity, ...]
@@ -564,6 +620,7 @@ def ticket_document(ticket: Ticket) -> Mapping[str, Any]:
 
 def derived_step_document(
     number: int,
+    repo: str,
     action: str,
     dispatch: str,
     seam: str,
@@ -574,6 +631,7 @@ def derived_step_document(
     """Return one derived step: the fields its plan line declares and the ticket it is approved with."""
     return {
         "number": number,
+        "repo": repo,
         "action": action,
         "dispatch": dispatch,
         "seam": seam,
@@ -584,24 +642,37 @@ def derived_step_document(
 
 
 def _derived_ticket(
-    number: int, declared: Any, goal_check: TicketCheck
-) -> Union[Ticket, Failure]:
-    """Return the ticket of one derived step: its declared paths and the check of the goal."""
+    number: int,
+    declared: Any,
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]],
+) -> Union[Tuple[str, Ticket], Failure]:
+    """Return the repository and the ticket of one derived step: its declared paths and the goal check."""
     label = "step " + str(number)
     if not isinstance(declared, Mapping):
         return Failure("TICKET_INVALID", label + " carries no declared paths document")
     details: List[str] = []
     for key in _unknown_fields(declared, STEP_KEYS):
         details.append(label + " carries the unknown field: " + key)
+    repo = _read_non_empty_string(declared, "repo", label, details)
+    if repo is not None and (not is_safe_repository_path(repo) or "/" in repo):
+        details.append(label + ".repo must be a repository name, got " + repo)
+    elif repo is not None and workspaces is not None and repo not in workspaces:
+        details.append(
+            label + " names the repository " + repo + ", which the run does not declare"
+        )
     allowed = _read_paths(declared, "allowedPaths", label, details, allow_empty=False)
     context = _read_paths(declared, "contextPaths", label, details, allow_empty=True)
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    return Ticket(allowed, context, goal_check)
+    return (str(repo), Ticket(allowed, context, goal_check))
 
 
 def derive_steps(
-    plan_text: str, declared: Sequence[Mapping[str, Any]], goal_check: TicketCheck
+    plan_text: str,
+    declared: Sequence[Mapping[str, Any]],
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]] = None,
 ) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
     """Return one step document per step an approved plan declares."""
     parsed = parse_plan_steps(plan_text)
@@ -619,12 +690,14 @@ def derive_steps(
         )
     documents: List[Mapping[str, Any]] = []
     for step, entry in zip(steps, declared):
-        ticket = _derived_ticket(step.number, entry, goal_check)
-        if isinstance(ticket, Failure):
-            return ticket
+        derived = _derived_ticket(step.number, entry, goal_check, workspaces)
+        if isinstance(derived, Failure):
+            return derived
+        repo, ticket = derived
         documents.append(
             derived_step_document(
                 number=step.number,
+                repo=repo,
                 action=step.action,
                 dispatch=step.dispatch,
                 seam=step.seam,
@@ -678,6 +751,7 @@ def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
     check = ticket["check"]
     return ApprovedStep(
         number=document["number"],
+        repo=document["repo"],
         action=document["action"],
         dispatch=document["dispatch"],
         seam=document["seam"],
@@ -692,43 +766,77 @@ def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
 
 
 def _derived_steps(
-    approved_plan_bytes: bytes, declared: Sequence[Mapping[str, Any]], goal_check: TicketCheck
+    approved_plan_bytes: bytes,
+    declared: Sequence[Mapping[str, Any]],
+    goal_check: TicketCheck,
+    workspaces: Optional[Sequence[str]],
 ) -> Union[Pass[Tuple[ApprovedStep, ...]], Failure]:
     """Return the steps the approved plan derives from its own bytes and the declared paths."""
     try:
         plan_text = approved_plan_bytes.decode("utf-8")
     except UnicodeDecodeError:
         return Failure("TICKET_INVALID", "the approved plan is not UTF-8")
-    derived = derive_steps(plan_text, declared, goal_check)
+    derived = derive_steps(plan_text, declared, goal_check, workspaces)
     if isinstance(derived, Failure):
         return derived
     return Pass(tuple(_approved_step(document) for document in derived.value))
 
 
-def _read_workspace(value: Any, identity: RepoIdentity) -> Union[Workspace, Failure]:
-    """Return the workspace a request names, matched against the measured identity."""
-    if not _is_record(value):
-        return Failure("TICKET_INVALID", "workspace must be a JSON object")
+def _read_workspaces(
+    value: Any, identities: Sequence[RepoIdentity]
+) -> Union[Tuple[Workspace, ...], Failure]:
+    """Return the workspaces a request names, read against the measured repository identities."""
+    if not isinstance(value, list):
+        return Failure("TICKET_INVALID", "workspaces must be an array of JSON objects")
+    if value == []:
+        return Failure("TICKET_INVALID", "workspaces must not be empty")
+    measured = {identity.repo: identity for identity in identities}
     details: List[str] = []
-    for key in _unknown_fields(value, WORKSPACE_KEYS):
-        details.append("workspace carries the unknown field: " + key)
-    repo = _read_non_empty_string(value, "repo", "workspace", details)
-    branch = _read_non_empty_string(value, "branch", "workspace", details)
-    base_commit = _read_non_empty_string(value, "baseCommit", "workspace", details)
-    if repo is not None and branch is not None and (repo, branch) != (identity.repo, identity.branch):
-        details.append(
-            "workspace names "
-            + repo
-            + " on "
-            + branch
-            + ", the measured identity is "
-            + identity.repo
-            + " on "
-            + identity.branch
-        )
+    workspaces: List[Workspace] = []
+    declared: List[str] = []
+    for position, row in enumerate(value, start=1):
+        label = "workspaces[" + str(position) + "]"
+        if not _is_record(row):
+            return Failure("TICKET_INVALID", label + " must be a JSON object")
+        for key in _unknown_fields(row, WORKSPACE_KEYS):
+            details.append(label + " carries the unknown field: " + key)
+        repo = _read_non_empty_string(row, "repo", label, details)
+        branch = _read_non_empty_string(row, "branch", label, details)
+        base_commit = _read_non_empty_string(row, "baseCommit", label, details)
+        if repo is not None:
+            if repo in declared:
+                details.append(label + " repeats the repository " + repo)
+                continue
+            declared.append(repo)
+        identity = measured.get(repo) if repo is not None else None
+        if repo is not None and (not is_safe_repository_path(repo) or "/" in repo):
+            details.append(label + ".repo must be a repository name, got " + repo)
+        elif repo is not None and identity is None:
+            details.append(
+                label + " names " + repo + ", which no measured repository carries"
+            )
+        elif identity is not None and branch is not None and branch != identity.branch:
+            details.append(
+                label
+                + " names "
+                + repo
+                + " on "
+                + branch
+                + ", the measured identity is "
+                + identity.repo
+                + " on "
+                + identity.branch
+            )
+        if repo is not None and branch is not None and base_commit is not None:
+            workspaces.append(Workspace(repo, branch, base_commit))
+    for identity in identities:
+        if identity.repo not in declared:
+            details.append(
+                "the measured repository " + identity.repo + " is declared by no workspace"
+            )
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    return Workspace(repo, branch, base_commit)
+    return tuple(workspaces)
 
 
 def _read_plan_questions(value: Any) -> Union[Tuple[str, ...], Failure]:
@@ -804,6 +912,8 @@ def _contain_sealed_steps(
             contained.code or "TICKET_OUTSIDE_GOAL",
             "step "
             + str(step.number)
+            + " of repository "
+            + step.repo
             + " is not contained by the goal: "
             + str(contained.reason)
             + blamed,
@@ -812,7 +922,10 @@ def _contain_sealed_steps(
 
 
 def parse_run_request(
-    raw: str, approved_plan_bytes: bytes, goal_bytes: bytes, identity: RepoIdentity
+    raw: str,
+    approved_plan_bytes: bytes,
+    goal_bytes: bytes,
+    identities: Tuple[RepoIdentity, ...],
 ) -> Pass[RunRequest] | Failure:
     """Return the run request an artifact declares, or the rejection that refuses it."""
     try:
@@ -841,9 +954,9 @@ def parse_run_request(
     declared = _read_declared_steps(parsed.get("steps"))
     if isinstance(declared, Failure):
         return declared
-    workspace = _read_workspace(parsed.get("workspace"), identity)
-    if isinstance(workspace, Failure):
-        return workspace
+    workspaces = _read_workspaces(parsed.get("workspaces"), identities)
+    if isinstance(workspaces, Failure):
+        return workspaces
     questions = _read_plan_questions(parsed.get("planQuestions"))
     if isinstance(questions, Failure):
         return questions
@@ -859,14 +972,21 @@ def parse_run_request(
     goal = _goal_of(goal_bytes)
     if isinstance(goal, Failure):
         return goal
-    steps = _derived_steps(approved_plan_bytes, declared, goal.check)
+    steps = _derived_steps(
+        approved_plan_bytes,
+        declared,
+        goal.check,
+        tuple(workspace.repo for workspace in workspaces),
+    )
     if isinstance(steps, Failure):
         return steps
     outside = _contain_sealed_steps(steps.value, goal)
     if outside is not None:
         return outside
     return Pass(
-        RunRequest(SCHEMA_VERSION, run_id, plan, steps.value, workspace, questions, operations, resolved)
+        RunRequest(
+            SCHEMA_VERSION, run_id, plan, steps.value, workspaces, questions, operations, resolved
+        )
     )
 
 

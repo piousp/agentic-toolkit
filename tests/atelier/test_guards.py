@@ -12,9 +12,17 @@ from atelier.test_workflow import (
     baseline_of,
     change,
     document_of,
+    intent_step,
     open_plan,
+    open_repository_plan,
     printed_code,
+    read_json,
+    refactor_pair_committed,
+    refactor_pair_manifest,
+    refactor_pair_selected,
+    staged_refactor_plan,
     staged_report,
+    write_json,
 )
 
 kernel = script("atelier_kernel")
@@ -702,3 +710,249 @@ def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_p
     assert document["attempt"]["tree"]["paths"] == ["src/one.py"], (
         "T43: the union guard sealed " + repr(document["attempt"]["tree"])
     )
+
+
+def test_the_guard_measures_each_repository_against_the_union_of_the_paths_its_sealed_steps_declare_there(
+    run, tmp_path
+):
+    """atelier guards T14: each repository is measured against the union of the paths its steps declare"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T14: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T14: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T14: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+
+    # Each repository changes a path its own sealed step declares.
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-b"], "lib"), "y.py", "def y():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, (
+        "T14: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T14: the guard left " + repr(document["state"])
+    trees = document["attempt"].get("trees")
+    assert isinstance(trees, dict), "T14: the attempt sealed " + repr(trees)
+    assert sorted(trees) == ["repo-a", "repo-b"], (
+        "T14: the attempt sealed one tree per " + repr(sorted(trees))
+    )
+    assert trees["repo-a"]["paths"] == ["src/x.py"], (
+        "T14: the tree of repo-a measured " + repr(trees["repo-a"])
+    )
+    assert trees["repo-b"]["paths"] == ["lib/y.py"], (
+        "T14: the tree of repo-b measured " + repr(trees["repo-b"])
+    )
+
+
+def test_the_refactor_manifest_is_refused_naming_the_repository_that_stands_at_another_base(
+    run, tmp_path
+):
+    """atelier guards T7: the refactor manifest is measured against every declared repository"""
+    ctx = refactor_pair_committed(run, str(tmp_path))
+    refactor_pair_selected(run, ctx)
+    manifest = refactor_pair_manifest(ctx, [intent_step(1, ("lib",), repo="repo-b")])
+    staged = read_json(manifest)
+    staged["workspaces"][1]["baseCommit"] = ctx["heads"]["repo-b"]
+    write_json(manifest, staged)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T7: the refactor plan over another base exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "WORKSPACE_MISMATCH", (
+        "T7: the refactor plan over another base carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T7: the refused refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T7: the refused refactor plan left the run in " + repr(document["state"])
+    )
+
+
+def test_a_change_in_a_repository_outside_its_declared_paths_is_refused_with_diff_outside_paths(
+    run, tmp_path
+):
+    """atelier guards T15: a change outside the paths its repository declares is refused by name"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T15: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T15: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T15: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+
+    # repo-a changes a path it declares and repo-b changes one no step of repo-b declares.
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "other"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-b"], "other"), "z.py", "def z():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 1, (
+        "T15: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T15: the guard carries " + repr(receipt["code"])
+    )
+    assert receipt["paths"] == ["other/z.py"], (
+        "T15: the guard blames " + repr(receipt["paths"])
+    )
+    entries = [
+        entry
+        for entry in receipt["guard"]["checks"]
+        if entry["detail"].startswith("repo-b: ")
+    ]
+    assert len(entries) == 1, (
+        "T15: the guard records " + repr(receipt["guard"]["checks"])
+    )
+    assert "other/z.py" in entries[0]["detail"], (
+        "T15: the entry of repo-b is " + repr(entries[0])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T15: the refused guard left " + repr(document["state"])
+    )
+    assert [row["number"] for row in document["attempt"]["steps"]] == [1, 2], (
+        "T15: the refused guard left the attempt sealing " + repr(document["attempt"]["steps"])
+    )
+
+
+def test_the_approved_check_runs_once_in_each_repository_the_attempt_touches(run, tmp_path):
+    """atelier guards T16: the approved check runs once in each repository of the attempt"""
+    base = str(tmp_path)
+    marker = os.path.join(base, "check-cwds.txt")
+    check_argv = (
+        "python3",
+        "-c",
+        "import os; open("
+        + repr(marker)
+        + ", 'a', encoding='utf-8').write(os.getcwd() + '\\n')",
+    )
+    ctx = open_repository_plan(
+        run,
+        base,
+        check_argv,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T16: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T16: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T16: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+
+    # Each repository changes a path its own sealed step declares.
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-b"], "lib"), "y.py", "def y():\n    return 1\n")
+    with open(marker, encoding="utf-8") as handle:
+        baseline_lines = handle.read().splitlines()
+    assert sorted(baseline_lines) == sorted(
+        os.path.realpath(directory) for directory in ctx["repos"].values()
+    ), "T16: the baseline recorded " + repr(baseline_lines)
+    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    assert status == 0, (
+        "T16: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    with open(marker, encoding="utf-8") as handle:
+        guard_lines = handle.read().splitlines()
+    assert guard_lines == baseline_lines + baseline_lines, (
+        "T16: the guard recorded " + repr(guard_lines) + " after " + repr(baseline_lines)
+    )
+    for name, directory in ctx["repos"].items():
+        assert guard_lines.count(os.path.realpath(directory)) == 2, (
+            "T16: the check ran "
+            + str(guard_lines.count(os.path.realpath(directory)))
+            + " time(s) in "
+            + name
+        )

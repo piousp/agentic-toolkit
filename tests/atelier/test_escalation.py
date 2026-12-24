@@ -96,7 +96,7 @@ def request_document(
 ):
     """The run request the escalation cases seal: one approved plan bound to one goal, one step and one workspace."""
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "runId": run_id,
         "approvedPlan": {
             "sha256": plan_sha256,
@@ -104,11 +104,12 @@ def request_document(
         },
         "steps": [
             {
+                "repo": "repo",
                 "allowedPaths": list(allowed),
                 "contextPaths": list(context),
             }
         ],
-        "workspace": {"repo": "repo", "branch": "run-branch", "baseCommit": head},
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
         "planQuestions": list(questions),
         "operations": [dict(operation) for operation in operations],
     }
@@ -199,6 +200,107 @@ def open_run(
     ctx = {"base": directory, "repo": repo, "run": run_dir, "head": head, "plan": plan_path}
     if coverage:
         coverage_of(run, ctx)
+    return ctx
+
+
+def pair_repository(directory, name, branch, files):
+    """One repository the pair declares: its directory on its own branch, its files and the base head it carries."""
+    repo = os.path.join(directory, name)
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", branch)
+    with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the base of " + name + "\n")
+    for path, content in files.items():
+        target = os.path.join(repo, path)
+        if os.path.dirname(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+    return repo, git(repo, "rev-parse", "HEAD")
+
+
+def open_pair_run(
+    run,
+    monkeypatch,
+    base,
+    name,
+    files_a,
+    files_b,
+    questions=("Q-1",),
+    area=("src", "lib"),
+    allowed=("src", "lib"),
+    first_bytes=200000,
+    second_bytes=2000000,
+):
+    """Two repositories on their run branches, an approved one-step plan and the plan questions the run declares."""
+    monkeypatch.setenv("ATELIER_DECISION_STATE_BYTES", str(first_bytes))
+    monkeypatch.setenv("ATELIER_DECISION_STATE_BYTES_SECOND", str(second_bytes))
+    directory = os.path.join(base, name)
+    os.makedirs(directory)
+    repo_a, head_a = pair_repository(directory, "repo-a", "run-a", files_a)
+    repo_b, head_b = pair_repository(directory, "repo-b", "run-b", files_b)
+    plan = read_bytes(fixture("plan.txt"))
+    plan_path = os.path.join(directory, "approved-plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    goal = goal_bytes(area)
+    goal_path = os.path.join(directory, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    manifest = {
+        "schemaVersion": 4,
+        "runId": "run-escalation-pair",
+        "approvedPlan": {
+            "sha256": hashlib.sha256(plan).hexdigest(),
+            "goalSha256": hashlib.sha256(goal).hexdigest(),
+        },
+        "steps": [{"repo": "repo-a", "allowedPaths": list(allowed), "contextPaths": []}],
+        "workspaces": [
+            {"repo": "repo-a", "branch": "run-a", "baseCommit": head_a},
+            {"repo": "repo-b", "branch": "run-b", "baseCommit": head_b},
+        ],
+        "planQuestions": list(questions),
+        "operations": [],
+    }
+    request_path = os.path.join(directory, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(directory, "run")
+    os.makedirs(run_dir)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo_a,
+        "--repo",
+        repo_b,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "the pair run could not be opened: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    ctx = {
+        "base": directory,
+        "run": run_dir,
+        "repos": {"repo-a": repo_a, "repo-b": repo_b},
+        "heads": {"repo-a": head_a, "repo-b": head_b},
+        "plan": plan_path,
+    }
+    coverage_of(run, ctx)
     return ctx
 
 
@@ -1038,6 +1140,101 @@ def test_the_plan_questions_form_one_batch_before_implementing_and_never_leave_t
     )
 
 
+def test_a_plan_batch_closes_on_a_run_of_several_repositories(run, tmp_path, monkeypatch):
+    """atelier escalation T1: the batch of plan questions closes over the declared repositories"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = open_pair_run(
+        run,
+        monkeypatch,
+        base,
+        "plan-pair",
+        {"src/x.py": "def x():\n    return 1\n"},
+        {"lib/y.py": "def y():\n    return 2\n"},
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T1: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("escalation-plan-first.json"),
+        request_id="P-1",
+    )
+    assert status == 0, (
+        "T1: the batch exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    decision = document_of(ctx["run"])["planDecision"]
+    assert decision["closed"] is True, "T1: the batch reads " + repr(decision["closed"])
+    projection = decision["escalation"]["projections"][0]
+    evidence = json.loads(projection["state"])["metadata"]["evidence"]
+    assert evidence["repositories"] == [
+        {
+            "repo": "repo-a",
+            "branch": "run-a",
+            "head": ctx["heads"]["repo-a"],
+            "baseCommit": ctx["heads"]["repo-a"],
+        },
+        {
+            "repo": "repo-b",
+            "branch": "run-b",
+            "head": ctx["heads"]["repo-b"],
+            "baseCommit": ctx["heads"]["repo-b"],
+        },
+    ], "T1: the batch evidence reads " + repr(evidence)
+    asked = projection["questions"]["Q-1"]["instructions"]
+    assert asked == (
+        "Q-1: resolve the plan question the run declared before implementation. paths an "
+        "answer may choose: src, lib. repo-a on run-a, base "
+        + ctx["heads"]["repo-a"]
+        + "; repo-b on run-b, base "
+        + ctx["heads"]["repo-b"]
+        + "."
+    ), "T1: the batch question reads " + repr(asked)
+
+
+def test_the_plan_batch_reads_the_approved_area_of_every_declared_repository(
+    run, tmp_path, monkeypatch
+):
+    """atelier escalation T2: the batch evidence is each repository's own files"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    ctx = open_pair_run(
+        run,
+        monkeypatch,
+        base,
+        "plan-pair-area",
+        {"src/x.py": "def x():\n    return 1\n"},
+        {"lib/y.py": "def y():\n    return 2\n"},
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T2: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("escalation-plan-first.json"),
+        request_id="P-1",
+    )
+    assert status == 0, (
+        "T2: the batch exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    projection = document_of(ctx["run"])["planDecision"]["escalation"]["projections"][0]
+    assert projection["includedFiles"] == ["repo-a/src/x.py", "repo-b/lib/y.py"], (
+        "T2: the batch evidence reads " + repr(projection["includedFiles"])
+    )
+
+
 def test_a_second_pass_over_evidence_that_cannot_grow_is_still_asked(
     run, tmp_path, monkeypatch
 ):
@@ -1641,10 +1838,12 @@ def test_the_plan_question_carries_the_area_the_branch_the_base_and_the_step_and
             + "\n```\n"
         ),
         "goalText": goal_bytes(("src",)).decode("utf-8"),
-        "request": {"steps": [{"allowedPaths": ["src"], "contextPaths": []}] * 3},
+        "request": {
+            "steps": [{"repo": "repo", "allowedPaths": ["src"], "contextPaths": []}] * 3
+        },
         "attempt": {"steps": [{"number": 3}]},
-        "repo": {"branch": "run-branch", "head": "1" * 40},
-        "workspace": {"baseCommit": BASE},
+        "repos": [{"name": "repo", "branch": "run-branch", "head": "1" * 40}],
+        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": BASE}],
     }
 
     asked = machine.plan_question("Q-1", document, ("src",))

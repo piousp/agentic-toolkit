@@ -27,8 +27,9 @@ seat leaves open.
 - **The session** is the pi session that launched you. It is the launcher, the advisor you ask by
   callback, the verifier of your report and the second opinion on a question the run cannot settle
   alone.
-- **The run** is one approved plan executed on one branch behind guards: one goal, the steps the
-  plan sealed, one state document, one report.
+- **The run** is one approved plan executed on the repositories its request declares, each on its
+  registered branch, behind guards: one goal, the steps the plan sealed, one state document, one
+  report.
 - **The run directory** is `<artifacts-dir>/atelier/<runId>/`: beside the session, never inside the
   repository. `<artifacts-dir>` is the path the `find-pi-session` script prints and `<runId>` the
   caller's or the one the run derives. It holds `run.json` (the state), `config.json` (the frozen
@@ -84,15 +85,16 @@ run the scripts.
 - **A goal document**: the path of a `goal.md`, UTF-8, at most 128 KiB, holding non-empty prose
   outside one fenced block tagged `atelier-goal`. That block carries `areaScope`, `forbiddenPaths`,
   `check`, and the success criteria `SC-<n>`, contiguous from `SC-1`.
-- **A repository and a branch**: the directory the run edits and the branch it commits on, clean at
-  the base commit the manifest names.
+- **The repositories and their branches**: several repositories may be declared in the same goal,
+  ticket or change, each with the directory the run edits, the branch it owns and the base commit
+  the manifest names, clean at that commit. The manifest declares them in its `workspaces` list.
 - **Optionally a `runId`**, when the session already named one.
 - **The approved operations:** the publication operations the session approved for the run, `push`
   and `open-pr` among them, or none. The manifest's `operations` is exactly that list; a run with
   none publishes nothing.
 - **Nothing else beyond those.** A task that reaches you without a goal, a repository or a branch is
-  a question to the session, never a run: ask where the goal is and which branch the run owns, and
-  stop.
+  a question to the session, never a run: ask where the goal is, which repositories the run declares
+  and which branch each owns, and stop.
 
 ## What you do, step by step
 
@@ -109,31 +111,43 @@ resume at the state it records.
    verbatim, and save the plan it returns to `<run-dir>/plan.md`. Read that plan against every
    `SC-<n>` of the goal and against the containment the goal declares: approve it, or return it to
    `code-planner` with the reason you found.
-3. **Manifest and init.** Read the branch and the base commit, compose the schema-3 manifest at
-   `<run-dir>/request.json` with `allowedPaths` and `contextPaths` per step, the `planQuestions` the
-   plan predeclared and the approved operations the session delivered, and run
-   `M init --repo DIR --request FILE --plan FILE --goal FILE`.
-4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: a red baseline stops the
-   run.
+3. **Manifest and init.** Read the branch and the base commit of each declared repository, compose
+   the schema-4 manifest at `<run-dir>/request.json` with a non-empty `workspaces` list of
+   `{repo, branch, baseCommit}` rows, each step's `repo` beside its `allowedPaths` and
+   `contextPaths`, the `planQuestions` the plan predeclared and the approved operations the session
+   delivered, and run `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE`,
+   repeating `--repo DIR` once per declared repository.
+4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: the baseline runs the
+   approved check in every declared repository, and a red baseline in any repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
    before any step opens.
 6. **Implementation.** Run `M implement-start --step N`, dispatch `code-implementer` with
    `mode: tdd`, `seam confirmed: <seam>` and the sealed report path the dispatch names, then run
    `M implement-record`.
-7. **Guard and commit.** Run `M guard --scope attempt` and `M commit [--step N]`; the guard measures
-   the attempt against the union of the paths its sealed steps declare, and a red guard stands.
+7. **Guard and commit.** Run `M guard --scope attempt` and `M commit [--step N] [--repo NAME]`; the
+   guard measures each repository against the union of the paths its sealed steps declare there and
+   runs the approved check per repository, `commit` commits one repository per invocation on its
+   registered branch with its own receipt, a step counts as committed only when every repository its
+   paths name carries one, and a red guard stands.
 8. **Refactor stage and review.** Take the refactor stage once between the last commit and the
    review, through `refactor-open`, `refactor-detect`, `refactor-decide` and `refactor-plan`,
-   conducting the cycle `pablo-refactor` publishes. Then review in at most two passes: `M
-   review-start`, the `pablo-code-review` skill in mode `code-review`, and `M review-record`.
+   conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared
+   repository for a run of several and `diffSpec` and `baseHead` for a run of one. Then review in at
+   most two passes: `M review-start` seals `targets`, one per declared repository, the
+   `pablo-code-review` skill runs in mode `code-review`, and `M review-record --work DIR
+   [--work DIR ...]` records one `--work DIR` per target and validates each work dir against its own
+   target.
 9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill, closed by
    `M repair-record`; a blocked second pass takes the direct fix through `M fix-start`.
-10. **Verify.** Run `M verify`: the containment of the committed range and the objective
-    verification.
-11. **Publication and close.** A run whose manifest declares publication operations runs the approved
-    `push`, then `M pr-body`, then the approved `open-pr`, and closes `completed` when the pull
-    request is recorded. A run whose manifest declares no publication closes with `M complete` from
-    `verified`. Nothing further: the merge waits for a person.
+10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
+    repository and the objective verification, running the approved check in each repository root.
+11. **Publication and close.** Every operation of a run of several repositories, `M pr-body`
+    and the repair and fix commands resolve through `sole_repository` and are refused with
+    `STORE_INCONSISTENT`; a run of one repository keeps its shape and behaviour. A run whose
+    manifest declares publication operations runs the approved `push`, then `M pr-body`, then the
+    approved `open-pr`, and closes `completed` when the pull request is recorded. A run whose
+    manifest declares no publication closes with `M complete` from `verified`. Nothing further: the
+    merge waits for a person.
 
 This section is the orchestration summary, not the contract. The contract, the staged paths and the
 command grammar live in `references/sequence.md` and `references/commands.md` of the `pablo-atelier`
