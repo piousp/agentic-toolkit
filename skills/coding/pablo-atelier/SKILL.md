@@ -1,7 +1,7 @@
 ---
 name: pablo-atelier
 description: >-
-  Runbook of the atelier run: schema-3 manifest, sealed staging paths, command
+  Runbook of the atelier run: schema-4 manifest, sealed staging paths, command
   grammar of the five scripts, coverage and plan-question passes, step guard and
   commit, refactor stage, two-pass review, repair cycle, direct fix, publication
   operations and the fail-closed refusal table. Use when a run must be opened,

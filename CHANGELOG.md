@@ -7,6 +7,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `agents/general/atelier-master/AGENT.md`: the agent that coordinates one atelier run in place of the session, dispatching code-planner for the plan, approving it, composing the schema-3 manifest, running every command of the run, dispatching every agent and settling the discrepancies and the `Unverified` rows, with a callback to the session and one run report.
+- `docs/roadmap/README.md`, `docs/roadmap/parallelism.md`, `docs/roadmap/atelier-multi-repo.md`, `docs/roadmap/atelier-backlog.md`, `docs/roadmap/pablo-retro.md`: the atelier roadmap directory records the pending parallelism work, the limits and findings of the multi-repository run, the items earlier sessions left open and the `pablo-retro` scope.
 
 ### Changed
 
@@ -41,6 +42,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `skills/coding/pablo-atelier/references/`, `tests/atelier/test_artifact.py`, `CHANGELOG.md`: the runbook, its guide and its references state that every operation of a run of several repositories, `pr-body` and the repair and fix commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`, replacing the wording that named only publication operations, and T12 pins the sentence in all five documents.
 - `agents/general/atelier-master/AGENT.md`, `tests/atelier/test_artifact.py`, `CHANGELOG.md`: the coordinator agent states that every operation of a run of several repositories, `pr-body` and the repair and fix commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`, replacing the wording that named only publication operations and keeping its frontmatter summary, and T13 pins the sentence.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`, `CHANGELOG.md`: the request fingerprint of `review-record` folds every work dir of the single-repository branch as the several-repository branch already does, so a corrected retry under the same request id is refused `REQUEST_ID_CONFLICT` instead of replaying the stale work-dir count refusal, and T318 pins it.
+- `skills/coding/pablo-atelier/SKILL.md`: the frontmatter description names the schema-4 manifest instead of the retired schema-3 one after the rebase onto main.
 
 ## 2026-12-22
 
