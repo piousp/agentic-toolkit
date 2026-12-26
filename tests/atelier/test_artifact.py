@@ -1579,6 +1579,15 @@ ATELIER_MASTER_TOOLS = (
 )
 ATELIER_PUBLICATION_ORDER = ("verify", "push", "pr-body", "open-pr")
 ATELIER_NO_PUBLICATION_CLOSE = "declares no publication closes with `M complete` from `verified`"
+ATELIER_TASK_CLASSES = (
+    "state reading and script runs",
+    "plan approval",
+    "dispatch",
+    "decision settlement",
+    "report",
+)
+ATELIER_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+ATELIER_THINKING_HEADER = "| task | thinking |"
 
 
 def atelier_master_text():
@@ -1612,7 +1621,6 @@ def test_the_atelier_master_declares_the_full_tool_set_and_no_capability_overrid
         ("systemPromptMode", "replace"),
         ("inheritProjectContext", "false"),
         ("inheritSkills", "true"),
-        ("thinking", "medium"),
     ):
         assert fields.get(name) == value, (
             "T1: the frontmatter carries " + name + " = " + repr(fields.get(name))
@@ -1649,6 +1657,143 @@ def test_the_atelier_master_asks_its_launcher_by_callback():
     body = flat(atelier_master_text())
     for needle in ("subagent_callback", "timeoutMs: 600000"):
         assert needle in body, "T4: the agent does not carry " + repr(needle)
+
+
+def thinking_rows(text):
+    """The cells of each row of the thinking table of the agent, or [] without one."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if line.strip() != ATELIER_THINKING_HEADER:
+            continue
+        rows = []
+        for candidate in lines[index + 2:]:
+            if not candidate.strip().startswith("|"):
+                break
+            rows.append([cell.strip() for cell in candidate.strip().strip("|").split("|")])
+        return rows
+    return []
+
+
+def thinking_row_task(line):
+    """The task cell of a two-cell row of the thinking table of `line`, or None without one."""
+    if not line.startswith("| "):
+        return None
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    return cells[0] if len(cells) == 2 else None
+
+
+def rewrite_thinking_row(text, task, level):
+    """The text of the agent with the thinking row of `task` rewritten to `level`."""
+    rows = []
+    for line in text.split("\n"):
+        if thinking_row_task(line) == task:
+            rows.append("| " + task + " | " + level + " |" if level else "| " + task + " |")
+        else:
+            rows.append(line)
+    return "\n".join(rows)
+
+
+def without_thinking_row(text, task):
+    """The text of the agent without the thinking row of `task`."""
+    return "\n".join(
+        line for line in text.split("\n") if thinking_row_task(line) != task
+    )
+
+
+def thinking_table_problems(text):
+    """One line per way the thinking table of the agent fails to give each task its level."""
+    problems = []
+    fields, error = check_repo_module().parse_frontmatter(text)
+    if error is not None or not isinstance(fields, dict):
+        problems.append("the frontmatter does not parse: " + str(error))
+    elif "thinking" in fields:
+        problems.append(
+            "the frontmatter carries the uniform thinking " + repr(fields.get("thinking"))
+        )
+    rows = thinking_rows(text)
+    if not rows:
+        problems.append("the agent carries no " + repr(ATELIER_THINKING_HEADER) + " table")
+    tasks = []
+    for cells in rows:
+        if len(cells) != 2:
+            problems.append("the table row " + repr(cells) + " is not one task and one level")
+            continue
+        task, level = cells
+        tasks.append(task)
+        if task not in ATELIER_TASK_CLASSES:
+            problems.append(
+                "the table declares the task " + repr(task) + " outside the task classes"
+            )
+        elif level not in ATELIER_THINKING_LEVELS:
+            problems.append(
+                "the task "
+                + repr(task)
+                + " declares the thinking "
+                + repr(level)
+                + " outside the closed set "
+                + repr(list(ATELIER_THINKING_LEVELS))
+            )
+    for task in ATELIER_TASK_CLASSES:
+        if task not in tasks:
+            problems.append("the table gives no thinking level to the task " + repr(task))
+    return problems
+
+
+def test_the_atelier_master_declares_a_thinking_level_per_task():
+    """atelier artifact T28: the atelier-master declares a thinking level per task"""
+    text = atelier_master_text()
+    problems = thinking_table_problems(text)
+    assert not problems, "\n".join("T28: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the uniform frontmatter thinking restored",
+            text.replace(
+                "systemPromptMode: replace", "systemPromptMode: replace\nthinking: medium", 1
+            ),
+        ),
+        (
+            "a task left without a level",
+            rewrite_thinking_row(text, "report", ""),
+        ),
+        (
+            "a level outside the closed set",
+            rewrite_thinking_row(text, "dispatch", "unlimited"),
+        ),
+        (
+            "a task class dropped from the table",
+            without_thinking_row(text, "plan approval"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T28: the mutant " + label + " changes nothing"
+        assert thinking_table_problems(mutated), "T28: the check stays green with " + label
+
+
+def thinking_levels(text):
+    """The thinking level of each row of the thinking table of the agent."""
+    return [cells[1] for cells in thinking_rows(text) if len(cells) == 2]
+
+
+def uniform_thinking_problems(text):
+    """One line per way the thinking table of the agent gives the same level to every task."""
+    levels = set(thinking_levels(text))
+    if len(levels) < 2:
+        return ["the thinking table declares " + repr(sorted(levels)) + " for every task"]
+    return []
+
+
+def test_the_task_thinking_levels_of_the_atelier_master_are_not_uniform():
+    """atelier artifact T29: the per-task thinking levels are not uniform"""
+    text = atelier_master_text()
+    problems = uniform_thinking_problems(text)
+    assert not problems, "\n".join("T29: " + problem for problem in problems)
+
+    uniform = text
+    for task in ATELIER_TASK_CLASSES:
+        uniform = rewrite_thinking_row(uniform, task, "medium")
+    assert uniform != text, "T29: the mutant of a uniform table changes nothing"
+    assert uniform_thinking_problems(uniform), "T29: the check stays green with a uniform table"
 
 
 def publication_order_problems(text):

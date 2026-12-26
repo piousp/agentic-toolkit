@@ -68,6 +68,11 @@ recommendation. The run consumes them as given: it asks nothing about them and s
 so a caller that wants another option replaces it before the plan is handed over and the new bytes
 are a plan the coverage question decides again.
 
+`atelier-master` carries no uniform `thinking` in its frontmatter: its `AGENT.md` publishes a
+task → thinking table with one level per task class, and the launcher applies the level of the task
+it hands the agent, per dispatch; [references/sequence.md](references/sequence.md) publishes the
+closed set of levels.
+
 ## The run
 
 The document is created once, at `init`, and every later command reads it whole, checks it, decides,

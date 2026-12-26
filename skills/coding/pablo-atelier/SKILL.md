@@ -52,6 +52,9 @@ request.
 - `skill:pablo-code-review` runs the review round in mode `code-review`.
 - Unmodified agents: `code-planner` (the plan and the repair plan), `code-implementer` (each step,
   `mode: tdd` or `mode: refactor`), `analyst` (an open question).
+- `atelier-master` carries no uniform `thinking` in its frontmatter: its task → thinking table gives
+  each task class its level and the launcher applies that level per dispatch, as
+  [references/sequence.md](references/sequence.md) states.
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
 - The entry contract: the session produces `goal.md` with the user and hands over that goal file,
   the repositories with their branches and base commits and the run's approved operations

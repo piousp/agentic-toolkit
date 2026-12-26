@@ -45,6 +45,14 @@ default, so a run that declares plan questions or an operation still needs them 
 decision command, and a saved response in `--response-file` needs none of them. Read
 [configuration.md](configuration.md) before setting any value.
 
+`atelier-master` declares no uniform `thinking` in its frontmatter:
+`agents/general/atelier-master/AGENT.md` publishes a task → thinking table with one row per task
+class of a run — state reading and script runs, plan approval, dispatch, decision settlement and the
+report — and each row carries one level of the closed set `off`, `minimal`, `low`, `medium`,
+`high`, `xhigh` and `max`, never one level for every task. The launcher applies the level of the
+task it hands the agent, per dispatch, and no dispatch overrides the thinking of the agent it
+dispatches.
+
 The closed options the planners return are consumed as given: the `O<n>` options a plan
 carries arrive resolved on their recommendation, the run asks nothing about them, and it
 seals the plan whole as the bytes it hashed. When `atelier-master` wants another option it
