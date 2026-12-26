@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from atelier.helpers import FIXTURES, SCRIPTS, script
+from atelier.helpers import FIXTURES, SCRIPTS, script, staged_plan
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
 from support.paths import ROOT
 
@@ -29,12 +29,12 @@ CATALOG_SKILLS = ("pablo-atelier", "pablo-refactor")
 CHANGELOG_SELF = "CHANGELOG.md"
 REFACTOR_NEEDLES = (
     "refactor-open",
-    "refactor-detect",
+    "candidates.json",
     "refactor-decide",
     "refactor-plan",
-    "fix-start",
+    "staging/fix/manifest.json",
     "ATELIER_DECISION_THRESHOLD_REFACTOR",
-    "## blocking findings",
+    "## Findings",
     "the direct fix",
 )
 RETIRED_PROHIBITIONS = (
@@ -71,7 +71,7 @@ MULTI_REPO_RETIRED = (
 )
 MULTI_REPO_FLAGS = (
     ("init", ("--repo DIR", "[--repo DIR ...]")),
-    ("commit", ("--repo NAME",)),
+    ("step-close", ("--step N",)),
     ("review-record", ("--work DIR", "[--work DIR ...]")),
 )
 UNDOCUMENTED = "t60-synthetic-command"
@@ -427,6 +427,82 @@ def operation_vocabulary_problems(documents):
     return problems
 
 
+SINGLE_RULE_HOMES = (
+    (
+        "the operation vocabulary refused over several repositories",
+        "`sole_repository`",
+        "references/refusals.md",
+        ("SKILL.md", "README.md", "references/commands.md", "references/sequence.md"),
+    ),
+    (
+        "the shape of a workspaces entry",
+        "`{repo, branch, baseCommit}`",
+        "references/commands.md",
+        ("SKILL.md", "README.md", "references/sequence.md"),
+    ),
+    (
+        "a committed step of several repositories",
+        "counts as committed only when every repository its paths name carries",
+        "references/sequence.md",
+        ("SKILL.md", "README.md"),
+    ),
+)
+OPERATION_VOCABULARY_RULE = "the operation vocabulary refused over several repositories"
+
+
+def rule_row(rule):
+    """The row of `SINGLE_RULE_HOMES` that names `rule`."""
+    for row in SINGLE_RULE_HOMES:
+        if row[0] == rule:
+            return row
+    raise AssertionError("no rule row names " + repr(rule))
+
+
+def skill_documents():
+    """The text of every published document of the skill, keyed by its path inside the skill directory."""
+    names = ["SKILL.md", "README.md"]
+    names += sorted(
+        os.path.relpath(path, str(SKILL)).replace(os.sep, "/")
+        for path in glob.glob(os.path.join(str(SKILL), "references", "*.md"))
+    )
+    return {name: text_of(os.path.join(str(SKILL), name)) for name in names}
+
+
+def rule_home_link(name, home):
+    """The markdown link target a document at `name` writes to reach the rule document `home`."""
+    return "](" + os.path.relpath(home, os.path.dirname(name) or ".") + ")"
+
+
+def single_rule_home_problems(documents):
+    """One line per way a script-imposed rule loses its one home among the skill documents."""
+    problems = []
+    for rule, needle, home, linked in SINGLE_RULE_HOMES:
+        houses = sorted(name for name, text in documents.items() if needle in flat(text))
+        if houses != [home]:
+            problems.append(
+                rule + " is stated in " + repr(houses) + " instead of only " + repr(home)
+            )
+        for name in linked:
+            if rule_home_link(name, home) not in flat(documents[name]):
+                problems.append(name + " links no " + home + " for " + rule)
+    return problems
+
+
+def operation_vocabulary_home_problems(documents):
+    """One line per way a runbook document fails to leave the operation vocabulary in its one home."""
+    _, _, home, linked = rule_row(OPERATION_VOCABULARY_RULE)
+    problems = operation_vocabulary_problems({home: documents[home]})
+    for name in linked:
+        for part in sentences(documents[name]):
+            if operation_vocabulary_sentence(part):
+                problems.append(
+                    name + " restates the operation vocabulary instead of linking " + home + ": " + part
+                )
+            if publication_only_sentence(part):
+                problems.append(name + " still refuses only a publication operation: " + part)
+    return problems
+
+
 def command_cell(text, name):
     """The command cell of the table row of the subcommand `name`, or None without one."""
     for line in text.split("\n"):
@@ -591,7 +667,9 @@ def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
 
 
 def machine_init(run, run_dir, repo, request_path, plan_path):
-    """Run one init of a configuration case and return its exit code and the two streams it wrote."""
+    """Run one init of a configuration case over the plan staged in its run directory."""
+    with open(plan_path, "rb") as handle:
+        plan = handle.read()
     return machine_run(
         run,
         run_dir,
@@ -601,7 +679,7 @@ def machine_init(run, run_dir, repo, request_path, plan_path):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         os.path.join(os.path.dirname(request_path), GOAL_NAME),
         "--request-id",
@@ -699,18 +777,14 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "baseline",
         "plan-decide",
         "implement-start",
-        "implement-record",
-        "guard --scope attempt",
+        "step-close",
         "refactor-open",
-        "refactor-detect",
         "refactor-decide",
         "refactor-plan",
         "review-start",
         "review-record",
         "repair-open",
         "repair-start",
-        "repair-record",
-        "fix-start",
         "verify",
         "complete",
         "operation-open",
@@ -727,9 +801,10 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "ATELIER_DECISION_STATE_BYTES_SECOND",
         "ATELIER_DECISION_TIMEOUT_SECONDS",
         "so a run that declares plan questions or an operation still needs them before the",
-        "final verification 4 KiB, verdict 1 KiB",
-        "pending 2 KiB",
-        "## blocking findings",
+        "the steps and the criteria 8 KiB each, the findings 4 KiB and the verdict 1 KiB",
+        "## Findings",
+        "## What this change does",
+        "## Success criteria",
         "ANALYST_ROUND_PENDING",
         "and never a byte of its two streams",
         "config.json",
@@ -993,38 +1068,85 @@ def test_the_runbook_states_the_multi_repository_contract_of_a_run():
 
 
 def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_resolves_through_sole_repository():
-    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories"""
+    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories in one home the other documents link"""
     documents = {
         name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
     }
-    problems = operation_vocabulary_problems(documents)
+    problems = operation_vocabulary_home_problems(documents)
     assert not problems, "\n".join("T12: " + problem for problem in problems)
 
     commands_text = documents["references/commands.md"]
+    refusals_text = documents["references/refusals.md"]
     mutants = (
         (
-            "the publication-only refusal restored",
+            "the publication-only refusal restored on a document that links the rule",
             {
                 **documents,
-                "SKILL.md": documents["SKILL.md"]
+                "references/commands.md": commands_text
                 + "\nPublication operations, `M pr-body` and the repair and fix commands resolve"
                 + " through `sole_repository` and refuse a run of several repositories with"
                 + " `STORE_INCONSISTENT`.\n",
             },
         ),
         (
-            "the whole operation vocabulary unresolvable",
+            "the home loses the operation vocabulary",
             {
                 **documents,
-                "references/commands.md": commands_text.replace(
-                    "`sole_repository`", "`sole_workspace`"
+                "references/refusals.md": refusals_text.replace(
+                    "Every operation of a run of several repositories,",
+                    "A run of several repositories and every kind of operation",
                 ),
             },
         ),
     )
     for label, mutated in mutants:
         assert mutated != documents, "T12: the mutant " + label + " changes nothing"
-        assert operation_vocabulary_problems(mutated), "T12: the check stays green with " + label
+        assert operation_vocabulary_home_problems(mutated), "T12: the check stays green with " + label
+
+
+def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
+    """atelier artifact T27: each script-imposed rule has one home in the skill documents"""
+    documents = skill_documents()
+    problems = single_rule_home_problems(documents)
+    assert not problems, "\n".join("T27: " + problem for problem in problems)
+
+    readme_text = documents["README.md"]
+    sequence_text = documents["references/sequence.md"]
+    mutants = (
+        (
+            "the operation vocabulary repeated in a second document",
+            {
+                **documents,
+                "README.md": readme_text
+                + "\nThe repair commands resolve through `sole_repository`.\n",
+            },
+        ),
+        (
+            "the workspaces shape repeated in the runbook",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"]
+                + "\nEach workspace is a `{repo, branch, baseCommit}` row.\n",
+            },
+        ),
+        (
+            "the commit rule deleted from its home",
+            {
+                **documents,
+                "references/sequence.md": sequence_text.replace(
+                    "counts as committed only when every repository its paths name carries",
+                    "is committed once its paths are committed",
+                ),
+            },
+        ),
+        (
+            "the link to the rule home removed from the guide",
+            {**documents, "README.md": readme_text.replace("](references/refusals.md)", "")},
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T27: the mutant " + label + " changes nothing"
+        assert single_rule_home_problems(mutated), "T27: the check stays green with " + label
 
 
 def test_the_command_rows_name_the_multi_repository_flags():
@@ -1049,16 +1171,23 @@ def test_the_command_rows_name_the_multi_repository_flags():
             },
         ),
         (
-            "the commit repository flag removed",
+            "the close step flag removed in the reference",
             {
                 "SKILL.md": skill_text,
-                "references/commands.md": commands_text.replace("--repo NAME", "REPO"),
+                "references/commands.md": commands_text.replace("--step N", "STEP"),
             },
         ),
         (
             "the repeated review work flag removed",
             {
                 "SKILL.md": skill_text.replace("[--work DIR ...]", ""),
+                "references/commands.md": commands_text,
+            },
+        ),
+        (
+            "the close step flag removed",
+            {
+                "SKILL.md": skill_text.replace("M step-close [--step N]", "M step-close"),
                 "references/commands.md": commands_text,
             },
         ),
@@ -1159,13 +1288,13 @@ def test_no_configured_provider_or_model_identity_enters_a_versioned_file(tmp_pa
             + " and the model "
             + repr(record.get("model"))
         )
-    model_lines = [
-        line
-        for line in read_bytes(os.path.join(golden, "body.md")).decode("utf-8").split("\n")
-        if line.strip().startswith("model:")
-    ]
-    assert model_lines == ["  model: not recorded (response-file)"] * 3, (
+    golden_body = read_bytes(os.path.join(golden, "body.md")).decode("utf-8")
+    model_lines = [line for line in golden_body.split("\n") if line.strip().startswith("model:")]
+    assert model_lines == [], (
         "T59: the versioned golden carries the model lines " + repr(model_lines)
+    )
+    assert "not recorded" not in golden_body, (
+        "T59: the versioned golden names a decision of the seat: " + repr(golden_body)
     )
 
 
@@ -1450,6 +1579,15 @@ ATELIER_MASTER_TOOLS = (
 )
 ATELIER_PUBLICATION_ORDER = ("verify", "push", "pr-body", "open-pr")
 ATELIER_NO_PUBLICATION_CLOSE = "declares no publication closes with `M complete` from `verified`"
+ATELIER_TASK_CLASSES = (
+    "state reading and script runs",
+    "plan approval",
+    "dispatch",
+    "decision settlement",
+    "report",
+)
+ATELIER_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+ATELIER_THINKING_HEADER = "| task | thinking |"
 
 
 def atelier_master_text():
@@ -1483,7 +1621,6 @@ def test_the_atelier_master_declares_the_full_tool_set_and_no_capability_overrid
         ("systemPromptMode", "replace"),
         ("inheritProjectContext", "false"),
         ("inheritSkills", "true"),
-        ("thinking", "medium"),
     ):
         assert fields.get(name) == value, (
             "T1: the frontmatter carries " + name + " = " + repr(fields.get(name))
@@ -1520,6 +1657,143 @@ def test_the_atelier_master_asks_its_launcher_by_callback():
     body = flat(atelier_master_text())
     for needle in ("subagent_callback", "timeoutMs: 600000"):
         assert needle in body, "T4: the agent does not carry " + repr(needle)
+
+
+def thinking_rows(text):
+    """The cells of each row of the thinking table of the agent, or [] without one."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if line.strip() != ATELIER_THINKING_HEADER:
+            continue
+        rows = []
+        for candidate in lines[index + 2:]:
+            if not candidate.strip().startswith("|"):
+                break
+            rows.append([cell.strip() for cell in candidate.strip().strip("|").split("|")])
+        return rows
+    return []
+
+
+def thinking_row_task(line):
+    """The task cell of a two-cell row of the thinking table of `line`, or None without one."""
+    if not line.startswith("| "):
+        return None
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    return cells[0] if len(cells) == 2 else None
+
+
+def rewrite_thinking_row(text, task, level):
+    """The text of the agent with the thinking row of `task` rewritten to `level`."""
+    rows = []
+    for line in text.split("\n"):
+        if thinking_row_task(line) == task:
+            rows.append("| " + task + " | " + level + " |" if level else "| " + task + " |")
+        else:
+            rows.append(line)
+    return "\n".join(rows)
+
+
+def without_thinking_row(text, task):
+    """The text of the agent without the thinking row of `task`."""
+    return "\n".join(
+        line for line in text.split("\n") if thinking_row_task(line) != task
+    )
+
+
+def thinking_table_problems(text):
+    """One line per way the thinking table of the agent fails to give each task its level."""
+    problems = []
+    fields, error = check_repo_module().parse_frontmatter(text)
+    if error is not None or not isinstance(fields, dict):
+        problems.append("the frontmatter does not parse: " + str(error))
+    elif "thinking" in fields:
+        problems.append(
+            "the frontmatter carries the uniform thinking " + repr(fields.get("thinking"))
+        )
+    rows = thinking_rows(text)
+    if not rows:
+        problems.append("the agent carries no " + repr(ATELIER_THINKING_HEADER) + " table")
+    tasks = []
+    for cells in rows:
+        if len(cells) != 2:
+            problems.append("the table row " + repr(cells) + " is not one task and one level")
+            continue
+        task, level = cells
+        tasks.append(task)
+        if task not in ATELIER_TASK_CLASSES:
+            problems.append(
+                "the table declares the task " + repr(task) + " outside the task classes"
+            )
+        elif level not in ATELIER_THINKING_LEVELS:
+            problems.append(
+                "the task "
+                + repr(task)
+                + " declares the thinking "
+                + repr(level)
+                + " outside the closed set "
+                + repr(list(ATELIER_THINKING_LEVELS))
+            )
+    for task in ATELIER_TASK_CLASSES:
+        if task not in tasks:
+            problems.append("the table gives no thinking level to the task " + repr(task))
+    return problems
+
+
+def test_the_atelier_master_declares_a_thinking_level_per_task():
+    """atelier artifact T28: the atelier-master declares a thinking level per task"""
+    text = atelier_master_text()
+    problems = thinking_table_problems(text)
+    assert not problems, "\n".join("T28: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the uniform frontmatter thinking restored",
+            text.replace(
+                "systemPromptMode: replace", "systemPromptMode: replace\nthinking: medium", 1
+            ),
+        ),
+        (
+            "a task left without a level",
+            rewrite_thinking_row(text, "report", ""),
+        ),
+        (
+            "a level outside the closed set",
+            rewrite_thinking_row(text, "dispatch", "unlimited"),
+        ),
+        (
+            "a task class dropped from the table",
+            without_thinking_row(text, "plan approval"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T28: the mutant " + label + " changes nothing"
+        assert thinking_table_problems(mutated), "T28: the check stays green with " + label
+
+
+def thinking_levels(text):
+    """The thinking level of each row of the thinking table of the agent."""
+    return [cells[1] for cells in thinking_rows(text) if len(cells) == 2]
+
+
+def uniform_thinking_problems(text):
+    """One line per way the thinking table of the agent gives the same level to every task."""
+    levels = set(thinking_levels(text))
+    if len(levels) < 2:
+        return ["the thinking table declares " + repr(sorted(levels)) + " for every task"]
+    return []
+
+
+def test_the_task_thinking_levels_of_the_atelier_master_are_not_uniform():
+    """atelier artifact T29: the per-task thinking levels are not uniform"""
+    text = atelier_master_text()
+    problems = uniform_thinking_problems(text)
+    assert not problems, "\n".join("T29: " + problem for problem in problems)
+
+    uniform = text
+    for task in ATELIER_TASK_CLASSES:
+        uniform = rewrite_thinking_row(uniform, task, "medium")
+    assert uniform != text, "T29: the mutant of a uniform table changes nothing"
+    assert uniform_thinking_problems(uniform), "T29: the check stays green with a uniform table"
 
 
 def publication_order_problems(text):
@@ -1840,7 +2114,7 @@ def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
         ("the retired single-repository run restored", text + "\nThe run holds one branch.\n"),
         ("the schema-3 manifest restored", text.replace("schema-4", "schema-3")),
         ("the workspaces list removed", text.replace("`workspaces`", "the repositories")),
-        ("the per-repository commit flag removed", text.replace("--repo NAME", "REPO")),
+        ("the per-repository close flag removed", text.replace("--step N", "STEP")),
         ("the repeated review work flag removed", text.replace("[--work DIR ...]", "")),
         ("the frontmatter summary changed", text.replace(ATELIER_MASTER_SUMMARY, "Drives a run.")),
     )

@@ -61,8 +61,12 @@ from atelier_decision import (
 from atelier_kernel import (
     DOMAIN_REJECTION_CODES,
     PROTOCOL_ERROR_CODES,
+    APPROVED_PLAN_KEYS,
     DEV_NULL,
+    RESOLUTION_KEYS,
+    RUN_REQUEST_KEYS,
     SCHEMA_VERSION,
+    STEP_KEYS,
     BaselineEvidence,
     CheckReceipt,
     CommandRequest,
@@ -126,6 +130,8 @@ ANALYST_STAGING = "analyst"
 STAGED_REPORT_FILE = "report.md"
 
 STAGED_PLAN_FILE = "plan.md"
+
+SEALED_PLAN_FILE: str = "plan.md"
 
 STAGED_MANIFEST_FILE = "manifest.json"
 
@@ -192,7 +198,37 @@ RECEIPT_KEYS: Tuple[str, ...] = (
     "createdAt",
     "decision",
     "operation",
+    "state",
 )
+
+RECEIPT_OPTIONAL_KEYS: Tuple[str, ...] = ("state",)
+
+STATE_NEXT: Mapping[str, str] = {
+    "initialized": "baseline",
+    "baselined": "implement-start",
+    "implementation-open": "step-close",
+    "implementation-recorded": "step-close",
+    "guarded": "review-start",
+    "refactor-open": "refactor-decide",
+    "refactor-dispatched": "step-close",
+    "review-open": "review-record",
+    "review-recorded": "repair-open",
+    "review-clean": "verify",
+    "repair-open": "repair-start",
+    "repair-dispatched": "step-close",
+    "repair-recorded": "step-close",
+    "fix-dispatched": "step-close",
+    "verified": "complete",
+    "completed": "none",
+    "failed": "none",
+}
+
+DECISION_COMMANDS: Mapping[str, str] = {
+    "coverage": "coverage-decide",
+    "plan": "plan-decide",
+    "operation": "operation-decide",
+    "refactor": "refactor-decide",
+}
 
 REPO_KEYS: Tuple[str, ...] = ("name", "dir", "branch", "head")
 
@@ -288,6 +324,8 @@ REVIEW_DIR = "review"
 REFACTOR_DIR = "refactor"
 
 IMPLEMENTATION_KIND: str = "implementation"
+
+REPAIR_KIND: str = "repair"
 
 REFACTOR_KIND: str = "refactor"
 
@@ -580,8 +618,161 @@ def commit_document(
     updated["revision"] = receipt["revision"]
     updated["receipts"] = list(document["receipts"]) + [receipt]
     receipt["artifactSha256"] = document_core_sha256(updated)
+    receipt["state"] = run_state_projection(updated)
     write_document(run_dir, updated)
     return receipt
+
+
+def escalation_stage_name(escalation: Any) -> Optional[str]:
+    """Return the stage one escalation record carries, or None when it carries none."""
+    stage = escalation.get("stage") if _is_record(escalation) else None
+    return stage if isinstance(stage, str) and stage != "" else None
+
+
+def question_records(
+    document: Mapping[str, Any]
+) -> Tuple[Tuple[str, Any, bool], ...]:
+    """Return the scope, the escalation record and the open flag of every question a run can owe."""
+    coverage = document.get("coverageDecision")
+    plan = document.get("planDecision")
+    pending = document.get("pendingOperation")
+    refactor = document.get("refactor")
+    decision = refactor.get("decision") if _is_record(refactor) else None
+    return (
+        (
+            "coverage",
+            coverage.get("escalation") if _is_record(coverage) else None,
+            _is_record(coverage) and coverage.get("status") == "pending",
+        ),
+        (
+            "plan",
+            plan.get("escalation") if _is_record(plan) else None,
+            plan_questions_pending(document),
+        ),
+        (
+            "operation",
+            pending.get("escalation") if _is_record(pending) else None,
+            _is_record(pending) and pending.get("result") is None,
+        ),
+        (
+            "refactor",
+            decision.get("escalation") if _is_record(decision) else None,
+            _is_record(decision) and decision.get("closed") is not True,
+        ),
+    )
+
+
+def open_escalation(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the scope and stage of the escalation still open, or None when every question is settled."""
+    for scope, escalation, owed in question_records(document):
+        if not owed:
+            continue
+        stage = escalation_stage_name(escalation) or str(escalation_record()["stage"])
+        if stage != "authorized":
+            return {"scope": scope, "stage": stage}
+    return None
+
+
+def attempt_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the kind, the step numbers and the committed repositories of the open attempt."""
+    attempt = document.get("attempt")
+    if not _is_record(attempt):
+        return None
+    steps = attempt.get("steps")
+    receipts = attempt.get("commitReceipts")
+    numbers = sorted(
+        row["number"]
+        for row in (steps if isinstance(steps, list) else ())
+        if _is_record(row) and _is_integer(row.get("number"))
+    )
+    repos = sorted(
+        {
+            row["repo"]
+            for row in (receipts if isinstance(receipts, list) else ())
+            if _is_record(row) and isinstance(row.get("repo"), str)
+        }
+    )
+    return {"kind": attempt.get("kind"), "steps": numbers, "repos": repos}
+
+
+def review_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the round, the gate and the verdict of the sealed review, or None."""
+    review = document.get("review")
+    if not _is_record(review):
+        return None
+    return {
+        "round": review.get("round"),
+        "gate": review.get("gate"),
+        "verdict": review.get("verdict"),
+    }
+
+
+def refactor_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the status and the decision stage of the refactor stage, or None."""
+    stage = document.get("refactor")
+    if not _is_record(stage):
+        return None
+    decision = stage.get("decision")
+    return {
+        "status": stage.get("status"),
+        "stage": escalation_stage_name(
+            decision.get("escalation") if _is_record(decision) else None
+        ),
+    }
+
+
+def pending_operation_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the kind and the decision stage of the pending operation, or None."""
+    pending = document.get("pendingOperation")
+    if not _is_record(pending):
+        return None
+    request = pending.get("request")
+    return {
+        "kind": request.get("kind") if _is_record(request) else None,
+        "stage": escalation_stage_name(pending.get("escalation")),
+    }
+
+
+def next_command(document: Mapping[str, Any], escalation: Optional[Mapping[str, Any]]) -> str:
+    """Return the command the run admits: the decision that is open, or the command its state names."""
+    if escalation is not None:
+        return DECISION_COMMANDS[str(escalation["scope"])]
+    state = str(document.get("state"))
+    if state == "guarded":
+        attempt = document.get("attempt")
+        if (
+            _is_record(attempt)
+            and attempt.get("kind") == FIX_KIND
+            and bool(attempt.get("commitReceipt"))
+        ):
+            return "verify"
+        if len(committed_step_numbers(document)) < sealed_plan_length(document):
+            return "implement-start"
+        refactor = document.get("refactor")
+        if not _is_record(refactor) or refactor.get("status") == "open":
+            return "refactor-open"
+    if state == "review-recorded":
+        review = document.get("review")
+        if _is_record(review) and review.get("round") == REVIEW_PASSES:
+            return "repair-start"
+    return STATE_NEXT.get(state, "none")
+
+
+def run_state_projection(document: Mapping[str, Any]) -> Dict[str, Any]:
+    """Return the projection of the run state that every write receipt and `status` print."""
+    escalation = open_escalation(document)
+    return {
+        "runId": document.get("runId"),
+        "state": document.get("state"),
+        "revision": document.get("revision"),
+        "attempt": attempt_projection(document),
+        "planQuestions": "open" if plan_questions_pending(document) else "closed",
+        "escalation": escalation,
+        "refactor": refactor_projection(document),
+        "review": review_projection(document),
+        "pendingOperation": pending_operation_projection(document),
+        "next": next_command(document, escalation),
+    }
 
 
 def init_payload(
@@ -983,7 +1174,7 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         return
     for key in _unknown_fields(value, RECEIPT_KEYS):
         details.append(label + " carries the unknown field: " + key)
-    for key in RECEIPT_KEYS:
+    for key in (name for name in RECEIPT_KEYS if name not in RECEIPT_OPTIONAL_KEYS):
         if key not in value:
             details.append(label + " is missing the field: " + key)
     if not isinstance(value.get("requestId"), str) or value.get("requestId") == "":
@@ -1019,6 +1210,8 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         details.append(label + ".decision must be a JSON object or null")
     if value.get("operation") is not None and not _is_record(value.get("operation")):
         details.append(label + ".operation must be a JSON object or null")
+    if "state" in value and not _is_record(value.get("state")):
+        details.append(label + ".state must be a JSON object")
 
 
 def _validate_escalation(value: Any, label: str, details: List[str]) -> None:
@@ -1338,6 +1531,21 @@ def stored_receipt(
     return None
 
 
+def revision_conflict(
+    expected_revision: int, current_revision: int
+) -> Optional[Failure]:
+    """Return the refusal of a caller that assumed another revision, or None when the two agree."""
+    if expected_revision == current_revision:
+        return None
+    return Failure(
+        "REVISION_CONFLICT",
+        "expected revision "
+        + str(expected_revision)
+        + ", the run document is at revision "
+        + str(current_revision),
+    )
+
+
 def resolve_request(
     document: Optional[Dict[str, Any]],
     request_id: str,
@@ -1359,14 +1567,9 @@ def resolve_request(
                 )
             return Pass(previous)
     current_revision = 0 if document is None else document["revision"]
-    if expected_revision != current_revision:
-        return Failure(
-            "REVISION_CONFLICT",
-            "expected revision "
-            + str(expected_revision)
-            + ", the run document is at revision "
-            + str(current_revision),
-        )
+    conflict = revision_conflict(expected_revision, current_revision)
+    if conflict is not None:
+        return conflict
     return Pass(None)
 
 
@@ -1386,10 +1589,13 @@ def command_init(
     for directory in repos:
         if not os.path.isdir(directory):
             return refuse(None, "the repository directory does not exist: " + directory)
-    plan = read_bytes(plan_path)
+    chosen_plan = staged_read_path(plan_path, sealed_plan_path(run_dir), "plan")
+    if isinstance(chosen_plan, Failure):
+        return refuse(chosen_plan.code, chosen_plan.detail)
+    plan = read_bytes(chosen_plan.value)
     if isinstance(plan, Refusal):
         return refuse(plan.code, plan.detail)
-    plan_text = read_text(plan_path, "the approved plan")
+    plan_text = read_text(chosen_plan.value, "the approved plan")
     if isinstance(plan_text, Refusal):
         return refuse(plan_text.code, plan_text.detail)
     goal = read_bytes(goal_path)
@@ -1506,6 +1712,29 @@ def initialize(
     return Outcome(0, receipt)
 
 
+def projection_text(value: Any) -> str:
+    """Return one value of a state projection as the one token a status row spells for it."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ",".join(projection_text(entry) for entry in value) if value else "none"
+    return str(value)
+
+
+def projection_rows(projection: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the text rows of one state projection, each nested field under the key that holds it."""
+    rows: List[str] = []
+    for key, value in projection.items():
+        if _is_record(value):
+            for inner, entry in value.items():
+                rows.append(key + "." + inner + "=" + projection_text(entry))
+        else:
+            rows.append(key + "=" + projection_text(value))
+    return tuple(rows)
+
+
 def command_status(run_dir: str, as_json: bool) -> Outcome:
     """Read the run document without writing it, or refuse the store that cannot be read."""
     if not os.path.isdir(run_dir):
@@ -1520,13 +1749,7 @@ def command_status(run_dir: str, as_json: bool) -> Outcome:
         return Outcome(0, document)
     return Outcome(
         0,
-        "runId="
-        + document["runId"]
-        + " state="
-        + document["state"]
-        + " revision="
-        + str(document["revision"])
-        + "\n",
+        "\n".join(projection_rows(run_state_projection(document))) + "\n",
     )
 
 
@@ -2199,6 +2422,21 @@ def staged_step_report(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
 
 
+def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> str:
+    """Return one compact dispatch block: the run directory once and every later row relative to it."""
+    lines = ["run-dir: " + os.path.abspath(run_dir)]
+    lines.extend(header)
+    lines.extend(rows)
+    return "\n".join(lines) + "\n"
+
+
+def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
+    """Return the dispatch block of one sealed step: its mode, its seam, its report and its step line."""
+    report = os.path.relpath(staged_step_report(run_dir, step["number"]), run_dir)
+    header = ("mode: tdd", "seam confirmed: " + str(step["seam"]), "report: " + report)
+    return dispatch_block(run_dir, header, (str(step["dispatch"]),))
+
+
 def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
     """Return one sealed step of an attempt: the fields the plan derives and its ticket."""
     dispatch = step.get("dispatch") if isinstance(step.get("dispatch"), str) else ""
@@ -2209,6 +2447,7 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
         "dispatch": dispatch,
         "dispatchSha256": sha256_hex(dispatch),
         "seam": step.get("seam"),
+        "covers": step.get("covers"),
         "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
         "verify": step.get("verify"),
         "ticket": step.get("ticket"),
@@ -2218,6 +2457,11 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
 def staging_path(run_dir: str, *parts: str) -> str:
     """Return the absolute path the staging directory of one run reserves for an artifact."""
     return os.path.abspath(os.path.join(run_dir, STAGING_DIR, *parts))
+
+
+def sealed_plan_path(run_dir: str) -> str:
+    """Return the absolute path the approved plan of one run is staged at."""
+    return staging_path(run_dir, "plan", SEALED_PLAN_FILE)
 
 
 def sealed_staged_path(record: Any, *keys: str) -> Optional[str]:
@@ -2345,7 +2589,7 @@ def implement_start_locked(
     step = sealed.value
     dispatch = step["dispatch"]
     if replay:
-        return Outcome(0, dispatch)
+        return Outcome(0, implement_dispatch_block(run_dir, step))
     named = step_repository(step)
     if isinstance(named, Failure):
         return refuse(named.code, named.detail)
@@ -2417,7 +2661,7 @@ def implement_start_locked(
         updates={"attempts": attempts, "attempt": attempt},
         attempt_ref={"kind": IMPLEMENTATION_KIND, "attempt": number},
     )
-    return Outcome(0, dispatch)
+    return Outcome(0, implement_dispatch_block(run_dir, step))
 
 
 def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[Failure]:
@@ -2510,23 +2754,6 @@ def overlapping_step(
         ):
             return row
     return None
-
-
-def command_implement_record(
-    run_dir: str,
-    step_number: int,
-    report_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal a closed S7 report for the open step, without running the implementer again."""
-    return with_lock(
-        run_dir,
-        lambda directory: implement_record_locked(
-            directory, step_number, report_path, request_id, expected_revision, created_at
-        ),
-    )
 
 
 def sealed_report_path(
@@ -2666,6 +2893,250 @@ def attempt_reported(attempt: Mapping[str, Any]) -> bool:
     if not isinstance(steps, list) or not steps:
         return False
     return all(_is_record(row) and isinstance(row.get("reportSha256"), str) for row in steps)
+
+
+STEP_CLOSE_GUARD: str = "/guard"
+
+STEP_CLOSE_COMMIT: str = "/commit/"
+
+STEP_CLOSE_STEP: str = "/step/"
+
+STEP_CLOSE_REPORTS: Tuple[str, ...] = ("repair", "reports")
+
+REFACTOR_DETECT_SUFFIX: str = "/detect"
+
+
+def command_step_close(
+    run_dir: str,
+    step_number: Optional[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Seal the reports of the open attempt, measure its guard and commit every repository in one invocation."""
+    return with_lock(
+        run_dir,
+        lambda directory: step_close_locked(
+            directory, step_number, request_id, expected_revision, created_at
+        ),
+    )
+
+
+def stage_receipt(document: Any) -> bool:
+    """Return whether the document one stage printed is the receipt that stage committed."""
+    return _is_record(document) and isinstance(document.get("requested"), str)
+
+
+def stage_stop(stage: Outcome, receipts: Sequence[Any]) -> Optional[Outcome]:
+    """Return the outcome a close stops on when a stage refused, or None when that stage advanced."""
+    if stage.status == 0:
+        return None
+    return Outcome(stage.status, {"receipts": list(receipts)})
+
+
+def opened_revision(run_dir: str, fallback: int) -> int:
+    """Return the revision the run document is at, or the revision the caller gave when none reads."""
+    current = read_document(run_dir)
+    if isinstance(current, Failure) or current.value is None:
+        return fallback
+    return int(current.value["revision"])
+
+
+def step_close_ids(request_id: str, numbers: Sequence[int]) -> Tuple[str, ...]:
+    """Return the request id of the record stage of every step a close seals."""
+    return tuple(
+        request_id if index == 0 else request_id + STEP_CLOSE_STEP + str(number)
+        for index, number in enumerate(numbers)
+    )
+
+
+def step_close_commits(
+    document: Mapping[str, Any], attempt: Mapping[str, Any]
+) -> Union[Pass[Tuple[Tuple[str, Optional[int]], ...]], Failure]:
+    """Return the repository and the step of every commit a close takes, one per repository the attempt names."""
+    named = attempt_repositories(attempt)
+    if isinstance(named, Failure):
+        sole = sole_repository(document)
+        if isinstance(sole, Failure):
+            return named
+        return Pass(((str(sole.value["name"]), None),))
+    steps = [row for row in attempt.get("steps") or [] if _is_record(row)]
+    targets: List[Tuple[str, Optional[int]]] = []
+    for repository in named.value:
+        numbers = [row.get("number") for row in steps if row.get("repo") == repository]
+        targets.append((repository, numbers[0] if len(numbers) == 1 else None))
+    return Pass(tuple(targets))
+
+
+def step_close_commit_ids(
+    request_id: str, targets: Sequence[Tuple[str, Optional[int]]]
+) -> Tuple[str, ...]:
+    """Return the request id of the commit of every target, derived from the close's own."""
+    counts: Dict[str, int] = {}
+    for repository, _ in targets:
+        counts[repository] = counts.get(repository, 0) + 1
+    return tuple(
+        request_id
+        + STEP_CLOSE_COMMIT
+        + repository
+        + ""
+        for repository, number in targets
+    )
+
+
+def step_close_report_skipped(
+    document: Mapping[str, Any], attempt: Mapping[str, Any], number: int, record_id: str
+) -> bool:
+    """Return whether a step of the attempt already sealed its report under another close."""
+    steps = [row for row in attempt.get("steps") or [] if _is_record(row) and row.get("number") == number]
+    if not any(row.get("reportSha256") for row in steps):
+        return False
+    return stored_receipt(document, record_id) is None
+
+
+def step_close_records(
+    run_dir: str,
+    document: Mapping[str, Any],
+    attempt: Mapping[str, Any],
+    numbers: Sequence[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Iterator[Outcome]:
+    """Yield the outcome of every report stage the close runs, in the order the attempt kind seals them."""
+    kind = attempt.get("kind")
+    if kind == IMPLEMENTATION_KIND:
+        for index, (number, record_id) in enumerate(
+            zip(numbers, step_close_ids(request_id, numbers))
+        ):
+            if step_close_report_skipped(document, attempt, number, record_id):
+                continue
+            yield implement_record_locked(
+                run_dir,
+                number,
+                None,
+                record_id,
+                expected_revision if index == 0 else opened_revision(run_dir, expected_revision),
+                created_at,
+            )
+        return
+    if kind == REPAIR_KIND:
+        if attempt.get("reportSha256s") and stored_receipt(document, request_id) is None:
+            return
+        yield repair_record_locked(
+            run_dir,
+            staging_path(run_dir, *STEP_CLOSE_REPORTS),
+            request_id,
+            expected_revision,
+            created_at,
+        )
+
+
+def step_close_guard_requested(
+    document: Mapping[str, Any], request_id: str
+) -> bool:
+    """Return whether the close measures the guard of the attempt, or replays the one it already sealed."""
+    if document["state"] != "guarded":
+        return True
+    return stored_receipt(document, request_id + STEP_CLOSE_GUARD) is not None
+
+
+def step_close_replayed(document: Mapping[str, Any], request_id: str) -> bool:
+    """Return whether the document already holds a receipt the close derived from its own request id."""
+    if stored_receipt(document, request_id) is not None:
+        return True
+    derived = (
+        request_id + STEP_CLOSE_GUARD,
+        request_id + STEP_CLOSE_STEP,
+        request_id + STEP_CLOSE_COMMIT,
+    )
+    return any(
+        str(receipt.get("requestId", "")).startswith(derived)
+        for receipt in document.get("receipts", [])
+    )
+
+
+def step_close_locked(
+    run_dir: str,
+    step_number: Optional[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Outcome:
+    """Close the open attempt under the lock: its reports, its guard and its commits, or what stopped it."""
+    opened = open_document(run_dir)
+    if isinstance(opened, Outcome):
+        return opened
+    document = opened.value
+    if not step_close_replayed(document, request_id):
+        conflict = revision_conflict(expected_revision, int(document["revision"]))
+        if conflict is not None:
+            return refuse(conflict.code, conflict.detail)
+    numbers = sealed_step_numbers(document)
+    if not numbers:
+        return refuse("STORE_INCONSISTENT", "the run carries no sealed attempt to close")
+    if step_number is not None and step_number not in numbers:
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            request_payload("step-close", {"step": step_number}),
+            "step-close",
+            "INVALID_TRANSITION",
+            "the open attempt seals "
+            + ", ".join("step " + str(number) for number in numbers)
+            + " and step-close names step "
+            + str(step_number),
+            created_at,
+        )
+    receipts: List[Any] = []
+    attempt = document["attempt"]
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the run carries no attempt to close")
+    for record in step_close_records(
+        run_dir, document, attempt, numbers, request_id, expected_revision, created_at
+    ):
+        if not stage_receipt(record.document):
+            return record
+        receipts.append(record.document)
+        stopped = stage_stop(record, receipts)
+        if stopped is not None:
+            return stopped
+    if step_close_guard_requested(document, request_id):
+        guarded = guard_locked(
+            run_dir,
+            "attempt",
+            request_id + STEP_CLOSE_GUARD,
+            opened_revision(run_dir, expected_revision),
+            created_at,
+        )
+        if not stage_receipt(guarded.document):
+            return guarded
+        receipts.append(guarded.document)
+        stopped = stage_stop(guarded, receipts)
+        if stopped is not None:
+            return stopped
+    targets = step_close_commits(document, attempt)
+    if isinstance(targets, Failure):
+        return refuse(targets.code, targets.detail)
+    for (repository, number), commit_id in zip(
+        targets.value, step_close_commit_ids(request_id, targets.value)
+    ):
+        committed = commit_locked(
+            run_dir,
+            number,
+            repository,
+            commit_id,
+            opened_revision(run_dir, expected_revision),
+            created_at,
+        )
+        if not stage_receipt(committed.document):
+            return committed
+        receipts.append(committed.document)
+        stopped = stage_stop(committed, receipts)
+        if stopped is not None:
+            return stopped
+    return Outcome(0, {"receipts": receipts})
 
 
 def step_ticket(document: Mapping[str, Any]) -> Union[Pass[Ticket], Failure]:
@@ -2811,18 +3282,6 @@ def sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[s
 def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the reference a receipt makes to the attempt it names."""
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
-
-
-def command_guard(
-    run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
-) -> Outcome:
-    """Measure the current attempt against the objective guards of its ticket."""
-    if scope != "attempt":
-        return refuse(None, "--scope must be attempt, got " + repr(scope))
-    return with_lock(
-        run_dir,
-        lambda directory: guard_locked(directory, scope, request_id, expected_revision, created_at),
-    )
 
 
 def guard_locked(
@@ -3067,22 +3526,6 @@ def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
         seen.append(row["id"])
         sealed.append({key: row[key] for key in REFACTOR_CANDIDATE_KEYS})
     return Pass(sealed)
-
-
-def command_refactor_detect(
-    run_dir: str,
-    candidates_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the candidate block the refactor cycle detected, or close an empty stage."""
-    return with_lock(
-        run_dir,
-        lambda directory: refactor_detect_locked(
-            directory, candidates_path, request_id, expected_revision, created_at
-        ),
-    )
 
 
 def refactor_detect_locked(
@@ -3667,6 +4110,32 @@ def refactor_plan_locked(
     )
 
 
+def review_dispatch_blocks(
+    run_dir: str, round_number: int, targets: Sequence[Mapping[str, Any]]
+) -> List[str]:
+    """Return the dispatch block of every review target: its round, its repo, its objective and its out dir."""
+    root = os.path.realpath(run_dir)
+    blocks: List[str] = []
+    for target in targets:
+        header = (
+            "round: " + str(round_number),
+            "repo: " + str(target["repo"]),
+            "objective: " + str(target["objective"]),
+        )
+        rows = ("out-dir: " + os.path.relpath(str(target["outDir"]), root),)
+        blocks.append(dispatch_block(run_dir, header, rows))
+    return blocks
+
+
+def sealed_review_blocks(document: Mapping[str, Any]) -> List[str]:
+    """Return the dispatch blocks the sealed review carries, or none when it carries none."""
+    review = document.get("review")
+    blocks = review.get("dispatch") if _is_record(review) else None
+    if not isinstance(blocks, list):
+        return []
+    return [str(block) for block in blocks]
+
+
 def command_review_start(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -3701,7 +4170,7 @@ def review_start_locked(
     if isinstance(planned, Outcome):
         return planned
     if planned.value is not None:
-        return Outcome(0, planned.value)
+        return Outcome(0, "".join(sealed_review_blocks(document)))
     if document["state"] != "guarded":
         return reject_transition(
             run_dir,
@@ -3884,7 +4353,9 @@ def review_start_locked(
             "confirm-r" + str(round_number) + ".json",
             json.dumps(confirm_document(confirms), ensure_ascii=False, indent=2) + "\n",
         )
-    return commit_transition(
+    blocks = review_dispatch_blocks(run_dir, round_number, targets)
+    review["dispatch"] = blocks
+    commit_transition(
         run_dir,
         document,
         request_id,
@@ -3900,6 +4371,7 @@ def review_start_locked(
         updates={"attempts": attempts, "review": review},
         attempt_ref=attempt_ref(attempt),
     )
+    return Outcome(0, "".join(blocks))
 
 ITEMS_DOCUMENT_KEYS: Tuple[str, ...] = (
     "schema",
@@ -4821,6 +5293,256 @@ def repair_open_locked(
     )
 
 
+@dataclass(frozen=True)
+class RepairStartStep:
+    """One step a repair-start manifest declares: the step it repairs, how it seals and the ticket it runs with."""
+
+    number: Optional[int]
+    dispatch: str
+    seam: str
+    ticket: Ticket
+    document: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RepairStartManifest:
+    """The manifest one repair-start seals, read by the reader of the blocked round it answers."""
+
+    runId: str
+    resolved: Tuple[FindingIdentity, ...]
+    steps: Tuple[RepairStartStep, ...]
+    baseCommit: Optional[str]
+
+
+@dataclass(frozen=True)
+class AreaRefusal:
+    """The area a repair manifest leaves: the phrase of the refusal and the paths that left it."""
+
+    label: str
+    code: str
+    reason: str
+    paths: Tuple[str, ...]
+
+
+def repair_start_direct_fix(document: Mapping[str, Any]) -> bool:
+    """Return whether the run admits the direct fix of a blocked second pass."""
+    review = document["review"]
+    if document["state"] != "review-recorded" or not _is_record(review):
+        return False
+    return review.get("round") == REVIEW_PASSES and review.get("gate") == "blocked"
+
+
+def fix_manifest_subject(
+    text: str, goal_check: TicketCheck
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the direct fix manifest a blocked second pass stages, or the rejection that refuses it."""
+    parsed = parse_fix_manifest(text)
+    if isinstance(parsed, Failure):
+        return parsed
+    fix = parsed.value
+    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], goal_check)
+    step = RepairStartStep(
+        None,
+        fix["dispatch"],
+        fix["seam"],
+        ticket,
+        {
+            "number": 1,
+            "dispatch": fix["dispatch"],
+            "seam": fix["seam"],
+            "ticket": ticket_document(ticket),
+        },
+    )
+    return Pass(RepairStartManifest(fix["runId"], fix["resolved"], (step,), None))
+
+
+def repair_manifest_subject(
+    text: str,
+    plan_bytes: bytes,
+    goal_bytes: bytes,
+    identities: Tuple[RepoIdentity, ...],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the repair cycle manifest read as a schema-4 request, or the rejection that refuses it."""
+    parsed = parse_run_request(text, plan_bytes, goal_bytes, identities)
+    if isinstance(parsed, Failure):
+        return parsed
+    repair = parsed.value
+    return Pass(
+        RepairStartManifest(
+            repair.runId,
+            repair.resolvedFindings,
+            tuple(
+                RepairStartStep(
+                    step.number, step.dispatch, step.seam, step.ticket, step.document()
+                )
+                for step in repair.steps
+            ),
+            repair.workspaces[0].baseCommit,
+        )
+    )
+
+
+@dataclass(frozen=True)
+class RepairArea:
+    """The paths one area of a repair manifest must stay inside, named as the refusal phrase."""
+
+    label: str
+    allowedPaths: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...]
+
+
+def repair_start_areas(goal: GoalProjection, scope: PlanScope) -> Tuple[RepairArea, ...]:
+    """Return the two areas a repair manifest must stay inside, each named as the refusal phrases it."""
+    return (
+        RepairArea("the repair manifest leaves the goal", goal.areaScope, goal.forbiddenPaths),
+        RepairArea(
+            "the repair manifest leaves the sealed plan and refactor",
+            scope.allowedPaths,
+            scope.contextPaths,
+        ),
+    )
+
+
+def refused_area(
+    areas: Sequence[RepairArea],
+    ticket: Ticket,
+    goal_check: TicketCheck,
+) -> Optional[AreaRefusal]:
+    """Return the first area the paths or the check of a repair manifest leave, or None when it holds them."""
+    for area in areas:
+        contained = contain_step(
+            area.allowedPaths, area.forbiddenPaths, ticket.allowedPaths, ticket.check, goal_check
+        )
+        if contained.ok:
+            continue
+        return AreaRefusal(
+            area.label,
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            str(contained.reason),
+            contained.paths,
+        )
+    return None
+
+
+@dataclass(frozen=True)
+class RepairStartVariant:
+    """One repair-start flow: the repair cycle of an open round or the direct fix of a blocked pass."""
+
+    sealsPlan: bool
+    request: str
+    expectedState: Optional[str]
+    attemptKind: str
+    attemptNumber: int
+    transition: str
+    reason: str
+    stagedPaths: Callable[
+        [str, Mapping[str, Any]], Union[Pass[Tuple[Optional[str], str]], Failure]
+    ]
+    manifestSubject: Callable[..., Union[Pass[RepairStartManifest], Failure]]
+    paths: Callable[[RepairStartManifest], Tuple[str, ...]]
+    reviewUpdate: Optional[Callable[[Mapping[str, Any], str], Mapping[str, Any]]]
+
+
+def direct_fix_staged_paths(
+    run_dir: str, review: Mapping[str, Any]
+) -> Union[Pass[Tuple[Optional[str], str]], Failure]:
+    """Return the staged manifest the direct fix reads, and the plan it seals nowhere."""
+    staged = sealed_staged_path(review, "staging", "fixManifest") or staging_path(
+        run_dir, "fix", STAGED_MANIFEST_FILE
+    )
+    return Pass((None, staged))
+
+
+def repair_cycle_staged_paths(
+    run_dir: str, review: Mapping[str, Any]
+) -> Union[Pass[Tuple[Optional[str], str]], Failure]:
+    """Return the staged plan and manifest of the open repair cycle."""
+    plan = sealed_staged_path(review, "staging", "repair", "plan")
+    manifest = sealed_staged_path(review, "staging", "repair", "manifest")
+    if plan is None or manifest is None:
+        return Failure("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
+    return Pass((plan, manifest))
+
+
+def direct_fix_subject(
+    text: str,
+    goal_check: TicketCheck,
+    plan_text: Optional[str],
+    document: Mapping[str, Any],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the direct fix manifest a blocked second pass stages, or the rejection that refuses it."""
+    return fix_manifest_subject(text, goal_check)
+
+
+def repair_cycle_subject(
+    text: str,
+    goal_check: TicketCheck,
+    plan_text: Optional[str],
+    document: Mapping[str, Any],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the repair cycle manifest read as a schema-4 request, or the rejection that refuses it."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
+    return repair_manifest_subject(
+        text,
+        (plan_text or "").encode("utf-8"),
+        document["goalText"].encode("utf-8"),
+        (RepoIdentity(str(sole.value["name"]), str(sole.value["branch"])),),
+    )
+
+
+def direct_fix_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
+    """Return the paths the direct fix of a blocked second pass names."""
+    return manifest.steps[0].ticket.allowedPaths
+
+
+def repair_cycle_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
+    """Return the paths every step of the sealed repair plan names."""
+    return tuple(path for step in manifest.steps for path in step.ticket.allowedPaths)
+
+
+def direct_fix_review_update(
+    review: Mapping[str, Any], staged_manifest: str
+) -> Mapping[str, Any]:
+    """Return the sealed review the direct fix reads its staged manifest from."""
+    sealed_review = dict(review)
+    kept = sealed_review.get("staging")
+    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, fixManifest=staged_manifest)
+    return sealed_review
+
+
+def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
+    """Return the flow the run selects: the direct fix of a blocked second pass or the repair cycle."""
+    if repair_start_direct_fix(document):
+        return RepairStartVariant(
+            sealsPlan=False,
+            request="fix-start",
+            expectedState=None,
+            attemptKind=FIX_KIND,
+            attemptNumber=1,
+            transition="fix-dispatched",
+            reason="the direct fix of the blocked second pass was sealed before its step is dispatched",
+            stagedPaths=direct_fix_staged_paths,
+            manifestSubject=direct_fix_subject,
+            paths=direct_fix_paths,
+            reviewUpdate=direct_fix_review_update,
+        )
+    return RepairStartVariant(
+        sealsPlan=True,
+        request="repair-start",
+        expectedState="repair-open",
+        attemptKind=REPAIR_KIND,
+        attemptNumber=document["attempts"]["repair"],
+        transition="repair-dispatched",
+        reason="the contained repair plan was sealed before its step is dispatched",
+        stagedPaths=repair_cycle_staged_paths,
+        manifestSubject=repair_cycle_subject,
+        paths=repair_cycle_paths,
+        reviewUpdate=None,
+    )
+
+
 def command_repair_start(
     run_dir: str,
     plan_path: Optional[str],
@@ -4829,7 +5551,7 @@ def command_repair_start(
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
-    """Seal a contained repair plan before any step of it is dispatched."""
+    """Seal the repair plan of the open cycle or the direct fix of a blocked second pass."""
     return with_lock(
         run_dir,
         lambda directory: repair_start_locked(
@@ -4846,156 +5568,173 @@ def repair_start_locked(
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
-    """Seal the repair plan under the lock, or return the rejection that refuses it."""
+    """Seal the plan of the open repair cycle or the direct fix of a blocked second pass, under the lock."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
-    staged_plan = sealed_staged_path(document["review"], "staging", "repair", "plan")
-    staged_manifest = sealed_staged_path(document["review"], "staging", "repair", "manifest")
-    if staged_plan is None or staged_manifest is None:
-        return refuse("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
-    chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
-    if isinstance(chosen_plan, Failure):
-        return refuse(chosen_plan.code, chosen_plan.detail)
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
+    repo = sole.value
+    review = document["review"]
+    variant = repair_start_variant(document)
+    if not variant.sealsPlan and plan_path is not None:
+        return refuse(
+            None, "the direct fix of a blocked second pass seals no plan: " + plan_path
+        )
+    staged = variant.stagedPaths(run_dir, review)
+    if isinstance(staged, Failure):
+        return refuse(staged.code, staged.detail)
+    staged_plan, staged_manifest = staged.value
+    plan_text: Optional[str] = None
+    if staged_plan is not None:
+        chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
+        if isinstance(chosen_plan, Failure):
+            return refuse(chosen_plan.code, chosen_plan.detail)
+        plan = read_text(chosen_plan.value, "the repair plan")
+        if isinstance(plan, Refusal):
+            return refuse(plan.code, plan.detail)
+        plan_text = plan.value
     chosen_manifest = staged_read_path(manifest_path, staged_manifest, "repair manifest")
     if isinstance(chosen_manifest, Failure):
         return refuse(chosen_manifest.code, chosen_manifest.detail)
-    plan = read_text(chosen_plan.value, "the repair plan")
-    if isinstance(plan, Refusal):
-        return refuse(plan.code, plan.detail)
     manifest = read_text(chosen_manifest.value, "the repair manifest")
     if isinstance(manifest, Refusal):
         return refuse(manifest.code, manifest.detail)
     payload_sha256 = request_payload(
         "repair-start",
-        {"planSha256": sha256_hex(plan.value), "manifestSha256": sha256_hex(manifest.value)},
+        {
+            "planSha256": "" if plan_text is None else sha256_hex(plan_text),
+            "manifestSha256": sha256_hex(manifest.value),
+        },
     )
+    requested = variant.request
     planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "repair-start", created_at
+        run_dir, document, request_id, payload_sha256, expected_revision, requested, created_at
     )
     if isinstance(planned, Outcome):
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] != "repair-open":
+    if variant.expectedState is not None and document["state"] != variant.expectedState:
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "INVALID_TRANSITION",
-            "the repair plan is sealed from repair-open, the run is " + document["state"],
+            "the repair plan is sealed from "
+            + variant.expectedState
+            + ", the run is "
+            + document["state"],
             created_at,
         )
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
-    goal_text = document["goalText"]
-    parsed = parse_run_request(
-        manifest.value,
-        plan.value.encode("utf-8"),
-        goal_text.encode("utf-8"),
-        (RepoIdentity(repo["name"], repo["branch"]),),
-    )
-    if isinstance(parsed, Failure):
+    subject = variant.manifestSubject(manifest.value, goal.value.check, plan_text, document)
+    if isinstance(subject, Failure):
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
-            parsed.code,
-            "the repair manifest does not parse: " + parsed.detail,
+            requested,
+            subject.code,
+            "the repair manifest does not parse: " + subject.detail,
             created_at,
         )
-    repair = parsed.value
-    if repair.runId != document["runId"]:
+    sealed_manifest = subject.value
+    if sealed_manifest.runId != document["runId"]:
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "TICKET_INVALID",
-            "the repair manifest belongs to the run " + repair.runId,
+            "the repair manifest belongs to the run " + sealed_manifest.runId,
             created_at,
         )
     sealed = sealed_steps(document)
     if isinstance(sealed, Failure):
         return refuse(sealed.code, sealed.detail)
-    for repaired in repair.steps:
+    scope = fix_scope(document)
+    if isinstance(scope, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    for repaired in sealed_manifest.steps:
         if dispatch_mode(repaired.dispatch) != "tdd":
             return reject_transition(
                 run_dir,
                 document,
                 request_id,
                 payload_sha256,
-                "repair-start",
+                requested,
                 "TICKET_INVALID",
                 "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
                 created_at,
             )
-        destination = next(
-            (step for step in sealed.value if step.get("number") == repaired.number), None
-        )
-        if destination is None:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                "TICKET_INVALID",
-                "the repair manifest repairs the step "
-                + str(repaired.number)
-                + ", which the sealed plan does not carry",
-                created_at,
+        areas: Tuple[RepairArea, ...] = ()
+        if repaired.number is not None:
+            destination = next(
+                (step for step in sealed.value if step.get("number") == repaired.number), None
             )
-        ticket = destination.get("ticket")
-        scope = plan_scope(document)
-        if isinstance(scope, Failure):
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                scope.code,
-                scope.detail,
-                created_at,
+            if destination is None:
+                return reject_transition(
+                    run_dir,
+                    document,
+                    request_id,
+                    payload_sha256,
+                    requested,
+                    "TICKET_INVALID",
+                    "the repair manifest repairs the step "
+                    + str(repaired.number)
+                    + ", which the sealed plan does not carry",
+                    created_at,
+                )
+            ticket = destination.get("ticket")
+            areas = (
+                RepairArea(
+                    "the repair plan widens the approved step " + str(repaired.number),
+                    repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
+                    (),
+                ),
             )
-        contained = contain_step(
-            repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-            scope.value.contextPaths,
-            repaired.ticket.allowedPaths,
-            repaired.ticket.check,
+        refused = refused_area(
+            areas + repair_start_areas(goal.value, scope.value),
+            repaired.ticket,
             goal.value.check,
         )
-        if not contained.ok:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                contained.code or "TICKET_OUTSIDE_GOAL",
-                "the repair plan widens the approved step "
-                + str(repaired.number)
-                + ": "
-                + str(contained.reason),
-                created_at,
-                paths=contained.paths,
-            )
-    review = document["review"]
+        if refused is None:
+            continue
+        blamed = "" if refused.paths == () else ": " + ", ".join(refused.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            refused.code,
+            refused.label + ": " + refused.reason + blamed,
+            created_at,
+            paths=refused.paths,
+        )
     left = review.get("findings") if _is_record(review) else None
     unresolved = unresolved_finding(
-        left if isinstance(left, list) else [], repair.resolvedFindings, "the repair manifest"
+        left if isinstance(left, list) else [],
+        sealed_manifest.resolved,
+        "the repair manifest",
     )
     if unresolved is not None:
         return reject_transition(
@@ -5003,7 +5742,7 @@ def repair_start_locked(
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "TICKET_INVALID",
             unresolved,
             created_at,
@@ -5013,47 +5752,54 @@ def repair_start_locked(
     if head_result.status != 0:
         return refuse(
             "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited " + str(head_result.status) + ": " + head_result.stderr.strip(),
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
         )
     head = head_result.stdout.strip()
-    if repair.workspaces[0].baseCommit != head:
+    if sealed_manifest.baseCommit is not None and sealed_manifest.baseCommit != head:
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "WORKSPACE_MISMATCH",
-            "the repair starts from " + repair.workspaces[0].baseCommit + ", HEAD is " + head,
+            "the repair starts from " + sealed_manifest.baseCommit + ", HEAD is " + head,
             created_at,
         )
+    kind = variant.attemptKind
     attempt = attempt_document(
-        "repair",
-        document["attempts"]["repair"],
+        kind,
+        variant.attemptNumber,
         head,
-        repair.steps[0].dispatch,
-        repair.steps[0].seam,
-        [attempt_step(step.document()) for step in repair.steps],
+        sealed_manifest.steps[0].dispatch,
+        sealed_manifest.steps[0].seam,
+        [attempt_step(step.document) for step in sealed_manifest.steps],
         created_at,
         {str(repo["name"]): head},
-        plan_sha256=sha256_hex(plan.value),
+        plan_sha256=None if plan_text is None else sha256_hex(plan_text),
         manifest_sha256=sha256_hex(manifest.value),
     )
+    updates: Dict[str, Any] = {"attempt": attempt}
+    if variant.reviewUpdate is not None:
+        updates["review"] = variant.reviewUpdate(review, staged_manifest)
     return commit_transition(
         run_dir,
         document,
         request_id,
         payload_sha256,
-        "repair-start",
-        "repair-dispatched",
+        requested,
+        variant.transition,
         "advanced",
         None,
         None,
-        "the contained repair plan was sealed before its step is dispatched",
-        tuple(path for step in repair.steps for path in step.ticket.allowedPaths),
+        variant.reason,
+        variant.paths(sealed_manifest),
         created_at,
-        updates={"attempt": attempt},
-        attempt_ref={"kind": "repair", "attempt": attempt["number"]},
+        updates=updates,
+        attempt_ref={"kind": kind, "attempt": attempt["number"]},
     )
 
 
@@ -5179,214 +5925,6 @@ def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
     return Pass(PlanScope(_union_paths(allowed), _union_paths(context)))
 
 
-def command_fix_start(
-    run_dir: str,
-    manifest_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the direct fix of a blocked second pass before its step is dispatched."""
-    return with_lock(
-        run_dir,
-        lambda directory: fix_start_locked(
-            directory, manifest_path, request_id, expected_revision, created_at
-        ),
-    )
-
-
-def fix_start_locked(
-    run_dir: str,
-    manifest_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the direct fix under the lock, or return the rejection that refuses it."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
-    review = document["review"]
-    staged_manifest = sealed_staged_path(review, "staging", "fixManifest")
-    if staged_manifest is None:
-        staged_manifest = staging_path(run_dir, "fix", STAGED_MANIFEST_FILE)
-    chosen = staged_read_path(manifest_path, staged_manifest, "fix manifest")
-    if isinstance(chosen, Failure):
-        return refuse(chosen.code, chosen.detail)
-    manifest = read_text(chosen.value, "the fix manifest")
-    if isinstance(manifest, Refusal):
-        return refuse(manifest.code, manifest.detail)
-    payload_sha256 = request_payload(
-        "fix-start", {"manifestSha256": sha256_hex(manifest.value)}
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "fix-start", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    round_number = review.get("round") if _is_record(review) else None
-    gate = review.get("gate") if _is_record(review) else None
-    if document["state"] != "review-recorded" or gate != "blocked" or round_number != 2:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "INVALID_TRANSITION",
-            "the direct fix follows the blocked second pass, the run is "
-            + document["state"]
-            + " at round "
-            + str(round_number)
-            + " with the gate "
-            + str(gate),
-            created_at,
-        )
-    parsed = parse_fix_manifest(manifest.value)
-    if isinstance(parsed, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            parsed.code,
-            parsed.detail,
-            created_at,
-        )
-    fix = parsed.value
-    if fix["runId"] != document["runId"]:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            "the fix manifest belongs to the run " + fix["runId"],
-            created_at,
-        )
-    if dispatch_mode(fix["dispatch"]) != "tdd":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            "the fix dispatch is not a tdd dispatch: " + fix["dispatch"],
-            created_at,
-        )
-    left = review.get("findings") if _is_record(review) else None
-    unresolved = unresolved_finding(
-        left if isinstance(left, list) else [], fix["resolved"], "the fix manifest"
-    )
-    if unresolved is not None:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            unresolved,
-            created_at,
-        )
-    repo_dir = sole.value["dir"]
-    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
-    if head_result.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited "
-            + str(head_result.status)
-            + ": "
-            + head_result.stderr.strip(),
-        )
-    head = head_result.stdout.strip()
-    goal = goal_projection(document)
-    if isinstance(goal, Failure):
-        return refuse(goal.code, goal.detail)
-    scope = fix_scope(document)
-    if isinstance(scope, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            scope.code,
-            scope.detail,
-            created_at,
-        )
-    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], goal.value.check)
-    for label, area, forbidden in (
-        ("goal", goal.value.areaScope, goal.value.forbiddenPaths),
-        ("sealed plan and refactor", scope.value.allowedPaths, scope.value.contextPaths),
-    ):
-        contained = contain_step(
-            area, forbidden, ticket.allowedPaths, ticket.check, goal.value.check
-        )
-        if contained.ok:
-            continue
-        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            contained.code or "TICKET_OUTSIDE_GOAL",
-            "the fix manifest leaves the " + label + ": " + str(contained.reason) + blamed,
-            created_at,
-            paths=contained.paths,
-        )
-    attempt = attempt_document(
-        FIX_KIND,
-        1,
-        head,
-        fix["dispatch"],
-        fix["seam"],
-        [
-            attempt_step(
-                {
-                    "number": 1,
-                    "dispatch": fix["dispatch"],
-                    "seam": fix["seam"],
-                    "ticket": ticket_document(ticket),
-                }
-            )
-        ],
-        created_at,
-        {str(sole.value["name"]): head},
-        manifest_sha256=sha256_hex(manifest.value),
-    )
-    sealed_review = dict(review)
-    kept = sealed_review.get("staging")
-    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, fixManifest=staged_manifest)
-    return commit_transition(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "fix-start",
-        "fix-dispatched",
-        "advanced",
-        None,
-        None,
-        "the direct fix of the blocked second pass was sealed before its step is dispatched",
-        ticket.allowedPaths,
-        created_at,
-        updates={"attempt": attempt, "review": sealed_review},
-        attempt_ref={"kind": FIX_KIND, "attempt": 1},
-    )
-
-
 def repair_report_names(directory: str) -> Tuple[str, ...]:
     """Return the report files a reports dir holds, sorted by name."""
     return tuple(
@@ -5395,18 +5933,6 @@ def repair_report_names(directory: str) -> Tuple[str, ...]:
             for name in os.listdir(directory)
             if name.endswith(".md") and os.path.isfile(os.path.join(directory, name))
         )
-    )
-
-
-def command_repair_record(
-    run_dir: str, reports: str, request_id: str, expected_revision: int, created_at: str
-) -> Outcome:
-    """Seal exactly one closed S7 report for every step the repair plan sealed."""
-    return with_lock(
-        run_dir,
-        lambda directory: repair_record_locked(
-            directory, reports, request_id, expected_revision, created_at
-        ),
     )
 
 
@@ -5523,6 +6049,24 @@ OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
 OPERATION_CRITERIA: Mapping[str, str] = {
     "allow": "allow when the operation is the one the approved step needs and touches nothing the goal forbids",
     "deny": "deny when the operation reaches a path, a ref, a remote or a global tool the approved plan and goal did not authorize",
+}
+
+COORDINATOR_ARTIFACTS: Mapping[str, Tuple[str, ...]] = {
+    "manifest": RUN_REQUEST_KEYS,
+    "manifest.approvedPlan": APPROVED_PLAN_KEYS,
+    "manifest.step": STEP_KEYS,
+    "manifest.workspace": WORKSPACE_KEYS,
+    "manifest.planQuestions": (),
+    "manifest.operation.delete": OPERATION_KEYS["delete"],
+    "manifest.operation.push": OPERATION_KEYS["push"],
+    "manifest.operation.rebase": OPERATION_KEYS["rebase"],
+    "manifest.operation.global-install": OPERATION_KEYS["global-install"],
+    "manifest.operation.open-pr": OPERATION_KEYS["open-pr"],
+    "refactor.candidate": REFACTOR_CANDIDATE_KEYS,
+    "repair.manifest": FIX_MANIFEST_KEYS,
+    "repair.manifest.step": FIX_STEP_KEYS,
+    "manifest.resolvedFindings": RESOLUTION_KEYS,
+    "analyst.rows": ANALYST_ROW_KEYS,
 }
 
 PATH_PATTERN = re.compile(r"[*?\[\]]")
@@ -8640,6 +9184,34 @@ def command_refactor_decide(
     )
 
 
+def refactor_candidates_sealed(
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Union[Pass[Optional[Dict[str, Any]]], Outcome]:
+    """Return the document after sealing the candidate block of the first pass, or None when it is sealed."""
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return refuse(current.code, current.detail)
+    held = current.value
+    if not _is_record(held):
+        return refuse("STORE_INCONSISTENT", "the run directory holds no run document")
+    stage = held.get("refactor")
+    detect_id = request_id + REFACTOR_DETECT_SUFFIX
+    if stored_receipt(held, request_id) is None and stored_receipt(held, detect_id) is None:
+        conflict = revision_conflict(expected_revision, int(held["revision"]))
+        if conflict is not None:
+            return refuse(conflict.code, conflict.detail)
+    if _is_record(stage) and stage.get("candidates") is not None:
+        if stored_receipt(held, detect_id) is None:
+            return Pass(held)
+    sealed = refactor_detect_locked(run_dir, None, detect_id, expected_revision, created_at)
+    if sealed.status != 0:
+        return sealed
+    reopened = read_document(run_dir)
+    if isinstance(reopened, Failure):
+        return refuse(reopened.code, reopened.detail)
+    return Pass(reopened.value)
+
+
 def refactor_decide_locked(
     run_dir: str,
     pass_number: int,
@@ -8649,6 +9221,22 @@ def refactor_decide_locked(
     created_at: str,
 ) -> Outcome:
     """Decide one pass of the refactor selection under the lock, or return what stopped it."""
+    revision = expected_revision
+    detected: Optional[Outcome] = None
+    if pass_number == 1:
+        sealed = refactor_candidates_sealed(run_dir, request_id, expected_revision, created_at)
+        if isinstance(sealed, Outcome):
+            return sealed
+        if sealed.value is not None:
+            revision = int(sealed.value["revision"])
+            detect_id = request_id + REFACTOR_DETECT_SUFFIX
+            if stored_receipt(sealed.value, detect_id) is not None:
+                detected = Outcome(0, stored_receipt(sealed.value, detect_id))
+            stage_now = sealed.value.get("refactor")
+            if not _is_record(stage_now) or stage_now.get("status") == "empty":
+                return detected if detected is not None else refuse(
+                    "INVALID_TRANSITION", "the refactor stage closed on an empty candidate block"
+                )
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
@@ -8664,7 +9252,7 @@ def refactor_decide_locked(
         {"pass": pass_number, "candidates": list(ids), "responseSha256": response_sha256},
     )
     planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-decide", created_at
+        run_dir, document, request_id, payload_sha256, revision, "refactor-decide", created_at
     )
     if isinstance(planned, Outcome):
         return planned
@@ -10115,15 +10703,8 @@ def commit_step(
     if not steps:
         return Failure("INVALID_TRANSITION", "the attempt sealed no step to commit")
     if step_number is None:
-        if attempt.get("kind") != IMPLEMENTATION_KIND:
+        if attempt.get("kind") != IMPLEMENTATION_KIND or len(steps) > 1:
             return Pass(None)
-        if len(steps) > 1:
-            return Failure(
-                "INVALID_TRANSITION",
-                "the attempt seals "
-                + str(len(steps))
-                + " steps and the commit names none: --step names the one it commits",
-            )
         return Pass(steps[0])
     for row in steps:
         if row.get("number") != step_number:
@@ -10249,23 +10830,6 @@ def commit_guard(
             "tree": dict(measured.value),
             "step": step.value.get("number") if step.value is not None else None,
         },
-    )
-
-
-def command_commit(
-    run_dir: str,
-    step_number: Optional[int],
-    repo_name: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Commit the measured paths of one step of the guarded attempt, without asking any model."""
-    return with_lock(
-        run_dir,
-        lambda directory: commit_locked(
-            directory, step_number, repo_name, request_id, expected_revision, created_at
-        ),
     )
 
 
@@ -11245,20 +11809,13 @@ def build_parser() -> argparse.ArgumentParser:
         "implement-start", help="open the approved step and seal its dispatch"
     )
     implement_start.add_argument("--step", required=True, type=int, dest="step_number")
-    implement_record = commands.add_parser(
-        "implement-record", help="seal a closed S7 report for the open step"
+    step_close = commands.add_parser(
+        "step-close", help="seal the report, measure the guard and commit the repositories of the step"
     )
-    implement_record.add_argument("--step", required=True, type=int, dest="step_number")
-    implement_record.add_argument("--report", required=False, dest="report")
-    guard = commands.add_parser("guard", help="measure the current attempt against its guards")
-    guard.add_argument("--scope", required=True, dest="scope")
+    step_close.add_argument("--step", required=False, type=int, dest="step_number")
     refactor_open = commands.add_parser(
         "refactor-open", help="open the refactor stage of the run once"
     )
-    refactor_detect = commands.add_parser(
-        "refactor-detect", help="seal the candidate block the refactor cycle detected"
-    )
-    refactor_detect.add_argument("--candidates", required=False, dest="candidates")
     refactor_decide = commands.add_parser(
         "refactor-decide", help="decide one pass of the refactor candidate selection"
     )
@@ -11273,21 +11830,12 @@ def build_parser() -> argparse.ArgumentParser:
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work", action="append")
     repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
-    repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
+    repair_start = commands.add_parser(
+        "repair-start", help="seal the repair plan of the open cycle or the direct fix"
+    )
     repair_start.add_argument("--plan", required=False, dest="plan")
     repair_start.add_argument("--manifest", required=False, dest="manifest")
-    repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
-    repair_record.add_argument("--reports", required=True, dest="reports")
-    fix_start = commands.add_parser(
-        "fix-start", help="seal the direct fix of a blocked second pass"
-    )
-    fix_start.add_argument("--manifest", required=False, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
-    commit_command = commands.add_parser(
-        "commit", help="commit the measured paths of the guarded attempt without asking any model"
-    )
-    commit_command.add_argument("--step", required=False, type=int, dest="step_number")
-    commit_command.add_argument("--repo", required=False, dest="repo")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
         "operation-open", help="open one guarded operation and freeze what the seat sees"
@@ -11330,20 +11878,15 @@ def build_parser() -> argparse.ArgumentParser:
         init,
         baseline,
         implement_start,
-        implement_record,
-        guard,
+        step_close,
         refactor_open,
-        refactor_detect,
         refactor_decide,
         refactor_plan,
         review_start,
         review_record,
         repair_open,
         repair_start,
-        repair_record,
-        fix_start,
         verify,
-        commit_command,
         complete,
         operation_open,
         operation_decide,
@@ -11393,19 +11936,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
-        elif arguments.command == "implement-record":
-            outcome = command_implement_record(
+        elif arguments.command == "step-close":
+            outcome = command_step_close(
                 arguments.run_dir,
                 arguments.step_number,
-                arguments.report,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "guard":
-            outcome = command_guard(
-                arguments.run_dir,
-                arguments.scope,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -11413,14 +11947,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "refactor-open":
             outcome = command_refactor_open(
                 arguments.run_dir,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "refactor-detect":
-            outcome = command_refactor_detect(
-                arguments.run_dir,
-                arguments.candidates,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -11474,34 +12000,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
-        elif arguments.command == "repair-record":
-            outcome = command_repair_record(
-                arguments.run_dir,
-                arguments.reports,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "fix-start":
-            outcome = command_fix_start(
-                arguments.run_dir,
-                arguments.manifest,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
         elif arguments.command == "verify":
             outcome = command_verify(
                 arguments.run_dir,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "commit":
-            outcome = command_commit(
-                arguments.run_dir,
-                arguments.step_number,
-                arguments.repo,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

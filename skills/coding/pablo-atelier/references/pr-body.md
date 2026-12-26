@@ -15,54 +15,42 @@ identical bytes.
 
 ## Sections
 
-The body carries ten mandatory sections in a fixed order:
+The body describes the code change the run verified, in four sections and nothing else, in a fixed
+order:
 
-1. the run: plan and goal hashes, goal coverage, area scope, the count of sealed steps and
-   every derived step with its `seam` and its `depends on:` row, without ticket prose;
-2. the baseline;
-3. every guard with the code of its receipt and without the authorization of the `open-pr` operation;
-4. the objective check with its `argv`, `cwd`, `timeoutMs`, the outcome and the recorded tail of both
-   streams of the advancing guard receipt;
-5. the sealed review with its verdict, its gate, the `items.json` hash and every severity count;
-6. `## blocking findings` when the gate blocks, and no section at all when it is clean, holding
-   `pending findings` and `repaired findings`, the count of the rows `review.findings` sealed under
-   the status the run holds and `0` under the other, `none` when the review sealed none, and one row
-   per finding with its round, id, severity, location, status and title in the sealed order: a row
-   reads `repaired` once the direct fix of the run committed, and `pending` while it did not;
-7. the single repair cycle and the direct fix or `none (0)` of their advancing receipts, with the
-   manifest hash and the paths of the attempt each one sealed;
-8. the decision-seat decisions: one item per `operation-decide` and `plan-decide` receipt with
-   its source, model, pass, threshold, the vote each question cast in that pass (label and
-   probability) and the request and response hashes; analyst rows, the resolutions `atelier-master`
-   sealed with `decision-resolve` and any receipt without votes are not projected as seat decisions;
-9. the final verification, with its guard entry and whether it ran the approved check or reused
-   the green receipt of the committed tree;
-10. the verdict.
+1. `## What this change does`: one row per sealed step of the plan, in the order the plan declares
+   them, `- step <n>: <action> — covers <SC-n>`, carrying the `action` of the step line and the
+   success criterion the step line seals as its `covers`, without ticket prose;
+2. `## Success criteria`: one row per `SC-<n>` of the goal, `- SC-1: <observation> — steps 1, 3`,
+   naming the steps whose `covers` is that id, and `none` for a criterion no step covers;
+3. `## Findings`, only when the review left a finding, holding one row per finding with its title:
+   `- resolved: <title>` for a finding the review confirmed resolved and for one the committed
+   direct fix answered, and `- pending: <title>` for a finding the blocked gate still holds; a
+   clean review carries no such section;
+4. `## Verdict`: one prose sentence naming the verdict the sealed review closed and its gate.
 
-It closes with the binding that names `evidenceSha256`, the hash of the complete projection before any cut.
+## White list, refusals and cuts
 
-## White list, cuts and budgets
+The bundle is a white list: the review's findings and the goal criteria enter, and nothing else of
+the run does. A hash, a receipt, a `revision` counter, an `argv` or a `cwd`, a stream tail, the
+approved plan text, ticket prose, the repository directory, the review directories, raw diffs, raw
+responses, keys, headers, `usage`, `cost`, `energy`, `confidence` and `joint` never enter. The
+projection is refused with `TOOL_REFUSED` when the body it would render carries a sha256 digest of 64
+hex digits, the `source: "endpoint"` row, a printed receipt row `receipt <n>`, a printed revision
+counter `revision=<n>` or `revision: <n>`, a printed `argv:`/`argv=` or `cwd:`/`cwd=` field, or a
+printed seat decision row `decision <n>`; the words of the plan, of the goal and of the findings
+render as prose, and a refused projection writes no body: the exclusion is a refusal, never a cut.
 
-The bundle is a white list. The approved plan text, ticket prose, the repository directory, the
-review directories, raw diffs, raw responses, keys, headers, `usage`, `cost`, `energy`, `confidence`
-and `joint` never enter. The decisions of the `open-pr` operation are left out, so the body that
-authorized the pull request does not invalidate itself. A decision shows its model only when its
-source is `endpoint`; a saved response prints `not recorded (response-file)`. A vote is always one
-of `allow`, `deny` or `tie`, and the aggregate of a question is `allow`, `deny`, `pending` or
-`escalate`; no other label or state enters the projection.
+Every value is sanitized before any cut. The absolute paths and the credential forms of the selected
+fields become `[redacted:absolute-path]` and `[redacted:credential]`, and the Markdown specials of a
+row are escaped so no fence, emphasis or link opens. A residue that survives stops with `TOOL_REFUSED`
+and writes no body, and the check reads the escapes through, so a credential the body escaped still
+stops it.
 
-Every stream is cut at 3072 bytes of valid UTF-8 with the mark `…[elided]…` around its head and its
-tail. A list keeps whole initial and final rows around `…[N item(s) elided]…`. Every elided section
-keeps `items=N` and its `sectionSha256`. Each section holds its own budget: plan and step 1 KiB, baseline 1 KiB, guards 8 KiB, check 8 KiB, reviews
-6 KiB, pending 2 KiB, repairs 4 KiB, decisions 12 KiB, final verification 4 KiB, verdict 1 KiB. A body
-over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut.
-
-## Sanitization and refusals
-
-Sanitization runs before cutting. The absolute paths and the credential forms of the selected fields
-become `[redacted:absolute-path]` and `[redacted:credential]`. Markdown is escaped and every fence is
-longer than any backtick run it holds. A residue that survives stops with `TOOL_REFUSED` and writes no
-body.
+A stream is cut at 3072 bytes of valid UTF-8 with the mark `…[elided]…` around its head and its tail.
+A list keeps whole initial and final rows around `…[N item(s) elided]…` and declares `items=N`. Each
+section holds its own budget: the steps and the criteria 8 KiB each, the findings 4 KiB and the
+verdict 1 KiB. A body over 48 KiB is `EVIDENCE_TOO_LARGE`, never a silent cut.
 
 `STORE_INCONSISTENT` refuses a ledger whose review is not the registered head, whose sealed objective is not the range its
 `rangeBase` (the approved base when the row carries none) and `head` spell, and whose linked

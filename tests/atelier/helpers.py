@@ -1,6 +1,7 @@
 """Helpers for the cases that read the pablo-atelier modules and fixtures."""
 
 import importlib
+import os
 import subprocess
 import sys
 
@@ -21,6 +22,15 @@ def script(name):
 def fixture(name):
     """Return the text of one fixture document of the skill."""
     return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def staged_plan(run_dir, plan_bytes):
+    """Write one plan at the sealed plan path of a run directory and return that path."""
+    path = os.path.join(run_dir, "staging", "plan", "plan.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(plan_bytes)
+    return path
 
 
 def git(root, *args):

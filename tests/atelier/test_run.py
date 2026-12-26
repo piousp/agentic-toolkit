@@ -5,7 +5,7 @@ import json
 import os
 
 import pytest
-from atelier.helpers import FIXTURES, git
+from atelier.helpers import FIXTURES, git, staged_plan
 from atelier.test_operation import (
     answer,
     code_of,
@@ -49,9 +49,6 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = read_bytes(str(FIXTURES / "plan.txt"))
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     plan_sha256 = hashlib.sha256(plan).hexdigest()
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
@@ -63,6 +60,7 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,
@@ -101,17 +99,7 @@ def dispatched(run, ctx):
         run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
     )
     assert status == 0, "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "implement-record",
-        "--step",
-        "1",
-        "--report",
-        staged_report(ctx, 1),
-        request_id="I-2",
-    )
-    assert status == 0, "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    staged_report(ctx, 1)
 
 
 def write_step(ctx):
@@ -127,15 +115,8 @@ def write_outside(ctx):
 
 
 def guard_attempt(run, ctx, request_id="G-1"):
-    """Run the guard of the attempt over the paths the run holds."""
-    return change(run, ctx["run"], "guard", "--scope", "attempt", request_id=request_id)
-
-
-def commit_step(run, ctx, name="allow.json"):
-    """Commit the measured paths of the guarded attempt, without asking any model."""
-    status, output, error = change(run, ctx["run"], "commit", request_id="C-1")
-    assert status == 0, "commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    return git(ctx["repo"], "rev-parse", "HEAD")
+    """Close the open attempt: seal its report, measure its guard over the paths it holds and commit it."""
+    return change(run, ctx["run"], "step-close", request_id=request_id)
 
 
 def review_clean(run, ctx, round_number=1):
@@ -157,8 +138,7 @@ def walked_run(run, base, name="run", check_argv=("python3", "-V")):
     dispatched(run, ctx)
     write_step(ctx)
     status, output, error = guard_attempt(run, ctx)
-    assert status == 0, "the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    commit_step(run, ctx, name + "-allow.json")
+    assert status == 0, "the close exited " + str(status) + ": " + repr(output) + " " + repr(error)
     review_clean(run, ctx)
     return ctx
 
@@ -202,9 +182,6 @@ def schema_init(run, base, version, steps, line=None):
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = schema_plan(line)
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(("src",), ("python3", "-V"))
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -226,6 +203,7 @@ def schema_init(run, base, version, steps, line=None):
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,
@@ -307,7 +285,7 @@ def test_a_full_offline_run_emits_every_receipt_and_a_deterministic_verified_ver
         "T53: the commit guard is " + repr(executed["guard"])
     )
     assert executed["paths"] == ["src/example.py"], "T53: the committed paths are " + repr(executed["paths"])
-    assert "C-1" in git(ctx["repo"], "log", "-1", "--format=%s"), (
+    assert "/commit/repo" in git(ctx["repo"], "log", "-1", "--format=%s"), (
         "T53: the commit message is " + repr(git(ctx["repo"], "log", "-1", "--format=%s"))
     )
     gate = document["receipts"][10]["guard"]
@@ -417,18 +395,18 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
     assert status == 0, "T54: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
     dispatched(run, ctx)
 
-    # The first interruption: the step is recorded and nothing after it was run.
-    recorded = sealed()
-    assert recorded["state"] == "implementation-recorded", "T54: the recorded run is " + repr(
-        recorded["state"]
+    # The first interruption: the step is opened and nothing after it was run.
+    opened = sealed()
+    assert opened["state"] == "implementation-open", "T54: the opened run is " + repr(
+        opened["state"]
     )
     status, output, error = call(run, ctx["run"], "status")
     assert status == 0, "T54: status exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert "state=implementation-recorded" in output, "T54: status printed " + repr(output)
+    assert "state=implementation-open" in output, "T54: status printed " + repr(output)
     status, output, error = call(run, ctx["run"], "status", "--json")
     assert status == 0, "T54: status --json exited " + str(status) + ": " + repr(output) + " " + repr(error)
     assert json.loads(output) == document_of(ctx["run"]), "T54: status --json printed another document"
-    resumed(recorded, "T54: the status read")
+    resumed(opened, "T54: the status read")
     status, output, error = call(
         run,
         ctx["run"],
@@ -438,38 +416,20 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
         "--request-id",
         "I-1",
         "--expected-revision",
-        str(recorded["revision"]),
+        str(opened["revision"]),
     )
     assert status == 0, "T54: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(
         error
     )
-    assert output == ctx["dispatch"], "T54: the opening replay printed " + repr(output)
-    resumed(recorded, "T54: the opening replay")
-    stored = document_of(ctx["run"])["receipts"][-1]
-    status, output, error = call(
-        run,
-        ctx["run"],
-        "implement-record",
-        "--step",
-        "1",
-        "--report",
-        staged_report(ctx, 1),
-        "--request-id",
-        "I-2",
-        "--expected-revision",
-        str(recorded["revision"]),
+    assert output.splitlines()[-1] == ctx["dispatch"], (
+        "T54: the opening replay printed " + repr(output)
     )
-    assert status == 0, "T54: the record replay exited " + str(status) + ": " + repr(output) + " " + repr(
-        error
-    )
-    assert json.loads(output) == stored, "T54: the record replay printed " + repr(output)
-    resumed(recorded, "T54: the record replay")
+    resumed(opened, "T54: the opening replay")
 
-    # The run continues from where it stopped, and the second interruption follows the commit.
+    # The run continues from where it stopped, and the second interruption follows the close.
     write_step(ctx)
     status, output, error = guard_attempt(run, ctx)
-    assert status == 0, "T54: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    commit_step(run, ctx, "t54-allow.json")
+    assert status == 0, "T54: the close exited " + str(status) + ": " + repr(output) + " " + repr(error)
     committed = sealed()
     assert committed["state"] == "guarded", "T54: the committed run is " + repr(committed["state"])
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
@@ -483,27 +443,24 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
         json.loads(output)["state"]
     )
     resumed(committed, "T54: the second status read")
-    for command, arguments, request_id in (
-        ("guard", ("--scope", "attempt"), "G-1"),
-        ("commit", (), "C-1"),
-    ):
-        status, output, error = call(
-            run,
-            ctx["run"],
-            command,
-            *arguments,
-            "--request-id",
-            request_id,
-            "--expected-revision",
-            str(committed["revision"]),
-        )
-        assert status == 0, "T54: the replay of " + command + " exited " + str(status) + ": " + repr(
-            output
-        ) + " " + repr(error)
-        assert json.loads(output)["requestId"] == request_id, (
-            "T54: the replay of " + command + " printed " + repr(output)
-        )
-        resumed(committed, "T54: the replay of " + command)
+    status, output, error = call(
+        run,
+        ctx["run"],
+        "step-close",
+        "--request-id",
+        "G-1",
+        "--expected-revision",
+        str(committed["revision"]),
+    )
+    assert status == 0, "T54: the replay of the close exited " + str(status) + ": " + repr(
+        output
+    ) + " " + repr(error)
+    assert [row["requestId"] for row in json.loads(output)["receipts"]] == [
+        "G-1",
+        "G-1/guard",
+        "G-1/commit/repo",
+    ], "T54: the replay of the close printed " + repr(output)
+    resumed(committed, "T54: the replay of the close")
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
         "T54: the replays left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
     )
@@ -581,7 +538,7 @@ def test_a_change_outside_the_approved_paths_never_reaches_a_successful_final_st
     status, output, error = guard_attempt(run, ctx)
     assert status == 1, "T55: the guard over the offender exited " + str(status) + ": " + repr(output)
     assert code_of(output) == "DIFF_OUTSIDE_PATHS", "T55: the offender carries " + repr(code_of(output))
-    rejected = json.loads(output)
+    rejected = json.loads(output)["receipts"][-1]
     assert rejected["paths"] == ["outside/data.txt"], "T55: the offender paths are " + repr(rejected["paths"])
     document = document_of(ctx["run"])
     assert document["state"] == "implementation-recorded", "T55: the refused guard left " + repr(
@@ -592,33 +549,42 @@ def test_a_change_outside_the_approved_paths_never_reaches_a_successful_final_st
         document["attempts"]["review"]
     )
 
-    # The offender goes and the attempt passes its guards, so the commit is admitted.
+    # The offender goes and the attempt passes its guards, so the close commits it once.
     os.remove(outside)
     status, output, error = guard_attempt(run, ctx, "G-2")
-    assert status == 0, "T55: the clean guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    assert status == 0, "T55: the clean close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    committed = git(ctx["repo"], "rev-parse", "HEAD")
+    assert committed != ctx["head"], "T55: the close left HEAD at " + committed
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T55: the run left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T55: the committed attempt left " + repr(document["state"])
+    assert document["attempt"]["commitReceipt"] == "G-2/commit/repo", (
+        "T55: the commit registered " + repr(document["attempt"]["commitReceipt"])
+    )
 
-    # The offender comes back: the commit never takes a tree the guard did not seal.
+    # The offender comes back: the close never takes a tree the guard did not seal.
     write_outside(ctx)
-    status, output, error = change(run, ctx["run"], "commit", request_id="C-1")
-    assert status == 1, "T55: the commit over the offender exited " + str(status) + ": " + repr(output)
-    assert code_of(output) == "WORKSPACE_MISMATCH", "T55: the commit over the offender carries " + repr(
+    status, output, error = change(run, ctx["run"], "step-close", request_id="C-1")
+    assert status == 1, "T55: the close over the offender exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "INVALID_TRANSITION", "T55: the close over the offender carries " + repr(
         code_of(output)
     )
     document = document_of(ctx["run"])
     assert document["state"] == "guarded", "T55: the refused commit left " + repr(document["state"])
-    assert document["attempt"]["commitReceipt"] is None, "T55: the refused commit registered " + repr(
-        document["attempt"]["commitReceipt"]
+    assert document["attempt"]["commitReceipt"] == "G-2/commit/repo", (
+        "T55: the refused commit registered " + repr(document["attempt"]["commitReceipt"])
     )
-    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T55: the refused commit ran anyway"
-
-    # With the offender gone the same commit runs once.
-    os.remove(outside)
-    status, output, error = change(run, ctx["run"], "commit", request_id="C-2")
-    assert status == 0, "T55: the commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    committed = git(ctx["repo"], "rev-parse", "HEAD")
+    assert git(ctx["repo"], "rev-parse", "HEAD") == committed, (
+        "T55: the refused commit ran anyway"
+    )
     assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
-        "T55: the run left " + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD")) + " commits"
+        "T55: the refused commit left "
+        + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
+        + " commits"
     )
+    os.remove(outside)
     review_clean(run, ctx)
 
     # A path the run never approved reaches the committed range: the verification refuses it.
@@ -684,25 +650,26 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
     head = git(ctx["repo"], "rev-parse", "HEAD")
 
     # Every mutation after the successful closure is refused, and it still leaves its receipt.
-    for command, arguments, request_id in (
-        ("guard", ("--scope", "attempt"), "T-1"),
-        ("verify", (), "T-2"),
-        ("complete", (), "T-3"),
-        ("commit", (), "T-4"),
+    for command, arguments, request_id, receipt_id in (
+        ("step-close", (), "T-1", "T-1/guard"),
+        ("verify", (), "T-2", "T-2"),
+        ("complete", (), "T-3", "T-3"),
+        ("implement-start", ("--step", "1"), "T-4", "T-4"),
     ):
         before = document_of(ctx["run"])
         status, output, error = change(run, ctx["run"], command, *arguments, request_id=request_id)
         assert status == 1, "T56: " + command + " after the closure exited " + str(status) + ": " + repr(
             output
         )
-        receipt = json.loads(output)
+        printed = json.loads(output)
+        receipt = printed["receipts"][-1] if isinstance(printed.get("receipts"), list) else printed
         assert receipt["code"] == "RUN_COMPLETED", "T56: " + command + " after the closure carries " + repr(
             receipt["code"]
         )
         assert receipt["outcome"] == "rejected", "T56: " + command + " after the closure is " + repr(
             receipt["outcome"]
         )
-        assert receipt["requestId"] == request_id, "T56: the receipt names " + repr(receipt["requestId"])
+        assert receipt["requestId"] == receipt_id, "T56: the receipt names " + repr(receipt["requestId"])
         after = document_of(ctx["run"])
         assert after["state"] == "completed", "T56: " + command + " left the run in " + repr(after["state"])
         assert after["verdict"] == "verified", "T56: " + command + " left the verdict " + repr(
