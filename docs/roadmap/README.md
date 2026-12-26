@@ -10,3 +10,5 @@ runs left open, one file per theme.
   recorded.
 - [atelier-backlog.md](atelier-backlog.md): items earlier atelier sessions left open.
 - [pablo-retro.md](pablo-retro.md): the `pablo-retro` item and its pending scope.
+- [atelier-durable.md](atelier-durable.md): verification of moving only the `atelier-master` role
+  to `pi-durable`, with the agents and the decision seat unchanged.
