@@ -5351,13 +5351,20 @@ def repair_manifest_subject(
     )
 
 
-def repair_start_areas(
-    goal: GoalProjection, scope: PlanScope
-) -> Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...]:
+@dataclass(frozen=True)
+class RepairArea:
+    """The paths one area of a repair manifest must stay inside, named as the refusal phrase."""
+
+    label: str
+    allowedPaths: Tuple[str, ...]
+    forbiddenPaths: Tuple[str, ...]
+
+
+def repair_start_areas(goal: GoalProjection, scope: PlanScope) -> Tuple[RepairArea, ...]:
     """Return the two areas a repair manifest must stay inside, each named as the refusal phrases it."""
     return (
-        ("the repair manifest leaves the goal", goal.areaScope, goal.forbiddenPaths),
-        (
+        RepairArea("the repair manifest leaves the goal", goal.areaScope, goal.forbiddenPaths),
+        RepairArea(
             "the repair manifest leaves the sealed plan and refactor",
             scope.allowedPaths,
             scope.contextPaths,
@@ -5366,19 +5373,143 @@ def repair_start_areas(
 
 
 def refused_area(
-    areas: Sequence[Tuple[str, Tuple[str, ...], Tuple[str, ...]]],
+    areas: Sequence[RepairArea],
     ticket: Ticket,
     goal_check: TicketCheck,
 ) -> Optional[AreaRefusal]:
     """Return the first area the paths or the check of a repair manifest leave, or None when it holds them."""
-    for label, area, forbidden in areas:
-        contained = contain_step(area, forbidden, ticket.allowedPaths, ticket.check, goal_check)
+    for area in areas:
+        contained = contain_step(
+            area.allowedPaths, area.forbiddenPaths, ticket.allowedPaths, ticket.check, goal_check
+        )
         if contained.ok:
             continue
         return AreaRefusal(
-            label, contained.code or "TICKET_OUTSIDE_GOAL", str(contained.reason), contained.paths
+            area.label,
+            contained.code or "TICKET_OUTSIDE_GOAL",
+            str(contained.reason),
+            contained.paths,
         )
     return None
+
+
+@dataclass(frozen=True)
+class RepairStartVariant:
+    """One repair-start flow: the repair cycle of an open round or the direct fix of a blocked pass."""
+
+    sealsPlan: bool
+    request: str
+    expectedState: Optional[str]
+    attemptKind: str
+    attemptNumber: int
+    transition: str
+    reason: str
+    stagedPaths: Callable[
+        [str, Mapping[str, Any]], Union[Pass[Tuple[Optional[str], str]], Failure]
+    ]
+    manifestSubject: Callable[..., Union[Pass[RepairStartManifest], Failure]]
+    paths: Callable[[RepairStartManifest], Tuple[str, ...]]
+    reviewUpdate: Optional[Callable[[Mapping[str, Any], str], Mapping[str, Any]]]
+
+
+def direct_fix_staged_paths(
+    run_dir: str, review: Mapping[str, Any]
+) -> Union[Pass[Tuple[Optional[str], str]], Failure]:
+    """Return the staged manifest the direct fix reads, and the plan it seals nowhere."""
+    staged = sealed_staged_path(review, "staging", "fixManifest") or staging_path(
+        run_dir, "fix", STAGED_MANIFEST_FILE
+    )
+    return Pass((None, staged))
+
+
+def repair_cycle_staged_paths(
+    run_dir: str, review: Mapping[str, Any]
+) -> Union[Pass[Tuple[Optional[str], str]], Failure]:
+    """Return the staged plan and manifest of the open repair cycle."""
+    plan = sealed_staged_path(review, "staging", "repair", "plan")
+    manifest = sealed_staged_path(review, "staging", "repair", "manifest")
+    if plan is None or manifest is None:
+        return Failure("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
+    return Pass((plan, manifest))
+
+
+def direct_fix_subject(
+    text: str,
+    goal_check: TicketCheck,
+    plan_text: Optional[str],
+    document: Mapping[str, Any],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the direct fix manifest a blocked second pass stages, or the rejection that refuses it."""
+    return fix_manifest_subject(text, goal_check)
+
+
+def repair_cycle_subject(
+    text: str,
+    goal_check: TicketCheck,
+    plan_text: Optional[str],
+    document: Mapping[str, Any],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the repair cycle manifest read as a schema-4 request, or the rejection that refuses it."""
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return sole
+    return repair_manifest_subject(
+        text,
+        (plan_text or "").encode("utf-8"),
+        document["goalText"].encode("utf-8"),
+        (RepoIdentity(str(sole.value["name"]), str(sole.value["branch"])),),
+    )
+
+
+def direct_fix_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
+    """Return the paths the direct fix of a blocked second pass names."""
+    return manifest.steps[0].ticket.allowedPaths
+
+
+def repair_cycle_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
+    """Return the paths every step of the sealed repair plan names."""
+    return tuple(path for step in manifest.steps for path in step.ticket.allowedPaths)
+
+
+def direct_fix_review_update(
+    review: Mapping[str, Any], staged_manifest: str
+) -> Mapping[str, Any]:
+    """Return the sealed review the direct fix reads its staged manifest from."""
+    sealed_review = dict(review)
+    kept = sealed_review.get("staging")
+    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, fixManifest=staged_manifest)
+    return sealed_review
+
+
+def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
+    """Return the flow the run selects: the direct fix of a blocked second pass or the repair cycle."""
+    if repair_start_direct_fix(document):
+        return RepairStartVariant(
+            sealsPlan=False,
+            request="fix-start",
+            expectedState=None,
+            attemptKind=FIX_KIND,
+            attemptNumber=1,
+            transition="fix-dispatched",
+            reason="the direct fix of the blocked second pass was sealed before its step is dispatched",
+            stagedPaths=direct_fix_staged_paths,
+            manifestSubject=direct_fix_subject,
+            paths=direct_fix_paths,
+            reviewUpdate=direct_fix_review_update,
+        )
+    return RepairStartVariant(
+        sealsPlan=True,
+        request="repair-start",
+        expectedState="repair-open",
+        attemptKind=REPAIR_KIND,
+        attemptNumber=document["attempts"]["repair"],
+        transition="repair-dispatched",
+        reason="the contained repair plan was sealed before its step is dispatched",
+        stagedPaths=repair_cycle_staged_paths,
+        manifestSubject=repair_cycle_subject,
+        paths=repair_cycle_paths,
+        reviewUpdate=None,
+    )
 
 
 def command_repair_start(
@@ -5416,21 +5547,15 @@ def repair_start_locked(
         return refuse(sole.code, sole.detail)
     repo = sole.value
     review = document["review"]
-    direct = repair_start_direct_fix(document)
-    if direct and plan_path is not None:
+    variant = repair_start_variant(document)
+    if not variant.sealsPlan and plan_path is not None:
         return refuse(
             None, "the direct fix of a blocked second pass seals no plan: " + plan_path
         )
-    if direct:
-        staged_plan = None
-        staged_manifest = sealed_staged_path(review, "staging", "fixManifest") or staging_path(
-            run_dir, "fix", STAGED_MANIFEST_FILE
-        )
-    else:
-        staged_plan = sealed_staged_path(review, "staging", "repair", "plan")
-        staged_manifest = sealed_staged_path(review, "staging", "repair", "manifest")
-        if staged_plan is None or staged_manifest is None:
-            return refuse("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
+    staged = variant.stagedPaths(run_dir, review)
+    if isinstance(staged, Failure):
+        return refuse(staged.code, staged.detail)
+    staged_plan, staged_manifest = staged.value
     plan_text: Optional[str] = None
     if staged_plan is not None:
         chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
@@ -5453,7 +5578,7 @@ def repair_start_locked(
             "manifestSha256": sha256_hex(manifest.value),
         },
     )
-    requested = "fix-start" if direct else "repair-start"
+    requested = variant.request
     planned = plan_mutation(
         run_dir, document, request_id, payload_sha256, expected_revision, requested, created_at
     )
@@ -5461,7 +5586,7 @@ def repair_start_locked(
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if not direct and document["state"] != "repair-open":
+    if variant.expectedState is not None and document["state"] != variant.expectedState:
         return reject_transition(
             run_dir,
             document,
@@ -5469,23 +5594,16 @@ def repair_start_locked(
             payload_sha256,
             requested,
             "INVALID_TRANSITION",
-            "the repair plan is sealed from repair-open, the run is " + document["state"],
+            "the repair plan is sealed from "
+            + variant.expectedState
+            + ", the run is "
+            + document["state"],
             created_at,
         )
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
-    goal_text = document["goalText"]
-    subject = (
-        fix_manifest_subject(manifest.value, goal.value.check)
-        if direct
-        else repair_manifest_subject(
-            manifest.value,
-            plan_text.encode("utf-8"),
-            goal_text.encode("utf-8"),
-            (RepoIdentity(repo["name"], repo["branch"]),),
-        )
-    )
+    subject = variant.manifestSubject(manifest.value, goal.value.check, plan_text, document)
     if isinstance(subject, Failure):
         return reject_transition(
             run_dir,
@@ -5536,7 +5654,7 @@ def repair_start_locked(
                 "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
                 created_at,
             )
-        areas: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = ()
+        areas: Tuple[RepairArea, ...] = ()
         if repaired.number is not None:
             destination = next(
                 (step for step in sealed.value if step.get("number") == repaired.number), None
@@ -5556,7 +5674,7 @@ def repair_start_locked(
                 )
             ticket = destination.get("ticket")
             areas = (
-                (
+                RepairArea(
                     "the repair plan widens the approved step " + str(repaired.number),
                     repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
                     (),
@@ -5620,10 +5738,10 @@ def repair_start_locked(
             "the repair starts from " + sealed_manifest.baseCommit + ", HEAD is " + head,
             created_at,
         )
-    kind = FIX_KIND if direct else REPAIR_KIND
+    kind = variant.attemptKind
     attempt = attempt_document(
         kind,
-        1 if direct else document["attempts"]["repair"],
+        variant.attemptNumber,
         head,
         sealed_manifest.steps[0].dispatch,
         sealed_manifest.steps[0].seam,
@@ -5634,35 +5752,20 @@ def repair_start_locked(
         manifest_sha256=sha256_hex(manifest.value),
     )
     updates: Dict[str, Any] = {"attempt": attempt}
-    if direct:
-        sealed_review = dict(review)
-        kept = sealed_review.get("staging")
-        sealed_review["staging"] = dict(
-            kept if _is_record(kept) else {}, fixManifest=staged_manifest
-        )
-        updates["review"] = sealed_review
+    if variant.reviewUpdate is not None:
+        updates["review"] = variant.reviewUpdate(review, staged_manifest)
     return commit_transition(
         run_dir,
         document,
         request_id,
         payload_sha256,
         requested,
-        "fix-dispatched" if direct else "repair-dispatched",
+        variant.transition,
         "advanced",
         None,
         None,
-        (
-            "the direct fix of the blocked second pass was sealed before its step is dispatched"
-            if direct
-            else "the contained repair plan was sealed before its step is dispatched"
-        ),
-        (
-            sealed_manifest.steps[0].ticket.allowedPaths
-            if direct
-            else tuple(
-                path for step in sealed_manifest.steps for path in step.ticket.allowedPaths
-            )
-        ),
+        variant.reason,
+        variant.paths(sealed_manifest),
         created_at,
         updates=updates,
         attempt_ref={"kind": kind, "attempt": attempt["number"]},

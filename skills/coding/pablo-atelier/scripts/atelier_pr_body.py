@@ -49,14 +49,17 @@ SECTION_BUDGETS: Mapping[str, int] = MappingProxyType(
     }
 )
 
-PR_BODY_FORBIDDEN: Tuple[str, ...] = (
-    r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])",
-    r"(?i)\breceipts?\b",
-    r"(?i)\brevisions?\b",
-    r"(?i)\bargv\b",
-    r"(?i)\bcwd\b",
-    r"(?i)\bdecisions?\b",
-    r'(?i)source:\s*"?endpoint"?',
+PR_BODY_FORBIDDEN: Tuple[re.Pattern, ...] = tuple(
+    re.compile(shape)
+    for shape in (
+        r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])",
+        r"(?i)\breceipts?\b",
+        r"(?i)\brevisions?\b",
+        r"(?i)\bargv\b",
+        r"(?i)\bcwd\b",
+        r"(?i)\bdecisions?\b",
+        r'(?i)source:\s*"?endpoint"?',
+    )
 )
 
 SEVERITIES: Tuple[str, ...] = (
@@ -146,27 +149,27 @@ def sanitize(text: str) -> str:
     return text
 
 
+def first_token_match(text: str, tokens: Sequence[re.Pattern]) -> Optional[str]:
+    """Return the first text one token set matches, or None when the text carries none of them."""
+    for token in tokens:
+        found = token.search(text)
+        if found is not None:
+            return found.group(0)
+    return None
+
+
 def residue_of(text: str) -> Optional[str]:
     """Return the first residue the final body still carries, or None when it carries none.
 
     The Markdown escapes are read through, so a credential the body escaped
     to keep it inert still stops the body.
     """
-    plain = text.replace("\\", "")
-    for token in RESIDUE_TOKENS:
-        found = token.search(plain)
-        if found is not None:
-            return found.group(0)
-    return None
+    return first_token_match(text.replace("\\", ""), RESIDUE_TOKENS)
 
 
 def forbidden_of(text: str) -> Optional[str]:
     """Return the first token the pull request body never names, or None when it carries none."""
-    for shape in PR_BODY_FORBIDDEN:
-        found = re.search(shape, text)
-        if found is not None:
-            return found.group(0)
-    return None
+    return first_token_match(text, PR_BODY_FORBIDDEN)
 
 
 def escape_markdown(text: str) -> str:

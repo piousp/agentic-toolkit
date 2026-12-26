@@ -1,9 +1,11 @@
 """Cases for the pull request body of pablo-atelier."""
 
+import ast
 import hashlib
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1976,3 +1978,47 @@ def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path
     assert "- resolved: " not in text and "- pending: " not in text, (
         "T26: a clean review names a finding: " + repr(text)
     )
+
+
+def test_the_residue_and_the_forbidden_scan_share_one_token_scan():
+    """atelier pr body T3: the residue and the forbidden scan share one token scan"""
+    source = (SCRIPTS / "atelier_pr_body.py").read_text(encoding="utf-8")
+    functions = {
+        node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+    }
+    loops = (
+        ast.For,
+        ast.While,
+        ast.AsyncFor,
+        ast.ListComp,
+        ast.SetComp,
+        ast.DictComp,
+        ast.GeneratorExp,
+    )
+    called = {}
+    for name in ("residue_of", "forbidden_of"):
+        node = functions.get(name)
+        assert node is not None, "T3: the module declares no " + name
+        held = [child.lineno for child in ast.walk(node) if isinstance(child, loops)]
+        assert held == [], "T3: " + name + " holds a loop at " + repr(held)
+        called[name] = {
+            child.func.id
+            for child in ast.walk(node)
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+        }
+    shared = sorted(
+        name
+        for name in called["residue_of"] & called["forbidden_of"]
+        if name in functions and name not in ("residue_of", "forbidden_of")
+    )
+    assert shared, "T3: the two scans share no named helper: " + repr(called)
+    helper = functions[shared[0]]
+    walked = [child.lineno for child in ast.walk(helper) if isinstance(child, (ast.For, ast.While))]
+    assert walked, "T3: the shared helper " + shared[0] + " walks no token set"
+    for name in ("RESIDUE_TOKENS", "PR_BODY_FORBIDDEN"):
+        tokens = getattr(pr_body, name, None)
+        assert isinstance(tokens, tuple) and tokens, "T3: " + name + " is " + repr(tokens)
+        shapes = [type(token).__name__ for token in tokens]
+        assert all(isinstance(token, re.Pattern) for token in tokens), (
+            "T3: " + name + " carries " + repr(shapes)
+        )

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import typing
 
 import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
@@ -4653,6 +4654,139 @@ def test_the_repair_surface_holds_both_containment_areas_for_either_blocked_roun
         assert document["attempt"] == sealed_attempt, (
             "T22: " + label + " sealed the attempt " + repr(document["attempt"])
         )
+
+
+def test_the_repair_start_areas_are_one_named_value():
+    """atelier workflow T319: the repair start areas are one named value"""
+    area_type = getattr(machine, "RepairArea", None)
+    areas = getattr(machine, "repair_start_areas", None)
+    refused = getattr(machine, "refused_area", None)
+    assert isinstance(area_type, type), (
+        "T319: atelier_machine declares no area record: " + repr(area_type)
+    )
+    params = getattr(area_type, "__dataclass_params__", None)
+    assert params is not None and params.frozen is True, (
+        "T319: the area record is not a frozen record: " + repr(params)
+    )
+    fields = sorted(typing.get_type_hints(area_type))
+    assert fields == ["allowedPaths", "forbiddenPaths", "label"], (
+        "T319: the area record carries " + repr(fields)
+    )
+    assert callable(areas) and callable(refused), (
+        "T319: the module exposes " + repr(areas) + " and " + repr(refused)
+    )
+    returned = typing.get_type_hints(areas).get("return")
+    assert returned == typing.Tuple[area_type, ...], (
+        "T319: repair_start_areas returns " + repr(returned)
+    )
+    taken = typing.get_type_hints(refused).get("areas")
+    assert taken == typing.Sequence[area_type], "T319: refused_area takes " + repr(taken)
+    source = (SCRIPTS / "atelier_machine.py").read_text(encoding="utf-8")
+    clump = "".join(source.split())
+    assert "Tuple[str,Tuple[str,...],Tuple[str,...]]" not in clump, (
+        "T319: the module still annotates the bare three-tuple repair area"
+    )
+
+
+def test_the_repair_cycle_and_the_direct_fix_seal_one_receipt_shape_with_their_own_variant(
+    run, tmp_path
+):
+    """atelier workflow T2: the repair cycle and the direct fix seal one receipt shape with their own variant"""
+    base = str(tmp_path)
+    direct = fix_blocked_second_pass(run, os.path.join(base, "direct"))
+    staged_fix_manifest(direct)
+    cycle = review_ready(run, os.path.join(base, "cycle"), items="workflow-items-medium.json")
+    work = review_work(cycle, 1, cycle["items"])
+    status, output, error = change(
+        run, cycle["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 0, (
+        "T2: the blocking round of the repair cycle exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, cycle["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T2: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    variants = (
+        (
+            "the direct fix",
+            direct,
+            "review-recorded",
+            ("repair-start",),
+            "fix-start",
+            "fix",
+            "fix-dispatched",
+            "the direct fix of the blocked second pass was sealed before its step is dispatched",
+        ),
+        (
+            "the repair cycle",
+            cycle,
+            "repair-open",
+            (
+                "repair-start",
+                "--plan",
+                staged_repair_plan(cycle),
+                "--manifest",
+                repair_manifest(run, cycle, allowed=("src",)),
+            ),
+            "repair-start",
+            "repair",
+            "repair-dispatched",
+            "the contained repair plan was sealed before its step is dispatched",
+        ),
+    )
+    receipts = []
+    for index, row in enumerate(variants):
+        label, ctx, before_state, args, requested, kind, reached, reason = row
+        before = document_of(ctx["run"])
+        assert before["state"] == before_state, (
+            "T2: " + label + " starts in " + repr(before["state"])
+        )
+        status, output, error = change(run, ctx["run"], *args, request_id="K-" + str(index))
+        assert status == 0, (
+            "T2: " + label + " exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        receipt = json.loads(output)
+        assert receipt["code"] is None and receipt["outcome"] == "advanced", (
+            "T2: " + label + " carries " + repr(receipt)
+        )
+        assert receipt["from"] == before_state, (
+            "T2: " + label + " leaves " + repr(receipt["from"])
+        )
+        assert receipt["requested"] == requested, (
+            "T2: " + label + " requests " + repr(receipt["requested"])
+        )
+        assert receipt["attemptRef"] == {"kind": kind, "attempt": 1}, (
+            "T2: " + label + " refers to the attempt " + repr(receipt["attemptRef"])
+        )
+        assert receipt["reason"] == reason, (
+            "T2: " + label + " reasons " + repr(receipt["reason"])
+        )
+        assert receipt["paths"] == ["src"], (
+            "T2: " + label + " names the paths " + repr(receipt["paths"])
+        )
+        document = status_document(run, ctx)
+        assert document["state"] == reached, (
+            "T2: " + label + " left the run in " + repr(document["state"])
+        )
+        assert document["attempt"]["kind"] == kind and document["attempt"]["number"] == 1, (
+            "T2: " + label + " sealed the attempt " + repr(document["attempt"])
+        )
+        assert document["revision"] == before["revision"] + 1, (
+            "T2: " + label + " left the revision " + repr(document["revision"])
+        )
+        receipts.append(receipt)
+    assert sorted(receipts[0]) == sorted(receipts[1]), (
+        "T2: the two variants seal different receipt fields: "
+        + repr(sorted(receipts[0]))
+        + " and "
+        + repr(sorted(receipts[1]))
+    )
 
 
 def test_the_fix_manifest_names_every_blocking_finding_of_the_second_pass(run, tmp_path):
