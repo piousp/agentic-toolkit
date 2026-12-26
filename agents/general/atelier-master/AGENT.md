@@ -123,9 +123,8 @@ invocation and resume at the state it records.
    approved check in every declared repository, and a red baseline in any repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
    before any step opens.
-6. **Implementation.** Run `M implement-start --step N`, dispatch `code-implementer` with
-   `mode: tdd`, `seam confirmed: <seam>` and the sealed report path the dispatch names, then run
-   `M implement-record`.
+6. **Implementation.** Run `M implement-start --step N` and hand the compact block it prints to
+   `code-implementer` verbatim, then run `M implement-record`.
 7. **Guard and commit.** Run `M guard --scope attempt` and `M commit [--step N] [--repo NAME]`; the
    guard measures each repository against the union of the paths its sealed steps declare there and
    runs the approved check per repository, `commit` commits one repository per invocation on its
@@ -135,7 +134,8 @@ invocation and resume at the state it records.
    review, through `refactor-open`, `refactor-detect`, `refactor-decide` and `refactor-plan`,
    conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared
    repository for a run of several and `diffSpec` and `baseHead` for a run of one. Then review in at
-   most two passes: `M review-start` seals `targets`, one per declared repository, the
+   most two passes: `M review-start` seals `targets`, one per declared repository, and prints one
+   compact dispatch block per target that is handed to `pablo-code-review` verbatim; the
    `pablo-code-review` skill runs in mode `code-review`, and `M review-record --work DIR
    [--work DIR ...]` records one `--work DIR` per target and validates each work dir against its own
    target.

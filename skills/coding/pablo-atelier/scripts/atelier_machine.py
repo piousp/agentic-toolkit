@@ -2408,6 +2408,21 @@ def staged_step_report(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
 
 
+def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> str:
+    """Return one compact dispatch block: the run directory once and every later row relative to it."""
+    lines = ["run-dir: " + os.path.abspath(run_dir)]
+    lines.extend(header)
+    lines.extend(rows)
+    return "\n".join(lines) + "\n"
+
+
+def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
+    """Return the dispatch block of one sealed step: its mode, its seam, its report and its step line."""
+    report = os.path.relpath(staged_step_report(run_dir, step["number"]), run_dir)
+    header = ("mode: tdd", "seam confirmed: " + str(step["seam"]), "report: " + report)
+    return dispatch_block(run_dir, header, (str(step["dispatch"]),))
+
+
 def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
     """Return one sealed step of an attempt: the fields the plan derives and its ticket."""
     dispatch = step.get("dispatch") if isinstance(step.get("dispatch"), str) else ""
@@ -2559,7 +2574,7 @@ def implement_start_locked(
     step = sealed.value
     dispatch = step["dispatch"]
     if replay:
-        return Outcome(0, dispatch)
+        return Outcome(0, implement_dispatch_block(run_dir, step))
     named = step_repository(step)
     if isinstance(named, Failure):
         return refuse(named.code, named.detail)
@@ -2631,7 +2646,7 @@ def implement_start_locked(
         updates={"attempts": attempts, "attempt": attempt},
         attempt_ref={"kind": IMPLEMENTATION_KIND, "attempt": number},
     )
-    return Outcome(0, dispatch)
+    return Outcome(0, implement_dispatch_block(run_dir, step))
 
 
 def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optional[Failure]:
@@ -3881,6 +3896,32 @@ def refactor_plan_locked(
     )
 
 
+def review_dispatch_blocks(
+    run_dir: str, round_number: int, targets: Sequence[Mapping[str, Any]]
+) -> List[str]:
+    """Return the dispatch block of every review target: its round, its repo, its objective and its out dir."""
+    root = os.path.realpath(run_dir)
+    blocks: List[str] = []
+    for target in targets:
+        header = (
+            "round: " + str(round_number),
+            "repo: " + str(target["repo"]),
+            "objective: " + str(target["objective"]),
+        )
+        rows = ("out-dir: " + os.path.relpath(str(target["outDir"]), root),)
+        blocks.append(dispatch_block(run_dir, header, rows))
+    return blocks
+
+
+def sealed_review_blocks(document: Mapping[str, Any]) -> List[str]:
+    """Return the dispatch blocks the sealed review carries, or none when it carries none."""
+    review = document.get("review")
+    blocks = review.get("dispatch") if _is_record(review) else None
+    if not isinstance(blocks, list):
+        return []
+    return [str(block) for block in blocks]
+
+
 def command_review_start(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -3915,7 +3956,7 @@ def review_start_locked(
     if isinstance(planned, Outcome):
         return planned
     if planned.value is not None:
-        return Outcome(0, planned.value)
+        return Outcome(0, "".join(sealed_review_blocks(document)))
     if document["state"] != "guarded":
         return reject_transition(
             run_dir,
@@ -4098,7 +4139,9 @@ def review_start_locked(
             "confirm-r" + str(round_number) + ".json",
             json.dumps(confirm_document(confirms), ensure_ascii=False, indent=2) + "\n",
         )
-    return commit_transition(
+    blocks = review_dispatch_blocks(run_dir, round_number, targets)
+    review["dispatch"] = blocks
+    commit_transition(
         run_dir,
         document,
         request_id,
@@ -4114,6 +4157,7 @@ def review_start_locked(
         updates={"attempts": attempts, "review": review},
         attempt_ref=attempt_ref(attempt),
     )
+    return Outcome(0, "".join(blocks))
 
 ITEMS_DOCUMENT_KEYS: Tuple[str, ...] = (
     "schema",

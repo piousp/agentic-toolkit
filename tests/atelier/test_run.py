@@ -439,7 +439,9 @@ def test_a_resumed_run_never_repeats_a_closed_implementation_or_a_closed_commit(
     assert status == 0, "T54: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(
         error
     )
-    assert output == ctx["dispatch"], "T54: the opening replay printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatch"], (
+        "T54: the opening replay printed " + repr(output)
+    )
     resumed(recorded, "T54: the opening replay")
     stored = document_of(ctx["run"])["receipts"][-1]
     status, output, error = call(

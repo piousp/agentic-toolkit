@@ -133,16 +133,18 @@ Full contract in [references/sequence.md](references/sequence.md):
    `BASELINE_FAILED` leaving the run initialized.
 4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt and
    `implement-start` seals the base head of every declared repository in `baseHeads`, judging
-   overlap inside one repository; dispatch `code-implementer` with `mode: tdd` and
-   `seam confirmed: <seam>`.
+   overlap inside one repository, and prints one compact dispatch block — the run directory once,
+   then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed
+   step line last — that is handed to `code-implementer` verbatim.
 5. Guards and commit: `guard --scope attempt` measures each repository against the union of the paths its sealed steps
    declare there and runs the approved check per repository; `M commit [--step N] [--repo NAME]`
    commits one repository per invocation on its registered branch with its own receipt, and a step
    counts as committed only when every repository its paths name carries a receipt; no model.
 6. Review and repair: the refactor stage seals `ranges` per declared repository, at most two passes,
-   `review-start` seals `targets` per declared repository and `review-record` validates each work
-   dir against its own target and aggregates one gate, one verdict and one counts block; one repair
-   cycle or the direct fix.
+   `review-start` seals `targets` per declared repository and prints one compact dispatch block
+   per target that is handed to `pablo-code-review` verbatim, and `review-record` validates each
+   work dir against its own target and aggregates one gate, one verdict and one counts block; one
+   repair cycle or the direct fix.
 7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; every
    operation of a run of several repositories, `pr-body` and the repair and fix commands
    resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`; a run that

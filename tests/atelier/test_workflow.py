@@ -877,7 +877,9 @@ def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_clo
         run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
     )
     assert status == 0, "T31: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatch"], "T31: implement-start printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatch"], (
+        "T31: implement-start printed " + repr(output)
+    )
     document = document_of(ctx["run"])
     assert document["state"] == "implementation-open", "T31: the opening left " + repr(document["state"])
     assert document["attempts"] == {
@@ -966,7 +968,9 @@ def test_the_implementation_is_dispatched_after_its_opening_transition_and_a_clo
         "2",
     )
     assert status == 0, "T31: the opening replay exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatch"], "T31: the opening replay printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatch"], (
+        "T31: the opening replay printed " + repr(output)
+    )
     assert (
         read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_document
     ), "T31: the opening replay changed the document"
@@ -2666,7 +2670,9 @@ def test_a_plan_of_three_steps_dispatches_three_implementers_in_order(run, tmp_p
     # The first step opens from baselined and seals its own number.
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
     assert status == 0, "T187: the first step exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatch"], "T187: the first step printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatch"], (
+        "T187: the first step printed " + repr(output)
+    )
     document = document_of(ctx["run"])
     assert document["attempts"]["implementation"] == 1, (
         "T187: the first step moved the counter to " + repr(document["attempts"])
@@ -5778,7 +5784,7 @@ def test_the_sealed_request_derives_the_dispatch_from_the_plan_bytes(run, tmp_pa
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
     assert status == 0, "T38: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     line = derived_dispatch(read_bytes(ctx["plan"]))
-    assert output == line, "T38: the opening printed " + repr(output)
+    assert output.splitlines()[-1] == line, "T38: the opening printed " + repr(output)
     sealed = document_of(ctx["run"])["attempt"]
     assert sealed["steps"][0]["dispatchSha256"] == hashlib.sha256(line.encode("utf-8")).hexdigest(), (
         "T38: the sealed step carries " + repr(sealed["steps"][0])
@@ -5794,7 +5800,9 @@ def test_the_sealed_request_derives_the_dispatch_from_the_plan_bytes(run, tmp_pa
     assert repeated["steps"][0]["dispatchSha256"] == sealed["steps"][0]["dispatchSha256"], (
         "T38: the twin step carries " + repr(repeated["steps"][0])
     )
-    assert output == line, "T38: the twin opening printed " + repr(output)
+    assert output.splitlines()[-1] == line, (
+        "T38: the twin opening printed " + repr(output)
+    )
 
 
 def test_a_step_opens_only_after_every_dependency_is_committed(run, tmp_path):
@@ -5849,7 +5857,9 @@ def test_a_step_opens_only_after_every_dependency_is_committed(run, tmp_path):
     # With the commit receipt of its dependency sealed, the dependent step opens.
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-4")
     assert status == 0, "T39: the dependent step exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatches"][1], "T39: the dependent step printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatches"][1], (
+        "T39: the dependent step printed " + repr(output)
+    )
     document = document_of(ctx["run"])
     assert document["attempt"]["baseHead"] == committed, (
         "T39: the dependent step measures from " + repr(document["attempt"]["baseHead"])
@@ -5881,12 +5891,16 @@ def test_two_independent_steps_open_in_the_same_turn(run, tmp_path):
     # The first step opens the attempt the run holds.
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
     assert status == 0, "T40: the first step exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatches"][0], "T40: the first step printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatches"][0], (
+        "T40: the first step printed " + repr(output)
+    )
 
     # The second one opens on the same attempt: no dependency holds it back and its own dispatch is sealed.
     status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
     assert status == 0, "T40: the second step exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert output == ctx["dispatches"][1], "T40: the second step printed " + repr(output)
+    assert output.splitlines()[-1] == ctx["dispatches"][1], (
+        "T40: the second step printed " + repr(output)
+    )
     document = document_of(ctx["run"])
     assert document["attempts"]["implementation"] == 1, (
         "T40: the two steps opened " + repr(document["attempts"]["implementation"]) + " attempt(s)"
@@ -7883,3 +7897,165 @@ def test_the_request_fingerprint_of_a_review_record_folds_every_work_dir(run, tm
     assert document["review"]["gate"] == "clean", (
         "T318: the corrected review recorded the gate " + repr(document["review"]["gate"])
     )
+
+
+def test_implement_start_names_the_run_directory_once_and_every_other_path_relative(run, tmp_path):
+    """atelier workflow T10: implement-start names the run directory once and every other path relative"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T10: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T10: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    run_dir = os.path.abspath(ctx["run"])
+    assert output.count(run_dir) == 1, (
+        "T10: the printed block names the run directory "
+        + str(output.count(run_dir))
+        + " times: "
+        + repr(output)
+    )
+    assert "report: staging/step-1/report.md" in output.split("\n"), (
+        "T10: the printed block carries " + repr(output)
+    )
+
+
+def test_the_dispatch_block_keeps_the_sealed_step_line_byte_identical(run, tmp_path):
+    """atelier workflow T11: the dispatch block keeps the sealed step line byte-identical"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T11: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T11: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    line = derived_dispatch(read_bytes(ctx["plan"]))
+    assert output.splitlines()[-1] == line, "T11: the dispatch block carries " + repr(output)
+    sealed = document_of(ctx["run"])["attempt"]
+    assert sealed["dispatchSha256"] == hashlib.sha256(line.encode("utf-8")).hexdigest(), (
+        "T11: the sealed dispatch hash is " + repr(sealed["dispatchSha256"])
+    )
+    assert sealed["steps"][0]["dispatchSha256"] == sealed["dispatchSha256"], (
+        "T11: the sealed step carries " + repr(sealed["steps"][0])
+    )
+    revision = revision_of(ctx["run"])
+    status, replay, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T11: the replay exited " + str(status) + ": " + repr(replay) + " " + repr(error)
+    )
+    assert replay == output, "T11: the replay printed " + repr(replay)
+    assert revision_of(ctx["run"]) == revision, (
+        "T11: the replay left the run at revision " + repr(revision_of(ctx["run"]))
+    )
+
+
+def test_review_start_prints_one_block_per_target_with_the_out_dir_relative(run, tmp_path):
+    """atelier workflow T12: review-start prints one block per target with the out dir relative"""
+    ctx = open_repository_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        depends=["none", "1"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number, name, relative in ((1, "repo-a", "src/x.py"), (2, "repo-b", "lib/y.py")):
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-start",
+            "--step",
+            str(number),
+            request_id="I-1-" + str(number),
+        )
+        assert status == 0, (
+            "T12: the open of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "implement-record",
+            "--step",
+            str(number),
+            "--report",
+            staged_report(ctx, number),
+            request_id="I-2-" + str(number),
+        )
+        assert status == 0, (
+            "T12: the report of step "
+            + str(number)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+        path = os.path.join(ctx["repos"][name], relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("def step" + str(number) + "():\n    return " + str(number) + "\n")
+        status, output, error = change(
+            run, ctx["run"], "guard", "--scope", "attempt", request_id="G-" + str(number)
+        )
+        assert status == 0, (
+            "T12: the guard of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        status, output, error = change(
+            run,
+            ctx["run"],
+            "commit",
+            "--step",
+            str(number),
+            "--repo",
+            name,
+            request_id="CM-" + str(number),
+        )
+        assert status == 0, (
+            "T12: the commit of step "
+            + str(number)
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+        )
+    refactor_closed(run, ctx, request_id="F")
+
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T12: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    lines = output.splitlines()
+    starts = [index for index, line in enumerate(lines) if line.startswith("run-dir: ")]
+    assert len(starts) == 2, (
+        "T12: review-start printed " + str(len(starts)) + " dispatch blocks: " + repr(output)
+    )
+    run_dir = os.path.abspath(ctx["run"])
+    blocks = {}
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        text = "\n".join(lines[start:end])
+        fields = dict(row.split(": ", 1) for row in lines[start:end] if ": " in row)
+        blocks[fields.get("repo")] = fields
+        assert text.splitlines()[0] == "run-dir: " + run_dir, (
+            "T12: the dispatch block opens with " + repr(text.splitlines()[0])
+        )
+        assert text.count(run_dir) == 1, (
+            "T12: the block of "
+            + str(fields.get("repo"))
+            + " names the run directory "
+            + str(text.count(run_dir))
+            + " times: "
+            + repr(text)
+        )
+    assert set(blocks) == {"repo-a", "repo-b"}, (
+        "T12: the dispatch blocks name " + repr(sorted(str(name) for name in blocks))
+    )
+    for name in ("repo-a", "repo-b"):
+        assert blocks[name].get("out-dir") == "review/" + name, (
+            "T12: the block of " + name + " carries the out dir " + repr(blocks[name].get("out-dir"))
+        )

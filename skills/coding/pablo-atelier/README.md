@@ -168,10 +168,11 @@ declared repository in `baseHeads`, opens each step on the registered head of it
 and judges overlap inside the repository of the steps, so two steps of different repositories never
 overlap; a repository that left its registered head is refused with `WORKSPACE_MISMATCH`.
 `implement-start --step N` seals the dispatch and the report path
-`<run-dir>/staging/step-<N>/report.md`; `atelier-master` hands the dispatch to
-`code-implementer` with `mode: tdd`, `seam confirmed: <seam>` and that path, and seals the report
-with `implement-record --step N` (the `--report` flag is optional and another path is
-`STAGING_PATH_MISMATCH`, exit `2`).
+`<run-dir>/staging/step-<N>/report.md` and prints one compact dispatch block: `run-dir:` on its
+first line, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the
+sealed step line last, every other path relative to the run directory. `atelier-master` hands that
+block to `code-implementer` verbatim and seals the report with `implement-record --step N` (the
+`--report` flag is optional and another path is `STAGING_PATH_MISMATCH`, exit `2`).
 
 `guard --scope attempt` measures each repository the attempt's sealed steps name against the union
 of the paths its sealed steps declare there: one implementation step, or every step of the repair
@@ -202,8 +203,11 @@ stage at `guarded`. The stage opens once and before any review round.
 The review reads the committed range of each declared repository in at most two passes.
 `review-start` is admitted only when every sealed step was committed, the trees are clean and the
 refactor stage is closed. It seals `targets`, one row per declared repository under its own output
-directory in `<run-dir>/review/`; a run of one repository keeps the single objective, `rangeBase`,
-`head` and `outDir`. Round 1 reads `<baseCommit>..<head>` of its target and dispatches
+directory in `<run-dir>/review/`, and prints one compact dispatch block per target — the run
+directory once, then `round`, `repo`, `objective` and `out-dir: review/<repo>` — that
+`atelier-master` hands to `pablo-code-review` verbatim; a run of one repository keeps the single
+objective, `rangeBase`, `head` and `outDir`. Round 1 reads `<baseCommit>..<head>` of its target
+and dispatches
 `code-reviewer`, `code-qa` and `tests-reviewer` in one turn; a round after a repair whose blocking
 round left findings reads only the delta `<previous sealed head>..<head>` and dispatches only
 `code-reviewer`, with `review.confirms` holding the findings it must answer. `M review-record --work
@@ -300,7 +304,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M refactor-detect [--candidates FILE]` | Seals the candidate block, and closes the stage on an empty block. |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the sealed candidate selection. |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | Seals the refactor plan and optional manifest; without a manifest the stage closes and dispatches no step. |
-| `M review-start` | Seals `targets`, one objective, head, round and output directory per declared repository. |
+| `M review-start` | Seals `targets`, one objective, head, round and output directory per declared repository, and prints one compact dispatch block per target. |
 | `M review-record --work DIR [--work DIR ...]` | Validates freshness against each work directory's own repository target and records one aggregate gate, verdict and counts block; one `--work` per declared repository and a missing or stale gate is never clean. |
 | `M repair-open` | Opens the single repair cycle after a blocked first pass and seals its staged paths. |
 | `M repair-start [--plan FILE] [--manifest FILE]` | Seals a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left. |

@@ -176,7 +176,10 @@ whose batch is still open with `DECISION_PENDING`.
 
 ### 5. Implementation of the sealed steps
 
-`M implement-start --step N` seals the N-th derived step and prints its dispatch bytes.
+`M implement-start --step N` seals the N-th derived step and prints one compact dispatch
+block: the line `run-dir: <absolute run dir>` once, then `mode: tdd`, `seam confirmed: <seam>`,
+`report: staging/step-<N>/report.md` and the sealed step line last, byte-identical to the step
+of the plan and hashing to the sealed `dispatchSha256`.
 The steps open by their dependencies: step N opens only once every step its `dependsOn`
 declares already carries its commit receipt. `implement-start` seals in the attempt the
 base head of every declared repository as `baseHeads`, opens each step on the registered
@@ -191,10 +194,10 @@ already opened, already committed or not admitted by its dependencies is refused
 `INVALID_TRANSITION`. Steps run without worktrees; the guard and the commit stay
 serialized by the run lock.
 
-Hand each dispatch to `code-implementer` verbatim, with `mode: tdd`, one line confirming
-the seam as `seam confirmed: <seam>`, and the sealed report path
-`<run-dir>/staging/step-<N>/report.md` the agent writes. Dispatch one step per dispatch
-and pass no other override. Keep the report at the sealed path and seal it with
+Hand each printed block to `code-implementer` verbatim: it carries the mode, the seam it
+confirms and the staged report path, relative to the run directory the first line names.
+Dispatch one step per block and pass no other override. Keep the report at the sealed path
+and seal it with
 `M implement-record --step N [--report FILE]`; without the flag it reads the sealed path,
 and any other path is `STAGING_PATH_MISMATCH`, exit `2`. A closed report carries the
 sections `State and evidence`, `Changed files`, `Flags and open questions` and `Not
@@ -273,8 +276,11 @@ the stage, or that sealed a review round already.
 
 `M review-start` seals the round, the committed head and the objective of the next
 review per declared repository as one `targets` row per repository under
-`<run-dir>/review/<repo>/`, and registers the sealed output directory
-`<run-dir>/review/`. A run of one repository keeps the single objective, `rangeBase`,
+`<run-dir>/review/<repo>/`, registers the sealed output directory
+`<run-dir>/review/`, and prints one compact dispatch block per target with `run-dir` on its
+first line, then `round`, `repo`, `objective` and `out-dir: review/<repo>`; it seals the same
+blocks as `review.dispatch`. Hand each block to `skill:pablo-code-review` verbatim. A run of
+one repository keeps the single objective, `rangeBase`,
 `head` and `outDir`. It is admitted from `guarded` only when every sealed step of the plan
 was opened and committed, the trees are clean, and the refactor stage of the run is
 closed. The run reviews the committed range of every declared repository in at most two

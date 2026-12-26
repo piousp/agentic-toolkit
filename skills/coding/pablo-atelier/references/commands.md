@@ -33,7 +33,7 @@ and are refused with `STORE_INCONSISTENT`.
 | `M baseline` | run the approved check once in every declared repository on the clean base and record one guard entry per repository, once coverage of the plan by the goal is sealed |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
-| `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch of its own repository, seal the base head of every declared repository in `baseHeads`, and print its dispatch verbatim |
+| `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch of its own repository, seal the base head of every declared repository in `baseHeads`, and print its compact dispatch block: `run-dir:` once, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last |
 | `M implement-record --step N [--report FILE]` | seal a closed S7 report for open step N; the flag defaults to `<run-dir>/staging/step-<N>/report.md` |
 | `M guard --scope attempt` | measure each repository of the current attempt against the union of the paths its sealed steps declare there and run the approved check in each repository root |
 | `M commit [--step N] [--repo NAME]` | commit the measured paths of one repository of the guarded attempt on its registered branch without a model, with its own receipt; `--repo NAME` names the repository the commit lands in and `--step` names one step of a multi-step batch |
@@ -41,7 +41,7 @@ and are refused with `STORE_INCONSISTENT`.
 | `M refactor-detect [--candidates FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json`; an empty block closes the stage |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal the refactor plan and optional manifest from their staged paths; with a manifest dispatch one attempt of kind `refactor`, without one close the stage |
-| `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed |
+| `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed, and print one compact dispatch block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>` |
 | `M review-record --work DIR [--work DIR ...]` | validate freshness against each work directory's own repository target and aggregate the items of every declared repository into one gate, one verdict and one set of counts; one `--work` per declared repository |
 | `M repair-open` | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left |
@@ -101,6 +101,18 @@ or a receipt body:
 `M status` spells the same fields as one `field=value` row each, in that order, a nested record
 dotted by its keys (`escalation.stage=pass-1`), a null as `none` and a list as its comma-joined
 entries. A stored receipt whose `state` is not a JSON object is `STORE_INCONSISTENT`, exit `2`.
+
+## The dispatch block
+
+`dispatch_block(run_dir, header, rows)` of `scripts/atelier_machine.py` renders every block the
+coordinator hands to an executor: the first line is `run-dir: <absolute run dir>` and every later
+row carries a path relative to it, so the run directory is named once and no other row holds an
+absolute path. `M implement-start --step N` prints one block with `mode: tdd`,
+`seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last,
+byte-identical to the plan step and hashing to the sealed `dispatchSha256`. `M review-start`
+prints one block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>`, and
+seals the same blocks as `review.dispatch`, so a replay prints them again. The coordinator
+delivers each block to `code-implementer` or to `pablo-code-review` verbatim.
 
 ## The artifacts the coordinator writes
 
