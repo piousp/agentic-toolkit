@@ -2,6 +2,12 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-26
+
+### Changed
+
+- `docs/roadmap/parallelism.md`: the serialisation measured in cheaper-run-1 is recorded, with its cause in the goal and the levers that keep shared documents out of per-step allowed paths.
+
 ## 2026-12-23
 
 ### Added
