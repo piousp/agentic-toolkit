@@ -8688,3 +8688,225 @@ def test_the_first_refactor_pass_replays_its_decision_receipt(run, tmp_path):
     assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
         "T324: the first pass replay rewrote the run document"
     )
+
+
+def test_a_direct_fix_close_replays_its_receipts_at_the_earlier_revision(run, tmp_path):
+    """atelier workflow T325: a direct fix close replays its receipts at the earlier revision"""
+    base = str(tmp_path)
+    ctx = fix_blocked_second_pass(run, base)
+    staged_fix_manifest(ctx)
+    status, output, error = change(run, ctx["run"], "repair-start", request_id="K-1")
+    assert status == 0, (
+        "T325: the direct fix exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 12\n")
+    opened = revision_of(ctx["run"])
+
+    status, output, error = change(run, ctx["run"], "step-close", request_id="WF-COMMIT-D1")
+    assert status == 0, (
+        "T325: the direct fix close exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    closed = json.loads(output)["receipts"]
+    assert [receipt["requested"] for receipt in closed] == ["guard", "commit"], (
+        "T325: the direct fix close emitted " + repr([row.get("requested") for row in closed])
+    )
+    sealed = read_bytes(os.path.join(ctx["run"], "run.json"))
+    settled = revision_of(ctx["run"])
+
+    status, replay, error = call(
+        run,
+        ctx["run"],
+        "step-close",
+        "--request-id",
+        "WF-COMMIT-D1",
+        "--expected-revision",
+        str(opened),
+    )
+    assert status == 0, (
+        "T325: the direct fix close replay exited "
+        + str(status)
+        + ": "
+        + repr(replay)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(replay)["receipts"] == closed, (
+        "T325: the direct fix close replay printed " + repr(replay)
+    )
+    assert revision_of(ctx["run"]) == settled, (
+        "T325: the direct fix close replay left the run at revision "
+        + repr(revision_of(ctx["run"]))
+    )
+    assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
+        "T325: the direct fix close replay rewrote the run document"
+    )
+
+
+def test_a_refactor_close_replays_its_receipts_at_the_earlier_revision(run, tmp_path):
+    """atelier workflow T326: a refactor close replays its receipts at the earlier revision"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        refactor_manifest(run, ctx),
+        request_id="F-4",
+    )
+    assert status == 0, (
+        "T326: the refactor plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n\n\ndef base():\n    return 0\n")
+    opened = revision_of(ctx["run"])
+
+    status, output, error = change(run, ctx["run"], "step-close", request_id="WF-COMMIT-F7")
+    assert status == 0, (
+        "T326: the refactor close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    closed = json.loads(output)["receipts"]
+    assert [receipt["requested"] for receipt in closed] == ["guard", "commit"], (
+        "T326: the refactor close emitted " + repr([row.get("requested") for row in closed])
+    )
+    sealed = read_bytes(os.path.join(ctx["run"], "run.json"))
+    settled = revision_of(ctx["run"])
+
+    status, replay, error = call(
+        run,
+        ctx["run"],
+        "step-close",
+        "--request-id",
+        "WF-COMMIT-F7",
+        "--expected-revision",
+        str(opened),
+    )
+    assert status == 0, (
+        "T326: the refactor close replay exited "
+        + str(status)
+        + ": "
+        + repr(replay)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(replay)["receipts"] == closed, (
+        "T326: the refactor close replay printed " + repr(replay)
+    )
+    assert revision_of(ctx["run"]) == settled, (
+        "T326: the refactor close replay left the run at revision "
+        + repr(revision_of(ctx["run"]))
+    )
+    assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
+        "T326: the refactor close replay rewrote the run document"
+    )
+
+
+def test_a_stale_expected_revision_is_refused_over_an_already_sealed_candidate_block(
+    run, tmp_path
+):
+    """atelier workflow T327: a stale expected revision is refused over an already sealed candidate block"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_sealed(
+        run, ctx, candidate_rows(), response="refactor-response-one-allow-one-deny.json"
+    )
+    opened = document_of(ctx["run"])
+    before = read_bytes(os.path.join(ctx["run"], "run.json"))
+
+    status, output, error = call(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        "--request-id",
+        "F-9",
+        "--expected-revision",
+        str(opened["revision"] - 1),
+    )
+    assert status == 2, (
+        "T327: the stale first pass over a sealed candidate block exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "REVISION_CONFLICT", (
+        "T327: the stale first pass over a sealed candidate block reported " + repr(output)
+    )
+    after = document_of(ctx["run"])
+    assert read_bytes(os.path.join(ctx["run"], "run.json")) == before, (
+        "T327: the stale first pass over a sealed candidate block wrote the run document"
+    )
+    assert after["revision"] == opened["revision"], (
+        "T327: the stale first pass over a sealed candidate block left the run at revision "
+        + repr(after["revision"])
+    )
+    assert after["refactor"]["decision"] == opened["refactor"]["decision"], (
+        "T327: the stale first pass over a sealed candidate block decided "
+        + repr(after["refactor"]["decision"])
+    )
+
+
+def test_the_empty_candidate_block_first_pass_replays_its_receipt(run, tmp_path):
+    """atelier workflow T328: the empty candidate block first pass replays its receipt"""
+    ctx = committed_run(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-1")
+    assert status == 0, (
+        "T328: refactor-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    candidates_file(ctx, [])
+    opened = revision_of(ctx["run"])
+    status, output, error = change(
+        run, ctx["run"], "refactor-decide", "--pass", "1", request_id="F-2"
+    )
+    assert status == 0, (
+        "T328: the empty first pass exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    committed = json.loads(output)
+    document = document_of(ctx["run"])
+    assert document["refactor"]["status"] == "empty", (
+        "T328: the empty first pass left the refactor stage " + repr(document["refactor"])
+    )
+    sealed = read_bytes(os.path.join(ctx["run"], "run.json"))
+    settled = revision_of(ctx["run"])
+
+    status, replay, error = call(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--request-id",
+        "F-2",
+        "--expected-revision",
+        str(opened),
+    )
+    assert status == 0, (
+        "T328: the empty first pass replay exited "
+        + str(status)
+        + ": "
+        + repr(replay)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(replay) == committed, (
+        "T328: the empty first pass replay printed " + repr(replay)
+    )
+    assert revision_of(ctx["run"]) == settled, (
+        "T328: the empty first pass replay left the run at revision "
+        + repr(revision_of(ctx["run"]))
+    )
+    assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
+        "T328: the empty first pass replay rewrote the run document"
+    )

@@ -3041,6 +3041,21 @@ def step_close_guard_requested(
     return stored_receipt(document, request_id + STEP_CLOSE_GUARD) is not None
 
 
+def step_close_replayed(document: Mapping[str, Any], request_id: str) -> bool:
+    """Return whether the document already holds a receipt the close derived from its own request id."""
+    if stored_receipt(document, request_id) is not None:
+        return True
+    derived = (
+        request_id + STEP_CLOSE_GUARD,
+        request_id + STEP_CLOSE_STEP,
+        request_id + STEP_CLOSE_COMMIT,
+    )
+    return any(
+        str(receipt.get("requestId", "")).startswith(derived)
+        for receipt in document.get("receipts", [])
+    )
+
+
 def step_close_locked(
     run_dir: str,
     step_number: Optional[int],
@@ -3053,7 +3068,7 @@ def step_close_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    if stored_receipt(document, request_id) is None:
+    if not step_close_replayed(document, request_id):
         conflict = revision_conflict(expected_revision, int(document["revision"]))
         if conflict is not None:
             return refuse(conflict.code, conflict.detail)
@@ -9181,13 +9196,13 @@ def refactor_candidates_sealed(
         return refuse("STORE_INCONSISTENT", "the run directory holds no run document")
     stage = held.get("refactor")
     detect_id = request_id + REFACTOR_DETECT_SUFFIX
-    if _is_record(stage) and stage.get("candidates") is not None:
-        if stored_receipt(held, detect_id) is None:
-            return Pass(held)
-    if stored_receipt(held, request_id) is None:
+    if stored_receipt(held, request_id) is None and stored_receipt(held, detect_id) is None:
         conflict = revision_conflict(expected_revision, int(held["revision"]))
         if conflict is not None:
             return refuse(conflict.code, conflict.detail)
+    if _is_record(stage) and stage.get("candidates") is not None:
+        if stored_receipt(held, detect_id) is None:
+            return Pass(held)
     sealed = refactor_detect_locked(run_dir, None, detect_id, expected_revision, created_at)
     if sealed.status != 0:
         return sealed
