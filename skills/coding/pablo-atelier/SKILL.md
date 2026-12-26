@@ -59,9 +59,9 @@ request.
   `code-planner` and names the sealed plan path `plan: <run-dir>/staging/plan/plan.md`; the run's
   coordinator hands it over verbatim, approves the plan the planner staged there, composes the
   schema-4 manifest and runs `init`, which refuses any other plan path with
-  `STAGING_PATH_MISMATCH`. The manifest declares a non-empty `workspaces` list of
-  `{repo, branch, baseCommit}` rows, and each step's path document names its `repo` beside its
-  `allowedPaths` and `contextPaths`. A plan that leaves a success criterion uncovered, steps outside
+  `STAGING_PATH_MISMATCH`. The manifest declares its non-empty `workspaces` list, whose shape
+  [references/commands.md](references/commands.md) publishes, and each step's path document
+  names its `repo` beside its `allowedPaths` and `contextPaths`. A plan that leaves a success criterion uncovered, steps outside
   the area, crosses a forbidden path, or carries a step without a seam or without tests is another
   dispatch to `code-planner`: the run never edits the bytes of a plan.
 - Nothing else: `git` goes through the script; `gh` and `npm` only by approved operation.
@@ -135,9 +135,10 @@ Full contract in [references/sequence.md](references/sequence.md):
    holds, measures the guard and commits the sealed steps in one invocation, printing
    `{"receipts": [...]}`; the guard measures each repository against the union of the paths its
    sealed steps declare there and runs the approved check per repository, each commit lands on its
-   registered branch with its own receipt, and a step counts as committed only when every
-   repository its paths name carries a receipt; no model; `implement-record`, `guard` and `commit`
-   are the folded half-steps and are no longer commands.
+   registered branch with its own receipt, and the rule that holds one of them uncommitted until
+   every repository its paths name carries one lives in
+   [references/sequence.md](references/sequence.md); no model; `implement-record`, `guard` and
+   `commit` are the folded half-steps and are no longer commands.
 6. Review and repair: the refactor stage seals `ranges` per declared repository, at most two passes,
    `review-start` seals `targets` per declared repository and prints one compact dispatch block
    per target that is handed to `pablo-code-review` verbatim, and `review-record` validates each
@@ -147,10 +148,9 @@ Full contract in [references/sequence.md](references/sequence.md):
    describes the code change — one row per sealed step with its action and its `covers`, one row
    per success criterion with the steps that cover it, the findings with their title and the
    verdict in prose — and a hash, a receipt, an `argv`, a revision or a seat decision in it is a
-   refusal, not a cut; every
-   operation of a run of several repositories, `pr-body` and the repair commands
-   resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`; a run that
-   declares no publication closes with `M complete` from `verified`.
+   refusal, not a cut; the refusal of an operation of a run of several repositories lives in
+   [references/refusals.md](references/refusals.md); a run that declares no publication closes
+   with `M complete` from `verified`.
 
 ### 8. Review
 
@@ -172,8 +172,8 @@ A blocked second pass is the direct fix: `repair-start` seals the manifest stage
 `<run-dir>/staging/fix/manifest.json` as the attempt of kind `fix`, with a `mode: tdd` dispatch inside
 the union of plan and refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest
 that leaves the goal area, crosses a goal forbidden path or a sealed context path; `repair-start` and
-the manifests it seals resolve through `sole_repository` and refuse a run of several repositories
-with `STORE_INCONSISTENT`.
+the manifests it seals refuse a run of several repositories as
+[references/refusals.md](references/refusals.md) states.
 
 ## Configuration
 

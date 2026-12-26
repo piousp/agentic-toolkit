@@ -427,6 +427,82 @@ def operation_vocabulary_problems(documents):
     return problems
 
 
+SINGLE_RULE_HOMES = (
+    (
+        "the operation vocabulary refused over several repositories",
+        "`sole_repository`",
+        "references/refusals.md",
+        ("SKILL.md", "README.md", "references/commands.md", "references/sequence.md"),
+    ),
+    (
+        "the shape of a workspaces entry",
+        "`{repo, branch, baseCommit}`",
+        "references/commands.md",
+        ("SKILL.md", "README.md", "references/sequence.md"),
+    ),
+    (
+        "a committed step of several repositories",
+        "counts as committed only when every repository its paths name carries",
+        "references/sequence.md",
+        ("SKILL.md", "README.md"),
+    ),
+)
+OPERATION_VOCABULARY_RULE = "the operation vocabulary refused over several repositories"
+
+
+def rule_row(rule):
+    """The row of `SINGLE_RULE_HOMES` that names `rule`."""
+    for row in SINGLE_RULE_HOMES:
+        if row[0] == rule:
+            return row
+    raise AssertionError("no rule row names " + repr(rule))
+
+
+def skill_documents():
+    """The text of every published document of the skill, keyed by its path inside the skill directory."""
+    names = ["SKILL.md", "README.md"]
+    names += sorted(
+        os.path.relpath(path, str(SKILL)).replace(os.sep, "/")
+        for path in glob.glob(os.path.join(str(SKILL), "references", "*.md"))
+    )
+    return {name: text_of(os.path.join(str(SKILL), name)) for name in names}
+
+
+def rule_home_link(name, home):
+    """The markdown link target a document at `name` writes to reach the rule document `home`."""
+    return "](" + os.path.relpath(home, os.path.dirname(name) or ".") + ")"
+
+
+def single_rule_home_problems(documents):
+    """One line per way a script-imposed rule loses its one home among the skill documents."""
+    problems = []
+    for rule, needle, home, linked in SINGLE_RULE_HOMES:
+        houses = sorted(name for name, text in documents.items() if needle in flat(text))
+        if houses != [home]:
+            problems.append(
+                rule + " is stated in " + repr(houses) + " instead of only " + repr(home)
+            )
+        for name in linked:
+            if rule_home_link(name, home) not in flat(documents[name]):
+                problems.append(name + " links no " + home + " for " + rule)
+    return problems
+
+
+def operation_vocabulary_home_problems(documents):
+    """One line per way a runbook document fails to leave the operation vocabulary in its one home."""
+    _, _, home, linked = rule_row(OPERATION_VOCABULARY_RULE)
+    problems = operation_vocabulary_problems({home: documents[home]})
+    for name in linked:
+        for part in sentences(documents[name]):
+            if operation_vocabulary_sentence(part):
+                problems.append(
+                    name + " restates the operation vocabulary instead of linking " + home + ": " + part
+                )
+            if publication_only_sentence(part):
+                problems.append(name + " still refuses only a publication operation: " + part)
+    return problems
+
+
 def command_cell(text, name):
     """The command cell of the table row of the subcommand `name`, or None without one."""
     for line in text.split("\n"):
@@ -992,38 +1068,85 @@ def test_the_runbook_states_the_multi_repository_contract_of_a_run():
 
 
 def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_resolves_through_sole_repository():
-    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories"""
+    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories in one home the other documents link"""
     documents = {
         name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
     }
-    problems = operation_vocabulary_problems(documents)
+    problems = operation_vocabulary_home_problems(documents)
     assert not problems, "\n".join("T12: " + problem for problem in problems)
 
     commands_text = documents["references/commands.md"]
+    refusals_text = documents["references/refusals.md"]
     mutants = (
         (
-            "the publication-only refusal restored",
+            "the publication-only refusal restored on a document that links the rule",
             {
                 **documents,
-                "SKILL.md": documents["SKILL.md"]
+                "references/commands.md": commands_text
                 + "\nPublication operations, `M pr-body` and the repair and fix commands resolve"
                 + " through `sole_repository` and refuse a run of several repositories with"
                 + " `STORE_INCONSISTENT`.\n",
             },
         ),
         (
-            "the whole operation vocabulary unresolvable",
+            "the home loses the operation vocabulary",
             {
                 **documents,
-                "references/commands.md": commands_text.replace(
-                    "`sole_repository`", "`sole_workspace`"
+                "references/refusals.md": refusals_text.replace(
+                    "Every operation of a run of several repositories,",
+                    "A run of several repositories and every kind of operation",
                 ),
             },
         ),
     )
     for label, mutated in mutants:
         assert mutated != documents, "T12: the mutant " + label + " changes nothing"
-        assert operation_vocabulary_problems(mutated), "T12: the check stays green with " + label
+        assert operation_vocabulary_home_problems(mutated), "T12: the check stays green with " + label
+
+
+def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
+    """atelier artifact T27: each script-imposed rule has one home in the skill documents"""
+    documents = skill_documents()
+    problems = single_rule_home_problems(documents)
+    assert not problems, "\n".join("T27: " + problem for problem in problems)
+
+    readme_text = documents["README.md"]
+    sequence_text = documents["references/sequence.md"]
+    mutants = (
+        (
+            "the operation vocabulary repeated in a second document",
+            {
+                **documents,
+                "README.md": readme_text
+                + "\nThe repair commands resolve through `sole_repository`.\n",
+            },
+        ),
+        (
+            "the workspaces shape repeated in the runbook",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"]
+                + "\nEach workspace is a `{repo, branch, baseCommit}` row.\n",
+            },
+        ),
+        (
+            "the commit rule deleted from its home",
+            {
+                **documents,
+                "references/sequence.md": sequence_text.replace(
+                    "counts as committed only when every repository its paths name carries",
+                    "is committed once its paths are committed",
+                ),
+            },
+        ),
+        (
+            "the link to the rule home removed from the guide",
+            {**documents, "README.md": readme_text.replace("](references/refusals.md)", "")},
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T27: the mutant " + label + " changes nothing"
+        assert single_rule_home_problems(mutated), "T27: the check stays green with " + label
 
 
 def test_the_command_rows_name_the_multi_repository_flags():

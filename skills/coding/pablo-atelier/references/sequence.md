@@ -68,8 +68,9 @@ The manifest is the request the run was approved with, at `schemaVersion` exactl
 - `steps`, one path document per step of the plan, each closed to `repo`, `allowedPaths`
   and `contextPaths`; `number`, `action`, `dispatch`, `seam`, `covers`, `dependsOn` and
   `verify` are derived from the plan, never written in the manifest;
-- `workspaces`: the non-empty list of `{repo, branch, baseCommit}` rows, one per declared
-  repository, each naming a repository the run measures and the branch it carries;
+- `workspaces`: the non-empty list of the repositories the run was approved on, one row per
+  declared repository in the shape [commands.md](commands.md) publishes, each naming a
+  repository the run measures and the branch it carries;
 - the predeclared `planQuestions` and the approved `operations`.
 
 The run document seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list
@@ -367,8 +368,8 @@ pass only. Then, in this order:
    run's schema-4 request shape, names the same `runId`, declares a `tdd` dispatch, names
    in `resolvedFindings` the blocking findings of the round that blocked as `{round, id}`
    rows and keeps every path inside the approved area and off the `contextPaths` of the
-   sealed plan. `repair-start` and the manifest it seals resolve through
-   `sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`. Those findings are the rows `review.findings` holds, a confirmation the
+   sealed plan. `repair-start` and the manifest it seals refuse a run of several repositories
+   as [refusals.md](refusals.md) states. Those findings are the rows `review.findings` holds, a confirmation the
    round answered `open` included, each with the round that left it. A manifest that does
    not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
    the approved area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
@@ -415,8 +416,7 @@ only after every declared `push` and `open-pr` carries an executed or reconciled
 
 The approved operations that publish are `push` and `open-pr`, each opened, decided and
 executed through the operation contract, the push before the pull request that needs it.
-Every operation of a run of several repositories, `M pr-body` and the repair
-commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`.
+The refusal of an operation of a run of several repositories lives in [refusals.md](refusals.md).
 Push publishes the registered branch and nothing else; the draft pull request opens from
 that branch against the single local branch that carries the registered base commit. A
 discrepancy of the operation is resolved with `M decision-resolve --scope operation`, and

@@ -34,7 +34,12 @@ domain rejection, and no model or agent can overturn a failed measurement.
 | a repair or direct-fix manifest leaves its area | `TICKET_OUTSIDE_GOAL` with the paths that left it, over the goal `areaScope`/`forbiddenPaths` and the sealed plan and refactor union for either blocked round; a manifest that does not name exactly the blocking findings is `TICKET_INVALID` |
 | the run already closed | `RUN_COMPLETED` on every later mutation, with the state and the verdict unchanged |
 | an operation's post-state cannot be established | `HUMAN_APPROVAL_REQUIRED`, a person reconciles it outside the run and the effect is never repeated |
-| the invocation, lock or store is wrong | exit `2` with nothing mutated: an invalid argument, unreadable input, missing directory, `RUN_BUSY` for a held lock, `REQUEST_ID_CONFLICT` for a reused id with another payload, `REVISION_CONFLICT` for a stale revision, `STORE_INCONSISTENT` for a corrupt document or unlinked artifact, `STAGING_PATH_MISMATCH` for a wrong path and `EVIDENCE_TOO_LARGE` for an over-budget projection; every operation of a run of several repositories, `pr-body` and the repair commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT` |
+| the invocation, lock or store is wrong | exit `2` with nothing mutated: an invalid argument, unreadable input, missing directory, `RUN_BUSY` for a held lock, `REQUEST_ID_CONFLICT` for a reused id with another payload, `REVISION_CONFLICT` for a stale revision, `STORE_INCONSISTENT` for a corrupt document or unlinked artifact, `STAGING_PATH_MISMATCH` for a wrong path and `EVIDENCE_TOO_LARGE` for an over-budget projection |
+
+Every operation of a run of several repositories, `M pr-body` and the repair commands resolve
+through `sole_repository` and are refused with `STORE_INCONSISTENT`. A run of one repository
+resolves that repository and keeps its shape, and no other document of the skill states this
+rule: it links here.
 
 Protocol codes (`RUN_BUSY`, `REQUEST_ID_CONFLICT`, `REVISION_CONFLICT`,
 `STAGING_PATH_MISMATCH`, `STORE_INCONSISTENT`) and the over-budget projection exit `2`

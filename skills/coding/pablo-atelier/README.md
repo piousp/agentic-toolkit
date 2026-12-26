@@ -7,10 +7,10 @@ by step, runs the refactor stage once, reviews the committed range in two passes
 block and fixes the second directly, and closes the plan only when the objective guards and the final
 verification agree. It is a skill plus five scripts and a state document: no runtime, no package, no
 second harness. A run may span several repositories: its request carries a non-empty `workspaces`
-list of `{repo, branch, baseCommit}` rows, each step's path document names its `repo` beside
-`allowedPaths` and `contextPaths`, and the run document seals `repos: [{name, dir, branch, head}]`
-beside the `workspaces` list in the same order; a run of one repository declares one workspaces
-entry.
+list, in the shape [references/commands.md](references/commands.md) publishes, each step's path
+document names its `repo` beside `allowedPaths` and `contextPaths`, and the run document seals
+`repos: [{name, dir, branch, head}]` beside the `workspaces` list in the same order; a run of one
+repository declares one workspaces entry.
 
 The work is done by agents this repository already publishes: `code-planner` for the plan and for a
 repair plan, `code-implementer` for each sealed step, `pablo-code-review` for the review,
@@ -147,9 +147,10 @@ coverage to `pending` for the new `planSha256`. The question is decided at `init
 ## Schema 4, workspaces, dependencies and the commit
 
 The run manifest is exactly `schemaVersion` 4. Its `steps` array carries one path document per plan
-step, closed to `repo`, `allowedPaths` and `contextPaths`, and its `workspaces` array is the
-non-empty list of `{repo, branch, baseCommit}` rows the run was approved on, one per declared
-repository; `number`, `action`, `dispatch`, `seam`, `covers`, `dependsOn` and `verify` are derived by
+step, closed to `repo`, `allowedPaths` and `contextPaths`, and its `workspaces` array names the
+repositories the run was approved on, one row per declared repository in the shape
+[references/commands.md](references/commands.md) publishes; `number`, `action`, `dispatch`, `seam`,
+`covers`, `dependsOn` and `verify` are derived by
 `init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. The run document
 seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list in the same order. `init`
 measures each repository it is handed with `--repo DIR` repeated once per declared repository and
@@ -182,8 +183,9 @@ step allows, and the approved check runs once in each repository's own root with
 sealed per repository. `commit [--step N]` then commits one repository per invocation on its
 registered branch with its own receipt, without asking any model, from `guarded`: it re-measures
 the sealed tree, commits only paths inside the named step's allowed paths, writes the step action
-and request marker into its message, and records one commit receipt per repository of the step; a
-step counts as committed only when every repository its paths name carries one. The mandatory
+and request marker into its message, and records one commit receipt per repository of the step; the
+rule that holds the step uncommitted while a repository its paths name carries none lives in
+[references/sequence.md](references/sequence.md). The mandatory
 commit is not an operation: `operation-open --kind commit` no longer exists. Its receipt admits the
 dependent step, the refactor stage and the review.
 
@@ -234,8 +236,8 @@ to the direct fix: `repair-start` seals `<run-dir>/staging/fix/manifest.json` as
 `fix`, with a `mode: tdd` dispatch whose paths stay inside the union of the sealed plan and the
 refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest that leaves the goal
 `areaScope`, crosses a goal `forbiddenPaths` entry or a sealed `contextPaths` entry. `repair-start`
-and the manifests it seals resolve through `sole_repository` and refuse a run of several
-repositories with `STORE_INCONSISTENT`. The direct fix is guarded,
+and the manifests it seals refuse a run of several repositories as
+[references/refusals.md](references/refusals.md) states. The direct fix is guarded,
 committed with `commit` and admitted to `verify`.
 
 `verify` repeats the containment of the committed range of every declared repository against the
@@ -341,9 +343,9 @@ before executing; if the workspace evidence changed, the authorization is void w
 [references/operations.md](references/operations.md).
 
 A global uninstall is refused with `TOOL_REFUSED` before any model is consulted, always. A merge to
-the trunk is not an operation of this contract: the run ends at a draft pull request. Every
-operation of a run of several repositories, `M pr-body` and the repair commands resolve
-through `sole_repository` and are refused with `STORE_INCONSISTENT`. After a crash,
+the trunk is not an operation of this contract: the run ends at a draft pull request. The refusal
+of an operation of a run of several repositories lives in
+[references/refusals.md](references/refusals.md). After a crash,
 the effect is reconciled against an objective probe of the post-state, never repeated blindly, and an
 unconfirmed publication does not count as executed.
 
