@@ -107,6 +107,13 @@ The document moves through seventeen states: `initialized`, `baselined`, `implem
 with `INVALID_TRANSITION` and a receipt that records the refusal. No transition invokes an agent: the
 skill makes the pi call between the command that opens the step and the one that records its result.
 
+The receipt of every write carries `state`: the projection `run_state_projection` builds from the
+document — `runId`, `state`, `revision`, the open `attempt`, whether the batch of `planQuestions` is
+open or closed, the open `escalation`, the `refactor` stage, the `review` round, the
+`pendingOperation` and the `next` command the state admits — and `M status` prints the same rows, so
+the coordinator reads the state from the receipt it already has instead of spending a turn on
+`status`.
+
 ## Coverage and the goal
 
 `goal.md` is the authority of the run: one `atelier-goal` fenced block closed to `areaScope`,
@@ -280,7 +287,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | Command | What it does |
 |---|---|
 | `G plan-dispatch --goal FILE --run-dir DIR` | Prints the offline dispatch for `code-planner`, naming the sealed plan path; never writes. |
-| `M status [--json]` | Reads and validates the document. It never writes. |
+| `M status [--json]` | Reads and validates the document and prints the state projection every write receipt carries as `state`; `--json` returns the whole document. It never writes. |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | Validates the plan staged at `staging/plan/plan.md` (any other `--plan` path is `STAGING_PATH_MISMATCH`), the goal, the schema-4 manifest with its `workspaces` list and both hashes, measures every declared repository, derives the steps, checks goal containment in the step's repository, freezes the configuration and writes revision 1. |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over coverage of the approved plan by the goal. |
 | `M baseline` | Runs the approved check in every declared repository on the clean base once the coverage seal holds. |

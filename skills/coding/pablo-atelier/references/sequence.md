@@ -6,6 +6,10 @@
 command takes the revision its previous receipt printed. A repeated request id with the
 same payload returns the receipt it already has and writes nothing.
 
+The receipt every transition prints carries `state`: the projection of the run state the command
+reached, the same projection `M status` prints as one row per field. A coordinator reads it there
+and pays no `status` turn of its own.
+
 The full command list and the exit-code contract live in
 [commands.md](commands.md). The rejection table lives in [refusals.md](refusals.md).
 

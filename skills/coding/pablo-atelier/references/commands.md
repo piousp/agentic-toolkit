@@ -28,7 +28,7 @@ and are refused with `STORE_INCONSISTENT`.
 | Command | What it asks for |
 |---|---|
 | `G plan-dispatch --goal FILE --run-dir DIR` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`, naming the sealed plan path `<run-dir>/staging/plan/plan.md`; never writes |
-| `M status [--json]` | read the state or the whole validated document; never writes. `M status --json` returns the sealed dispatch, review and pending operation |
+| `M status [--json]` | print the state projection every write receipt carries as `state`, one row per field; `--json` returns the whole validated document with the sealed dispatch, review and pending operation. Never writes |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan staged at `<run-dir>/staging/plan/plan.md` and refused `STAGING_PATH_MISMATCH` at any other path, the goal and the schema-4 manifest; `--repo DIR` is repeated once per declared repository, measuring each repository and refusing a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact, derive steps from the plan block, freeze `config.json` |
 | `M baseline` | run the approved check once in every declared repository on the clean base and record one guard entry per repository, once coverage of the plan by the goal is sealed |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
@@ -76,6 +76,31 @@ Every machine command returns one of three codes:
 When `status` reports a corrupt store, report it and stop: the script never resets,
 repairs or archives the document. See [refusals.md](refusals.md) for the complete
 condition table.
+
+## The state every write receipt carries
+
+The field `state` of every receipt is `run_state_projection(document)` of
+`scripts/atelier_machine.py`, the one producer of the state: `commit_document` attaches it to every
+write receipt, and `M status` prints the same projection, so the state of a run arrives with the
+transition that reached it. The projection carries ten fields and never a hash of the plan, the goal
+or a receipt body:
+
+| Field | What it holds |
+|---|---|
+| `runId` | the run the document names |
+| `state` | the state the transition reached |
+| `revision` | the revision the receipt committed |
+| `attempt` | `null`, or the `kind`, the step numbers and the committed repositories (`repos`) of the open attempt |
+| `planQuestions` | `open` while the batch of plan questions still owes a decision, `closed` otherwise |
+| `escalation` | `null`, or the `scope` and `stage` of the escalation that is still open |
+| `refactor` | `null`, or the `status` of the stage and the `stage` of its decision |
+| `review` | `null`, or the `round`, `gate` and `verdict` of the sealed review |
+| `pendingOperation` | `null`, or the `kind` of the frozen operation and the `stage` of its decision |
+| `next` | the command the state admits: the decision that is open, or the command the state names |
+
+`M status` spells the same fields as one `field=value` row each, in that order, a nested record
+dotted by its keys (`escalation.stage=pass-1`), a null as `none` and a list as its comma-joined
+entries. A stored receipt whose `state` is not a JSON object is `STORE_INCONSISTENT`, exit `2`.
 
 ## The artifacts the coordinator writes
 

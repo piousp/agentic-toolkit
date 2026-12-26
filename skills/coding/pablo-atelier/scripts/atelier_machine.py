@@ -198,7 +198,35 @@ RECEIPT_KEYS: Tuple[str, ...] = (
     "createdAt",
     "decision",
     "operation",
+    "state",
 )
+
+STATE_NEXT: Mapping[str, str] = {
+    "initialized": "baseline",
+    "baselined": "implement-start",
+    "implementation-open": "implement-record",
+    "implementation-recorded": "guard",
+    "guarded": "review-start",
+    "refactor-open": "refactor-detect",
+    "refactor-dispatched": "guard",
+    "review-open": "review-record",
+    "review-recorded": "repair-open",
+    "review-clean": "verify",
+    "repair-open": "repair-start",
+    "repair-dispatched": "repair-record",
+    "repair-recorded": "guard",
+    "fix-dispatched": "guard",
+    "verified": "complete",
+    "completed": "none",
+    "failed": "none",
+}
+
+DECISION_COMMANDS: Mapping[str, str] = {
+    "coverage": "coverage-decide",
+    "plan": "plan-decide",
+    "operation": "operation-decide",
+    "refactor": "refactor-decide",
+}
 
 REPO_KEYS: Tuple[str, ...] = ("name", "dir", "branch", "head")
 
@@ -586,8 +614,161 @@ def commit_document(
     updated["revision"] = receipt["revision"]
     updated["receipts"] = list(document["receipts"]) + [receipt]
     receipt["artifactSha256"] = document_core_sha256(updated)
+    receipt["state"] = run_state_projection(updated)
     write_document(run_dir, updated)
     return receipt
+
+
+def escalation_stage_name(escalation: Any) -> Optional[str]:
+    """Return the stage one escalation record carries, or None when it carries none."""
+    stage = escalation.get("stage") if _is_record(escalation) else None
+    return stage if isinstance(stage, str) and stage != "" else None
+
+
+def question_records(
+    document: Mapping[str, Any]
+) -> Tuple[Tuple[str, Any, bool], ...]:
+    """Return the scope, the escalation record and the open flag of every question a run can owe."""
+    coverage = document.get("coverageDecision")
+    plan = document.get("planDecision")
+    pending = document.get("pendingOperation")
+    refactor = document.get("refactor")
+    decision = refactor.get("decision") if _is_record(refactor) else None
+    return (
+        (
+            "coverage",
+            coverage.get("escalation") if _is_record(coverage) else None,
+            _is_record(coverage) and coverage.get("status") == "pending",
+        ),
+        (
+            "plan",
+            plan.get("escalation") if _is_record(plan) else None,
+            plan_questions_pending(document),
+        ),
+        (
+            "operation",
+            pending.get("escalation") if _is_record(pending) else None,
+            _is_record(pending) and pending.get("result") is None,
+        ),
+        (
+            "refactor",
+            decision.get("escalation") if _is_record(decision) else None,
+            _is_record(decision) and decision.get("closed") is not True,
+        ),
+    )
+
+
+def open_escalation(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the scope and stage of the escalation still open, or None when every question is settled."""
+    for scope, escalation, owed in question_records(document):
+        if not owed:
+            continue
+        stage = escalation_stage_name(escalation) or str(escalation_record()["stage"])
+        if stage != "authorized":
+            return {"scope": scope, "stage": stage}
+    return None
+
+
+def attempt_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the kind, the step numbers and the committed repositories of the open attempt."""
+    attempt = document.get("attempt")
+    if not _is_record(attempt):
+        return None
+    steps = attempt.get("steps")
+    receipts = attempt.get("commitReceipts")
+    numbers = sorted(
+        row["number"]
+        for row in (steps if isinstance(steps, list) else ())
+        if _is_record(row) and _is_integer(row.get("number"))
+    )
+    repos = sorted(
+        {
+            row["repo"]
+            for row in (receipts if isinstance(receipts, list) else ())
+            if _is_record(row) and isinstance(row.get("repo"), str)
+        }
+    )
+    return {"kind": attempt.get("kind"), "steps": numbers, "repos": repos}
+
+
+def review_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the round, the gate and the verdict of the sealed review, or None."""
+    review = document.get("review")
+    if not _is_record(review):
+        return None
+    return {
+        "round": review.get("round"),
+        "gate": review.get("gate"),
+        "verdict": review.get("verdict"),
+    }
+
+
+def refactor_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the status and the decision stage of the refactor stage, or None."""
+    stage = document.get("refactor")
+    if not _is_record(stage):
+        return None
+    decision = stage.get("decision")
+    return {
+        "status": stage.get("status"),
+        "stage": escalation_stage_name(
+            decision.get("escalation") if _is_record(decision) else None
+        ),
+    }
+
+
+def pending_operation_projection(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the kind and the decision stage of the pending operation, or None."""
+    pending = document.get("pendingOperation")
+    if not _is_record(pending):
+        return None
+    request = pending.get("request")
+    return {
+        "kind": request.get("kind") if _is_record(request) else None,
+        "stage": escalation_stage_name(pending.get("escalation")),
+    }
+
+
+def next_command(document: Mapping[str, Any], escalation: Optional[Mapping[str, Any]]) -> str:
+    """Return the command the run admits: the decision that is open, or the command its state names."""
+    if escalation is not None:
+        return DECISION_COMMANDS[str(escalation["scope"])]
+    state = str(document.get("state"))
+    if state == "guarded":
+        attempt = document.get("attempt")
+        if (
+            _is_record(attempt)
+            and attempt.get("kind") == FIX_KIND
+            and bool(attempt.get("commitReceipt"))
+        ):
+            return "verify"
+        if len(committed_step_numbers(document)) < sealed_plan_length(document):
+            return "implement-start"
+        refactor = document.get("refactor")
+        if not _is_record(refactor) or refactor.get("status") == "open":
+            return "refactor-open"
+    if state == "review-recorded":
+        review = document.get("review")
+        if _is_record(review) and review.get("round") == REVIEW_PASSES:
+            return "fix-start"
+    return STATE_NEXT.get(state, "none")
+
+
+def run_state_projection(document: Mapping[str, Any]) -> Dict[str, Any]:
+    """Return the projection of the run state that every write receipt and `status` print."""
+    escalation = open_escalation(document)
+    return {
+        "runId": document.get("runId"),
+        "state": document.get("state"),
+        "revision": document.get("revision"),
+        "attempt": attempt_projection(document),
+        "planQuestions": "open" if plan_questions_pending(document) else "closed",
+        "escalation": escalation,
+        "refactor": refactor_projection(document),
+        "review": review_projection(document),
+        "pendingOperation": pending_operation_projection(document),
+        "next": next_command(document, escalation),
+    }
 
 
 def init_payload(
@@ -1025,6 +1206,8 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         details.append(label + ".decision must be a JSON object or null")
     if value.get("operation") is not None and not _is_record(value.get("operation")):
         details.append(label + ".operation must be a JSON object or null")
+    if not _is_record(value.get("state")):
+        details.append(label + ".state must be a JSON object")
 
 
 def _validate_escalation(value: Any, label: str, details: List[str]) -> None:
@@ -1515,6 +1698,29 @@ def initialize(
     return Outcome(0, receipt)
 
 
+def projection_text(value: Any) -> str:
+    """Return one value of a state projection as the one token a status row spells for it."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ",".join(projection_text(entry) for entry in value) if value else "none"
+    return str(value)
+
+
+def projection_rows(projection: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the text rows of one state projection, each nested field under the key that holds it."""
+    rows: List[str] = []
+    for key, value in projection.items():
+        if _is_record(value):
+            for inner, entry in value.items():
+                rows.append(key + "." + inner + "=" + projection_text(entry))
+        else:
+            rows.append(key + "=" + projection_text(value))
+    return tuple(rows)
+
+
 def command_status(run_dir: str, as_json: bool) -> Outcome:
     """Read the run document without writing it, or refuse the store that cannot be read."""
     if not os.path.isdir(run_dir):
@@ -1529,13 +1735,7 @@ def command_status(run_dir: str, as_json: bool) -> Outcome:
         return Outcome(0, document)
     return Outcome(
         0,
-        "runId="
-        + document["runId"]
-        + " state="
-        + document["state"]
-        + " revision="
-        + str(document["revision"])
-        + "\n",
+        "\n".join(projection_rows(run_state_projection(document))) + "\n",
     )
 
 

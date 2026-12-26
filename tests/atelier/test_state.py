@@ -9,8 +9,8 @@ import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier.test_guards import marker_runs
 from atelier.test_operation import operation_environment
-from atelier.test_run import walked_run
-from atelier.test_workflow import change, document_of
+from atelier.test_run import dispatched, guard_attempt, open_run, walked_run, write_outside
+from atelier.test_workflow import baseline_of, change, document_of
 
 pytestmark = pytest.mark.in_process
 
@@ -260,6 +260,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
         "createdAt",
         "decision",
         "operation",
+        "state",
     )
     assert sorted(receipt) == sorted(receipt_keys), (
         "T25: the receipt carries " + repr(sorted(receipt))
@@ -1753,4 +1754,224 @@ def test_init_refuses_a_base_commit_that_is_not_the_head_its_repository_carries(
     )
     assert sorted(os.listdir(run_dir)) == ["staging"], (
         "T7: the refused init sealed " + repr(sorted(os.listdir(run_dir)))
+    )
+
+
+STATE_PROJECTION_KEYS = (
+    "runId",
+    "state",
+    "revision",
+    "attempt",
+    "planQuestions",
+    "escalation",
+    "refactor",
+    "review",
+    "pendingOperation",
+    "next",
+)
+
+
+def test_every_write_receipt_carries_the_complete_run_state(run, tmp_path):
+    """atelier state T7: every write receipt carries the complete run state"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T7: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert "state" in receipt, "T7: the receipt prints " + repr(sorted(receipt))
+    printed = receipt["state"]
+    assert sorted(printed) == sorted(STATE_PROJECTION_KEYS), (
+        "T7: the receipt state carries " + repr(sorted(printed))
+    )
+    assert printed == {
+        "runId": "run-fixture",
+        "state": "initialized",
+        "revision": 1,
+        "attempt": None,
+        "planQuestions": "closed",
+        "escalation": {"scope": "coverage", "stage": "pass-1"},
+        "refactor": None,
+        "review": None,
+        "pendingOperation": None,
+        "next": "coverage-decide",
+    }, "T7: the receipt state is " + repr(printed)
+    with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as handle:
+        document = json.load(handle)
+    assert printed == machine.run_state_projection(document), (
+        "T7: the receipt state is not the projection of the run document: " + repr(printed)
+    )
+    assert document["receipts"][-1]["state"] == printed, (
+        "T7: the stored receipt carries " + repr(document["receipts"][-1].get("state", "nothing"))
+    )
+
+
+def status_rows(output):
+    """Return the rows `M status` prints, read as the name and the token of every one."""
+    rows = {}
+    for line in output.strip().split("\n"):
+        name, _, value = line.partition("=")
+        rows[name] = value
+    return rows
+
+
+def state_token(value):
+    """Return one value of a state projection as the one token a status row spells."""
+    if value is None:
+        return "none"
+    if isinstance(value, list):
+        return ",".join(str(entry) for entry in value) if value else "none"
+    return str(value)
+
+
+def spelled_rows(projection):
+    """Return the rows one state projection spells, each nested field under the key that holds it."""
+    rows = {}
+    for key, value in projection.items():
+        if isinstance(value, dict):
+            for inner, entry in value.items():
+                rows[key + "." + inner] = state_token(entry)
+        else:
+            rows[key] = state_token(value)
+    return rows
+
+
+def test_status_and_a_write_receipt_print_the_same_state_projection(run, tmp_path):
+    """atelier state T8: status and a write receipt print the same state projection"""
+    base = str(tmp_path)
+    repo, head = base_repo(base)
+    plan_path, plan_bytes = approved_plan(base)
+    goal_path, goal_bytes = approved_goal(base)
+    manifest = manifest_for(plan_bytes, head, goal_bytes=goal_bytes)
+    request_path = os.path.join(base, "request.json")
+    write_json(request_path, manifest)
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
+
+    status, output, error = machine_run(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 0, (
+        "T8: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    printed = json.loads(output)["state"]
+    status, status_output, status_error = machine_run(run, run_dir, "status")
+    assert status == 0, (
+        "T8: status exited "
+        + str(status)
+        + " printing "
+        + repr(status_output)
+        + " and "
+        + repr(status_error)
+    )
+    assert status_output.strip().split("\n") == [
+        "runId=run-fixture",
+        "state=initialized",
+        "revision=1",
+        "attempt=none",
+        "planQuestions=closed",
+        "escalation.scope=coverage",
+        "escalation.stage=pass-1",
+        "refactor=none",
+        "review=none",
+        "pendingOperation=none",
+        "next=coverage-decide",
+    ], "T8: status printed " + repr(status_output)
+    assert status_rows(status_output) == spelled_rows(printed), (
+        "T8: status printed "
+        + repr(status_rows(status_output))
+        + " beside the receipt state "
+        + repr(printed)
+    )
+
+
+def test_a_rejected_transition_carries_the_state_it_keeps(run, tmp_path):
+    """atelier state T9: a rejected transition carries the state it keeps"""
+    base = str(tmp_path)
+    ctx = open_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T9: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    dispatched(run, ctx)
+    write_outside(ctx)
+    before = document_of(ctx["run"])
+
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 1, (
+        "T9: the guard over the offender exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    rejected = json.loads(output)
+    assert rejected["outcome"] == "rejected" and rejected["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T9: the refused guard carries " + repr(rejected["outcome"]) + " and " + repr(rejected["code"])
+    )
+    assert rejected["revision"] == before["revision"] + 1, (
+        "T9: the refused guard moved the revision from "
+        + repr(before["revision"])
+        + " to "
+        + repr(rejected["revision"])
+    )
+    assert rejected["state"] == {
+        "runId": "run-offline",
+        "state": "implementation-recorded",
+        "revision": before["revision"] + 1,
+        "attempt": {"kind": "implementation", "steps": [1], "repos": []},
+        "planQuestions": "closed",
+        "escalation": None,
+        "refactor": None,
+        "review": None,
+        "pendingOperation": None,
+        "next": "guard",
+    }, "T9: the refused guard prints the state " + repr(rejected.get("state", "nothing"))
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T9: the refused guard left " + repr(document["state"])
+    )
+    assert document["receipts"][-1]["state"] == rejected["state"], (
+        "T9: the stored receipt carries "
+        + repr(document["receipts"][-1].get("state", "nothing"))
+    )
+    assert rejected["state"] == machine.run_state_projection(document), (
+        "T9: the refused receipt state is not the projection of the run document"
     )

@@ -81,15 +81,16 @@ publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS
 so a key outside that set is refused.
 
 `M` = `python3 scripts/atelier_machine.py <run-dir>`; `G` = `python3 scripts/atelier_goal.py`, never
-writing. Writers take `--request-id ID --expected-revision N`; run `M status` or `M status --json`
-first and resume at the recorded state.
+writing. Writers take `--request-id ID --expected-revision N`. Every write receipt carries `state`,
+the projection of the run state that `M status` prints, so the coordinator resumes from the receipt
+it already has; `M status --json` returns the whole document when it needs it.
 
 ## Commands
 
 | Command | What it asks for |
 |---|---|
 | `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path |
-| `M status [--json]` | read state |
+| `M status [--json]` | print the state projection every receipt carries, or the whole document with `--json` |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 from the plan staged at `staging/plan/plan.md` |
 | `M baseline` | clean-base check |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | coverage pass |
