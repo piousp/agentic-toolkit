@@ -230,10 +230,12 @@ blocked first pass only, `repair-open` opens the single repair cycle and stages
 `<run-dir>/staging/repair/plan.md` and `manifest.json`; `repair-start` seals the repair plan whose
 manifest names in `resolvedFindings` exactly the blocking findings the round left. A repair manifest
 that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`. A blocked second pass hands over
-to the direct fix: `fix-start` seals `<run-dir>/staging/fix/manifest.json` as the attempt of kind
+to the direct fix: `repair-start` seals `<run-dir>/staging/fix/manifest.json` as the attempt of kind
 `fix`, with a `mode: tdd` dispatch whose paths stay inside the union of the sealed plan and the
-refactor. `repair-start`, `fix-start` and the manifests they seal resolve through `sole_repository`
-and refuse a run of several repositories with `STORE_INCONSISTENT`. The direct fix is guarded,
+refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest that leaves the goal
+`areaScope`, crosses a goal `forbiddenPaths` entry or a sealed `contextPaths` entry. `repair-start`
+and the manifests it seals resolve through `sole_repository` and refuse a run of several
+repositories with `STORE_INCONSISTENT`. The direct fix is guarded,
 committed with `commit` and admitted to `verify`.
 
 `verify` repeats the containment of the committed range of every declared repository against the
@@ -314,8 +316,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M review-start` | Seals `targets`, one objective, head, round and output directory per declared repository, and prints one compact dispatch block per target. |
 | `M review-record --work DIR [--work DIR ...]` | Validates freshness against each work directory's own repository target and records one aggregate gate, verdict and counts block; one `--work` per declared repository and a missing or stale gate is never clean. |
 | `M repair-open` | Opens the single repair cycle after a blocked first pass and seals its staged paths. |
-| `M repair-start [--plan FILE] [--manifest FILE]` | Seals a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left. |
-| `M fix-start [--manifest FILE]` | Seals the direct fix of a blocked second pass from its staged manifest. |
+| `M repair-start [--plan FILE] [--manifest FILE]` | Seals a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left, or the direct fix of a blocked second pass from `<run-dir>/staging/fix/manifest.json`. |
 | `M verify` | Repeats containment of the committed range of every declared repository and objective verification, reusing each repository's green receipt when it covers its committed tree. |
 | `M complete` | Closes the run from `verified` with every declared repository on its registered branch at its recorded head and a clean tree. |
 | `M operation-open --kind KIND \| --operation FILE` | Freezes one approved operation and its guard; `KIND` is `delete`, `push`, `rebase`, `global-install` or `open-pr`, never `commit`. |
@@ -341,7 +342,7 @@ before executing; if the workspace evidence changed, the authorization is void w
 
 A global uninstall is refused with `TOOL_REFUSED` before any model is consulted, always. A merge to
 the trunk is not an operation of this contract: the run ends at a draft pull request. Every
-operation of a run of several repositories, `M pr-body` and the repair and fix commands resolve
+operation of a run of several repositories, `M pr-body` and the repair commands resolve
 through `sole_repository` and are refused with `STORE_INCONSISTENT`. After a crash,
 the effect is reconciled against an objective probe of the post-state, never repeated blindly, and an
 unconfirmed publication does not count as executed.

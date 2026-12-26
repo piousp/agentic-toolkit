@@ -752,7 +752,7 @@ def next_command(document: Mapping[str, Any], escalation: Optional[Mapping[str, 
     if state == "review-recorded":
         review = document.get("review")
         if _is_record(review) and review.get("round") == REVIEW_PASSES:
-            return "fix-start"
+            return "repair-start"
     return STATE_NEXT.get(state, "none")
 
 
@@ -5261,6 +5261,125 @@ def repair_open_locked(
     )
 
 
+@dataclass(frozen=True)
+class RepairStartStep:
+    """One step a repair-start manifest declares: the step it repairs, how it seals and the ticket it runs with."""
+
+    number: Optional[int]
+    dispatch: str
+    seam: str
+    ticket: Ticket
+    document: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RepairStartManifest:
+    """The manifest one repair-start seals, read by the reader of the blocked round it answers."""
+
+    runId: str
+    resolved: Tuple[FindingIdentity, ...]
+    steps: Tuple[RepairStartStep, ...]
+    baseCommit: Optional[str]
+
+
+@dataclass(frozen=True)
+class AreaRefusal:
+    """The area a repair manifest leaves: the phrase of the refusal and the paths that left it."""
+
+    label: str
+    code: str
+    reason: str
+    paths: Tuple[str, ...]
+
+
+def repair_start_direct_fix(document: Mapping[str, Any]) -> bool:
+    """Return whether the run admits the direct fix of a blocked second pass."""
+    review = document["review"]
+    if document["state"] != "review-recorded" or not _is_record(review):
+        return False
+    return review.get("round") == REVIEW_PASSES and review.get("gate") == "blocked"
+
+
+def fix_manifest_subject(
+    text: str, goal_check: TicketCheck
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the direct fix manifest a blocked second pass stages, or the rejection that refuses it."""
+    parsed = parse_fix_manifest(text)
+    if isinstance(parsed, Failure):
+        return parsed
+    fix = parsed.value
+    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], goal_check)
+    step = RepairStartStep(
+        None,
+        fix["dispatch"],
+        fix["seam"],
+        ticket,
+        {
+            "number": 1,
+            "dispatch": fix["dispatch"],
+            "seam": fix["seam"],
+            "ticket": ticket_document(ticket),
+        },
+    )
+    return Pass(RepairStartManifest(fix["runId"], fix["resolved"], (step,), None))
+
+
+def repair_manifest_subject(
+    text: str,
+    plan_bytes: bytes,
+    goal_bytes: bytes,
+    identities: Tuple[RepoIdentity, ...],
+) -> Union[Pass[RepairStartManifest], Failure]:
+    """Return the repair cycle manifest read as a schema-4 request, or the rejection that refuses it."""
+    parsed = parse_run_request(text, plan_bytes, goal_bytes, identities)
+    if isinstance(parsed, Failure):
+        return parsed
+    repair = parsed.value
+    return Pass(
+        RepairStartManifest(
+            repair.runId,
+            repair.resolvedFindings,
+            tuple(
+                RepairStartStep(
+                    step.number, step.dispatch, step.seam, step.ticket, step.document()
+                )
+                for step in repair.steps
+            ),
+            repair.workspaces[0].baseCommit,
+        )
+    )
+
+
+def repair_start_areas(
+    goal: GoalProjection, scope: PlanScope
+) -> Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...]:
+    """Return the two areas a repair manifest must stay inside, each named as the refusal phrases it."""
+    return (
+        ("the repair manifest leaves the goal", goal.areaScope, goal.forbiddenPaths),
+        (
+            "the repair manifest leaves the sealed plan and refactor",
+            scope.allowedPaths,
+            scope.contextPaths,
+        ),
+    )
+
+
+def refused_area(
+    areas: Sequence[Tuple[str, Tuple[str, ...], Tuple[str, ...]]],
+    ticket: Ticket,
+    goal_check: TicketCheck,
+) -> Optional[AreaRefusal]:
+    """Return the first area the paths or the check of a repair manifest leave, or None when it holds them."""
+    for label, area, forbidden in areas:
+        contained = contain_step(area, forbidden, ticket.allowedPaths, ticket.check, goal_check)
+        if contained.ok:
+            continue
+        return AreaRefusal(
+            label, contained.code or "TICKET_OUTSIDE_GOAL", str(contained.reason), contained.paths
+        )
+    return None
+
+
 def command_repair_start(
     run_dir: str,
     plan_path: Optional[str],
@@ -5269,7 +5388,7 @@ def command_repair_start(
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
-    """Seal a contained repair plan before any step of it is dispatched."""
+    """Seal the repair plan of the open cycle or the direct fix of a blocked second pass."""
     return with_lock(
         run_dir,
         lambda directory: repair_start_locked(
@@ -5286,49 +5405,68 @@ def repair_start_locked(
     expected_revision: int,
     created_at: str,
 ) -> Outcome:
-    """Seal the repair plan under the lock, or return the rejection that refuses it."""
+    """Seal the plan of the open repair cycle or the direct fix of a blocked second pass, under the lock."""
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return refuse(pair.code, pair.detail)
-    repo, workspace = pair.value
-    staged_plan = sealed_staged_path(document["review"], "staging", "repair", "plan")
-    staged_manifest = sealed_staged_path(document["review"], "staging", "repair", "manifest")
-    if staged_plan is None or staged_manifest is None:
-        return refuse("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
-    chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
-    if isinstance(chosen_plan, Failure):
-        return refuse(chosen_plan.code, chosen_plan.detail)
+    sole = sole_repository(document)
+    if isinstance(sole, Failure):
+        return refuse(sole.code, sole.detail)
+    repo = sole.value
+    review = document["review"]
+    direct = repair_start_direct_fix(document)
+    if direct and plan_path is not None:
+        return refuse(
+            None, "the direct fix of a blocked second pass seals no plan: " + plan_path
+        )
+    if direct:
+        staged_plan = None
+        staged_manifest = sealed_staged_path(review, "staging", "fixManifest") or staging_path(
+            run_dir, "fix", STAGED_MANIFEST_FILE
+        )
+    else:
+        staged_plan = sealed_staged_path(review, "staging", "repair", "plan")
+        staged_manifest = sealed_staged_path(review, "staging", "repair", "manifest")
+        if staged_plan is None or staged_manifest is None:
+            return refuse("STORE_INCONSISTENT", "the open repair cycle sealed no staging path")
+    plan_text: Optional[str] = None
+    if staged_plan is not None:
+        chosen_plan = staged_read_path(plan_path, staged_plan, "repair plan")
+        if isinstance(chosen_plan, Failure):
+            return refuse(chosen_plan.code, chosen_plan.detail)
+        plan = read_text(chosen_plan.value, "the repair plan")
+        if isinstance(plan, Refusal):
+            return refuse(plan.code, plan.detail)
+        plan_text = plan.value
     chosen_manifest = staged_read_path(manifest_path, staged_manifest, "repair manifest")
     if isinstance(chosen_manifest, Failure):
         return refuse(chosen_manifest.code, chosen_manifest.detail)
-    plan = read_text(chosen_plan.value, "the repair plan")
-    if isinstance(plan, Refusal):
-        return refuse(plan.code, plan.detail)
     manifest = read_text(chosen_manifest.value, "the repair manifest")
     if isinstance(manifest, Refusal):
         return refuse(manifest.code, manifest.detail)
     payload_sha256 = request_payload(
         "repair-start",
-        {"planSha256": sha256_hex(plan.value), "manifestSha256": sha256_hex(manifest.value)},
+        {
+            "planSha256": "" if plan_text is None else sha256_hex(plan_text),
+            "manifestSha256": sha256_hex(manifest.value),
+        },
     )
+    requested = "fix-start" if direct else "repair-start"
     planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "repair-start", created_at
+        run_dir, document, request_id, payload_sha256, expected_revision, requested, created_at
     )
     if isinstance(planned, Outcome):
         return planned
     if planned.value is not None:
         return Outcome(0, planned.value)
-    if document["state"] != "repair-open":
+    if not direct and document["state"] != "repair-open":
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "INVALID_TRANSITION",
             "the repair plan is sealed from repair-open, the run is " + document["state"],
             created_at,
@@ -5337,105 +5475,116 @@ def repair_start_locked(
     if isinstance(goal, Failure):
         return refuse(goal.code, goal.detail)
     goal_text = document["goalText"]
-    parsed = parse_run_request(
-        manifest.value,
-        plan.value.encode("utf-8"),
-        goal_text.encode("utf-8"),
-        (RepoIdentity(repo["name"], repo["branch"]),),
+    subject = (
+        fix_manifest_subject(manifest.value, goal.value.check)
+        if direct
+        else repair_manifest_subject(
+            manifest.value,
+            plan_text.encode("utf-8"),
+            goal_text.encode("utf-8"),
+            (RepoIdentity(repo["name"], repo["branch"]),),
+        )
     )
-    if isinstance(parsed, Failure):
+    if isinstance(subject, Failure):
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
-            parsed.code,
-            "the repair manifest does not parse: " + parsed.detail,
+            requested,
+            subject.code,
+            "the repair manifest does not parse: " + subject.detail,
             created_at,
         )
-    repair = parsed.value
-    if repair.runId != document["runId"]:
+    sealed_manifest = subject.value
+    if sealed_manifest.runId != document["runId"]:
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "TICKET_INVALID",
-            "the repair manifest belongs to the run " + repair.runId,
+            "the repair manifest belongs to the run " + sealed_manifest.runId,
             created_at,
         )
     sealed = sealed_steps(document)
     if isinstance(sealed, Failure):
         return refuse(sealed.code, sealed.detail)
-    for repaired in repair.steps:
+    scope = fix_scope(document)
+    if isinstance(scope, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            scope.code,
+            scope.detail,
+            created_at,
+        )
+    for repaired in sealed_manifest.steps:
         if dispatch_mode(repaired.dispatch) != "tdd":
             return reject_transition(
                 run_dir,
                 document,
                 request_id,
                 payload_sha256,
-                "repair-start",
+                requested,
                 "TICKET_INVALID",
                 "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
                 created_at,
             )
-        destination = next(
-            (step for step in sealed.value if step.get("number") == repaired.number), None
-        )
-        if destination is None:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                "TICKET_INVALID",
-                "the repair manifest repairs the step "
-                + str(repaired.number)
-                + ", which the sealed plan does not carry",
-                created_at,
+        areas: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = ()
+        if repaired.number is not None:
+            destination = next(
+                (step for step in sealed.value if step.get("number") == repaired.number), None
             )
-        ticket = destination.get("ticket")
-        scope = plan_scope(document)
-        if isinstance(scope, Failure):
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                scope.code,
-                scope.detail,
-                created_at,
+            if destination is None:
+                return reject_transition(
+                    run_dir,
+                    document,
+                    request_id,
+                    payload_sha256,
+                    requested,
+                    "TICKET_INVALID",
+                    "the repair manifest repairs the step "
+                    + str(repaired.number)
+                    + ", which the sealed plan does not carry",
+                    created_at,
+                )
+            ticket = destination.get("ticket")
+            areas = (
+                (
+                    "the repair plan widens the approved step " + str(repaired.number),
+                    repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
+                    (),
+                ),
             )
-        contained = contain_step(
-            repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-            scope.value.contextPaths,
-            repaired.ticket.allowedPaths,
-            repaired.ticket.check,
+        refused = refused_area(
+            areas + repair_start_areas(goal.value, scope.value),
+            repaired.ticket,
             goal.value.check,
         )
-        if not contained.ok:
-            return reject_transition(
-                run_dir,
-                document,
-                request_id,
-                payload_sha256,
-                "repair-start",
-                contained.code or "TICKET_OUTSIDE_GOAL",
-                "the repair plan widens the approved step "
-                + str(repaired.number)
-                + ": "
-                + str(contained.reason),
-                created_at,
-                paths=contained.paths,
-            )
-    review = document["review"]
+        if refused is None:
+            continue
+        blamed = "" if refused.paths == () else ": " + ", ".join(refused.paths)
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            requested,
+            refused.code,
+            refused.label + ": " + refused.reason + blamed,
+            created_at,
+            paths=refused.paths,
+        )
     left = review.get("findings") if _is_record(review) else None
     unresolved = unresolved_finding(
-        left if isinstance(left, list) else [], repair.resolvedFindings, "the repair manifest"
+        left if isinstance(left, list) else [],
+        sealed_manifest.resolved,
+        "the repair manifest",
     )
     if unresolved is not None:
         return reject_transition(
@@ -5443,7 +5592,7 @@ def repair_start_locked(
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "TICKET_INVALID",
             unresolved,
             created_at,
@@ -5453,47 +5602,69 @@ def repair_start_locked(
     if head_result.status != 0:
         return refuse(
             "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited " + str(head_result.status) + ": " + head_result.stderr.strip(),
+            "git rev-parse HEAD exited "
+            + str(head_result.status)
+            + ": "
+            + head_result.stderr.strip(),
         )
     head = head_result.stdout.strip()
-    if repair.workspaces[0].baseCommit != head:
+    if sealed_manifest.baseCommit is not None and sealed_manifest.baseCommit != head:
         return reject_transition(
             run_dir,
             document,
             request_id,
             payload_sha256,
-            "repair-start",
+            requested,
             "WORKSPACE_MISMATCH",
-            "the repair starts from " + repair.workspaces[0].baseCommit + ", HEAD is " + head,
+            "the repair starts from " + sealed_manifest.baseCommit + ", HEAD is " + head,
             created_at,
         )
+    kind = FIX_KIND if direct else REPAIR_KIND
     attempt = attempt_document(
-        "repair",
-        document["attempts"]["repair"],
+        kind,
+        1 if direct else document["attempts"]["repair"],
         head,
-        repair.steps[0].dispatch,
-        repair.steps[0].seam,
-        [attempt_step(step.document()) for step in repair.steps],
+        sealed_manifest.steps[0].dispatch,
+        sealed_manifest.steps[0].seam,
+        [attempt_step(step.document) for step in sealed_manifest.steps],
         created_at,
         {str(repo["name"]): head},
-        plan_sha256=sha256_hex(plan.value),
+        plan_sha256=None if plan_text is None else sha256_hex(plan_text),
         manifest_sha256=sha256_hex(manifest.value),
     )
+    updates: Dict[str, Any] = {"attempt": attempt}
+    if direct:
+        sealed_review = dict(review)
+        kept = sealed_review.get("staging")
+        sealed_review["staging"] = dict(
+            kept if _is_record(kept) else {}, fixManifest=staged_manifest
+        )
+        updates["review"] = sealed_review
     return commit_transition(
         run_dir,
         document,
         request_id,
         payload_sha256,
-        "repair-start",
-        "repair-dispatched",
+        requested,
+        "fix-dispatched" if direct else "repair-dispatched",
         "advanced",
         None,
         None,
-        "the contained repair plan was sealed before its step is dispatched",
-        tuple(path for step in repair.steps for path in step.ticket.allowedPaths),
+        (
+            "the direct fix of the blocked second pass was sealed before its step is dispatched"
+            if direct
+            else "the contained repair plan was sealed before its step is dispatched"
+        ),
+        (
+            sealed_manifest.steps[0].ticket.allowedPaths
+            if direct
+            else tuple(
+                path for step in sealed_manifest.steps for path in step.ticket.allowedPaths
+            )
+        ),
         created_at,
-        updates={"attempt": attempt},
-        attempt_ref={"kind": "repair", "attempt": attempt["number"]},
+        updates=updates,
+        attempt_ref={"kind": kind, "attempt": attempt["number"]},
     )
 
 
@@ -5617,214 +5788,6 @@ def fix_scope(document: Mapping[str, Any]) -> Union[Pass[PlanScope], Failure]:
         allowed.append(ticket.value.allowedPaths)
         context.append(ticket.value.contextPaths)
     return Pass(PlanScope(_union_paths(allowed), _union_paths(context)))
-
-
-def command_fix_start(
-    run_dir: str,
-    manifest_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the direct fix of a blocked second pass before its step is dispatched."""
-    return with_lock(
-        run_dir,
-        lambda directory: fix_start_locked(
-            directory, manifest_path, request_id, expected_revision, created_at
-        ),
-    )
-
-
-def fix_start_locked(
-    run_dir: str,
-    manifest_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the direct fix under the lock, or return the rejection that refuses it."""
-    opened = open_document(run_dir)
-    if isinstance(opened, Outcome):
-        return opened
-    document = opened.value
-    sole = sole_repository(document)
-    if isinstance(sole, Failure):
-        return refuse(sole.code, sole.detail)
-    review = document["review"]
-    staged_manifest = sealed_staged_path(review, "staging", "fixManifest")
-    if staged_manifest is None:
-        staged_manifest = staging_path(run_dir, "fix", STAGED_MANIFEST_FILE)
-    chosen = staged_read_path(manifest_path, staged_manifest, "fix manifest")
-    if isinstance(chosen, Failure):
-        return refuse(chosen.code, chosen.detail)
-    manifest = read_text(chosen.value, "the fix manifest")
-    if isinstance(manifest, Refusal):
-        return refuse(manifest.code, manifest.detail)
-    payload_sha256 = request_payload(
-        "fix-start", {"manifestSha256": sha256_hex(manifest.value)}
-    )
-    planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "fix-start", created_at
-    )
-    if isinstance(planned, Outcome):
-        return planned
-    if planned.value is not None:
-        return Outcome(0, planned.value)
-    round_number = review.get("round") if _is_record(review) else None
-    gate = review.get("gate") if _is_record(review) else None
-    if document["state"] != "review-recorded" or gate != "blocked" or round_number != 2:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "INVALID_TRANSITION",
-            "the direct fix follows the blocked second pass, the run is "
-            + document["state"]
-            + " at round "
-            + str(round_number)
-            + " with the gate "
-            + str(gate),
-            created_at,
-        )
-    parsed = parse_fix_manifest(manifest.value)
-    if isinstance(parsed, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            parsed.code,
-            parsed.detail,
-            created_at,
-        )
-    fix = parsed.value
-    if fix["runId"] != document["runId"]:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            "the fix manifest belongs to the run " + fix["runId"],
-            created_at,
-        )
-    if dispatch_mode(fix["dispatch"]) != "tdd":
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            "the fix dispatch is not a tdd dispatch: " + fix["dispatch"],
-            created_at,
-        )
-    left = review.get("findings") if _is_record(review) else None
-    unresolved = unresolved_finding(
-        left if isinstance(left, list) else [], fix["resolved"], "the fix manifest"
-    )
-    if unresolved is not None:
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            "TICKET_INVALID",
-            unresolved,
-            created_at,
-        )
-    repo_dir = sole.value["dir"]
-    head_result = SubprocessGitRunner(repo_dir).run(("rev-parse", "HEAD"))
-    if head_result.status != 0:
-        return refuse(
-            "WORKSPACE_MISMATCH",
-            "git rev-parse HEAD exited "
-            + str(head_result.status)
-            + ": "
-            + head_result.stderr.strip(),
-        )
-    head = head_result.stdout.strip()
-    goal = goal_projection(document)
-    if isinstance(goal, Failure):
-        return refuse(goal.code, goal.detail)
-    scope = fix_scope(document)
-    if isinstance(scope, Failure):
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            scope.code,
-            scope.detail,
-            created_at,
-        )
-    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], goal.value.check)
-    for label, area, forbidden in (
-        ("goal", goal.value.areaScope, goal.value.forbiddenPaths),
-        ("sealed plan and refactor", scope.value.allowedPaths, scope.value.contextPaths),
-    ):
-        contained = contain_step(
-            area, forbidden, ticket.allowedPaths, ticket.check, goal.value.check
-        )
-        if contained.ok:
-            continue
-        blamed = "" if contained.paths == () else ": " + ", ".join(contained.paths)
-        return reject_transition(
-            run_dir,
-            document,
-            request_id,
-            payload_sha256,
-            "fix-start",
-            contained.code or "TICKET_OUTSIDE_GOAL",
-            "the fix manifest leaves the " + label + ": " + str(contained.reason) + blamed,
-            created_at,
-            paths=contained.paths,
-        )
-    attempt = attempt_document(
-        FIX_KIND,
-        1,
-        head,
-        fix["dispatch"],
-        fix["seam"],
-        [
-            attempt_step(
-                {
-                    "number": 1,
-                    "dispatch": fix["dispatch"],
-                    "seam": fix["seam"],
-                    "ticket": ticket_document(ticket),
-                }
-            )
-        ],
-        created_at,
-        {str(sole.value["name"]): head},
-        manifest_sha256=sha256_hex(manifest.value),
-    )
-    sealed_review = dict(review)
-    kept = sealed_review.get("staging")
-    sealed_review["staging"] = dict(kept if _is_record(kept) else {}, fixManifest=staged_manifest)
-    return commit_transition(
-        run_dir,
-        document,
-        request_id,
-        payload_sha256,
-        "fix-start",
-        "fix-dispatched",
-        "advanced",
-        None,
-        None,
-        "the direct fix of the blocked second pass was sealed before its step is dispatched",
-        ticket.allowedPaths,
-        created_at,
-        updates={"attempt": attempt, "review": sealed_review},
-        attempt_ref={"kind": FIX_KIND, "attempt": 1},
-    )
 
 
 def repair_report_names(directory: str) -> Tuple[str, ...]:
@@ -11739,13 +11702,11 @@ def build_parser() -> argparse.ArgumentParser:
     review_record = commands.add_parser("review-record", help="record a fresh review and its gate")
     review_record.add_argument("--work", required=True, dest="work", action="append")
     repair_open = commands.add_parser("repair-open", help="open the single repair cycle of the run")
-    repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
+    repair_start = commands.add_parser(
+        "repair-start", help="seal the repair plan of the open cycle or the direct fix"
+    )
     repair_start.add_argument("--plan", required=False, dest="plan")
     repair_start.add_argument("--manifest", required=False, dest="manifest")
-    fix_start = commands.add_parser(
-        "fix-start", help="seal the direct fix of a blocked second pass"
-    )
-    fix_start.add_argument("--manifest", required=False, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
@@ -11797,7 +11758,6 @@ def build_parser() -> argparse.ArgumentParser:
         review_record,
         repair_open,
         repair_start,
-        fix_start,
         verify,
         complete,
         operation_open,
@@ -11907,14 +11867,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             outcome = command_repair_start(
                 arguments.run_dir,
                 arguments.plan,
-                arguments.manifest,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "fix-start":
-            outcome = command_fix_start(
-                arguments.run_dir,
                 arguments.manifest,
                 arguments.request_id,
                 arguments.expected_revision,

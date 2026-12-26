@@ -25,7 +25,7 @@ registered branch with its own receipt, verify runs the approved check in every 
 repository, the refactor stage seals `ranges` per declared repository and the review seals
 `targets` per declared repository; a run of one repository keeps its one range, one
 commit per step and one receipt per commit. Every operation of a run of several
-repositories, `M pr-body` and the repair and fix commands resolve through `sole_repository`
+repositories, `M pr-body` and the repair commands resolve through `sole_repository`
 and are refused with `STORE_INCONSISTENT`.
 
 ## Commands
@@ -46,8 +46,7 @@ and are refused with `STORE_INCONSISTENT`.
 | `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed, and print one compact dispatch block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>` |
 | `M review-record --work DIR [--work DIR ...]` | validate freshness against each work directory's own repository target and aggregate the items of every declared repository into one gate, one verdict and one set of counts; one `--work` per declared repository |
 | `M repair-open` | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
-| `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left |
-| `M fix-start [--manifest FILE]` | seal the direct fix of a blocked second pass from `<run-dir>/staging/fix/manifest.json` |
+| `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left, or the direct fix of a blocked second pass whose manifest names them and stages at `<run-dir>/staging/fix/manifest.json`; either round refuses a manifest that leaves the goal area, crosses a goal forbidden path or a sealed context path |
 | `M verify` | repeat containment of the committed range of every declared repository against the paths its own steps declare there and objective verification, reusing each repository's green receipt of its committed tree when it covers it; produce `verified` |
 | `M complete` | close the run from `verified` with every declared repository on its registered branch at its recorded head, a clean tree and no pending publication |
 | `M operation-open --kind KIND \| --operation FILE` | validate one approved operation and freeze what the seat will see; `KIND` is one of `delete`, `push`, `rebase`, `global-install`, `open-pr` (no `commit`) |
@@ -201,7 +200,7 @@ One candidate row of the block the first pass of `refactor-decide` seals from
 
 ### `repair.manifest`
 
-The manifest `fix-start` seals from `<run-dir>/staging/fix/manifest.json`.
+The manifest `repair-start` seals of a direct fix from `<run-dir>/staging/fix/manifest.json`.
 
 ```json
 {"runId": "", "resolvedFindings": [], "step": {}}

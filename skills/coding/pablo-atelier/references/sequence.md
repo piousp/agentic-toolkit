@@ -77,7 +77,7 @@ in the same order, and a run of one repository declares one workspaces entry. Sc
 schema `2` and schema `1` are refused with `SCHEMA_UNSUPPORTED`, and no stored document
 is migrated. A run request that opens a run refuses a `resolvedFindings` field with
 `TICKET_INVALID`, an empty array included; the findings a repair resolves are declared in
-the manifest `repair-start` or `fix-start` seals. The plan handed to `init` must carry
+the manifest `repair-start` seals. The plan handed to `init` must carry
 exactly one fenced block whose info string is `atelier-steps`, one line per step in this
 grammar:
 
@@ -365,7 +365,7 @@ pass only. Then, in this order:
    run's schema-4 request shape, names the same `runId`, declares a `tdd` dispatch, names
    in `resolvedFindings` the blocking findings of the round that blocked as `{round, id}`
    rows and keeps every path inside the approved area and off the `contextPaths` of the
-   sealed plan. `repair-start`, `fix-start` and the manifest they seal resolve through
+   sealed plan. `repair-start` and the manifest it seals resolve through
    `sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`. Those findings are the rows `review.findings` holds, a confirmation the
    round answered `open` included, each with the round that left it. A manifest that does
    not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
@@ -381,7 +381,7 @@ pass only. Then, in this order:
 After the single repair cycle a gate that still blocks records the round at
 `review-recorded`, the run keeps the rows it sealed at `review.findings`, and the repair
 cycle is spent: [DO NOT] open a second cycle, a second plan or a third review pass. A
-blocked second pass hands over to the direct fix: `M fix-start [--manifest FILE]` seals
+blocked second pass hands over to the direct fix: `M repair-start [--manifest FILE]` seals
 the closed manifest staged at `<run-dir>/staging/fix/manifest.json` as the attempt of kind
 `fix` number `1`, from `review-recorded` with the blocked second pass only. Its
 `resolvedFindings` names exactly the blocking findings that round left, as `{round, id}`
@@ -413,7 +413,7 @@ only after every declared `push` and `open-pr` carries an executed or reconciled
 
 The approved operations that publish are `push` and `open-pr`, each opened, decided and
 executed through the operation contract, the push before the pull request that needs it.
-Every operation of a run of several repositories, `M pr-body` and the repair and fix
+Every operation of a run of several repositories, `M pr-body` and the repair
 commands resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`.
 Push publishes the registered branch and nothing else; the draft pull request opens from
 that branch against the single local branch that carries the registered base commit. A

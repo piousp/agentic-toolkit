@@ -103,8 +103,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M review-start` | seal review |
 | `M review-record --work DIR [--work DIR ...]` | record gate |
 | `M repair-open` | open repair cycle |
-| `M repair-start [--plan FILE] [--manifest FILE]` | seal plan with `resolvedFindings` |
-| `M fix-start [--manifest FILE]` | seal direct fix |
+| `M repair-start [--plan FILE] [--manifest FILE]` | seal the repair plan with `resolvedFindings` or the direct fix |
 | `M verify` | verify committed range |
 | `M complete` | close from `verified` |
 | `M operation-open --kind KIND \| --operation FILE` | freeze operation |
@@ -145,7 +144,7 @@ Full contract in [references/sequence.md](references/sequence.md):
    work dir against its own target and aggregates one gate, one verdict and one counts block; one
    repair cycle or the direct fix.
 7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; every
-   operation of a run of several repositories, `pr-body` and the repair and fix commands
+   operation of a run of several repositories, `pr-body` and the repair commands
    resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`; a run that
    declares no publication closes with `M complete` from `verified`.
 
@@ -165,9 +164,12 @@ the items into one gate, verdict and counts; absent, stale or mismatched is `REV
 A blocking item or a verdict other than `PASS` blocks. After a blocked first pass only, `repair-open`
 opens the single repair cycle; `repair-start` seals a manifest naming in `resolvedFindings` every
 blocking finding, and a manifest that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`.
-A blocked second pass is the direct fix: `fix-start` seals a `mode: tdd` dispatch inside the union of
-plan and refactor. `repair-start`, `fix-start` and the repair and fix manifests resolve through
-`sole_repository` and refuse a run of several repositories with `STORE_INCONSISTENT`.
+A blocked second pass is the direct fix: `repair-start` seals the manifest staged at
+`<run-dir>/staging/fix/manifest.json` as the attempt of kind `fix`, with a `mode: tdd` dispatch inside
+the union of plan and refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest
+that leaves the goal area, crosses a goal forbidden path or a sealed context path; `repair-start` and
+the manifests it seals resolve through `sole_repository` and refuse a run of several repositories
+with `STORE_INCONSISTENT`.
 
 ## Configuration
 

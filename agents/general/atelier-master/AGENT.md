@@ -146,11 +146,11 @@ invocation and resume at the state it records.
    target.
 9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill, closed by
    the close that reads `<run-dir>/staging/repair/reports/`; a blocked second pass takes the
-   direct fix through `M fix-start`.
+   direct fix through `M repair-start`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
     repository and the objective verification, running the approved check in each repository root.
 11. **Publication and close.** Every operation of a run of several repositories, `M pr-body`
-    and the repair and fix commands resolve through `sole_repository` and are refused with
+    and the repair commands resolve through `sole_repository` and are refused with
     `STORE_INCONSISTENT`; a run of one repository keeps its shape and behaviour. A run whose
     manifest declares publication operations runs the approved `push`, then `M pr-body`, then the
     approved `open-pr`, and closes `completed` when the pull request is recorded. A run whose
