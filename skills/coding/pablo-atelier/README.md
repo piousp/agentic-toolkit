@@ -113,8 +113,9 @@ skill makes the pi call between the command that opens the step and the one that
 `forbiddenPaths`, `check` and the contiguous `SC-<n>` success criteria, with non-empty prose outside
 it. The session produces it with the user, and the run transcribes what that approval recorded. The
 manifest binds the plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run
-document seals the goal text beside `goalSha256`. `plan-dispatch` prints `GOAL_INVALID` when the goal
-file cannot be read or is not UTF-8.
+document seals the goal text beside `goalSha256`. `plan-dispatch --goal FILE --run-dir DIR` prints
+`GOAL_INVALID` when the goal file cannot be read or is not UTF-8, and its task names the sealed plan
+path `plan: <run-dir>/staging/plan/plan.md`.
 
 Before any execution, the seat decides whether the steps of the plan cover every success criterion of
 the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
@@ -255,16 +256,17 @@ the run and is the one place this contract requires a person.
 | File | What it is |
 |---|---|
 | `run.json` | The run document, validated whole on every read, written atomically under `run.lock`. Receipts are monotonic, one per transition. It carries the goal text with `goalSha256`, the `coverageDecision`, the sealed `repos` and `workspaces` lists. |
-| `plan.md` | The approved plan bytes the run derives its steps from, bound by `approvedPlan.sha256`. |
+| `staging/plan/plan.md` | The approved plan bytes the run derives its steps from, bound by `approvedPlan.sha256`; `init --plan` refuses any other path. |
 | `request.json` | The run request, the schema-4 manifest the run was approved with. |
 | `config.json` | The frozen decision configuration: eight thresholds, the two state budgets and the timeout, captured by `init`. |
 | `review/` | The output directory of the review rounds, sealed before each review starts. |
-| `staging/` | The sealed agent writes outside the repository: `step-<N>/report.md`, `refactor/{candidates.json,plan.md,manifest.json}`, `repair/{plan.md,manifest.json}`, `fix/manifest.json`, `analyst/<scope>.json`. |
+| `staging/` | The sealed agent writes outside the repository: `plan/plan.md`, `step-<N>/report.md`, `refactor/{candidates.json,plan.md,manifest.json}`, `repair/{plan.md,manifest.json}`, `fix/manifest.json`, `analyst/<scope>.json`. |
 
 The transition that opens an artifact seals its path; a file flag defaults to that path and another
-path is `STAGING_PATH_MISMATCH`, exit `2`. Nothing of the run lives inside the target repository. A
-corrupt document is refused with `STORE_INCONSISTENT` and never reset, repaired or archived by the
-script.
+path is `STAGING_PATH_MISMATCH`, exit `2`. `init` requires the plan at `staging/plan/plan.md` and
+refuses any other `--plan` path with the same code before it reads anything. Nothing of the run
+lives inside the target repository. A corrupt document is refused with `STORE_INCONSISTENT` and
+never reset, repaired or archived by the script.
 
 Every artifact the coordinator writes is read closed: [references/commands.md](references/commands.md)
 publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS` of
@@ -277,9 +279,9 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 
 | Command | What it does |
 |---|---|
-| `G plan-dispatch --goal FILE` | Prints the offline dispatch for `code-planner`; never writes. |
+| `G plan-dispatch --goal FILE --run-dir DIR` | Prints the offline dispatch for `code-planner`, naming the sealed plan path; never writes. |
 | `M status [--json]` | Reads and validates the document. It never writes. |
-| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | Validates the plan, the goal, the schema-4 manifest with its `workspaces` list and both hashes, measures every declared repository, derives the steps, checks goal containment in the step's repository, freezes the configuration and writes revision 1. |
+| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | Validates the plan staged at `staging/plan/plan.md` (any other `--plan` path is `STAGING_PATH_MISMATCH`), the goal, the schema-4 manifest with its `workspaces` list and both hashes, measures every declared repository, derives the steps, checks goal containment in the step's repository, freezes the configuration and writes revision 1. |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over coverage of the approved plan by the goal. |
 | `M baseline` | Runs the approved check in every declared repository on the clean base once the coverage seal holds. |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes one pass of the single batch of plan questions. |

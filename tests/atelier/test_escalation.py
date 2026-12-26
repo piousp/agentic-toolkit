@@ -7,7 +7,7 @@ import re
 import sys
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier.test_workflow import staged_report
 from atelier.test_operation import (
     allowing,
@@ -153,9 +153,6 @@ def open_run(
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = read_bytes(fixture("plan.txt"))
-    plan_path = os.path.join(directory, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(area)
     goal_path = os.path.join(directory, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -177,6 +174,7 @@ def open_run(
     )
     run_dir = os.path.join(directory, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,
@@ -245,9 +243,6 @@ def open_pair_run(
     repo_a, head_a = pair_repository(directory, "repo-a", "run-a", files_a)
     repo_b, head_b = pair_repository(directory, "repo-b", "run-b", files_b)
     plan = read_bytes(fixture("plan.txt"))
-    plan_path = os.path.join(directory, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(area)
     goal_path = os.path.join(directory, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -271,6 +266,7 @@ def open_pair_run(
     write_json(request_path, manifest)
     run_dir = os.path.join(directory, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,

@@ -16,6 +16,7 @@ repository:
 
 | Artifact | Sealed path |
 |---|---|
+| approved plan | `<run-dir>/staging/plan/plan.md` |
 | implementation report of step N | `<run-dir>/staging/step-<N>/report.md` |
 | refactor candidates, plan and manifest | `<run-dir>/staging/refactor/candidates.json`, `plan.md`, `manifest.json` |
 | repair plan and manifest | `<run-dir>/staging/repair/plan.md`, `manifest.json` |
@@ -24,7 +25,9 @@ repository:
 
 The transition that opens an artifact seals its path. The file flag of its command is
 optional and defaults to that sealed path; a flag that names another path is refused with
-`STAGING_PATH_MISMATCH`, exit `2`, and nothing is mutated.
+`STAGING_PATH_MISMATCH`, exit `2`, and nothing is mutated. `init` is the exception: its
+`--plan` is required and only `<run-dir>/staging/plan/plan.md`, the path the planner
+dispatch names, is accepted.
 
 ### 1. Preconditions
 
@@ -49,9 +52,10 @@ run exists: `goal.md` is a UTF-8 document of at most 128 KiB carrying non-empty 
 outside exactly one fenced block whose info string is `atelier-goal`; the block is a JSON object
 closed to `areaScope`, `forbiddenPaths`, `check` and `successCriteria`, the criteria are contiguous
 from `SC-1` and each one carries its observation. Any missing, duplicated, unknown or
-malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal FILE`
-prints the task `code-planner` receives and writes nothing; an unreadable or non-UTF-8
-goal is refused with `GOAL_INVALID` in the error document.
+malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal FILE --run-dir DIR`
+prints the task `code-planner` receives and writes nothing; the task carries the line
+`plan: <run-dir>/staging/plan/plan.md`, the only path the plan may be written to, and an unreadable
+or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document.
 
 The manifest is the request the run was approved with, at `schemaVersion` exactly `4`:
 
@@ -98,7 +102,10 @@ python3 scripts/atelier_machine.py <run-dir> init --repo DIR [--repo DIR ...] --
 ```
 
 `--repo DIR` is repeated once per declared repository: `init` measures each repository and
-refuses the same repository measured twice with `TICKET_INVALID`. `init` reads the goal
+refuses the same repository measured twice with `TICKET_INVALID`. `init` accepts only the plan
+staged at `<run-dir>/staging/plan/plan.md`, the path the planner dispatch named: `--plan` naming
+any other path is `STAGING_PATH_MISMATCH`, exit `2`, before anything is read, and a `--plan` is
+required. It reads the goal
 and the plan first and hashes both, derives the sealed steps from the plan bytes in the
 path space of the step's repository, runs the goal containment of every step, and refuses
 the run before any artifact exists when the manifest, the plan, the goal or either hash is

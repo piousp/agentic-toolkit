@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from atelier.helpers import FIXTURES, SCRIPTS, fixture, script
+from atelier.helpers import FIXTURES, SCRIPTS, fixture, script, staged_plan
 from atelier.test_state import approved_plan, base_repo, machine_run, manifest_for, write_json
 
 GOAL = SCRIPTS / "atelier_goal.py"
@@ -71,6 +71,7 @@ def coverage_run(run, base, plan_questions=()):
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     status, output, error = machine_run(
         run,
         run_dir,
@@ -166,7 +167,15 @@ def refused_by_the_seal(run, run_dir, label, code):
 def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tmp_path):
     """atelier goal T174: the dispatch without a plan is a deterministic contract offline"""
     goal_text = fixture("goal-valid.md")
-    argv = [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(FIXTURES / "goal-valid.md")]
+    argv = [
+        sys.executable,
+        str(GOAL),
+        "plan-dispatch",
+        "--goal",
+        str(FIXTURES / "goal-valid.md"),
+        "--run-dir",
+        str(tmp_path / "run"),
+    ]
     first = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
     assert first.code == 0, "T174: plan-dispatch exited " + str(first.code) + ": " + str(first)
     second = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
@@ -206,6 +215,39 @@ def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tm
     )
 
 
+def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path):
+    """atelier goal T3: the plan dispatch names the sealed plan path and no other"""
+    run_dir = os.path.join(str(tmp_path), "run")
+    os.makedirs(run_dir)
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+            "--run-dir",
+            run_dir,
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T3: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
+    task = json.loads(result.out)["task"]
+    lines = task.split("\n")
+    assert "plan: " + sealed in lines, (
+        "T3: the task carries no 'plan: <sealed path>' line: " + repr(lines)
+    )
+    staging = [line for line in lines if "staging/" in line]
+    assert staging == ["plan: " + sealed], (
+        "T3: the task names another staging path: " + repr(staging)
+    )
+    assert os.listdir(run_dir) == [], (
+        "T3: the dispatch wrote into the run directory: " + repr(os.listdir(run_dir))
+    )
+
+
 def test_the_dispatch_refuses_a_goal_that_is_not_projected(run):
     """atelier goal T175: the dispatch refuses a goal that is not projected"""
     result = run(
@@ -215,6 +257,8 @@ def test_the_dispatch_refuses_a_goal_that_is_not_projected(run):
             "plan-dispatch",
             "--goal",
             str(FIXTURES / "goal-no-prose.md"),
+            "--run-dir",
+            "run",
         ],
         env=GOAL_ENVIRONMENT,
     )
@@ -242,6 +286,8 @@ def test_the_dispatch_of_a_missing_goal_path_prints_the_error_document(run, tmp_
             "plan-dispatch",
             "--goal",
             str(tmp_path / "missing.md"),
+            "--run-dir",
+            str(tmp_path / "run"),
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
@@ -268,7 +314,15 @@ def test_the_dispatch_of_a_goal_that_is_not_utf8_prints_the_error_document(run, 
     goal_path = tmp_path / "not-utf8.md"
     goal_path.write_bytes(b"the goal is \xff not utf8\n")
     result = run(
-        [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(goal_path)],
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(goal_path),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
     )

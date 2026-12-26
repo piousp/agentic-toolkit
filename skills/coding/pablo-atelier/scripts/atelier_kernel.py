@@ -1079,7 +1079,9 @@ class PlannerDispatch:
     task: str
 
 
-def build_planner_dispatch(goal_text: str, goal: GoalProjection) -> PlannerDispatch:
+def build_planner_dispatch(
+    goal_text: str, goal: GoalProjection, plan_path: str
+) -> PlannerDispatch:
     """Return the offline dispatch that asks code-planner to plan one projected goal."""
     goal_sha256 = sha256_hex(goal_text)
     criteria = "\n".join(
@@ -1091,6 +1093,7 @@ def build_planner_dispatch(goal_text: str, goal: GoalProjection) -> PlannerDispa
             "Plan the goal this dispatch declares, and answer with a code-planner plan.",
             "",
             "goalSha256: " + goal_sha256,
+            "plan: " + plan_path,
             "areaScope: " + ", ".join(goal.areaScope),
             "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
             "check: "

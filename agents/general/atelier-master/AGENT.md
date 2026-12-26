@@ -99,24 +99,26 @@ run the scripts.
 ## What you do, step by step
 
 `M` stands for `python3` and the `atelier_machine.py` script of the `pablo-atelier` skill, with the
-run directory; `G` stands for the same `python3` and `atelier_goal.py`, which takes no run directory
-and never writes. Every writer takes `--request-id ID --expected-revision N`, with the revision the
-last read printed and `0` for `init`. Read `M status --json` at the start of every invocation and
-resume at the state it records.
+run directory; `G` stands for the same `python3` and `atelier_goal.py`, which takes the run directory
+as `--run-dir` and never writes. Every writer takes `--request-id ID --expected-revision N`, with
+the revision the last read printed and `0` for `init`. Read `M status --json` at the start of every
+invocation and resume at the state it records.
 
 1. **Session and run directory.** Resolve `<artifacts-dir>` with the `--create` run of the
    `find-pi-session` script and use the printed path literally; exit `2` means an unknown session:
    report it and stop. Then create `<run-dir>`.
-2. **The plan.** Run `G plan-dispatch --goal FILE`, hand the task it printed to `code-planner`
-   verbatim, and save the plan it returns to `<run-dir>/plan.md`. Read that plan against every
-   `SC-<n>` of the goal and against the containment the goal declares: approve it, or return it to
-   `code-planner` with the reason you found.
+2. **The plan.** Run `G plan-dispatch --goal FILE --run-dir DIR`, hand the task it printed to
+   `code-planner` verbatim, and save the plan it returns to `<run-dir>/staging/plan/plan.md`, the
+   path the task names on its `plan:` line. Read that plan against every `SC-<n>` of the goal and
+   against the containment the goal declares: approve it, or return it to `code-planner` with the
+   reason you found.
 3. **Manifest and init.** Read the branch and the base commit of each declared repository, compose
    the schema-4 manifest at `<run-dir>/request.json` with a non-empty `workspaces` list of
    `{repo, branch, baseCommit}` rows, each step's `repo` beside its `allowedPaths` and
    `contextPaths`, the `planQuestions` the plan predeclared and the approved operations the session
-   delivered, and run `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE`,
-   repeating `--repo DIR` once per declared repository.
+   delivered, and run `M init --repo DIR [--repo DIR ...] --request FILE --plan
+   <run-dir>/staging/plan/plan.md --goal FILE`, repeating `--repo DIR` once per declared
+   repository; any other `--plan` path is `STAGING_PATH_MISMATCH`.
 4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: the baseline runs the
    approved check in every declared repository, and a red baseline in any repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it

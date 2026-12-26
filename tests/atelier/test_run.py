@@ -5,7 +5,7 @@ import json
 import os
 
 import pytest
-from atelier.helpers import FIXTURES, git
+from atelier.helpers import FIXTURES, git, staged_plan
 from atelier.test_operation import (
     answer,
     code_of,
@@ -49,9 +49,6 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = read_bytes(str(FIXTURES / "plan.txt"))
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     plan_sha256 = hashlib.sha256(plan).hexdigest()
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
@@ -63,6 +60,7 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,
@@ -202,9 +200,6 @@ def schema_init(run, base, version, steps, line=None):
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = schema_plan(line)
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(("src",), ("python3", "-V"))
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -226,6 +221,7 @@ def schema_init(run, base, version, steps, line=None):
     )
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,

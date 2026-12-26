@@ -131,6 +131,8 @@ STAGED_REPORT_FILE = "report.md"
 
 STAGED_PLAN_FILE = "plan.md"
 
+SEALED_PLAN_FILE: str = "plan.md"
+
 STAGED_MANIFEST_FILE = "manifest.json"
 
 STAGED_CANDIDATES_FILE = "candidates.json"
@@ -1390,10 +1392,13 @@ def command_init(
     for directory in repos:
         if not os.path.isdir(directory):
             return refuse(None, "the repository directory does not exist: " + directory)
-    plan = read_bytes(plan_path)
+    chosen_plan = staged_read_path(plan_path, sealed_plan_path(run_dir), "plan")
+    if isinstance(chosen_plan, Failure):
+        return refuse(chosen_plan.code, chosen_plan.detail)
+    plan = read_bytes(chosen_plan.value)
     if isinstance(plan, Refusal):
         return refuse(plan.code, plan.detail)
-    plan_text = read_text(plan_path, "the approved plan")
+    plan_text = read_text(chosen_plan.value, "the approved plan")
     if isinstance(plan_text, Refusal):
         return refuse(plan_text.code, plan_text.detail)
     goal = read_bytes(goal_path)
@@ -2222,6 +2227,11 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
 def staging_path(run_dir: str, *parts: str) -> str:
     """Return the absolute path the staging directory of one run reserves for an artifact."""
     return os.path.abspath(os.path.join(run_dir, STAGING_DIR, *parts))
+
+
+def sealed_plan_path(run_dir: str) -> str:
+    """Return the absolute path the approved plan of one run is staged at."""
+    return staging_path(run_dir, "plan", SEALED_PLAN_FILE)
 
 
 def sealed_staged_path(record: Any, *keys: str) -> Optional[str]:

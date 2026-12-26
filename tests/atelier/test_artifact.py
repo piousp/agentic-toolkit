@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from atelier.helpers import FIXTURES, SCRIPTS, script
+from atelier.helpers import FIXTURES, SCRIPTS, script, staged_plan
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
 from support.paths import ROOT
 
@@ -591,7 +591,9 @@ def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
 
 
 def machine_init(run, run_dir, repo, request_path, plan_path):
-    """Run one init of a configuration case and return its exit code and the two streams it wrote."""
+    """Run one init of a configuration case over the plan staged in its run directory."""
+    with open(plan_path, "rb") as handle:
+        plan = handle.read()
     return machine_run(
         run,
         run_dir,
@@ -601,7 +603,7 @@ def machine_init(run, run_dir, repo, request_path, plan_path):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         os.path.join(os.path.dirname(request_path), GOAL_NAME),
         "--request-id",

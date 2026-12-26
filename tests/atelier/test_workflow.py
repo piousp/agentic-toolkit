@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 
 pytestmark = pytest.mark.in_process
 
@@ -210,9 +210,6 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None):
             for number, _ in enumerate(steps, start=1)
         ]
     )
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -241,7 +238,7 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         goal_path,
         "--request-id",
@@ -258,7 +255,7 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None):
         "run": run_dir,
         "head": head,
         "request": manifest,
-        "plan": plan_path,
+        "plan": staged_plan(run_dir, plan),
         "steps": sealed,
         "goalSha256": hashlib.sha256(goal).hexdigest(),
         "dispatch": derived_dispatch(plan),
@@ -330,9 +327,6 @@ def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
             tests="T10",
         )
     )
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -364,7 +358,7 @@ def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         goal_path,
         "--request-id",
@@ -404,9 +398,6 @@ def open_repository_plan(run, base, check_argv, steps, area=("src",), depends=No
             for number, _ in enumerate(steps, start=1)
         ]
     )
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -441,7 +432,7 @@ def open_repository_plan(run, base, check_argv, steps, area=("src",), depends=No
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         goal_path,
         "--request-id",
@@ -2504,9 +2495,6 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
     plan = read_bytes(str(FIXTURES / "plan.txt"))
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     repair_plan = str(FIXTURES / "workflow-repair-plan.md")
     repair_sha256 = hashlib.sha256(read_bytes(repair_plan)).hexdigest()
     goal_sha256 = hashlib.sha256(goal_bytes).hexdigest()
@@ -2543,7 +2531,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         goal_path,
         "--request-id",
@@ -5357,6 +5345,102 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
     ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
     assert "direct fix paths: src/example.py" in repairs, (
         "T309: the repairs section is " + repr(repairs)
+    )
+
+
+def plan_staging_request(base, plan):
+    """The repository, goal, request and run directory of a case that drives init over the sealed plan path."""
+    repo, head = repository_at(base, "repo", "run-branch")
+    goal = goal_bytes(("src",), ("python3", "-V"))
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    request_path = os.path.join(base, "request.json")
+    write_json(
+        request_path,
+        plan_request(
+            hashlib.sha256(plan).hexdigest(),
+            hashlib.sha256(goal).hexdigest(),
+            head,
+            [intent_step(1, ("src",))],
+            (),
+            "run-plan-staging",
+        ),
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    return repo, goal_path, request_path, run_dir
+
+
+def init_plan(run, repo, goal_path, request_path, run_dir, plan_path):
+    """Run one init of the plan-staging cases over the plan path the case hands it."""
+    return call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        repo,
+        "--request",
+        request_path,
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+
+
+def test_init_refuses_a_plan_outside_the_sealed_staging_path(run, tmp_path):
+    """atelier workflow T4: init refuses a plan outside the sealed staging path"""
+    base = str(tmp_path)
+    plan = approved_plan(plan_step_line(1, covers="SC-1", where="src/example.py", tests="T4"))
+    repo, goal_path, request_path, run_dir = plan_staging_request(base, plan)
+    elsewhere = os.path.join(base, "elsewhere")
+    os.makedirs(elsewhere)
+    plan_path = os.path.join(elsewhere, "plan.md")
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    status, output, error = init_plan(run, repo, goal_path, request_path, run_dir, plan_path)
+    assert status == 2, (
+        "T4: the plan outside the sealed path exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert json.loads(output)["error"]["code"] == "STAGING_PATH_MISMATCH", (
+        "T4: the plan outside the sealed path carries " + repr(output)
+    )
+    assert os.listdir(run_dir) == [], (
+        "T4: the refused init wrote " + repr(os.listdir(run_dir))
+    )
+
+
+def test_init_accepts_the_plan_the_planner_staged(run, tmp_path):
+    """atelier workflow T5: init accepts the plan the planner staged"""
+    base = str(tmp_path)
+    plan = approved_plan(plan_step_line(1, covers="SC-1", where="src/example.py", tests="T5"))
+    repo, goal_path, request_path, run_dir = plan_staging_request(base, plan)
+    plan_path = staged_plan(run_dir, plan)
+    status, output, error = init_plan(run, repo, goal_path, request_path, run_dir, plan_path)
+    assert status == 0, (
+        "T5: the staged plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(run_dir)
+    assert document["revision"] == 1, (
+        "T5: the staged plan sealed revision " + repr(document["revision"])
+    )
+    assert document["approvedPlanSha256"] == hashlib.sha256(plan).hexdigest(), (
+        "T5: the staged plan sealed " + repr(document["approvedPlanSha256"])
     )
 
 

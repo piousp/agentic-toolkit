@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier import pr_body_helpers
 from atelier.test_workflow import refactor_closed, staged_json, staged_repair_plan, staged_report
 
@@ -224,9 +224,6 @@ def open_run(
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = read_bytes(str(FIXTURES / "plan.txt"))
-    plan_path = os.path.join(base, "approved-plan.md")
-    with open(plan_path, "wb") as handle:
-        handle.write(plan)
     goal = goal_bytes(tuple(dict.fromkeys(tuple(area) + tuple(allowed))), check_argv)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -248,6 +245,7 @@ def open_run(
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
     status, output, error = call(
         run,
         run_dir,

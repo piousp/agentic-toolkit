@@ -27,9 +27,9 @@ and are refused with `STORE_INCONSISTENT`.
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`; never writes |
+| `G plan-dispatch --goal FILE --run-dir DIR` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`, naming the sealed plan path `<run-dir>/staging/plan/plan.md`; never writes |
 | `M status [--json]` | read the state or the whole validated document; never writes. `M status --json` returns the sealed dispatch, review and pending operation |
-| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan, the goal and the schema-4 manifest; `--repo DIR` is repeated once per declared repository, measuring each repository and refusing a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact, derive steps from the plan block, freeze `config.json` |
+| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan staged at `<run-dir>/staging/plan/plan.md` and refused `STAGING_PATH_MISMATCH` at any other path, the goal and the schema-4 manifest; `--repo DIR` is repeated once per declared repository, measuring each repository and refusing a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact, derive steps from the plan block, freeze `config.json` |
 | `M baseline` | run the approved check once in every declared repository on the clean base and record one guard entry per repository, once coverage of the plan by the goal is sealed |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |

@@ -55,9 +55,11 @@ request.
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
 - The entry contract: the session produces `goal.md` with the user and hands over that goal file,
   the repositories with their branches and base commits and the run's approved operations
-  (possibly none). `G plan-dispatch --goal FILE` prints the dispatch for `code-planner`; the run's
-  coordinator hands it over verbatim, approves the plan the planner returns, composes the schema-4
-  manifest and runs `init`. The manifest declares a non-empty `workspaces` list of
+  (possibly none). `G plan-dispatch --goal FILE --run-dir DIR` prints the dispatch for
+  `code-planner` and names the sealed plan path `plan: <run-dir>/staging/plan/plan.md`; the run's
+  coordinator hands it over verbatim, approves the plan the planner staged there, composes the
+  schema-4 manifest and runs `init`, which refuses any other plan path with
+  `STAGING_PATH_MISMATCH`. The manifest declares a non-empty `workspaces` list of
   `{repo, branch, baseCommit}` rows, and each step's path document names its `repo` beside its
   `allowedPaths` and `contextPaths`. A plan that leaves a success criterion uncovered, steps outside
   the area, crosses a forbidden path, or carries a step without a seam or without tests is another
@@ -69,10 +71,10 @@ request.
 Resolve `<artifacts-dir>` with `skill:find-pi-session`, work in `<run-dir>` =
 `<artifacts-dir>/atelier/<runId>/`, beside the session, never inside the repository; create it
 before `init`. `run.json` holds state beside the sealed `repos: [{name, dir, branch, head}]` and the
-`workspaces` list in the same order, `request.json` the schema-4 manifest, `plan.md` the bytes of
-the approved plan bound to `approvedPlan.sha256`, `config.json` the frozen configuration, `review/`
-the rounds, `staging/` the sealed agent writes named in
-[references/sequence.md](references/sequence.md).
+`workspaces` list in the same order, `request.json` the schema-4 manifest, `config.json` the frozen
+configuration, `review/` the rounds, `staging/` the sealed agent writes named in
+[references/sequence.md](references/sequence.md), among them the approved plan at
+`staging/plan/plan.md`, the bytes `init` binds by `approvedPlan.sha256`.
 
 Every artifact the coordinator writes is read closed: [references/commands.md](references/commands.md)
 publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS` that owns them,
@@ -86,9 +88,9 @@ first and resume at the recorded state.
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE` | `code-planner` dispatch |
+| `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path |
 | `M status [--json]` | read state |
-| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 |
+| `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 from the plan staged at `staging/plan/plan.md` |
 | `M baseline` | clean-base check |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | coverage pass |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | questions pass |

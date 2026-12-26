@@ -6,7 +6,7 @@ import os
 import sys
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script
+from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier.test_guards import marker_runs
 from atelier.test_operation import operation_environment
 from atelier.test_run import walked_run
@@ -138,6 +138,7 @@ def test_init_seals_the_approved_plan_and_emits_the_first_full_receipt(run, tmp_
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
 
     status, output, error = machine_run(
         run,
@@ -305,6 +306,7 @@ def test_an_identical_replay_is_idempotent_byte_for_byte(run, tmp_path):
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     init_arguments = (
         "init",
         "--repo",
@@ -407,6 +409,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     write_json(other_request, manifest_for(other_bytes, head, goal_bytes=goal_bytes))
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, approved_bytes)
     document_path = os.path.join(run_dir, "run.json")
 
     first_status, first_output, first_error = machine_run(
@@ -447,7 +450,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         "--request",
         other_request,
         "--plan",
-        other_plan,
+        staged_plan(run_dir, other_bytes),
         "--goal",
         goal_path,
         "--request-id",
@@ -470,6 +473,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         after_conflict = handle.read()
     assert after_conflict == committed_bytes, "T27: the reused id mutated the document"
 
+    plan_path = staged_plan(run_dir, approved_bytes)
     stale_status, stale_output, stale_error = machine_run(
         run,
         run_dir,
@@ -551,6 +555,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     write_json(empty_request, empty)
     empty_run = os.path.join(base, "run-empty")
     os.makedirs(empty_run)
+    plan_path = staged_plan(empty_run, approved_bytes)
     empty_status, empty_output, empty_error = machine_run(
         run,
         empty_run,
@@ -579,7 +584,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     assert refusal_code(empty_output) == "TICKET_INVALID", (
         "T27: the empty repair declaration reported " + repr(empty_output)
     )
-    assert os.listdir(empty_run) == [], (
+    assert sorted(os.listdir(empty_run)) == ["staging"], (
         "T27: the empty repair declaration sealed " + repr(os.listdir(empty_run))
     )
 
@@ -595,6 +600,7 @@ def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     init_arguments = (
         "init",
         "--repo",
@@ -630,7 +636,7 @@ def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
         "T28: the second writer committed a document while the lock was taken"
     )
     assert os.path.exists(lock_path), "T28: the second writer removed a lock it never took"
-    assert sorted(os.listdir(run_dir)) == ["run.lock"], (
+    assert sorted(os.listdir(run_dir)) == ["run.lock", "staging"], (
         "T28: the run directory holds " + repr(sorted(os.listdir(run_dir)))
     )
 
@@ -649,7 +655,7 @@ def test_a_second_writer_is_refused_while_the_lock_is_taken(run, tmp_path):
     assert document["revision"] == 1, (
         "T28: the released lock left revision " + repr(document["revision"])
     )
-    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json", "staging"], (
         "T28: the released lock left " + repr(sorted(os.listdir(run_dir)))
     )
 
@@ -665,6 +671,7 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     document_path = os.path.join(run_dir, "run.json")
 
     init_status, init_output, init_error = machine_run(
@@ -769,7 +776,7 @@ def test_a_corrupt_state_is_refused_and_never_repaired(run, tmp_path):
         with open(document_path, "rb") as handle:
             after = handle.read()
         assert after == corrupt, "T29: " + label + " was rewritten instead of refused"
-        assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+        assert sorted(os.listdir(run_dir)) == ["config.json", "run.json", "staging"], (
             "T29: " + label + " left " + repr(sorted(os.listdir(run_dir)))
         )
 
@@ -786,6 +793,7 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     document_path = os.path.join(run_dir, "run.json")
 
     init_status, init_output, init_error = machine_run(
@@ -886,7 +894,7 @@ def test_a_domain_rejection_registers_a_receipt_and_keeps_the_phase(run, tmp_pat
     assert document["verdict"] is None, (
         "T30: the rejection set the verdict " + repr(document["verdict"])
     )
-    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json"], (
+    assert sorted(os.listdir(run_dir)) == ["config.json", "run.json", "staging"], (
         "T30: the rejection left " + repr(sorted(os.listdir(run_dir)))
     )
 
@@ -965,6 +973,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
             monkeypatch.setenv(name_of, value)
         run_dir = os.path.join(base, name)
         os.makedirs(run_dir)
+        plan_path = staged_plan(run_dir, plan_bytes)
         status, output, error = machine_run(
             run,
             run_dir,
@@ -1297,6 +1306,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         write_json(request_path, manifest)
         run_dir = os.path.join(base, "run-" + str(position))
         os.makedirs(run_dir)
+        plan_path = staged_plan(run_dir, plan_bytes)
 
         status, output, error = machine_run(
             run,
@@ -1332,7 +1342,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
             assert not os.path.exists(os.path.join(run_dir, written)), (
                 "T173: " + label + " wrote " + written
             )
-        assert sorted(os.listdir(run_dir)) == [], (
+        assert sorted(os.listdir(run_dir)) == ["staging"], (
             "T173: " + label + " left " + repr(sorted(os.listdir(run_dir)))
         )
 
@@ -1353,6 +1363,7 @@ def test_init_seals_the_goal_and_its_hash_and_no_approval(run, tmp_path):
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
 
     status, output, error = machine_run(
         run,
@@ -1451,6 +1462,7 @@ def test_a_coverage_record_that_names_another_question_status_goal_or_receipt_is
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
     status, output, error = machine_run(
         run,
         run_dir,
@@ -1640,6 +1652,7 @@ def test_init_seals_the_measured_identity_of_every_declared_repository(run, tmp_
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
 
     status, output, error = machine_run(
         run,
@@ -1708,6 +1721,7 @@ def test_init_refuses_a_base_commit_that_is_not_the_head_its_repository_carries(
     write_json(request_path, manifest)
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan_bytes)
 
     status, output, error = machine_run(
         run,
@@ -1737,6 +1751,6 @@ def test_init_refuses_a_base_commit_that_is_not_the_head_its_repository_carries(
     assert "repo-b" in json.loads(output)["error"]["detail"], (
         "T7: the refusal names " + repr(json.loads(output)["error"]["detail"])
     )
-    assert sorted(os.listdir(run_dir)) == [], (
+    assert sorted(os.listdir(run_dir)) == ["staging"], (
         "T7: the refused init sealed " + repr(sorted(os.listdir(run_dir)))
     )

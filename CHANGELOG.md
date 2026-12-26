@@ -45,6 +45,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`, `CHANGELOG.md`: the request fingerprint of `review-record` folds every work dir of the single-repository branch as the several-repository branch already does, so a corrected retry under the same request id is refused `REQUEST_ID_CONFLICT` instead of replaying the stale work-dir count refusal, and T318 pins it.
 - `skills/coding/pablo-atelier/SKILL.md`: the frontmatter description names the schema-4 manifest instead of the retired schema-3 one after the rebase onto main.
 - `docs/roadmap/atelier-multi-repo.md`: the roadmap records that a run of several repositories must publish one pull request per repository with one projected body each.
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `agents/coding/code-planner/AGENT.md`, `agents/general/atelier-master/AGENT.md`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `skills/coding/pablo-atelier/references/`, `tests/atelier/`, `CHANGELOG.md`: the planner dispatch carries the sealed plan path `<run-dir>/staging/plan/plan.md` on a `plan:` line from `G plan-dispatch --goal FILE --run-dir DIR`, and `init --plan` accepts only that path, refusing any other with `STAGING_PATH_MISMATCH` (exit `2`) before it reads anything.
 
 ## 2026-12-22
 
