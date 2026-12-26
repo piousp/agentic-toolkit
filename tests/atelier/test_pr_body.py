@@ -1872,22 +1872,18 @@ def test_the_body_carries_no_hash_receipt_argv_revision_or_seat_decision(run, tm
         document["review"]["itemsSha256"],
     ):
         assert digest not in text, "T25: the body carries the hash " + repr(digest)
-    for action, label in (
-        ("print the run state beside every write receipt", "a receipt"),
-        ("drop the stale " + "a" * 64 + " tree", "a sha256 hash"),
-    ):
-        document = ledger_of_steps((action, "SC-1", "run-state"))
-        run_dir = open_run(document, str(tmp_path / ("refused-" + str(len(label)))))
-        status, output, error = call(run, run_dir, "pr-body")
-        assert status == 2, (
-            "T25: a body carrying " + label + " exited " + str(status) + ": " + repr(output)
-        )
-        assert code_of(output) == "TOOL_REFUSED", (
-            "T25: a body carrying " + label + " reports " + repr(output)
-        )
-        assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
-            "T25: a body carrying " + label + " wrote a bodyFile"
-        )
+    document = ledger_of_steps(("drop the stale " + "a" * 64 + " tree", "SC-1", "run-state"))
+    run_dir = open_run(document, str(tmp_path / "refused-hash"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 2, (
+        "T25: a body carrying a sha256 hash exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "TOOL_REFUSED", (
+        "T25: a body carrying a sha256 hash reports " + repr(output)
+    )
+    assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
+        "T25: a body carrying a sha256 hash wrote a bodyFile"
+    )
 
 
 def goal_of(*observations):
@@ -2021,4 +2017,59 @@ def test_the_residue_and_the_forbidden_scan_share_one_token_scan():
         shapes = [type(token).__name__ for token in tokens]
         assert all(isinstance(token, re.Pattern) for token in tokens), (
             "T3: " + name + " carries " + repr(shapes)
+        )
+
+
+def test_the_words_of_the_plan_the_goal_and_the_findings_never_refuse_the_body(tmp_path):
+    """atelier pr body T314: the words of the plan, the goal and the findings never refuse the body"""
+    document = ledger_of_steps(
+        (
+            "record the decision of the round beside the plan it repairs",
+            "SC-1",
+            "pr-body-forbidden-scan",
+        )
+    )
+    document["goalText"] = goal_of(
+        "the step prints the argv, the receipt and the revision of the run it describes"
+    )
+    document["review"]["confirms"][0]["title"] = "the finding asks for the decision of a receipt"
+    resealed(document)
+    text = body_of(open_run(document, str(tmp_path / "prose")), "T314")
+    assert (
+        "- step 1: record the decision of the round beside the plan it repairs \u2014 covers SC-1"
+        in text
+    ), "T314: the change section carries " + repr(text)
+    assert (
+        "- SC-1: the step prints the argv, the receipt and the revision of the run it describes"
+        " \u2014 steps: 1"
+    ) in text, "T314: the criteria section carries " + repr(text)
+    assert "- resolved: the finding asks for the decision of a receipt" in text, (
+        "T314: the findings section carries " + repr(text)
+    )
+    for word in ("decision", "argv", "receipt", "revision"):
+        assert word in text.lower(), "T314: the body carries no " + repr(word) + " in " + repr(text)
+
+
+def test_the_shapes_the_run_owns_still_refuse_the_body(run, tmp_path):
+    """atelier pr body T315: the shapes the run owns still refuse the body"""
+    for action, label in (
+        ('print the source: "endpoint" row of the check', "the endpoint seat row"),
+        ("count the receipt 3 rows of the run", "a printed receipt row"),
+        ("keep the revision=4 counter of the document", "a printed revision counter"),
+        ("keep the revision: 4 counter of the document", "a printed revision row"),
+        ("print the argv: python3 field of the check", "a printed argv field"),
+        ("print the cwd=. field of the check", "a printed cwd field"),
+        ("record the decision 2 of the seat", "a printed seat decision row"),
+    ):
+        document = ledger_of_steps((action, "SC-1", "pr-body-forbidden-scan"))
+        run_dir = open_run(document, str(tmp_path / ("refused-" + str(len(label)))))
+        status, output, error = call(run, run_dir, "pr-body")
+        assert status == 2, (
+            "T315: a body carrying " + label + " exited " + str(status) + ": " + repr(output)
+        )
+        assert code_of(output) == "TOOL_REFUSED", (
+            "T315: a body carrying " + label + " reports " + repr(output)
+        )
+        assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
+            "T315: a body carrying " + label + " wrote a bodyFile"
         )

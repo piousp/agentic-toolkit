@@ -83,8 +83,8 @@ Every artifact the coordinator writes is read closed: [references/commands.md](r
 publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS` that owns them,
 so a key outside that set is refused.
 
-`M` = `python3 scripts/atelier_machine.py <run-dir>`; `G` = `python3 scripts/atelier_goal.py`, never
-writing. Writers take `--request-id ID --expected-revision N`. Every write receipt carries `state`,
+`M` = `python3 scripts/atelier_machine.py <run-dir>`; `G` = `python3 scripts/atelier_goal.py`, writing
+no artifact. Writers take `--request-id ID --expected-revision N`. Every write receipt carries `state`,
 the projection of the run state that `M status` prints, so the coordinator resumes from the receipt
 it already has; `M status --json` returns the whole document when it needs it.
 

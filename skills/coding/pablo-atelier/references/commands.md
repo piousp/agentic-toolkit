@@ -1,7 +1,8 @@
 # Commands and exit codes
 
 `M` stands for `python3 scripts/atelier_machine.py <run-dir>`. `G` stands for
-`python3 scripts/atelier_goal.py`, which takes no run directory and never writes.
+`python3 scripts/atelier_goal.py`, which takes the run directory as `--run-dir` and creates the
+sealed plan directory of that run, writing no artifact.
 
 Every writer command carries `--request-id ID --expected-revision N`, where `N` is the
 `revision` the last read printed; `init` starts from `0`. The request id is the run's
@@ -31,16 +32,16 @@ repositories lives in [refusals.md](refusals.md).
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE --run-dir DIR` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`, naming the sealed plan path `<run-dir>/staging/plan/plan.md`; never writes |
+| `G plan-dispatch --goal FILE --run-dir DIR` | print the offline dispatch `atelier-master` hands to `code-planner` from `goal.md`, naming the sealed plan path `<run-dir>/staging/plan/plan.md`, creating its directory `<run-dir>/staging/plan` and writing no artifact; a directory that cannot be created is exit `1` with an error document naming the path |
 | `M status [--json]` | print the state projection every write receipt carries as `state`, one row per field; `--json` returns the whole validated document with the sealed dispatch, review and pending operation. Never writes |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | create revision 1 from the approved plan staged at `<run-dir>/staging/plan/plan.md` and refused `STAGING_PATH_MISMATCH` at any other path, the goal and the schema-4 manifest; `--repo DIR` is repeated once per declared repository, measuring each repository and refusing a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact, derive steps from the plan block, freeze `config.json` |
 | `M baseline` | run the approved check once in every declared repository on the clean base and record one guard entry per repository, once coverage of the plan by the goal is sealed |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
 | `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch of its own repository, seal the base head of every declared repository in `baseHeads`, and print its compact dispatch block: `run-dir:` once, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last |
-| `M step-close [--step N]` | seal the report of every step the open attempt holds from its sealed staging path, measure the guard over the attempt and commit each repository its sealed steps name, printing `{"receipts": [...]}` with the record receipts, the guard receipt and one commit receipt per repository, each intact as its own command emitted it; `--step N` names a step the open attempt seals; a red guard stops it before any commit with exit `1` |
+| `M step-close [--step N]` | seal the report of every step the open attempt holds from its sealed staging path, measure the guard over the attempt and commit each repository its sealed steps name, printing `{"receipts": [...]}` with the record receipts, the guard receipt and one commit receipt per repository, each intact as its own command emitted it; `--step N` names a step the open attempt seals; a red guard stops it before any commit with exit `1`; the caller's `--expected-revision` is bound once at its entry, before any stage, so a stale revision that is not a replay of a stored close is `REVISION_CONFLICT` with nothing mutated, and a replay of a request id the document already holds returns its receipts whatever revision the caller assumed |
 | `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/`, one `ranges` row per declared repository and its staged paths |
-| `M refactor-decide --pass 1\|2 [--response-file FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json` on pass 1, then record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json` on pass 1, then record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family; pass 1 prints the outcome of that seal itself, so a candidate block the seal rejects is exit `1` with its own committed rejection receipt and its reason, never an error document; pass 1 binds the caller's `--expected-revision` before that seal, so a stale revision that is not a replay of a stored pass is `REVISION_CONFLICT` with nothing sealed or decided, and the decide stage reads the revision the seal left |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal the refactor plan and optional manifest from their staged paths; with a manifest dispatch one attempt of kind `refactor`, without one close the stage |
 | `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed, and print one compact dispatch block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>` |
 | `M review-record --work DIR [--work DIR ...]` | validate freshness against each work directory's own repository target and aggregate the items of every declared repository into one gate, one verdict and one set of counts; one `--work` per declared repository |
@@ -95,11 +96,13 @@ or a receipt body:
 | `refactor` | `null`, or the `status` of the stage and the `stage` of its decision |
 | `review` | `null`, or the `round`, `gate` and `verdict` of the sealed review |
 | `pendingOperation` | `null`, or the `kind` of the frozen operation and the `stage` of its decision |
-| `next` | the command the state admits: the decision that is open, or the command the state names |
+| `next` | the command the state admits: the decision that is open, or the command the state names, which is the folded `step-close` for the attempt states and `refactor-decide` for `refactor-open` |
 
 `M status` spells the same fields as one `field=value` row each, in that order, a nested record
 dotted by its keys (`escalation.stage=pass-1`), a null as `none` and a list as its comma-joined
-entries. A stored receipt whose `state` is not a JSON object is `STORE_INCONSISTENT`, exit `2`.
+entries. The `state` of a stored receipt is optional: a receipt that carries none is read as a receipt
+of a document written before the field, and a receipt whose `state` is present and not a JSON object
+is `STORE_INCONSISTENT`, exit `2`.
 
 ## The dispatch block
 

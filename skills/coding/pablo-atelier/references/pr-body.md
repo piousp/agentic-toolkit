@@ -35,9 +35,11 @@ The bundle is a white list: the review's findings and the goal criteria enter, a
 the run does. A hash, a receipt, a `revision` counter, an `argv` or a `cwd`, a stream tail, the
 approved plan text, ticket prose, the repository directory, the review directories, raw diffs, raw
 responses, keys, headers, `usage`, `cost`, `energy`, `confidence` and `joint` never enter. The
-projection is refused with `TOOL_REFUSED` when the body it would render carries a sha256 hash,
-`receipt`, `revision`, `argv`, `cwd`, a seat `decision` or the `source: "endpoint"` row, and a refused
-projection writes no body: the exclusion is a refusal, never a cut.
+projection is refused with `TOOL_REFUSED` when the body it would render carries a sha256 digest of 64
+hex digits, the `source: "endpoint"` row, a printed receipt row `receipt <n>`, a printed revision
+counter `revision=<n>` or `revision: <n>`, a printed `argv:`/`argv=` or `cwd:`/`cwd=` field, or a
+printed seat decision row `decision <n>`; the words of the plan, of the goal and of the findings
+render as prose, and a refused projection writes no body: the exclusion is a refusal, never a cut.
 
 Every value is sanitized before any cut. The absolute paths and the credential forms of the selected
 fields become `[redacted:absolute-path]` and `[redacted:credential]`, and the Markdown specials of a

@@ -201,21 +201,23 @@ RECEIPT_KEYS: Tuple[str, ...] = (
     "state",
 )
 
+RECEIPT_OPTIONAL_KEYS: Tuple[str, ...] = ("state",)
+
 STATE_NEXT: Mapping[str, str] = {
     "initialized": "baseline",
     "baselined": "implement-start",
-    "implementation-open": "implement-record",
-    "implementation-recorded": "guard",
+    "implementation-open": "step-close",
+    "implementation-recorded": "step-close",
     "guarded": "review-start",
-    "refactor-open": "refactor-detect",
-    "refactor-dispatched": "guard",
+    "refactor-open": "refactor-decide",
+    "refactor-dispatched": "step-close",
     "review-open": "review-record",
     "review-recorded": "repair-open",
     "review-clean": "verify",
     "repair-open": "repair-start",
-    "repair-dispatched": "repair-record",
-    "repair-recorded": "guard",
-    "fix-dispatched": "guard",
+    "repair-dispatched": "step-close",
+    "repair-recorded": "step-close",
+    "fix-dispatched": "step-close",
     "verified": "complete",
     "completed": "none",
     "failed": "none",
@@ -1172,7 +1174,7 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         return
     for key in _unknown_fields(value, RECEIPT_KEYS):
         details.append(label + " carries the unknown field: " + key)
-    for key in RECEIPT_KEYS:
+    for key in (name for name in RECEIPT_KEYS if name not in RECEIPT_OPTIONAL_KEYS):
         if key not in value:
             details.append(label + " is missing the field: " + key)
     if not isinstance(value.get("requestId"), str) or value.get("requestId") == "":
@@ -1208,7 +1210,7 @@ def _validate_receipt(value: Any, label: str, details: List[str]) -> None:
         details.append(label + ".decision must be a JSON object or null")
     if value.get("operation") is not None and not _is_record(value.get("operation")):
         details.append(label + ".operation must be a JSON object or null")
-    if not _is_record(value.get("state")):
+    if "state" in value and not _is_record(value.get("state")):
         details.append(label + ".state must be a JSON object")
 
 
@@ -1529,6 +1531,21 @@ def stored_receipt(
     return None
 
 
+def revision_conflict(
+    expected_revision: int, current_revision: int
+) -> Optional[Failure]:
+    """Return the refusal of a caller that assumed another revision, or None when the two agree."""
+    if expected_revision == current_revision:
+        return None
+    return Failure(
+        "REVISION_CONFLICT",
+        "expected revision "
+        + str(expected_revision)
+        + ", the run document is at revision "
+        + str(current_revision),
+    )
+
+
 def resolve_request(
     document: Optional[Dict[str, Any]],
     request_id: str,
@@ -1550,14 +1567,9 @@ def resolve_request(
                 )
             return Pass(previous)
     current_revision = 0 if document is None else document["revision"]
-    if expected_revision != current_revision:
-        return Failure(
-            "REVISION_CONFLICT",
-            "expected revision "
-            + str(expected_revision)
-            + ", the run document is at revision "
-            + str(current_revision),
-        )
+    conflict = revision_conflict(expected_revision, current_revision)
+    if conflict is not None:
+        return conflict
     return Pass(None)
 
 
@@ -3041,6 +3053,10 @@ def step_close_locked(
     if isinstance(opened, Outcome):
         return opened
     document = opened.value
+    if stored_receipt(document, request_id) is None:
+        conflict = revision_conflict(expected_revision, int(document["revision"]))
+        if conflict is not None:
+            return refuse(conflict.code, conflict.detail)
     numbers = sealed_step_numbers(document)
     if not numbers:
         return refuse("STORE_INCONSISTENT", "the run carries no sealed attempt to close")
@@ -9154,38 +9170,31 @@ def command_refactor_decide(
 
 
 def refactor_candidates_sealed(
-    run_dir: str, request_id: str, created_at: str
-) -> Union[Pass[Optional[Dict[str, Any]]], Failure]:
+    run_dir: str, request_id: str, expected_revision: int, created_at: str
+) -> Union[Pass[Optional[Dict[str, Any]]], Outcome]:
     """Return the document after sealing the candidate block of the first pass, or None when it is sealed."""
     current = read_document(run_dir)
     if isinstance(current, Failure):
-        return current
+        return refuse(current.code, current.detail)
     held = current.value
     if not _is_record(held):
-        return Failure("STORE_INCONSISTENT", "the run directory holds no run document")
+        return refuse("STORE_INCONSISTENT", "the run directory holds no run document")
     stage = held.get("refactor")
     detect_id = request_id + REFACTOR_DETECT_SUFFIX
     if _is_record(stage) and stage.get("candidates") is not None:
         if stored_receipt(held, detect_id) is None:
             return Pass(held)
-    sealed = refactor_detect_locked(run_dir, None, detect_id, int(held["revision"]), created_at)
+    if stored_receipt(held, request_id) is None:
+        conflict = revision_conflict(expected_revision, int(held["revision"]))
+        if conflict is not None:
+            return refuse(conflict.code, conflict.detail)
+    sealed = refactor_detect_locked(run_dir, None, detect_id, expected_revision, created_at)
     if sealed.status != 0:
-        return _detect_refusal(sealed)
+        return sealed
     reopened = read_document(run_dir)
     if isinstance(reopened, Failure):
-        return reopened
+        return refuse(reopened.code, reopened.detail)
     return Pass(reopened.value)
-
-
-def _detect_refusal(sealed: Outcome) -> Failure:
-    """Return the refusal one candidate seal printed as a failure of the first pass."""
-    printed = sealed.document
-    if isinstance(printed, str):
-        return Failure(None, printed)
-    error = printed.get("error") if _is_record(printed) else None
-    code = error.get("code") if _is_record(error) else None
-    detail = error.get("detail") if _is_record(error) else None
-    return Failure(code if isinstance(code, str) else None, str(detail))
 
 
 def refactor_decide_locked(
@@ -9200,9 +9209,9 @@ def refactor_decide_locked(
     revision = expected_revision
     detected: Optional[Outcome] = None
     if pass_number == 1:
-        sealed = refactor_candidates_sealed(run_dir, request_id, created_at)
-        if isinstance(sealed, Failure):
-            return refuse(sealed.code, sealed.detail)
+        sealed = refactor_candidates_sealed(run_dir, request_id, expected_revision, created_at)
+        if isinstance(sealed, Outcome):
+            return sealed
         if sealed.value is not None:
             revision = int(sealed.value["revision"])
             detect_id = request_id + REFACTOR_DETECT_SUFFIX

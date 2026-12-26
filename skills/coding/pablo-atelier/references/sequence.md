@@ -65,7 +65,8 @@ outside exactly one fenced block whose info string is `atelier-goal`; the block 
 closed to `areaScope`, `forbiddenPaths`, `check` and `successCriteria`, the criteria are contiguous
 from `SC-1` and each one carries its observation. Any missing, duplicated, unknown or
 malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal FILE --run-dir DIR`
-prints the task `code-planner` receives and writes nothing; the task carries the line
+prints the task `code-planner` receives, creating the sealed plan directory it names and writing no
+artifact; the task carries the line
 `plan: <run-dir>/staging/plan/plan.md`, the only path the plan may be written to, and an unreadable
 or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document.
 

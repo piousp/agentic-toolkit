@@ -53,12 +53,12 @@ PR_BODY_FORBIDDEN: Tuple[re.Pattern, ...] = tuple(
     re.compile(shape)
     for shape in (
         r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])",
-        r"(?i)\breceipts?\b",
-        r"(?i)\brevisions?\b",
-        r"(?i)\bargv\b",
-        r"(?i)\bcwd\b",
-        r"(?i)\bdecisions?\b",
         r'(?i)source:\s*"?endpoint"?',
+        r"(?i)\breceipts?\s+\d+",
+        r"(?i)\brevisions?\s*[:=]\s*\d+",
+        r"(?i)\bargv\s*[:=]",
+        r"(?i)\bcwd\s*[:=]",
+        r"(?i)\bdecisions?\s+\d+",
     )
 )
 

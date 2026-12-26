@@ -2,13 +2,14 @@
 """The goal stage of the atelier: the offline dispatch the coordinator hands to code-planner.
 
 The goal document is the authority of a run, and this stage reads it before a run
-directory exists. Nothing here writes: the projection is parsed and the dispatch is
-printed as canonical JSON on stdout.
+directory exists. The projection is parsed and the dispatch is printed as canonical JSON
+on stdout; the one directory it creates is the sealed plan directory the dispatch names.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
@@ -38,7 +39,21 @@ def command_plan_dispatch(goal_path: str, run_dir: str) -> Tuple[int, Dict[str, 
     parsed = parse_goal(loaded.value)
     if isinstance(parsed, Failure):
         return 1, {"error": {"code": parsed.code, "detail": parsed.detail}}
-    dispatch = build_planner_dispatch(loaded.value, parsed.value, sealed_plan_path(run_dir))
+    plan_path = sealed_plan_path(run_dir)
+    directory = os.path.dirname(plan_path)
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as error:
+        return 1, {
+            "error": {
+                "code": None,
+                "detail": "cannot create the sealed plan directory "
+                + directory
+                + ": "
+                + str(error),
+            }
+        }
+    dispatch = build_planner_dispatch(loaded.value, parsed.value, plan_path)
     return 0, {"agent": dispatch.agent, "goalSha256": dispatch.goalSha256, "task": dispatch.task}
 
 

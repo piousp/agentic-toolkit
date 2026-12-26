@@ -309,7 +309,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 
 | Command | What it does |
 |---|---|
-| `G plan-dispatch --goal FILE --run-dir DIR` | Prints the offline dispatch for `code-planner`, naming the sealed plan path; never writes. |
+| `G plan-dispatch --goal FILE --run-dir DIR` | Prints the offline dispatch for `code-planner`, naming the sealed plan path and creating its directory; writes no artifact. |
 | `M status [--json]` | Reads and validates the document and prints the state projection every write receipt carries as `state`; `--json` returns the whole document. It never writes. |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | Validates the plan staged at `staging/plan/plan.md` (any other `--plan` path is `STAGING_PATH_MISMATCH`), the goal, the schema-4 manifest with its `workspaces` list and both hashes, measures every declared repository, derives the steps, checks goal containment in the step's repository, freezes the configuration and writes revision 1. |
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over coverage of the approved plan by the goal. |

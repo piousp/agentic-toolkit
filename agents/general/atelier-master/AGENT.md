@@ -112,8 +112,9 @@ declares no uniform level, and this table gives the one of each task.
 
 `M` stands for `python3` and the `atelier_machine.py` script of the `pablo-atelier` skill, with the
 run directory; `G` stands for the same `python3` and `atelier_goal.py`, which takes the run directory
-as `--run-dir` and never writes. Every writer takes `--request-id ID --expected-revision N`, with
-the revision the last read printed and `0` for `init`. Read `M status --json` at the start of every
+as `--run-dir`, creates the sealed plan directory it names and writes no artifact. Every writer takes
+`--request-id ID --expected-revision N`, with the revision the last read printed and `0` for `init`.
+Read `M status --json` at the start of every
 invocation and resume at the state it records.
 
 1. **Session and run directory.** Resolve `<artifacts-dir>` with the `--create` run of the

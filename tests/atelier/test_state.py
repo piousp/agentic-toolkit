@@ -1,5 +1,6 @@
 """Cases for the run document of pablo-atelier."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -9,8 +10,33 @@ import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier.test_guards import marker_runs
 from atelier.test_operation import operation_environment
-from atelier.test_run import dispatched, guard_attempt, open_run, walked_run, write_outside
-from atelier.test_workflow import baseline_of, change, document_of
+from atelier.test_run import (
+    dispatched,
+    guard_attempt,
+    open_run,
+    walked_run,
+    write_outside,
+    write_step,
+)
+from atelier.test_workflow import (
+    baseline_of,
+    candidate_rows,
+    candidates_file,
+    change,
+    confirming,
+    confirmation_row,
+    document_of,
+    implementation,
+    open_run as open_workflow_run,
+    refactor_closed,
+    refactor_manifest,
+    repair_manifest,
+    repair_reports,
+    review_work,
+    staged_fix_manifest,
+    staged_refactor_plan,
+    staged_repair_plan,
+)
 
 pytestmark = pytest.mark.in_process
 
@@ -1962,7 +1988,7 @@ def test_a_rejected_transition_carries_the_state_it_keeps(run, tmp_path):
         "refactor": None,
         "review": None,
         "pendingOperation": None,
-        "next": "guard",
+        "next": "step-close",
     }, "T9: the refused guard prints the state " + repr(rejected.get("state", "nothing"))
     document = document_of(ctx["run"])
     assert document["state"] == "implementation-recorded", (
@@ -1975,3 +2001,375 @@ def test_a_rejected_transition_carries_the_state_it_keeps(run, tmp_path):
     assert rejected["state"] == machine.run_state_projection(document), (
         "T9: the refused receipt state is not the projection of the run document"
     )
+
+
+def parser_subcommands():
+    """The subcommands the parser of the machine accepts."""
+    for action in machine.build_parser()._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return list(action.choices)
+    return []
+
+
+def test_every_state_names_a_command_the_parser_accepts():
+    """atelier state T210: every state names a command the parser accepts"""
+    accepted = set(parser_subcommands()) | {"none"}
+    named = {}
+    for state in machine.RUN_STATES:
+        printed = machine.run_state_projection({"state": state})
+        named[state] = printed["next"]
+        assert printed["next"] in accepted, (
+            "T210: the state "
+            + state
+            + " names the command "
+            + repr(printed["next"])
+            + " the parser refuses, and the run prints "
+            + repr(printed)
+        )
+    assert sorted(named) == sorted(machine.RUN_STATES), (
+        "T210: the projection named the states " + repr(sorted(named))
+    )
+
+
+FOLDED_NEXT = {
+    "implementation-open": "step-close",
+    "implementation-recorded": "step-close",
+    "refactor-open": "refactor-decide",
+    "refactor-dispatched": "step-close",
+    "repair-dispatched": "step-close",
+    "repair-recorded": "step-close",
+    "fix-dispatched": "step-close",
+}
+
+
+def assert_folded_next(run, run_dir, state, seen):
+    """Assert the receipt that reached a state and the status rows name the same next command."""
+    expected = FOLDED_NEXT[state]
+    printed = document_of(run_dir)["receipts"][-1]["state"]
+    assert printed["state"] == state, (
+        "T211: the receipt that reached " + state + " carries " + repr(printed)
+    )
+    assert printed["next"] == expected, (
+        "T211: the state " + state + " names the command " + repr(printed["next"])
+    )
+    status, output, error = machine_run(run, run_dir, "status")
+    assert status == 0, (
+        "T211: status over "
+        + state
+        + " exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    rows = status_rows(output)
+    assert rows["next"] == expected, (
+        "T211: status over " + state + " printed the rows " + repr(rows)
+    )
+    assert rows["state"] == state, (
+        "T211: status over " + state + " printed the state " + repr(rows["state"])
+    )
+    seen[state] = expected
+
+
+def test_the_folded_states_name_the_close_and_the_refactor_stage_names_its_decision(run, tmp_path):
+    """atelier state T211: the folded states name the close and the refactor stage names its decision"""
+    seen = {}
+    base = os.path.join(str(tmp_path), "folded-close")
+    ctx = open_workflow_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T211: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    dispatched(run, ctx)
+    assert_folded_next(run, ctx["run"], "implementation-open", seen)
+    write_outside(ctx)
+    status, output, error = guard_attempt(run, ctx)
+    assert status == 1, (
+        "T211: the guard over the offender exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "implementation-recorded", seen)
+    os.remove(os.path.join(ctx["repo"], "outside", "data.txt"))
+    write_step(ctx)
+    status, output, error = guard_attempt(run, ctx, "G-2")
+    assert status == 0, (
+        "T211: the clean close exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "refactor-open", request_id="F-open")
+    assert status == 0, (
+        "T211: refactor-open exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "refactor-open", seen)
+    candidates_file(ctx, candidate_rows())
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
+        request_id="F-detect",
+    )
+    assert status == 0, (
+        "T211: refactor-decide exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx),
+        "--manifest",
+        refactor_manifest(run, ctx),
+        request_id="F-5",
+    )
+    assert status == 0, (
+        "T211: refactor-plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "refactor-dispatched", seen)
+
+    base = os.path.join(str(tmp_path), "folded-repair")
+    ctx = open_workflow_run(run, base)
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T211: the second baseline exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    implementation(run, ctx)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T211: review-start exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "review-record",
+        "--work",
+        review_work(ctx, 1, "workflow-items-block.json"),
+        request_id="W-1",
+    )
+    assert status == 0, (
+        "T211: the blocking review exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T211: repair-open exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx),
+        "--manifest",
+        repair_manifest(run, ctx),
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T211: repair-start exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "repair-dispatched", seen)
+    repair_reports(ctx)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 11\n")
+    write_outside(ctx)
+    status, output, error = guard_attempt(run, ctx, request_id="G-R1")
+    assert status == 1, (
+        "T211: the repair guard over the offender exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "repair-recorded", seen)
+    os.remove(os.path.join(ctx["repo"], "outside", "data.txt"))
+    status, output, error = guard_attempt(run, ctx, request_id="G-R2")
+    assert status == 0, (
+        "T211: the clean repair close exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "T211: the review after repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    confirmed = confirming(
+        "workflow-items-block.json",
+        [
+            confirmation_row(finding)
+            for finding in document_of(ctx["run"])["review"]["confirms"]
+        ],
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "review-record",
+        "--work",
+        review_work(
+            ctx, 2, confirmed, base=document_of(ctx["run"])["review"]["rangeBase"]
+        ),
+        request_id="W-2",
+    )
+    assert status == 0, (
+        "T211: the second blocking review exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    staged_fix_manifest(ctx)
+    status, output, error = change(run, ctx["run"], "repair-start", request_id="K-1")
+    assert status == 0, (
+        "T211: the direct fix exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert_folded_next(run, ctx["run"], "fix-dispatched", seen)
+    assert seen == FOLDED_NEXT, (
+        "T211: the folded states the walk reached name "
+        + repr(seen)
+        + " and "
+        + repr(FOLDED_NEXT)
+    )
+
+
+def damaged_document(ctx, mutate):
+    """Rewrite the run document of a walk with one mutation and return the text written."""
+    document_path = os.path.join(ctx["run"], "run.json")
+    with open(document_path, "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    mutate(document)
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    with open(document_path, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+    return document_path, text, document
+
+
+def test_a_stored_receipt_without_state_is_read_as_a_document_written_before_the_field(
+    run, tmp_path
+):
+    """atelier state T212: a stored receipt without state is read as a document written before the field"""
+    base = str(tmp_path)
+    ctx = walked_run(run, base, "before-state")
+    document_path, text, document = damaged_document(
+        ctx, lambda held: [receipt.pop("state") for receipt in held["receipts"]]
+    )
+    assert document["receipts"], "T212: the walked run carries no receipt"
+    assert not any("state" in receipt for receipt in document["receipts"]), (
+        "T212: the document still carries the state of a receipt"
+    )
+    defects = machine.validate_document(document)
+    assert defects == [], (
+        "T212: the document written before the field reports " + repr(defects)
+    )
+    status, output, error = machine_run(run, ctx["run"], "status", "--json")
+    assert status == 0, (
+        "T212: status over the document written before the field exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert json.loads(output) == document, (
+        "T212: status printed " + repr(output) + " for the document it read"
+    )
+    with open(document_path, "rb") as handle:
+        unchanged = handle.read().decode("utf-8")
+    assert unchanged == text, "T212: status rewrote the document written before the field"
+
+
+def test_a_receipt_whose_state_is_present_and_not_an_object_is_still_a_corrupt_store(
+    run, tmp_path
+):
+    """atelier state T213: a receipt whose state is present and not an object is still STORE_INCONSISTENT"""
+    base = str(tmp_path)
+    ctx = walked_run(run, base, "wrong-state")
+    document_path, text, document = damaged_document(
+        ctx, lambda held: held["receipts"][-1].update({"state": "x"})
+    )
+    label = "receipts[" + str(len(document["receipts"]) - 1) + "]"
+    status, output, error = machine_run(run, ctx["run"], "status", "--json")
+    assert status == 2, (
+        "T213: status over the receipt that carries a state of another type exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert refusal_code(output) == "STORE_INCONSISTENT", (
+        "T213: the document with a state of another type reported " + repr(output)
+    )
+    detail = json.loads(output)["error"]["detail"]
+    assert label + ".state" in detail, (
+        "T213: the refusal names " + repr(detail) + " and not the receipt " + label
+    )
+    with open(document_path, "rb") as handle:
+        unchanged = handle.read().decode("utf-8")
+    assert unchanged == text, "T213: the refusal rewrote the document it refused"
