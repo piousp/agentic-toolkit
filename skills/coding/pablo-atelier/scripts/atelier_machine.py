@@ -323,6 +323,8 @@ REFACTOR_DIR = "refactor"
 
 IMPLEMENTATION_KIND: str = "implementation"
 
+REPAIR_KIND: str = "repair"
+
 REFACTOR_KIND: str = "refactor"
 
 REFACTOR_CANDIDATES_FILE = "refactor-candidates.json"
@@ -2741,23 +2743,6 @@ def overlapping_step(
     return None
 
 
-def command_implement_record(
-    run_dir: str,
-    step_number: int,
-    report_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal a closed S7 report for the open step, without running the implementer again."""
-    return with_lock(
-        run_dir,
-        lambda directory: implement_record_locked(
-            directory, step_number, report_path, request_id, expected_revision, created_at
-        ),
-    )
-
-
 def sealed_report_path(
     document: Mapping[str, Any], step_number: int
 ) -> Union[Pass[str], Failure]:
@@ -2903,6 +2888,10 @@ STEP_CLOSE_COMMIT: str = "/commit/"
 
 STEP_CLOSE_STEP: str = "/step/"
 
+STEP_CLOSE_REPORTS: Tuple[str, ...] = ("repair", "reports")
+
+REFACTOR_DETECT_SUFFIX: str = "/detect"
+
 
 def command_step_close(
     run_dir: str,
@@ -2966,6 +2955,79 @@ def step_close_commits(
     return Pass(tuple(targets))
 
 
+def step_close_commit_ids(
+    request_id: str, targets: Sequence[Tuple[str, Optional[int]]]
+) -> Tuple[str, ...]:
+    """Return the request id of the commit of every target, derived from the close's own."""
+    counts: Dict[str, int] = {}
+    for repository, _ in targets:
+        counts[repository] = counts.get(repository, 0) + 1
+    return tuple(
+        request_id
+        + STEP_CLOSE_COMMIT
+        + repository
+        + ""
+        for repository, number in targets
+    )
+
+
+def step_close_report_skipped(
+    document: Mapping[str, Any], attempt: Mapping[str, Any], number: int, record_id: str
+) -> bool:
+    """Return whether a step of the attempt already sealed its report under another close."""
+    steps = [row for row in attempt.get("steps") or [] if _is_record(row) and row.get("number") == number]
+    if not any(row.get("reportSha256") for row in steps):
+        return False
+    return stored_receipt(document, record_id) is None
+
+
+def step_close_records(
+    run_dir: str,
+    document: Mapping[str, Any],
+    attempt: Mapping[str, Any],
+    numbers: Sequence[int],
+    request_id: str,
+    expected_revision: int,
+    created_at: str,
+) -> Iterator[Outcome]:
+    """Yield the outcome of every report stage the close runs, in the order the attempt kind seals them."""
+    kind = attempt.get("kind")
+    if kind == IMPLEMENTATION_KIND:
+        for index, (number, record_id) in enumerate(
+            zip(numbers, step_close_ids(request_id, numbers))
+        ):
+            if step_close_report_skipped(document, attempt, number, record_id):
+                continue
+            yield implement_record_locked(
+                run_dir,
+                number,
+                None,
+                record_id,
+                expected_revision if index == 0 else opened_revision(run_dir, expected_revision),
+                created_at,
+            )
+        return
+    if kind == REPAIR_KIND:
+        if attempt.get("reportSha256s") and stored_receipt(document, request_id) is None:
+            return
+        yield repair_record_locked(
+            run_dir,
+            staging_path(run_dir, *STEP_CLOSE_REPORTS),
+            request_id,
+            expected_revision,
+            created_at,
+        )
+
+
+def step_close_guard_requested(
+    document: Mapping[str, Any], request_id: str
+) -> bool:
+    """Return whether the close measures the guard of the attempt, or replays the one it already sealed."""
+    if document["state"] != "guarded":
+        return True
+    return stored_receipt(document, request_id + STEP_CLOSE_GUARD) is not None
+
+
 def step_close_locked(
     run_dir: str,
     step_number: Optional[int],
@@ -2996,46 +3058,43 @@ def step_close_locked(
             created_at,
         )
     receipts: List[Any] = []
-    for index, (number, record_id) in enumerate(zip(numbers, step_close_ids(request_id, numbers))):
-        record = implement_record_locked(
-            run_dir,
-            number,
-            None,
-            record_id,
-            expected_revision if index == 0 else opened_revision(run_dir, expected_revision),
-            created_at,
-        )
+    attempt = document["attempt"]
+    if not _is_record(attempt):
+        return refuse("STORE_INCONSISTENT", "the run carries no attempt to close")
+    for record in step_close_records(
+        run_dir, document, attempt, numbers, request_id, expected_revision, created_at
+    ):
         if not stage_receipt(record.document):
             return record
         receipts.append(record.document)
         stopped = stage_stop(record, receipts)
         if stopped is not None:
             return stopped
-    guarded = guard_locked(
-        run_dir,
-        "attempt",
-        request_id + STEP_CLOSE_GUARD,
-        opened_revision(run_dir, expected_revision),
-        created_at,
-    )
-    if not stage_receipt(guarded.document):
-        return guarded
-    receipts.append(guarded.document)
-    stopped = stage_stop(guarded, receipts)
-    if stopped is not None:
-        return stopped
-    attempt = document["attempt"]
-    if not _is_record(attempt):
-        return refuse("STORE_INCONSISTENT", "the run carries no attempt to close")
+    if step_close_guard_requested(document, request_id):
+        guarded = guard_locked(
+            run_dir,
+            "attempt",
+            request_id + STEP_CLOSE_GUARD,
+            opened_revision(run_dir, expected_revision),
+            created_at,
+        )
+        if not stage_receipt(guarded.document):
+            return guarded
+        receipts.append(guarded.document)
+        stopped = stage_stop(guarded, receipts)
+        if stopped is not None:
+            return stopped
     targets = step_close_commits(document, attempt)
     if isinstance(targets, Failure):
         return refuse(targets.code, targets.detail)
-    for repository, number in targets.value:
+    for (repository, number), commit_id in zip(
+        targets.value, step_close_commit_ids(request_id, targets.value)
+    ):
         committed = commit_locked(
             run_dir,
             number,
             repository,
-            request_id + STEP_CLOSE_COMMIT + repository,
+            commit_id,
             opened_revision(run_dir, expected_revision),
             created_at,
         )
@@ -3191,18 +3250,6 @@ def sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[s
 def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the reference a receipt makes to the attempt it names."""
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
-
-
-def command_guard(
-    run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
-) -> Outcome:
-    """Measure the current attempt against the objective guards of its ticket."""
-    if scope != "attempt":
-        return refuse(None, "--scope must be attempt, got " + repr(scope))
-    return with_lock(
-        run_dir,
-        lambda directory: guard_locked(directory, scope, request_id, expected_revision, created_at),
-    )
 
 
 def guard_locked(
@@ -3447,22 +3494,6 @@ def candidate_rows(text: str) -> Union[Pass[List[Dict[str, Any]]], Failure]:
         seen.append(row["id"])
         sealed.append({key: row[key] for key in REFACTOR_CANDIDATE_KEYS})
     return Pass(sealed)
-
-
-def command_refactor_detect(
-    run_dir: str,
-    candidates_path: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Seal the candidate block the refactor cycle detected, or close an empty stage."""
-    return with_lock(
-        run_dir,
-        lambda directory: refactor_detect_locked(
-            directory, candidates_path, request_id, expected_revision, created_at
-        ),
-    )
 
 
 def refactor_detect_locked(
@@ -5804,18 +5835,6 @@ def repair_report_names(directory: str) -> Tuple[str, ...]:
             for name in os.listdir(directory)
             if name.endswith(".md") and os.path.isfile(os.path.join(directory, name))
         )
-    )
-
-
-def command_repair_record(
-    run_dir: str, reports: str, request_id: str, expected_revision: int, created_at: str
-) -> Outcome:
-    """Seal exactly one closed S7 report for every step the repair plan sealed."""
-    return with_lock(
-        run_dir,
-        lambda directory: repair_record_locked(
-            directory, reports, request_id, expected_revision, created_at
-        ),
     )
 
 
@@ -9067,6 +9086,41 @@ def command_refactor_decide(
     )
 
 
+def refactor_candidates_sealed(
+    run_dir: str, request_id: str, created_at: str
+) -> Union[Pass[Optional[Dict[str, Any]]], Failure]:
+    """Return the document after sealing the candidate block of the first pass, or None when it is sealed."""
+    current = read_document(run_dir)
+    if isinstance(current, Failure):
+        return current
+    held = current.value
+    if not _is_record(held):
+        return Failure("STORE_INCONSISTENT", "the run directory holds no run document")
+    stage = held.get("refactor")
+    detect_id = request_id + REFACTOR_DETECT_SUFFIX
+    if _is_record(stage) and stage.get("candidates") is not None:
+        if stored_receipt(held, detect_id) is None:
+            return Pass(held)
+    sealed = refactor_detect_locked(run_dir, None, detect_id, int(held["revision"]), created_at)
+    if sealed.status != 0:
+        return _detect_refusal(sealed)
+    reopened = read_document(run_dir)
+    if isinstance(reopened, Failure):
+        return reopened
+    return Pass(reopened.value)
+
+
+def _detect_refusal(sealed: Outcome) -> Failure:
+    """Return the refusal one candidate seal printed as a failure of the first pass."""
+    printed = sealed.document
+    if isinstance(printed, str):
+        return Failure(None, printed)
+    error = printed.get("error") if _is_record(printed) else None
+    code = error.get("code") if _is_record(error) else None
+    detail = error.get("detail") if _is_record(error) else None
+    return Failure(code if isinstance(code, str) else None, str(detail))
+
+
 def refactor_decide_locked(
     run_dir: str,
     pass_number: int,
@@ -9076,6 +9130,22 @@ def refactor_decide_locked(
     created_at: str,
 ) -> Outcome:
     """Decide one pass of the refactor selection under the lock, or return what stopped it."""
+    revision = expected_revision
+    detected: Optional[Outcome] = None
+    if pass_number == 1:
+        sealed = refactor_candidates_sealed(run_dir, request_id, created_at)
+        if isinstance(sealed, Failure):
+            return refuse(sealed.code, sealed.detail)
+        if sealed.value is not None:
+            revision = int(sealed.value["revision"])
+            detect_id = request_id + REFACTOR_DETECT_SUFFIX
+            if stored_receipt(sealed.value, detect_id) is not None:
+                detected = Outcome(0, stored_receipt(sealed.value, detect_id))
+            stage_now = sealed.value.get("refactor")
+            if not _is_record(stage_now) or stage_now.get("status") == "empty":
+                return detected if detected is not None else refuse(
+                    "INVALID_TRANSITION", "the refactor stage closed on an empty candidate block"
+                )
     opened = open_document(run_dir)
     if isinstance(opened, Outcome):
         return opened
@@ -9091,7 +9161,7 @@ def refactor_decide_locked(
         {"pass": pass_number, "candidates": list(ids), "responseSha256": response_sha256},
     )
     planned = plan_mutation(
-        run_dir, document, request_id, payload_sha256, expected_revision, "refactor-decide", created_at
+        run_dir, document, request_id, payload_sha256, revision, "refactor-decide", created_at
     )
     if isinstance(planned, Outcome):
         return planned
@@ -10542,15 +10612,8 @@ def commit_step(
     if not steps:
         return Failure("INVALID_TRANSITION", "the attempt sealed no step to commit")
     if step_number is None:
-        if attempt.get("kind") != IMPLEMENTATION_KIND:
+        if attempt.get("kind") != IMPLEMENTATION_KIND or len(steps) > 1:
             return Pass(None)
-        if len(steps) > 1:
-            return Failure(
-                "INVALID_TRANSITION",
-                "the attempt seals "
-                + str(len(steps))
-                + " steps and the commit names none: --step names the one it commits",
-            )
         return Pass(steps[0])
     for row in steps:
         if row.get("number") != step_number:
@@ -10676,23 +10739,6 @@ def commit_guard(
             "tree": dict(measured.value),
             "step": step.value.get("number") if step.value is not None else None,
         },
-    )
-
-
-def command_commit(
-    run_dir: str,
-    step_number: Optional[int],
-    repo_name: Optional[str],
-    request_id: str,
-    expected_revision: int,
-    created_at: str,
-) -> Outcome:
-    """Commit the measured paths of one step of the guarded attempt, without asking any model."""
-    return with_lock(
-        run_dir,
-        lambda directory: commit_locked(
-            directory, step_number, repo_name, request_id, expected_revision, created_at
-        ),
     )
 
 
@@ -11672,13 +11718,6 @@ def build_parser() -> argparse.ArgumentParser:
         "implement-start", help="open the approved step and seal its dispatch"
     )
     implement_start.add_argument("--step", required=True, type=int, dest="step_number")
-    implement_record = commands.add_parser(
-        "implement-record", help="seal a closed S7 report for the open step"
-    )
-    implement_record.add_argument("--step", required=True, type=int, dest="step_number")
-    implement_record.add_argument("--report", required=False, dest="report")
-    guard = commands.add_parser("guard", help="measure the current attempt against its guards")
-    guard.add_argument("--scope", required=True, dest="scope")
     step_close = commands.add_parser(
         "step-close", help="seal the report, measure the guard and commit the repositories of the step"
     )
@@ -11686,10 +11725,6 @@ def build_parser() -> argparse.ArgumentParser:
     refactor_open = commands.add_parser(
         "refactor-open", help="open the refactor stage of the run once"
     )
-    refactor_detect = commands.add_parser(
-        "refactor-detect", help="seal the candidate block the refactor cycle detected"
-    )
-    refactor_detect.add_argument("--candidates", required=False, dest="candidates")
     refactor_decide = commands.add_parser(
         "refactor-decide", help="decide one pass of the refactor candidate selection"
     )
@@ -11707,18 +11742,11 @@ def build_parser() -> argparse.ArgumentParser:
     repair_start = commands.add_parser("repair-start", help="seal a contained repair plan")
     repair_start.add_argument("--plan", required=False, dest="plan")
     repair_start.add_argument("--manifest", required=False, dest="manifest")
-    repair_record = commands.add_parser("repair-record", help="seal the reports of the repair")
-    repair_record.add_argument("--reports", required=True, dest="reports")
     fix_start = commands.add_parser(
         "fix-start", help="seal the direct fix of a blocked second pass"
     )
     fix_start.add_argument("--manifest", required=False, dest="manifest")
     verify = commands.add_parser("verify", help="take the objective verification again and close verified")
-    commit_command = commands.add_parser(
-        "commit", help="commit the measured paths of the guarded attempt without asking any model"
-    )
-    commit_command.add_argument("--step", required=False, type=int, dest="step_number")
-    commit_command.add_argument("--repo", required=False, dest="repo")
     complete = commands.add_parser("complete", help="close the run on its branch with a verified verdict")
     operation_open = commands.add_parser(
         "operation-open", help="open one guarded operation and freeze what the seat sees"
@@ -11761,21 +11789,16 @@ def build_parser() -> argparse.ArgumentParser:
         init,
         baseline,
         implement_start,
-        implement_record,
-        guard,
         step_close,
         refactor_open,
-        refactor_detect,
         refactor_decide,
         refactor_plan,
         review_start,
         review_record,
         repair_open,
         repair_start,
-        repair_record,
         fix_start,
         verify,
-        commit_command,
         complete,
         operation_open,
         operation_decide,
@@ -11825,23 +11848,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
-        elif arguments.command == "implement-record":
-            outcome = command_implement_record(
-                arguments.run_dir,
-                arguments.step_number,
-                arguments.report,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "guard":
-            outcome = command_guard(
-                arguments.run_dir,
-                arguments.scope,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
         elif arguments.command == "step-close":
             outcome = command_step_close(
                 arguments.run_dir,
@@ -11853,14 +11859,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "refactor-open":
             outcome = command_refactor_open(
                 arguments.run_dir,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "refactor-detect":
-            outcome = command_refactor_detect(
-                arguments.run_dir,
-                arguments.candidates,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,
@@ -11914,14 +11912,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arguments.expected_revision,
                 created_at,
             )
-        elif arguments.command == "repair-record":
-            outcome = command_repair_record(
-                arguments.run_dir,
-                arguments.reports,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
         elif arguments.command == "fix-start":
             outcome = command_fix_start(
                 arguments.run_dir,
@@ -11933,15 +11923,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif arguments.command == "verify":
             outcome = command_verify(
                 arguments.run_dir,
-                arguments.request_id,
-                arguments.expected_revision,
-                created_at,
-            )
-        elif arguments.command == "commit":
-            outcome = command_commit(
-                arguments.run_dir,
-                arguments.step_number,
-                arguments.repo,
                 arguments.request_id,
                 arguments.expected_revision,
                 created_at,

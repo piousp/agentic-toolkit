@@ -131,11 +131,12 @@ invocation and resume at the state it records.
    against the union of the paths its sealed steps declare there and runs the approved check per
    repository, the commit lands one repository per invocation on its registered branch with its own
    receipt, a step counts as committed only when every repository its paths name carries one, and a
-   red guard stands before any commit. `M implement-record`, `M guard --scope attempt` and
-   `M commit [--step N] [--repo NAME]` remain the half-steps the close folds and are not a second
-   way to close a step.
+   red guard stands before any commit. `implement-record`, `guard` and `commit` are the
+   half-steps the close folds: they are no longer commands and an invocation of any of them exits
+   `2` mutating nothing.
 8. **Refactor stage and review.** Take the refactor stage once between the last commit and the
-   review, through `refactor-open`, `refactor-detect`, `refactor-decide` and `refactor-plan`,
+   review, through `refactor-open`, `refactor-decide` (whose first pass seals
+   `<run-dir>/staging/refactor/candidates.json`) and `refactor-plan`,
    conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared
    repository for a run of several and `diffSpec` and `baseHead` for a run of one. Then review in at
    most two passes: `M review-start` seals `targets`, one per declared repository, and prints one
@@ -144,7 +145,8 @@ invocation and resume at the state it records.
    [--work DIR ...]` records one `--work DIR` per target and validates each work dir against its own
    target.
 9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill, closed by
-   `M repair-record`; a blocked second pass takes the direct fix through `M fix-start`.
+   the close that reads `<run-dir>/staging/repair/reports/`; a blocked second pass takes the
+   direct fix through `M fix-start`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
     repository and the objective verification, running the approved check in each repository root.
 11. **Publication and close.** Every operation of a run of several repositories, `M pr-body`

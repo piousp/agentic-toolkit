@@ -29,7 +29,7 @@ CATALOG_SKILLS = ("pablo-atelier", "pablo-refactor")
 CHANGELOG_SELF = "CHANGELOG.md"
 REFACTOR_NEEDLES = (
     "refactor-open",
-    "refactor-detect",
+    "candidates.json",
     "refactor-decide",
     "refactor-plan",
     "fix-start",
@@ -71,7 +71,7 @@ MULTI_REPO_RETIRED = (
 )
 MULTI_REPO_FLAGS = (
     ("init", ("--repo DIR", "[--repo DIR ...]")),
-    ("commit", ("--repo NAME",)),
+    ("step-close", ("--step N",)),
     ("review-record", ("--work DIR", "[--work DIR ...]")),
 )
 UNDOCUMENTED = "t60-synthetic-command"
@@ -701,17 +701,14 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "baseline",
         "plan-decide",
         "implement-start",
-        "implement-record",
-        "guard --scope attempt",
+        "step-close",
         "refactor-open",
-        "refactor-detect",
         "refactor-decide",
         "refactor-plan",
         "review-start",
         "review-record",
         "repair-open",
         "repair-start",
-        "repair-record",
         "fix-start",
         "verify",
         "complete",
@@ -1051,16 +1048,23 @@ def test_the_command_rows_name_the_multi_repository_flags():
             },
         ),
         (
-            "the commit repository flag removed",
+            "the close step flag removed in the reference",
             {
                 "SKILL.md": skill_text,
-                "references/commands.md": commands_text.replace("--repo NAME", "REPO"),
+                "references/commands.md": commands_text.replace("--step N", "STEP"),
             },
         ),
         (
             "the repeated review work flag removed",
             {
                 "SKILL.md": skill_text.replace("[--work DIR ...]", ""),
+                "references/commands.md": commands_text,
+            },
+        ),
+        (
+            "the close step flag removed",
+            {
+                "SKILL.md": skill_text.replace("M step-close [--step N]", "M step-close"),
                 "references/commands.md": commands_text,
             },
         ),
@@ -1842,7 +1846,7 @@ def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
         ("the retired single-repository run restored", text + "\nThe run holds one branch.\n"),
         ("the schema-3 manifest restored", text.replace("schema-4", "schema-3")),
         ("the workspaces list removed", text.replace("`workspaces`", "the repositories")),
-        ("the per-repository commit flag removed", text.replace("--repo NAME", "REPO")),
+        ("the per-repository close flag removed", text.replace("--step N", "STEP")),
         ("the repeated review work flag removed", text.replace("[--work DIR ...]", "")),
         ("the frontmatter summary changed", text.replace(ATELIER_MASTER_SUMMARY, "Drives a run.")),
     )

@@ -624,7 +624,7 @@ def test_the_attempt_check_runs_once_and_the_receipt_names_its_tree(run, tmp_pat
     assert tree["base"] == attempt["baseHead"] == ctx["head"], (
         "T18: the sealed base is " + repr(tree["base"]) + " over " + repr(attempt["baseHead"])
     )
-    assert tree["head"] == attempt["baseHead"], (
+    assert tree["head"] == git(ctx["repo"], "rev-parse", "HEAD"), (
         "T18: the sealed head is " + repr(tree["head"])
     )
     assert tree["paths"] == ["src/example.py"], (
@@ -636,8 +636,8 @@ def test_the_attempt_check_runs_once_and_the_receipt_names_its_tree(run, tmp_pat
     assert isinstance(tree["checkSha256"], str) and len(tree["checkSha256"]) == size, (
         "T18: the sealed check hash is " + repr(tree["checkSha256"])
     )
-    assert tree["clean"] is False, (
-        "T18: the tree the uncommitted attempt was measured on is " + repr(tree["clean"])
+    assert tree["clean"] is True, (
+        "T18: the tree the closed attempt was measured on is " + repr(tree["clean"])
     )
 
 
@@ -663,19 +663,7 @@ def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_p
         assert status == 0, (
             "T43: step " + str(number) + " exited " + str(status) + ": " + repr(output)
         )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(number),
-            "--report",
-            staged_report(ctx, number),
-            request_id="I-2-" + str(number),
-        )
-        assert status == 0, (
-            "T43: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
-        )
+        staged_report(ctx, number)
 
     # A change on a path the union covers never leaves the batch.
     with open(os.path.join(ctx["repo"], "src", "one.py"), "w", encoding="utf-8") as handle:
@@ -683,13 +671,13 @@ def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_p
     outside = os.path.join(ctx["repo"], "src", "three.py")
     with open(outside, "w", encoding="utf-8") as handle:
         handle.write("def three():\n    return 3\n")
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
     assert status == 1, "T43: the guard over the offender exited " + str(status) + ": " + repr(output)
     assert printed_code(output) == "DIFF_OUTSIDE_PATHS", (
         "T43: the offender carries " + repr(printed_code(output))
     )
-    assert json.loads(output)["paths"] == ["src/three.py"], (
-        "T43: the offender blames " + repr(json.loads(output)["paths"])
+    assert json.loads(output)["receipts"][-1]["paths"] == ["src/three.py"], (
+        "T43: the offender blames " + repr(json.loads(output)["receipts"][-1]["paths"])
     )
     document = document_of(ctx["run"])
     assert document["state"] == "implementation-recorded", (
@@ -701,7 +689,7 @@ def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_p
 
     # Without the offender the same batch passes on the path of one of its two steps.
     os.remove(outside)
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-2")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-2")
     assert status == 0, "T43: the union guard exited " + str(status) + ": " + repr(output)
     document = document_of(ctx["run"])
     assert document["attempt"]["paths"] == ["src/one.py"], (
@@ -735,26 +723,14 @@ def test_the_guard_measures_each_repository_against_the_union_of_the_paths_its_s
         assert status == 0, (
             "T14: step " + str(number) + " exited " + str(status) + ": " + repr(output)
         )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(number),
-            "--report",
-            staged_report(ctx, number),
-            request_id="I-2-" + str(number),
-        )
-        assert status == 0, (
-            "T14: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
-        )
+        staged_report(ctx, number)
 
     # Each repository changes a path its own sealed step declares.
     os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
     write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
     os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
     write(os.path.join(ctx["repos"]["repo-b"], "lib"), "y.py", "def y():\n    return 1\n")
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
     assert status == 0, (
         "T14: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -837,30 +813,18 @@ def test_a_change_in_a_repository_outside_its_declared_paths_is_refused_with_dif
         assert status == 0, (
             "T15: step " + str(number) + " exited " + str(status) + ": " + repr(output)
         )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(number),
-            "--report",
-            staged_report(ctx, number),
-            request_id="I-2-" + str(number),
-        )
-        assert status == 0, (
-            "T15: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
-        )
+        staged_report(ctx, number)
 
     # repo-a changes a path it declares and repo-b changes one no step of repo-b declares.
     os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
     write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
     os.makedirs(os.path.join(ctx["repos"]["repo-b"], "other"), exist_ok=True)
     write(os.path.join(ctx["repos"]["repo-b"], "other"), "z.py", "def z():\n    return 1\n")
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
     assert status == 1, (
         "T15: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    receipt = json.loads(output)
+    receipt = json.loads(output)["receipts"][-1]
     assert receipt["code"] == "DIFF_OUTSIDE_PATHS", (
         "T15: the guard carries " + repr(receipt["code"])
     )
@@ -916,19 +880,7 @@ def test_the_approved_check_runs_once_in_each_repository_the_attempt_touches(run
         assert status == 0, (
             "T16: step " + str(number) + " exited " + str(status) + ": " + repr(output)
         )
-        status, output, error = change(
-            run,
-            ctx["run"],
-            "implement-record",
-            "--step",
-            str(number),
-            "--report",
-            staged_report(ctx, number),
-            request_id="I-2-" + str(number),
-        )
-        assert status == 0, (
-            "T16: the report of step " + str(number) + " exited " + str(status) + ": " + repr(output)
-        )
+        staged_report(ctx, number)
 
     # Each repository changes a path its own sealed step declares.
     os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
@@ -940,7 +892,7 @@ def test_the_approved_check_runs_once_in_each_repository_the_attempt_touches(run
     assert sorted(baseline_lines) == sorted(
         os.path.realpath(directory) for directory in ctx["repos"].values()
     ), "T16: the baseline recorded " + repr(baseline_lines)
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
     assert status == 0, (
         "T16: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )

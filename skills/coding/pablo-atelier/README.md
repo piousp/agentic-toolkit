@@ -171,7 +171,7 @@ overlap; a repository that left its registered head is refused with `WORKSPACE_M
 `<run-dir>/staging/step-<N>/report.md` and prints one compact dispatch block: `run-dir:` on its
 first line, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the
 sealed step line last, every other path relative to the run directory. `atelier-master` hands that
-block to `code-implementer` verbatim and seals the report with `implement-record --step N` (the
+block to `code-implementer` verbatim and seals the report with `step-close` (the
 `--report` flag is optional and another path is `STAGING_PATH_MISMATCH`, exit `2`).
 
 `guard --scope attempt` measures each repository the attempt's sealed steps name against the union
@@ -202,7 +202,8 @@ Between the last commit and the review the run takes its refactor stage once. `r
 `<run-dir>/refactor/`, one `ranges` row per declared repository over each repository's committed
 range, and the staged paths under `<run-dir>/staging/refactor/`: `candidates.json`, `plan.md` and
 `manifest.json`. A run of one repository keeps `diffSpec` and `baseHead` instead of the rows.
-`refactor-detect`, `refactor-decide` and `refactor-plan` read those
+`refactor-decide --pass 1`, which seals the candidate block from
+`<run-dir>/staging/refactor/candidates.json`, and `refactor-plan` read those
 sealed paths by default, decide the candidate selection under the `refactor` threshold family and
 seal the plan; a refactor manifest is read against every declared repository, and a refactor step
 whose paths leave the plan scope of its own repository is refused with `TICKET_OUTSIDE_GOAL`
@@ -306,19 +307,14 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M baseline` | Runs the approved check in every declared repository on the clean base once the coverage seal holds. |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | Closes one pass of the single batch of plan questions. |
 | `M implement-start --step N` | Seals step N when its dependencies are committed and its paths are disjoint in its own repository from the open batch, seals `baseHeads`, and prints its dispatch. |
-| `M implement-record --step N [--report FILE]` | Seals the closed S7 report; the flag defaults to the sealed staging path. |
-| `M guard --scope attempt` | Measures each repository of the attempt against the union of the paths its sealed steps declare there; a red guard stops the run and no stored authorization overrides it. |
-| `M commit [--step N] [--repo NAME]` | Commits the measured paths of one repository of the guarded tree on its registered branch without a model, with its own receipt; `--repo NAME` names the repository and `--step` names one step of a multi-step batch. |
 | `M step-close [--step N]` | Seals the report of every step the open attempt holds, measures the guard over the attempt and commits each repository its sealed steps name in one invocation, printing `{"receipts": [...]}` with one receipt per stage and one commit receipt per repository; a red guard stops it before any commit with exit `1` and a replay returns the same receipts writing nothing. |
 | `M refactor-open` | Seals the refactor stage once, from `guarded` before any review round, with one `ranges` row per declared repository. |
-| `M refactor-detect [--candidates FILE]` | Seals the candidate block, and closes the stage on an empty block. |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the sealed candidate selection. |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | Seals the refactor plan and optional manifest; without a manifest the stage closes and dispatches no step. |
 | `M review-start` | Seals `targets`, one objective, head, round and output directory per declared repository, and prints one compact dispatch block per target. |
 | `M review-record --work DIR [--work DIR ...]` | Validates freshness against each work directory's own repository target and records one aggregate gate, verdict and counts block; one `--work` per declared repository and a missing or stale gate is never clean. |
 | `M repair-open` | Opens the single repair cycle after a blocked first pass and seals its staged paths. |
 | `M repair-start [--plan FILE] [--manifest FILE]` | Seals a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left. |
-| `M repair-record --reports DIR` | Seals exactly one closed report per sealed repair step. |
 | `M fix-start [--manifest FILE]` | Seals the direct fix of a blocked second pass from its staged manifest. |
 | `M verify` | Repeats containment of the committed range of every declared repository and objective verification, reusing each repository's green receipt when it covers its committed tree. |
 | `M complete` | Closes the run from `verified` with every declared repository on its registered branch at its recorded head and a clean tree. |

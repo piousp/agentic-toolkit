@@ -197,9 +197,8 @@ serialized by the run lock.
 Hand each printed block to `code-implementer` verbatim: it carries the mode, the seam it
 confirms and the staged report path, relative to the run directory the first line names.
 Dispatch one step per block and pass no other override. Keep the report at the sealed path
-and seal it with
-`M implement-record --step N [--report FILE]`; without the flag it reads the sealed path,
-and any other path is `STAGING_PATH_MISMATCH`, exit `2`. A closed report carries the
+and seal it with the close: `M step-close` reads the report from the sealed staging path
+alone, and a report anywhere else is never read. A closed report carries the
 sections `State and evidence`, `Changed files`, `Flags and open questions` and `Not
 verified`, in that order, and one line stating the state it reached, `- Reached: DONE`.
 The script seals the report and never runs the agent again.
@@ -213,7 +212,7 @@ no step closes the stage with only its `planSha256` sealed and no attempt.
 
 ### 6. Guards
 
-`M guard --scope attempt` measures the attempt: the diff, the paths it touches and the
+`M step-close` measures the guard of the open attempt: the diff, the paths it touches and the
 approved check. It measures each repository the attempt's sealed steps name against the
 union of the paths its sealed steps declare there: an implementation attempt seals one or
 more steps and a repair attempt seals every step of its repair plan, so the paths of one
@@ -232,17 +231,16 @@ Every review reads a committed range and every step closes before its dependents
 the run commits after the guard of each sealed step without asking any model:
 
 ```bash
-M commit --step N --repo NAME --request-id C-1 --expected-revision N
+M step-close --request-id C-1 --expected-revision N
 ```
 
-`M commit [--step N] [--repo NAME]` runs from `guarded` on the tree the guard sealed and
-re-measures it. It commits one repository per invocation on that repository's registered
-branch with its own receipt naming the repository, the paths and the head; `--repo NAME`
-names the repository the commit lands in, and a run of one repository takes none. For an
-implementation attempt that seals one step, `--step` is optional; when the attempt seals
-several steps, `--step N` names the one this commit carries and each step takes its own
-commit and commit receipt per repository. For a repair, refactor or direct-fix attempt,
-the commit carries every measured path of the attempt in that repository. The command
+The commit stage of the close runs from `guarded` on the tree the guard sealed and
+re-measures it. It commits each repository the sealed steps name on that repository's
+registered branch with its own receipt naming the repository, the paths and the head. An
+implementation attempt that seals several steps takes one commit and one commit receipt per
+step and repository, under `ID/commit/<repo>/step/<n>`; a repair, refactor or direct-fix
+attempt carries every measured path of the attempt in one commit per repository, under
+`ID/commit/<repo>`. The command
 commits only paths inside the named step's `allowedPaths` and writes the message from the
 step action with the request id as the bracketed marker its subject ends with. A step
 counts as committed only when every repository its paths name carries a receipt, so
@@ -270,7 +268,9 @@ and any other number is `INVALID_TRANSITION`; without the flag the close covers 
 step the attempt holds. A red guard stops the close before any commit: the record and the
 rejected guard receipt are committed, no commit receipt is written, HEAD of every
 repository stays where it was and the command exits `1`. `implement-record`, `guard` and
-`commit` stay available as the half-steps the close folds.
+`commit` are the half-steps the close folds and are no longer commands: an invocation of any
+of them exits `2` and mutates nothing. A close that stopped at its commit runs again over
+the same attempt and commits it.
 
 ### 8. Review
 
@@ -280,8 +280,9 @@ is committed, seals its directory `<run-dir>/refactor/`, the committed range of 
 declared repository as one `ranges` row per repository, and the staged paths
 `<run-dir>/staging/refactor/candidates.json`, `plan.md` and `manifest.json`. A run of one
 repository keeps `diffSpec` and `baseHead` instead of the `ranges` rows. The cycle that runs in that directory is the one `pablo-refactor` owns,
-and the machine seals only what it is handed: `M refactor-detect [--candidates FILE]`
-seals the candidate block the detection returned; `M refactor-decide --pass 1|2
+and the machine seals only what it is handed: `M refactor-decide --pass 1` seals the
+candidate block from `<run-dir>/staging/refactor/candidates.json` before it asks, and the
+block is read from that sealed path alone; `M refactor-decide --pass 1|2
 [--response-file FILE]` records one pass of the decision seat over that block, one
 `allow`/`deny` question per sealed candidate row in the `refactor` threshold family, and
 writes the partition the labels spell to `<run-dir>/refactor/refactor-selection.json`;
@@ -370,8 +371,9 @@ pass only. Then, in this order:
    not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
    the approved area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
-5. `M repair-record --reports DIR` seals exactly one closed report per sealed step.
-6. Take `M guard --scope attempt`, `M commit` and a fresh review again: a round after a
+5. Stage exactly one closed report per sealed step at `<run-dir>/staging/repair/reports/`,
+   where the close reads it.
+6. Take `M step-close` and a fresh review again: a round after a
    repair whose blocking round left findings reads only the delta
    `<previous head>..<head>` and must answer those findings; a round whose blocking round
    left none reads the whole approved range and confirms nothing.
@@ -387,8 +389,8 @@ rows, its dispatch is a `mode: tdd` dispatch, and its `allowedPaths` stay inside
 of the sealed plan and the refactor, inside the goal `areaScope`, off the `forbiddenPaths`
 and off every sealed `contextPaths`, with the goal `check`: a manifest that breaks either
 is refused with `TICKET_INVALID` or `TICKET_OUTSIDE_GOAL` before any step of it is
-dispatched. Hand the sealed dispatch to `code-implementer` once, take `M guard --scope
-attempt` from `fix-dispatched`, `M commit`, and `M verify` then admits the `guarded` run
+dispatched. Hand the sealed dispatch to `code-implementer` once, take `M step-close`
+from `fix-dispatched`, and `M verify` then admits the `guarded` run
 whose direct fix carries its commit receipt beside the blocked second pass; `M complete`
 closes it from `verified`.
 

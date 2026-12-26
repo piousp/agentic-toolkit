@@ -96,19 +96,14 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | coverage pass |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | questions pass |
 | `M implement-start --step N` | open step |
-| `M implement-record --step N [--report FILE]` | seal report |
-| `M guard --scope attempt` | measure attempt |
-| `M commit [--step N] [--repo NAME]` | commit, no model |
 | `M step-close [--step N]` | seal the report, measure the guard and commit every repository |
 | `M refactor-open` | open refactor stage |
-| `M refactor-detect [--candidates FILE]` | seal candidates |
-| `M refactor-decide --pass 1\|2 [--response-file FILE]` | decide selection |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | seal the candidates on pass 1, then decide selection |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal refactor plan |
 | `M review-start` | seal review |
 | `M review-record --work DIR [--work DIR ...]` | record gate |
 | `M repair-open` | open repair cycle |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal plan with `resolvedFindings` |
-| `M repair-record --reports DIR` | seal reports |
 | `M fix-start [--manifest FILE]` | seal direct fix |
 | `M verify` | verify committed range |
 | `M complete` | close from `verified` |
@@ -137,12 +132,13 @@ Full contract in [references/sequence.md](references/sequence.md):
    overlap inside one repository, and prints one compact dispatch block — the run directory once,
    then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed
    step line last — that is handed to `code-implementer` verbatim.
-5. Guards and commit: `guard --scope attempt` measures each repository against the union of the paths its sealed steps
-   declare there and runs the approved check per repository; `M commit [--step N] [--repo NAME]`
-   commits one repository per invocation on its registered branch with its own receipt, and a step
-   counts as committed only when every repository its paths name carries a receipt; `M step-close
-   [--step N]` runs the report seal, the guard and the commit in one invocation and prints
-   `{"receipts": [...]}`; no model.
+5. Guards and commit: `M step-close [--step N]` seals the report of every step the open attempt
+   holds, measures the guard and commits the sealed steps in one invocation, printing
+   `{"receipts": [...]}`; the guard measures each repository against the union of the paths its
+   sealed steps declare there and runs the approved check per repository, each commit lands on its
+   registered branch with its own receipt, and a step counts as committed only when every
+   repository its paths name carries a receipt; no model; `implement-record`, `guard` and `commit`
+   are the folded half-steps and are no longer commands.
 6. Review and repair: the refactor stage seals `ranges` per declared repository, at most two passes,
    `review-start` seals `targets` per declared repository and prints one compact dispatch block
    per target that is handed to `pablo-code-review` verbatim, and `review-record` validates each
@@ -156,7 +152,7 @@ Full contract in [references/sequence.md](references/sequence.md):
 ### 8. Review
 
 The refactor stage runs once between the last commit and the review, through `refactor-open`,
-`refactor-detect`, `refactor-decide` and `refactor-plan`; `refactor-open` seals `ranges`, one row per
+`refactor-decide --pass 1`, which seals the candidate block from `<run-dir>/staging/refactor/candidates.json` before it asks, and `refactor-plan`; `refactor-open` seals `ranges`, one row per
 declared repository, and a run of one keeps `diffSpec` and `baseHead`; an empty block closes it at
 `guarded`. The review takes at most two passes: `review-start` seals `targets`, one per declared
 repository; round 1 dispatches `code-reviewer`, `code-qa` and `tests-reviewer` over

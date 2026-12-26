@@ -1942,11 +1942,11 @@ def test_a_rejected_transition_carries_the_state_it_keeps(run, tmp_path):
     assert status == 1, (
         "T9: the guard over the offender exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    rejected = json.loads(output)
+    rejected = json.loads(output)["receipts"][-1]
     assert rejected["outcome"] == "rejected" and rejected["code"] == "DIFF_OUTSIDE_PATHS", (
         "T9: the refused guard carries " + repr(rejected["outcome"]) + " and " + repr(rejected["code"])
     )
-    assert rejected["revision"] == before["revision"] + 1, (
+    assert rejected["revision"] == before["revision"] + 2, (
         "T9: the refused guard moved the revision from "
         + repr(before["revision"])
         + " to "
@@ -1955,7 +1955,7 @@ def test_a_rejected_transition_carries_the_state_it_keeps(run, tmp_path):
     assert rejected["state"] == {
         "runId": "run-offline",
         "state": "implementation-recorded",
-        "revision": before["revision"] + 1,
+        "revision": before["revision"] + 2,
         "attempt": {"kind": "implementation", "steps": [1], "repos": []},
         "planQuestions": "closed",
         "escalation": None,

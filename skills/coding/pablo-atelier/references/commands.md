@@ -39,19 +39,14 @@ and are refused with `STORE_INCONSISTENT`.
 | `M coverage-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the coverage of the approved plan by the goal |
 | `M plan-decide --pass 1\|2 [--response-file FILE]` | close one pass of the single batch of plan questions |
 | `M implement-start --step N` | seal step N when its dependencies carry commit receipts and its paths are disjoint from the open batch of its own repository, seal the base head of every declared repository in `baseHeads`, and print its compact dispatch block: `run-dir:` once, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last |
-| `M implement-record --step N [--report FILE]` | seal a closed S7 report for open step N; the flag defaults to `<run-dir>/staging/step-<N>/report.md` |
-| `M guard --scope attempt` | measure each repository of the current attempt against the union of the paths its sealed steps declare there and run the approved check in each repository root |
-| `M commit [--step N] [--repo NAME]` | commit the measured paths of one repository of the guarded attempt on its registered branch without a model, with its own receipt; `--repo NAME` names the repository the commit lands in and `--step` names one step of a multi-step batch |
 | `M step-close [--step N]` | seal the report of every step the open attempt holds from its sealed staging path, measure the guard over the attempt and commit each repository its sealed steps name, printing `{"receipts": [...]}` with the record receipts, the guard receipt and one commit receipt per repository, each intact as its own command emitted it; `--step N` names a step the open attempt seals; a red guard stops it before any commit with exit `1` |
 | `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/`, one `ranges` row per declared repository and its staged paths |
-| `M refactor-detect [--candidates FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json`; an empty block closes the stage |
-| `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
+| `M refactor-decide --pass 1\|2 [--response-file FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json` on pass 1, then record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |
 | `M refactor-plan [--plan FILE] [--manifest FILE]` | seal the refactor plan and optional manifest from their staged paths; with a manifest dispatch one attempt of kind `refactor`, without one close the stage |
 | `M review-start` | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed, and print one compact dispatch block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>` |
 | `M review-record --work DIR [--work DIR ...]` | validate freshness against each work directory's own repository target and aggregate the items of every declared repository into one gate, one verdict and one set of counts; one `--work` per declared repository |
 | `M repair-open` | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left |
-| `M repair-record --reports DIR` | seal exactly one closed report per step the repair plan sealed |
 | `M fix-start [--manifest FILE]` | seal the direct fix of a blocked second pass from `<run-dir>/staging/fix/manifest.json` |
 | `M verify` | repeat containment of the committed range of every declared repository against the paths its own steps declare there and objective verification, reusing each repository's green receipt of its committed tree when it covers it; produce `verified` |
 | `M complete` | close the run from `verified` with every declared repository on its registered branch at its recorded head, a clean tree and no pending publication |
@@ -197,7 +192,7 @@ with.
 
 ### `refactor.candidate`
 
-One candidate row of the block `refactor-detect` seals from
+One candidate row of the block the first pass of `refactor-decide` seals from
 `<run-dir>/staging/refactor/candidates.json`.
 
 ```json

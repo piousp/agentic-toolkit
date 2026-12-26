@@ -12,7 +12,13 @@ import tempfile
 import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
 from atelier import pr_body_helpers
-from atelier.test_workflow import refactor_closed, staged_json, staged_repair_plan, staged_report
+from atelier.test_workflow import (
+    refactor_closed,
+    refuse_commit,
+    staged_json,
+    staged_repair_plan,
+    staged_report,
+)
 
 pytestmark = pytest.mark.in_process
 
@@ -328,27 +334,10 @@ def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), opera
     assert status == 0, (
         "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "implement-record",
-        "--step",
-        "1",
-        "--report",
-        staged_report(ctx, 1),
-        request_id="I-2",
-    )
-    assert status == 0, (
-        "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    staged_report(ctx, 1)
     os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
         handle.write("def example():\n    return 1\n")
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
-    assert status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert document_of(ctx["run"])["state"] == "guarded", (
-        "the guarded run holds " + repr(document_of(ctx["run"])["state"])
-    )
     return ctx
 
 
@@ -358,8 +347,8 @@ def open_commit(run, ctx, request_id="O-1"):
 
 
 def commit_now(run, ctx, request_id="C-1"):
-    """Commit the measured paths of the guarded attempt, without asking any model."""
-    return change(run, ctx["run"], "commit", request_id=request_id)
+    """Close the open attempt: seal its report, measure its guard and commit it, without asking any model."""
+    return change(run, ctx["run"], "step-close", request_id=request_id)
 
 
 def decide(run, ctx, operation_id, path, pass_number="1", request_id="O-2"):
@@ -557,9 +546,12 @@ def published_operations(body_file="pr-body.md"):
 def code_of(output):
     """The failure code one machine receipt carries, or None for a receipt that has none."""
     try:
-        return json.loads(output).get("code")
+        printed = json.loads(output)
     except ValueError:
         return None
+    if isinstance(printed, dict) and isinstance(printed.get("receipts"), list):
+        printed = printed["receipts"][-1]
+    return printed.get("code")
 
 
 def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path, monkeypatch):
@@ -571,7 +563,7 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     assert status == 0, (
         "T38: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    receipt = json.loads(output)
+    receipt = json.loads(output)["receipts"][-1]
     assert receipt["outcome"] == "advanced", "T38: the commit carries " + repr(receipt["outcome"])
     assert receipt["operation"] is None, "T38: the commit carries " + repr(receipt["operation"])
     assert receipt["paths"] == ["src/example.py"], "T38: the commit names " + repr(receipt["paths"])
@@ -594,7 +586,7 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     assert document["repos"][0]["head"] == head, (
         "T38: the registered head is " + repr(document["repos"][0]["head"])
     )
-    assert document["attempt"]["commitReceipt"] == "C-1", (
+    assert document["attempt"]["commitReceipt"] == "C-1/commit/repo", (
         "T38: the attempt registered " + repr(document["attempt"]["commitReceipt"])
     )
     assert document["attempt"]["commitHead"] == head, (
@@ -614,10 +606,10 @@ def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path,
     sealed_revision = str(document["revision"])
 
     status, output, error = call(
-        run, ctx["run"], "commit", "--request-id", "C-1", "--expected-revision", sealed_revision
+        run, ctx["run"], "step-close", "--request-id", "C-1", "--expected-revision", sealed_revision
     )
     assert status == 0, "T38: the replay exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert json.loads(output) == receipt, "T38: the replay printed " + repr(output)
+    assert json.loads(output)["receipts"][-1] == receipt, "T38: the replay printed " + repr(output)
     assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed_bytes, (
         "T38: the replay changed the document"
     )
@@ -633,7 +625,7 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
     """atelier operation T39: the commit never runs against evidence the guard did not seal"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t39-")
-    # The head moved after the guard: nothing is committed on top of it.
+    # The head moved outside the machine: nothing is committed on top of it.
     moved = guarded_run(run, os.path.join(base, "moved"))
     outside = commit(moved["repo"], "someone else moved the head")
     status, output, error = commit_now(run, moved, request_id="C-1")
@@ -653,7 +645,9 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
         "T39: the head is not the outside commit"
     )
     document = document_of(moved["run"])
-    assert document["state"] == "guarded", "T39: the refused commit left " + repr(document["state"])
+    assert document["state"] == "implementation-recorded", (
+        "T39: the refused close left " + repr(document["state"])
+    )
     assert document["attempt"]["commitReceipt"] is None, (
         "T39: the refused commit recorded " + repr(document["attempt"]["commitReceipt"])
     )
@@ -674,7 +668,7 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
     assert status == 1, (
         "T39: the commit over the unsealed file exited " + str(status) + ": " + repr(output)
     )
-    assert code_of(output) == "WORKSPACE_MISMATCH", (
+    assert code_of(output) == "CHECK_FAILED", (
         "T39: the unsealed file carries " + repr(code_of(output))
     )
     assert git(red["repo"], "rev-parse", "HEAD") == red["head"], (
@@ -685,10 +679,17 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
     )
 
     # The measured diff changed after the guard: the sealed evidence is not the evidence now.
-    changed = guarded_run(run, os.path.join(base, "changed"))
-    sealed_paths = list(document_of(changed["run"])["attempt"]["tree"]["paths"])
-    with open(os.path.join(changed["repo"], "src", "example.py"), "a", encoding="utf-8") as handle:
-        handle.write("\n# a line the guard never saw\n")
+    changed = guarded_run(
+        run,
+        os.path.join(base, "changed"),
+        check_argv=(
+            "python3",
+            "-c",
+            "import os\n"
+            "if os.path.isdir('src'):\n"
+            "    open('src/example.py', 'a').write('# a line the guard never saw\\n')\n",
+        ),
+    )
     status, output, error = commit_now(run, changed, request_id="C-1")
     assert status == 1, (
         "T39: the commit over changed evidence exited " + str(status) + ": " + repr(output)
@@ -698,6 +699,13 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
     )
     assert git(changed["repo"], "rev-parse", "HEAD") == changed["head"], (
         "T39: the machine committed changed evidence"
+    )
+    sealed_paths = list(
+        next(
+            row["paths"]
+            for row in json.loads(output)["receipts"]
+            if row["requested"] == "guard"
+        )
     )
     document = document_of(changed["run"])
     assert document["attempt"]["tree"]["paths"] == sealed_paths, "T39: the sealed tree moved"
@@ -1878,9 +1886,9 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
         document["resolvedFindings"] = resolved
         return document
 
-    def repair_reports(base_dir):
-        """A reports dir holding one copy of the S7 report of the repair."""
-        directory = os.path.join(base_dir, "repair-reports")
+    def repair_reports(ctx):
+        """Seal one copy of the S7 report of the repair where the close reads it."""
+        directory = os.path.join(ctx["run"], "staging", "repair", "reports")
         os.makedirs(directory, exist_ok=True)
         shutil.copyfile(
             str(FIXTURES / "workflow-report-done.md"), os.path.join(directory, "report-0.md")
@@ -1933,23 +1941,20 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     assert status == 0, (
         "T148: repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = change(
-        run, ctx["run"], "repair-record", "--reports", repair_reports(base), request_id="X-1"
-    )
-    assert status == 0, (
-        "T148: repair-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    repair_reports(ctx)
     write_text(os.path.join(ctx["repo"], "src", "example.py"), "def example():\n    return 11\n")
     status, output, error = change(
-        run, ctx["run"], "guard", "--scope", "attempt", request_id="H-1"
+        run, ctx["run"], "step-close", request_id="H-1"
     )
     assert status == 0, (
-        "T148: the repair guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        "T148: the repair close exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = commit_now(run, ctx, request_id="C-4")
-    assert status == 0, (
-        "T148: the repair commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    sealed_repair = json.loads(output)["receipts"]
+    assert [row["requested"] for row in sealed_repair] == [
+        "repair-record",
+        "guard",
+        "commit",
+    ], "T148: the repair close emitted " + repr([row.get("requested") for row in sealed_repair])
     repaired = git(ctx["repo"], "rev-parse", "HEAD")
     assert document_of(ctx["run"])["repos"][0]["head"] == repaired, (
         "T148: the repair registered "
@@ -2514,8 +2519,15 @@ def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tm
             "import os, time; print('pid', os.getpid(), 'at', time.time())",
         ),
     )
-    sealed = dict(document_of(ctx["run"])["attempt"]["tree"])
+    # The repository refuses the commit of the guarded attempt, so the sealed tree stays readable.
+    refuse_commit(ctx["repo"])
     status, output, error = commit_now(run, ctx, request_id="C-1")
+    assert status == 1, (
+        "T255: the refused commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = dict(document_of(ctx["run"])["attempt"]["tree"])
+    refuse_commit(ctx["repo"], False)
+    status, output, error = commit_now(run, ctx, request_id="C-2")
     assert status == 0, (
         "T255: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
@@ -2742,15 +2754,15 @@ def test_the_commit_asks_no_model_and_ends_with_its_marker(run, tmp_path, monkey
     spent = document_of(ctx["run"])["attempts"]["decision"]
     status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, "T19: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    receipt = json.loads(output)
+    receipt = json.loads(output)["receipts"][-1]
     assert receipt["decision"] is None, "T19: the commit carries the decision " + repr(
         receipt["decision"]
     )
     subject = git(ctx["repo"], "log", "-1", "--format=%s")
-    assert subject == "atelier: step 1 Close the kernel vocabulary and the shapes the run parses [C-1]", (
+    assert subject == "atelier: step 1 Close the kernel vocabulary and the shapes the run parses [C-1/commit/repo]", (
         "T19: the subject is " + repr(subject)
     )
-    assert subject.endswith(" [C-1]"), "T19: the subject is " + repr(subject)
+    assert subject.endswith(" [C-1/commit/repo]"), "T19: the subject is " + repr(subject)
     assert document_of(ctx["run"])["attempts"]["decision"] == spent, (
         "T19: the commit spent a decision: the run holds "
         + repr(document_of(ctx["run"])["attempts"]["decision"])
@@ -2763,9 +2775,17 @@ def test_a_commit_after_the_tree_moved_is_refused(run, tmp_path, monkeypatch):
     """atelier operation T20: a commit after the tree moved is refused"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t20-")
-    ctx = guarded_run(run, base)
-    with open(os.path.join(ctx["repo"], "src", "late.py"), "w", encoding="utf-8") as handle:
-        handle.write("def late():\n    return 2\n")
+    ctx = guarded_run(
+        run,
+        base,
+        check_argv=(
+            "python3",
+            "-c",
+            "import os\n"
+            "if os.path.isdir('src'):\n"
+            "    open('src/late.py', 'w').write('def late():\\n    return 2\\n')\n",
+        ),
+    )
     status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 1, "T20: commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
     assert code_of(output) == "WORKSPACE_MISMATCH", "T20: the moved tree carries " + repr(

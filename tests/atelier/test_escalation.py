@@ -338,26 +338,9 @@ def escalated_run(
     assert status == 0, (
         "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    status, output, error = change(
-        run,
-        ctx["run"],
-        "implement-record",
-        "--step",
-        "1",
-        "--report",
-        staged_report(ctx, 1),
-        request_id="I-2",
-    )
-    assert status == 0, (
-        "implement-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
+    staged_report(ctx, 1)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
         handle.write(body("example") if example is None else example)
-    status, output, error = change(run, ctx["run"], "guard", "--scope", "attempt", request_id="G-1")
-    assert status == 0, "guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    assert document_of(ctx["run"])["state"] == "guarded", (
-        "the guarded run holds " + repr(document_of(ctx["run"])["state"])
-    )
     return ctx
 
 
@@ -2232,10 +2215,10 @@ def refactor_rows():
 
 
 def committed_attempt(run, ctx, operation_id="C-1"):
-    """Commit the guarded attempt of an escalation run with the deterministic commit command."""
-    status, output, error = change(run, ctx["run"], "commit", request_id=operation_id)
+    """Close the open attempt of an escalation run: seal its report, measure its guard and commit it."""
+    status, output, error = change(run, ctx["run"], "step-close", request_id=operation_id)
     assert status == 0, (
-        "commit exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        "step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     return ctx
 
@@ -2251,12 +2234,6 @@ def refactor_stage(run, ctx, rows, request_id="F"):
     path = os.path.join(ctx["run"], "staging", "refactor", "candidates.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     write_json(path, rows)
-    status, output, error = change(
-        run, ctx["run"], "refactor-detect", "--candidates", path, request_id=request_id + "-detect"
-    )
-    assert status == 0, (
-        "refactor-detect exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
     return path
 
 
