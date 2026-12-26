@@ -8,6 +8,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `agents/general/atelier-master/AGENT.md`: the agent that coordinates one atelier run in place of the session, dispatching code-planner for the plan, approving it, composing the schema-3 manifest, running every command of the run, dispatching every agent and settling the discrepancies and the `Unverified` rows, with a callback to the session and one run report.
 - `docs/roadmap/README.md`, `docs/roadmap/parallelism.md`, `docs/roadmap/atelier-multi-repo.md`, `docs/roadmap/atelier-backlog.md`, `docs/roadmap/pablo-retro.md`: the atelier roadmap directory records the pending parallelism work, the limits and findings of the multi-repository run, the items earlier sessions left open and the `pablo-retro` scope.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `tests/atelier/test_contract.py`: the machine publishes `COORDINATOR_ARTIFACTS`, one table of every artifact the coordinator writes with its closed key set, `references/commands.md` publishes the same key list as one fenced JSON block per artifact, and `tests/atelier/test_contract.py` compares the two and names the artifact and the key a block gets wrong.
 
 ### Changed
 

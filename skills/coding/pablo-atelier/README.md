@@ -266,6 +266,10 @@ path is `STAGING_PATH_MISMATCH`, exit `2`. Nothing of the run lives inside the t
 corrupt document is refused with `STORE_INCONSISTENT` and never reset, repaired or archived by the
 script.
 
+Every artifact the coordinator writes is read closed: [references/commands.md](references/commands.md)
+publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS` of
+`atelier_machine.py` that owns them, so a key outside that set is refused.
+
 ## Commands
 
 Let `M` be `python3 scripts/atelier_machine.py <run-dir>` and `G` be `python3 scripts/atelier_goal.py`.

@@ -61,8 +61,12 @@ from atelier_decision import (
 from atelier_kernel import (
     DOMAIN_REJECTION_CODES,
     PROTOCOL_ERROR_CODES,
+    APPROVED_PLAN_KEYS,
     DEV_NULL,
+    RESOLUTION_KEYS,
+    RUN_REQUEST_KEYS,
     SCHEMA_VERSION,
+    STEP_KEYS,
     BaselineEvidence,
     CheckReceipt,
     CommandRequest,
@@ -5523,6 +5527,24 @@ OPERATION_KEYS: Mapping[str, Tuple[str, ...]] = {
 OPERATION_CRITERIA: Mapping[str, str] = {
     "allow": "allow when the operation is the one the approved step needs and touches nothing the goal forbids",
     "deny": "deny when the operation reaches a path, a ref, a remote or a global tool the approved plan and goal did not authorize",
+}
+
+COORDINATOR_ARTIFACTS: Mapping[str, Tuple[str, ...]] = {
+    "manifest": RUN_REQUEST_KEYS,
+    "manifest.approvedPlan": APPROVED_PLAN_KEYS,
+    "manifest.step": STEP_KEYS,
+    "manifest.workspace": WORKSPACE_KEYS,
+    "manifest.planQuestions": (),
+    "manifest.operation.delete": OPERATION_KEYS["delete"],
+    "manifest.operation.push": OPERATION_KEYS["push"],
+    "manifest.operation.rebase": OPERATION_KEYS["rebase"],
+    "manifest.operation.global-install": OPERATION_KEYS["global-install"],
+    "manifest.operation.open-pr": OPERATION_KEYS["open-pr"],
+    "refactor.candidate": REFACTOR_CANDIDATE_KEYS,
+    "repair.manifest": FIX_MANIFEST_KEYS,
+    "repair.manifest.step": FIX_STEP_KEYS,
+    "manifest.resolvedFindings": RESOLUTION_KEYS,
+    "analyst.rows": ANALYST_ROW_KEYS,
 }
 
 PATH_PATTERN = re.compile(r"[*?\[\]]")

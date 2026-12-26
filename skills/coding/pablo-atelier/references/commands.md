@@ -76,3 +76,117 @@ Every machine command returns one of three codes:
 When `status` reports a corrupt store, report it and stop: the script never resets,
 repairs or archives the document. See [refusals.md](refusals.md) for the complete
 condition table.
+
+## The artifacts the coordinator writes
+
+Every artifact `atelier-master` writes is read closed: a key outside its closed key set is
+refused. The table `COORDINATOR_ARTIFACTS` of `scripts/atelier_machine.py` is the one home
+of these shapes, and this section publishes the same closed key list, one fenced JSON
+block per artifact, in the order the table declares it. A block carries an example document
+whose top-level keys are exactly the keys the code accepts, in that order;
+`manifest.planQuestions` is a list of question ids, so its item carries no key.
+`tests/atelier/test_contract.py` compares the blocks with the table: an artifact missing,
+documented twice, carrying a key the code refuses, lacking one or naming them in another
+order is a contract failure.
+
+### `manifest`
+
+The schema-4 run request `init --request` reads, and the manifest a repair plan is sealed
+with.
+
+```json
+{"schemaVersion": 4, "runId": "", "approvedPlan": {}, "steps": [], "workspaces": [], "planQuestions": [], "operations": [], "resolvedFindings": []}
+```
+
+### `manifest.approvedPlan`
+
+```json
+{"sha256": "", "goalSha256": ""}
+```
+
+### `manifest.step`
+
+```json
+{"repo": "", "allowedPaths": [], "contextPaths": []}
+```
+
+### `manifest.workspace`
+
+```json
+{"repo": "", "branch": "", "baseCommit": ""}
+```
+
+### `manifest.planQuestions`
+
+```json
+["Q-1"]
+```
+
+### `manifest.operation.delete`
+
+```json
+{"kind": "delete", "operationId": "", "paths": []}
+```
+
+### `manifest.operation.push`
+
+```json
+{"kind": "push", "operationId": "", "remote": ""}
+```
+
+### `manifest.operation.rebase`
+
+```json
+{"kind": "rebase", "operationId": "", "baseRef": ""}
+```
+
+### `manifest.operation.global-install`
+
+```json
+{"kind": "global-install", "operationId": "", "argv": [], "verifyArgv": []}
+```
+
+### `manifest.operation.open-pr`
+
+```json
+{"kind": "open-pr", "operationId": "", "title": "", "bodyFile": ""}
+```
+
+### `refactor.candidate`
+
+One candidate row of the block `refactor-detect` seals from
+`<run-dir>/staging/refactor/candidates.json`.
+
+```json
+{"id": "RF-1", "category": "", "priority": "P1", "evidence": ""}
+```
+
+### `repair.manifest`
+
+The manifest `fix-start` seals from `<run-dir>/staging/fix/manifest.json`.
+
+```json
+{"runId": "", "resolvedFindings": [], "step": {}}
+```
+
+### `repair.manifest.step`
+
+```json
+{"dispatch": "", "seam": "", "allowedPaths": [], "contextPaths": []}
+```
+
+### `manifest.resolvedFindings`
+
+One finding row of the `resolvedFindings` a repair manifest declares.
+
+```json
+{"round": 1, "id": "B1"}
+```
+
+### `analyst.rows`
+
+One row of the `rows` array `decision-analyst` seals.
+
+```json
+{"questionId": "Q-1", "recommendation": "allow", "verification": "Verified", "evidence": "", "rationale": "", "notCovered": ""}
+```

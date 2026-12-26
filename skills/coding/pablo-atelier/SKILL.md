@@ -74,6 +74,10 @@ the approved plan bound to `approvedPlan.sha256`, `config.json` the frozen confi
 the rounds, `staging/` the sealed agent writes named in
 [references/sequence.md](references/sequence.md).
 
+Every artifact the coordinator writes is read closed: [references/commands.md](references/commands.md)
+publishes the closed key set of each one beside the table `COORDINATOR_ARTIFACTS` that owns them,
+so a key outside that set is refused.
+
 `M` = `python3 scripts/atelier_machine.py <run-dir>`; `G` = `python3 scripts/atelier_goal.py`, never
 writing. Writers take `--request-id ID --expected-revision N`; run `M status` or `M status --json`
 first and resume at the recorded state.
