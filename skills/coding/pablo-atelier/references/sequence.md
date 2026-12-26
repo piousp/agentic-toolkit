@@ -251,6 +251,27 @@ none. It is not an operation: no question, no decision pass and no `operation-op
 `operation-decide` or `operation-execute` is run for it. A commit receipt is what admits
 the next dependent step, the refactor stage and the review.
 
+The three transitions of the end of a step run in one invocation:
+
+```bash
+M step-close [--step N] --request-id C-1 --expected-revision N
+```
+
+`M step-close [--step N]` seals the report of every step the open attempt holds from its
+sealed staging path, measures the guard over the attempt and commits each repository the
+sealed steps of the attempt name, printing one document `{"receipts": [...]}` that holds
+the record receipts, the guard receipt and one commit receipt per repository, each intact
+as its own command emitted it. It derives the request id of every stage from its own —
+the report of the first step under `ID`, the report of every further step of the attempt
+under `ID/step/<n>`, the guard under `ID/guard` and each commit under `ID/commit/<repo>`
+— so a replay returns every receipt and writes nothing, resolution of the request id
+coming before the revision in each stage. `--step N` names a step the open attempt seals
+and any other number is `INVALID_TRANSITION`; without the flag the close covers every
+step the attempt holds. A red guard stops the close before any commit: the record and the
+rejected guard receipt are committed, no commit receipt is written, HEAD of every
+repository stays where it was and the command exits `1`. `implement-record`, `guard` and
+`commit` stay available as the half-steps the close folds.
+
 ### 8. Review
 
 The run refactors once before it reviews, between the commit of the last sealed step and

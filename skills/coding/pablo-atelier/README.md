@@ -187,6 +187,15 @@ step counts as committed only when every repository its paths name carries one. 
 commit is not an operation: `operation-open --kind commit` no longer exists. Its receipt admits the
 dependent step, the refactor stage and the review.
 
+`M step-close [--step N]` runs the three transitions of the end of a step in one invocation: it
+seals the report of every step the open attempt holds from its sealed staging path, measures the
+guard over the attempt, and commits each repository the sealed steps of the attempt name. It prints
+one document `{"receipts": [...]}` that holds the record receipts, the guard receipt and one commit
+receipt per repository, each intact as its own command emitted it, and it derives the request id of
+every stage from its own (`ID`, `ID/guard`, `ID/commit/<repo>`), so a replay returns every receipt
+and writes nothing. A red guard stops it before any commit, with the guard receipt committed and
+exit `1`.
+
 ## Refactor, review, repair and the direct fix
 
 Between the last commit and the review the run takes its refactor stage once. `refactor-open` seals
@@ -300,6 +309,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M implement-record --step N [--report FILE]` | Seals the closed S7 report; the flag defaults to the sealed staging path. |
 | `M guard --scope attempt` | Measures each repository of the attempt against the union of the paths its sealed steps declare there; a red guard stops the run and no stored authorization overrides it. |
 | `M commit [--step N] [--repo NAME]` | Commits the measured paths of one repository of the guarded tree on its registered branch without a model, with its own receipt; `--repo NAME` names the repository and `--step` names one step of a multi-step batch. |
+| `M step-close [--step N]` | Seals the report of every step the open attempt holds, measures the guard over the attempt and commits each repository its sealed steps name in one invocation, printing `{"receipts": [...]}` with one receipt per stage and one commit receipt per repository; a red guard stops it before any commit with exit `1` and a replay returns the same receipts writing nothing. |
 | `M refactor-open` | Seals the refactor stage once, from `guarded` before any review round, with one `ranges` row per declared repository. |
 | `M refactor-detect [--candidates FILE]` | Seals the candidate block, and closes the stage on an empty block. |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | Records one decision pass over the sealed candidate selection. |

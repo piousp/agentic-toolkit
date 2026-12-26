@@ -8,7 +8,12 @@ Every writer command carries `--request-id ID --expected-revision N`, where `N` 
 idempotency key: a repeated id with the same payload returns the receipt it already has
 and writes nothing, and the same id with another payload is `REQUEST_ID_CONFLICT`. `M
 status` is a reader, and `M pr-body` writes the body file beside the run without a
-receipt or a revision move, so neither takes the writer flags.
+receipt or a revision move, so neither takes the writer flags. A composite command derives
+the request id of every stage from the one it is given: `M step-close` seals the report
+of the first step under `ID` and of every further step of the attempt under
+`ID/step/<n>`, measures the guard under `ID/guard` and commits each repository under
+`ID/commit/<repo>`, as many repositories as the attempt names, so the identical replay
+returns every receipt at the revision it left.
 
 The run spans every repository its schema-4 request declares in the non-empty `workspaces`
 list of `{repo, branch, baseCommit}` rows, and each step's path document names its `repo`
@@ -37,6 +42,7 @@ and are refused with `STORE_INCONSISTENT`.
 | `M implement-record --step N [--report FILE]` | seal a closed S7 report for open step N; the flag defaults to `<run-dir>/staging/step-<N>/report.md` |
 | `M guard --scope attempt` | measure each repository of the current attempt against the union of the paths its sealed steps declare there and run the approved check in each repository root |
 | `M commit [--step N] [--repo NAME]` | commit the measured paths of one repository of the guarded attempt on its registered branch without a model, with its own receipt; `--repo NAME` names the repository the commit lands in and `--step` names one step of a multi-step batch |
+| `M step-close [--step N]` | seal the report of every step the open attempt holds from its sealed staging path, measure the guard over the attempt and commit each repository its sealed steps name, printing `{"receipts": [...]}` with the record receipts, the guard receipt and one commit receipt per repository, each intact as its own command emitted it; `--step N` names a step the open attempt seals; a red guard stops it before any commit with exit `1` |
 | `M refactor-open` | open the refactor stage once, after the last step commit and before any review, sealing `<run-dir>/refactor/`, one `ranges` row per declared repository and its staged paths |
 | `M refactor-detect [--candidates FILE]` | seal the candidate block from `<run-dir>/staging/refactor/candidates.json`; an empty block closes the stage |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | record one decision pass over the sealed candidate selection, one question per candidate row in the `refactor` family |

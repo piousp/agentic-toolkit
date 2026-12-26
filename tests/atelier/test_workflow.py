@@ -8059,3 +8059,199 @@ def test_review_start_prints_one_block_per_target_with_the_out_dir_relative(run,
         assert blocks[name].get("out-dir") == "review/" + name, (
             "T12: the block of " + name + " carries the out dir " + repr(blocks[name].get("out-dir"))
         )
+
+
+def test_step_close_seals_the_report_measures_the_guard_and_commits_in_one_invocation(run, tmp_path):
+    """atelier workflow T13: one invocation seals the report, measures the guard and commits"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T13: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T13: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+
+    status, output, error = change(run, ctx["run"], "step-close", "--step", "1", request_id="SC-1")
+    assert status == 0, (
+        "T13: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipts = json.loads(output)["receipts"]
+    assert [receipt["requested"] for receipt in receipts] == [
+        "implement-record",
+        "guard",
+        "commit",
+    ], "T13: step-close committed " + repr([receipt.get("requested") for receipt in receipts])
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+    assert git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD") == "1", (
+        "T13: the repository carries "
+        + repr(git(ctx["repo"], "rev-list", "--count", ctx["head"] + "..HEAD"))
+        + " commit(s) after the base"
+    )
+    assert receipts[2]["paths"] == ["src/example.py"], (
+        "T13: the commit receipt carries the paths " + repr(receipts[2].get("paths"))
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T13: the close left " + repr(document["state"])
+    assert document["attempt"]["steps"][0].get("commitHead") == head, (
+        "T13: the step carries " + repr(document["attempt"]["steps"][0])
+    )
+
+
+def test_step_close_emits_one_commit_receipt_per_repository_of_the_attempt(run, tmp_path):
+    """atelier workflow T14: step-close emits one commit receipt per repository"""
+    ctx = open_repository_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T14: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T14: the open of step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+    for number, name, relative in ((1, "repo-a", "src/x.py"), (2, "repo-b", "lib/y.py")):
+        staged_report(ctx, number)
+        path = os.path.join(ctx["repos"][name], relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("def f():\n    return " + str(number) + "\n")
+
+    status, output, error = change(run, ctx["run"], "step-close", request_id="SC-1")
+    assert status == 0, (
+        "T14: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipts = json.loads(output)["receipts"]
+    commits = [receipt for receipt in receipts if receipt.get("requested") == "commit"]
+    assert len(commits) == 2, (
+        "T14: step-close committed "
+        + repr([receipt.get("requested") for receipt in receipts])
+    )
+    document = document_of(ctx["run"])
+    for index, (name, relative) in enumerate((("repo-a", "src/x.py"), ("repo-b", "lib/y.py"))):
+        head = git(ctx["repos"][name], "rev-parse", "HEAD")
+        rows = document["attempt"]["steps"][index].get("commitReceipts") or []
+        assert [row.get("repo") for row in rows] == [name], (
+            "T14: the receipt of " + name + " is " + repr(rows)
+        )
+        assert rows[0].get("head") == head, (
+            "T14: the receipt of " + name + " names the head " + repr(rows[0].get("head"))
+        )
+        assert rows[0].get("paths") == [relative], (
+            "T14: the receipt of " + name + " names the paths " + repr(rows[0].get("paths"))
+        )
+        assert name in commits[index].get("reason", ""), (
+            "T14: the commit receipt " + str(index + 1) + " reasons " + repr(commits[index].get("reason"))
+        )
+
+
+def test_a_red_guard_stops_step_close_before_any_commit(run, tmp_path):
+    """atelier workflow T15: a red guard stops step-close before any commit"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T15: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T15: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    with open(os.path.join(ctx["repo"], "notes.txt"), "w", encoding="utf-8") as handle:
+        handle.write("a path the step does not allow\n")
+    head = git(ctx["repo"], "rev-parse", "HEAD")
+
+    status, output, error = change(run, ctx["run"], "step-close", "--step", "1", request_id="SC-1")
+    assert status == 1, (
+        "T15: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipts = json.loads(output)["receipts"]
+    assert [receipt["requested"] for receipt in receipts] == ["implement-record", "guard"], (
+        "T15: step-close committed "
+        + repr([receipt.get("requested") for receipt in receipts])
+        + " receipts"
+    )
+    assert receipts[1]["code"] == "DIFF_OUTSIDE_PATHS", (
+        "T15: the guard receipt carries " + repr(receipts[1].get("code"))
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == head, (
+        "T15: the refused close moved HEAD to " + repr(git(ctx["repo"], "rev-parse", "HEAD"))
+    )
+    document = document_of(ctx["run"])
+    assert document["attempt"]["steps"][0].get("commitReceipt") is None, (
+        "T15: the step carries " + repr(document["attempt"]["steps"][0].get("commitReceipt"))
+    )
+
+
+def test_step_close_replays_the_same_receipts_and_writes_nothing(run, tmp_path):
+    """atelier workflow T16: step-close replays the same receipts and writes nothing"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T16: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T16: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    opened = revision_of(ctx["run"])
+
+    status, output, error = call(
+        run,
+        ctx["run"],
+        "step-close",
+        "--step",
+        "1",
+        "--request-id",
+        "SC-1",
+        "--expected-revision",
+        str(opened),
+    )
+    assert status == 0, (
+        "T16: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    settled = revision_of(ctx["run"])
+    closed = read_bytes(os.path.join(ctx["run"], "run.json"))
+
+    status, replay, error = call(
+        run,
+        ctx["run"],
+        "step-close",
+        "--step",
+        "1",
+        "--request-id",
+        "SC-1",
+        "--expected-revision",
+        str(opened),
+    )
+    assert status == 0, (
+        "T16: the replay exited " + str(status) + ": " + repr(replay) + " " + repr(error)
+    )
+    assert replay == output, "T16: the replay printed " + repr(replay)
+    assert revision_of(ctx["run"]) == settled, (
+        "T16: the replay left the run at revision " + repr(revision_of(ctx["run"]))
+    )
+    assert read_bytes(os.path.join(ctx["run"], "run.json")) == closed, (
+        "T16: the replay rewrote the run document"
+    )

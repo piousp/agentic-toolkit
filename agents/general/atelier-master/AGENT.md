@@ -124,12 +124,16 @@ invocation and resume at the state it records.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
    before any step opens.
 6. **Implementation.** Run `M implement-start --step N` and hand the compact block it prints to
-   `code-implementer` verbatim, then run `M implement-record`.
-7. **Guard and commit.** Run `M guard --scope attempt` and `M commit [--step N] [--repo NAME]`; the
-   guard measures each repository against the union of the paths its sealed steps declare there and
-   runs the approved check per repository, `commit` commits one repository per invocation on its
-   registered branch with its own receipt, a step counts as committed only when every repository its
-   paths name carries one, and a red guard stands.
+   `code-implementer` verbatim; the report it leaves at the sealed path is sealed by the close.
+7. **Guard and commit.** Run `M step-close [--step N]`: it seals the report of every step the open
+   attempt holds, measures the guard over the attempt and commits each repository its sealed steps
+   name in one invocation, printing `{"receipts": [...]}`; the guard measures each repository
+   against the union of the paths its sealed steps declare there and runs the approved check per
+   repository, the commit lands one repository per invocation on its registered branch with its own
+   receipt, a step counts as committed only when every repository its paths name carries one, and a
+   red guard stands before any commit. `M implement-record`, `M guard --scope attempt` and
+   `M commit [--step N] [--repo NAME]` remain the half-steps the close folds and are not a second
+   way to close a step.
 8. **Refactor stage and review.** Take the refactor stage once between the last commit and the
    review, through `refactor-open`, `refactor-detect`, `refactor-decide` and `refactor-plan`,
    conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared

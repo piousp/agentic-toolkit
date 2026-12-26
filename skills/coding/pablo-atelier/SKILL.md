@@ -99,6 +99,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M implement-record --step N [--report FILE]` | seal report |
 | `M guard --scope attempt` | measure attempt |
 | `M commit [--step N] [--repo NAME]` | commit, no model |
+| `M step-close [--step N]` | seal the report, measure the guard and commit every repository |
 | `M refactor-open` | open refactor stage |
 | `M refactor-detect [--candidates FILE]` | seal candidates |
 | `M refactor-decide --pass 1\|2 [--response-file FILE]` | decide selection |
@@ -139,7 +140,9 @@ Full contract in [references/sequence.md](references/sequence.md):
 5. Guards and commit: `guard --scope attempt` measures each repository against the union of the paths its sealed steps
    declare there and runs the approved check per repository; `M commit [--step N] [--repo NAME]`
    commits one repository per invocation on its registered branch with its own receipt, and a step
-   counts as committed only when every repository its paths name carries a receipt; no model.
+   counts as committed only when every repository its paths name carries a receipt; `M step-close
+   [--step N]` runs the report seal, the guard and the commit in one invocation and prints
+   `{"receipts": [...]}`; no model.
 6. Review and repair: the refactor stage seals `ranges` per declared repository, at most two passes,
    `review-start` seals `targets` per declared repository and prints one compact dispatch block
    per target that is handed to `pablo-code-review` verbatim, and `review-record` validates each
