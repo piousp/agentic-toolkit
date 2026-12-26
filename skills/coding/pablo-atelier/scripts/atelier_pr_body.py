@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""The pull request body of a verified run: a bounded projection of its ledger.
+"""The pull request body of a verified run: what the change does, in four sections.
 
 The module is pure: no clock, no file system, no network and no environment. A
 caller hands in the run document and the bytes of the artifacts it links, and
 reads a closed result: the body it rendered, or one code of the vocabulary. The
-projection is a white list: the approved plan text, the repository directory, the
-review directories, the raw diffs and the raw responses never enter it.
+body names the change the run verified — the action and the covered criterion of
+every sealed step, every success criterion of the goal with the steps that cover
+it, the findings the review left and the verdict — and nothing else of the run.
+The projection is a white list: the approved plan text, the repository directory,
+the review directories, the raw diffs, the raw responses, a hash, a receipt, an
+`argv`, a revision and a seat decision never enter it, and a projection that
+would carry one is refused instead of cut.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 from atelier_kernel import (
     Failure,
     GoalProjection,
+    GoalSuccessCriterion,
     Pass,
     byte_size,
     derive_steps,
@@ -36,20 +42,22 @@ ELIDED_ROWS = "…[{count} item(s) elided]…"
 
 SECTION_BUDGETS: Mapping[str, int] = MappingProxyType(
     {
-        "header": 1024,
-        "baseline": 1024,
-        "guards": 8192,
-        "check": 8192,
-        "reviews": 6144,
-        "pending": 2048,
-        "repairs": 4096,
-        "decisions": 12288,
-        "final": 4096,
+        "steps": 8192,
+        "criteria": 8192,
+        "findings": 4096,
         "verdict": 1024,
     }
 )
 
-SEAT_DECISION_COMMANDS: Tuple[str, ...] = ("operation-decide", "plan-decide")
+PR_BODY_FORBIDDEN: Tuple[str, ...] = (
+    r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])",
+    r"(?i)\breceipts?\b",
+    r"(?i)\brevisions?\b",
+    r"(?i)\bargv\b",
+    r"(?i)\bcwd\b",
+    r"(?i)\bdecisions?\b",
+    r'(?i)source:\s*"?endpoint"?',
+)
 
 SEVERITIES: Tuple[str, ...] = (
     "BLOCK",
@@ -108,8 +116,6 @@ RESIDUE_TOKENS: Tuple[re.Pattern, ...] = (
     + tuple(re.compile(marker) for marker in RESIDUE_MARKERS)
 )
 
-BACKTICK_RUN = re.compile(r"`+")
-
 
 @dataclass(frozen=True)
 class EvidenceBundle:
@@ -141,9 +147,23 @@ def sanitize(text: str) -> str:
 
 
 def residue_of(text: str) -> Optional[str]:
-    """Return the first residue the final body still carries, or None when it carries none."""
+    """Return the first residue the final body still carries, or None when it carries none.
+
+    The Markdown escapes are read through, so a credential the body escaped
+    to keep it inert still stops the body.
+    """
+    plain = text.replace("\\", "")
     for token in RESIDUE_TOKENS:
-        found = token.search(text)
+        found = token.search(plain)
+        if found is not None:
+            return found.group(0)
+    return None
+
+
+def forbidden_of(text: str) -> Optional[str]:
+    """Return the first token the pull request body never names, or None when it carries none."""
+    for shape in PR_BODY_FORBIDDEN:
+        found = re.search(shape, text)
         if found is not None:
             return found.group(0)
     return None
@@ -158,30 +178,10 @@ def escape_markdown(text: str) -> str:
     return text
 
 
-def fence_of(text: str) -> str:
-    """Return a code fence longer than every backtick run the content carries."""
-    longest = max((len(run.group(0)) for run in BACKTICK_RUN.finditer(text)), default=0)
-    return "`" * max(3, longest + 1)
-
-
 def inline(value: Any) -> str:
     """Return one sanitized value on one escaped Markdown line, cut at the stream limit."""
     text = sanitize(str(value)).replace("\n", " ")
     return cut_stream(escape_markdown(text))
-
-
-def fenced(text: str) -> str:
-    """Return a text inside a fence its own backtick runs cannot close."""
-    fence = fence_of(text)
-    return fence + "\n" + text + "\n" + fence
-
-
-def detail_row(label: str, detail: Any) -> str:
-    """Return a labelled value, sanitized before any cut and fenced when it spans lines."""
-    text = sanitize(str(detail))
-    if "\n" in text:
-        return label + ":\n" + fenced(cut_stream(text))
-    return label + ": " + inline(text)
 
 
 def cut_stream(text: str, limit: int = PR_STREAM_MAX_BYTES) -> str:
@@ -226,14 +226,13 @@ def _assemble_section(
     kept_tail: Sequence[str],
     total: int,
     elided: int,
-    digest: str,
 ) -> str:
-    """Return one cut section: its title, the rows it keeps, its elision row and its binding."""
+    """Return one cut section: its title, the rows it keeps, its elision row and the count it had."""
     kept = (
         list(kept_head)
         + [ELIDED_ROWS.format(count=elided)]
         + list(kept_tail)
-        + ["items=" + str(total), "sectionSha256=" + digest]
+        + ["items=" + str(total)]
     )
     return title + "\n\n" + "\n".join(kept)
 
@@ -241,40 +240,32 @@ def _assemble_section(
 def cut_section(section: Section, budget: int) -> str:
     """Return a section inside its budget, keeping whole initial items and the final item.
 
-    An elided section keeps the count it had and the hash of the whole text it was,
-    so the projection the body names is still reachable from the cut it carries, and
-    its title is cut with the same mark when the title alone passes the budget.
+    An elided section keeps the count of rows it had, so the cut says how many the
+    projection carried, and its title is cut with the same mark when the title
+    alone passes the budget.
     """
     complete = render_section(section)
     if byte_size(complete) <= budget:
         return complete
-    digest = sha256_hex(complete)
     total = len(section.items)
     room = budget - byte_size(
-        "\n\n"
-        + "\n".join(
-            (
-                ELIDED_ROWS.format(count=total),
-                "items=" + str(total),
-                "sectionSha256=" + digest,
-            )
-        )
+        "\n\n" + "\n".join((ELIDED_ROWS.format(count=total), "items=" + str(total)))
     )
     title = section.title if byte_size(section.title) <= room else cut_stream(section.title, room)
     remaining = list(section.items)
     tail: List[str] = []
     if len(remaining) > 1 and byte_size(
-        _assemble_section(title, (), remaining[-1:], total, total - 1, digest)
+        _assemble_section(title, (), remaining[-1:], total, total - 1)
     ) <= budget:
         tail = remaining[-1:]
         remaining = remaining[:-1]
     head: List[str] = []
     while len(remaining) > 1 and byte_size(
-        _assemble_section(title, head + remaining[:1], tail, total, len(remaining) - 1, digest)
+        _assemble_section(title, head + remaining[:1], tail, total, len(remaining) - 1)
     ) <= budget:
         head = head + remaining[:1]
         remaining = remaining[1:]
-    return _assemble_section(title, head, tail, total, len(remaining), digest)
+    return _assemble_section(title, head, tail, total, len(remaining))
 
 
 def _is_record(value: Any) -> bool:
@@ -289,26 +280,6 @@ def _text(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
-
-
-def _guard_of(receipt: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
-    """Return the guard one receipt carries, or None when it carries none."""
-    guard = receipt.get("guard")
-    return guard if _is_record(guard) else None
-
-
-def _operation_kind(receipt: Mapping[str, Any]) -> Optional[str]:
-    """Return the kind of the operation one receipt records, or None when it records none."""
-    operation = receipt.get("operation")
-    return operation.get("kind") if _is_record(operation) else None
-
-
-def _checks_of(guard: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
-    """Return the check entries of one guard."""
-    checks = guard.get("checks")
-    if not isinstance(checks, list):
-        return ()
-    return tuple(entry for entry in checks if _is_record(entry))
 
 
 def _receipts_of(document: Mapping[str, Any], *requested: str) -> Tuple[Mapping[str, Any], ...]:
@@ -333,30 +304,12 @@ def _advancing_receipts(
     )
 
 
-def _first_advancing(
-    document: Mapping[str, Any], requested: str, occurrence: int = 1
-) -> Optional[Mapping[str, Any]]:
-    """Return one advancing receipt by its requested command and its 1-based occurrence."""
-    found = _advancing_receipts(document, requested)
-    if len(found) < occurrence:
-        return None
-    return found[occurrence - 1]
-
-
 def _effective_receipt(
     document: Mapping[str, Any], requested: str
 ) -> Optional[Mapping[str, Any]]:
     """Return the last receipt of one command that advanced, the one the run closes on."""
     advanced = _advancing_receipts(document, requested)
     return advanced[-1] if advanced else None
-
-
-def _check_entries(receipt: Mapping[str, Any], name: str) -> Tuple[Mapping[str, Any], ...]:
-    """Return the check entries of one receipt's guard that carry a name."""
-    guard = _guard_of(receipt)
-    if guard is None:
-        return ()
-    return tuple(entry for entry in _checks_of(guard) if entry.get("name") == name)
 
 
 def _goal_of(document: Mapping[str, Any]) -> Optional[GoalProjection]:
@@ -389,340 +342,108 @@ def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[
     return record if _is_record(record) else None
 
 
-def _step_item(step: Mapping[str, Any]) -> str:
-    """Return one derived step as one item: its number and its seam, then its dependencies."""
-    depends = step.get("dependsOn")
-    named = ", ".join(str(each) for each in depends) if isinstance(depends, list) else ""
-    return "\n".join(
-        (
-            "step " + _text(step.get("number")) + ": seam " + inline(step.get("seam")),
-            "  depends on: " + inline(named if named else "none"),
-        )
+def _step_row(step: Mapping[str, Any]) -> str:
+    """Return one derived step as one row: its number, the action it takes and the criterion it covers."""
+    return (
+        "- step "
+        + _text(step.get("number"))
+        + ": "
+        + inline(step.get("action"))
+        + " \u2014 covers "
+        + inline(step.get("covers"))
     )
 
 
-def _header(document: Mapping[str, Any]) -> Section:
-    """Return the section that names the run, its goal and every sealed step of its plan."""
-    goal = _goal_of(document)
-    coverage = document.get("coverageDecision")
-    status = coverage.get("status") if _is_record(coverage) else None
-    steps = _derived_steps(document, goal)
-    items = [
-        "plan sha256: " + inline(document.get("approvedPlanSha256")),
-        "goal sha256: " + inline(document.get("goalSha256")),
-        "goal coverage: " + inline(status),
-        "plan area scope: "
-        + inline(", ".join(goal.areaScope) if goal is not None else "none"),
-        "sealed steps: " + _text(len(steps)),
+def _change_section(steps: Sequence[Mapping[str, Any]]) -> Section:
+    """Return the section of what the change does: one row per sealed step of the plan."""
+    return Section("steps", "## What this change does", tuple(_step_row(step) for step in steps))
+
+
+def _criterion_row(
+    criterion: GoalSuccessCriterion, steps: Sequence[Mapping[str, Any]]
+) -> str:
+    """Return one success criterion as one row: its id, its observation and the steps that cover it."""
+    covering = [
+        _text(step.get("number")) for step in steps if step.get("covers") == criterion.id
     ]
-    items.extend(_step_item(step) for step in steps)
+    return (
+        "- "
+        + inline(criterion.id)
+        + ": "
+        + inline(criterion.observation)
+        + " \u2014 steps: "
+        + (", ".join(covering) if covering else "none")
+    )
+
+
+def _criteria_section(
+    goal: Optional[GoalProjection], steps: Sequence[Mapping[str, Any]]
+) -> Section:
+    """Return the section of the success criteria of the goal, each with the steps that cover it."""
+    criteria = goal.successCriteria if goal is not None else ()
     return Section(
-        "header",
-        "# atelier run " + inline(document["runId"]),
-        tuple(items),
+        "criteria",
+        "## Success criteria",
+        tuple(_criterion_row(criterion, steps) for criterion in criteria),
     )
 
 
-def _check_rows(entries: Sequence[Mapping[str, Any]]) -> List[str]:
-    """Return one labelled row per check entry of a guard."""
-    return [
-        detail_row(
-            "- " + inline(entry.get("name")) + "/" + inline(entry.get("status")),
-            _text(entry.get("detail")),
-        )
-        for entry in entries
-    ]
+def _findings_of(review: Mapping[str, Any], key: str) -> Tuple[Mapping[str, Any], ...]:
+    """Return the finding rows one list of the sealed review carries."""
+    raw = review.get(key)
+    return tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
 
 
-def _baseline_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the baseline check that ran on the clean base."""
-    receipt = _effective_receipt(document, "baseline")
-    guard = _guard_of(receipt) if receipt is not None else None
-    pair = sole_workspace(document)
-    base = pair.value[1]["baseCommit"] if isinstance(pair, Pass) else ""
-    items = [
-        "base commit: " + inline(base),
-        "baseline receipt: "
-        + _text(receipt.get("revision") if receipt else None)
-        + ", outcome: "
-        + inline(_text(receipt.get("outcome")) if receipt else "none")
-        + ", code: "
-        + inline(_text(receipt.get("code")) if receipt else "none"),
-    ]
-    if guard is not None:
-        items.append(
-            "baseline guard: "
-            + inline(guard.get("status"))
-            + " ("
-            + inline(guard.get("name"))
-            + ")"
-        )
-        items.extend(_check_rows(_checks_of(guard)))
-    return Section("baseline", "## baseline", tuple(items))
+def _findings_section(document: Mapping[str, Any]) -> Optional[Section]:
+    """Return the section of the findings the review left by title, or None when it left none.
 
-
-def _guards_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of every guard the ledger records, without the open-pr authorization."""
-    items: List[str] = []
-    for receipt in _receipts_of(document):
-        guard = _guard_of(receipt)
-        requested = receipt.get("requested")
-        if guard is None or requested in ("baseline", "verify"):
-            continue
-        if _operation_kind(receipt) == "open-pr":
-            continue
-        items.append(
-            "receipt "
-            + _text(receipt.get("revision"))
-            + ": "
-            + inline(requested)
-            + " "
-            + inline(guard.get("name"))
-            + " "
-            + inline(guard.get("status"))
-            + ", outcome "
-            + inline(_text(receipt.get("outcome")))
-            + ", code "
-            + inline(_text(receipt.get("code")))
-        )
-        items.extend(_check_rows(_checks_of(guard)))
-    return Section("guards", "## guards", tuple(items))
-
-
-def _check_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the objective check: its command, its limit, its outcome and streams."""
-    goal = _goal_of(document)
-    check = goal.check if goal is not None else None
-    items = [
-        "argv: " + inline(" ".join(check.argv) if check is not None else ""),
-        "cwd: " + inline(check.cwd if check is not None else None),
-        "timeoutMs: " + inline(check.timeoutMs if check is not None else None),
-    ]
-    guard = _effective_receipt(document, "guard")
-    entries = _check_entries(guard, "ticket-check") if guard is not None else ()
-    if entries:
-        entry = entries[-1]
-        items.append("outcome: " + inline(entry.get("status")))
-        items.append(detail_row("recorded output", _text(entry.get("detail"))))
-    return Section("check", "## objective check", tuple(items))
-
-
-def _reviews_section(document: Mapping[str, Any], items_bytes: int) -> Section:
-    """Return the section of the sealed review, its gate, its hash and every severity count."""
+    A finding the review confirmed resolved, and one the committed direct fix
+    answered, read resolved; a finding the blocked gate still holds reads pending.
+    """
     review = document["review"]
-    counts = review["counts"]
-    items = [
-        "rounds sealed: " + inline(document["attempts"].get("review")),
-        "sealed review: round " + inline(review.get("round")),
-        "verdict: " + inline(review.get("verdict")),
-        "gate: " + inline(review.get("gate")),
-        "head: " + inline(review.get("head")),
-        "objective: " + inline(review.get("objective")),
-        "items.json sha256: " + inline(review.get("itemsSha256")),
-        "items.json bytes: " + inline(items_bytes),
-        "counts: "
-        + ", ".join(name + "=" + _text(counts.get(name)) for name in SEVERITIES),
-    ]
-    return Section("reviews", "## review rounds", tuple(items))
-
-
-def _pending_section(document: Mapping[str, Any]) -> Optional[Section]:
-    """Return the section of the findings a blocked gate holds, each marked pending or repaired."""
-    review = document["review"]
-    if review.get("gate") != "blocked":
-        return None
-    raw = review.get("findings")
-    findings = tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
+    confirmed = _findings_of(review, "confirms")
+    held = _findings_of(review, "findings")
     fix = _sealed_attempt(document, "fix")
     repaired = fix is not None and bool(fix.get("commitReceipt"))
-    status = "repaired" if repaired else "pending"
-    items = [
-        "pending findings: " + _text(0 if repaired else len(findings)),
-        "repaired findings: " + _text(len(findings) if repaired else 0),
-    ]
-    if not findings:
-        items.append("none")
-    for finding in findings:
-        items.append(
-            detail_row(
-                "- round "
-                + inline(finding.get("round"))
-                + " "
-                + inline(finding.get("id"))
-                + " "
-                + inline(finding.get("severity"))
-                + " "
-                + inline(finding.get("location"))
-                + " ["
-                + status
-                + "]",
-                finding.get("title"),
-            )
-        )
-    return Section("pending", "## blocking findings", tuple(items))
-
-
-def _repairs_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the single repair cycle and of the direct fix, each one or `none (0)`."""
-    repair = _sealed_attempt(document, "repair")
-    fix = _sealed_attempt(document, "fix")
-    items: List[str] = []
-    if _first_advancing(document, "repair-open", 1) is None:
-        items.append("repair 1: none (0)")
-    else:
-        for requested, label in (
-            ("repair-open", "opened"),
-            ("repair-start", "started"),
-            ("repair-record", "recorded"),
-        ):
-            found = _first_advancing(document, requested, 1)
-            items.append(
-                "repair 1 "
-                + label
-                + ": "
-                + (
-                    "revision " + _text(found.get("revision"))
-                    if found is not None
-                    else "not recorded"
-                )
-            )
-        if repair is not None:
-            reports = repair.get("reportSha256s")
-            paths = repair.get("paths")
-            items.append("repair 1 plan sha256: " + inline(repair.get("planSha256")))
-            items.append("repair 1 manifest sha256: " + inline(repair.get("manifestSha256")))
-            items.append(
-                "repair 1 reports: "
-                + inline(", ".join(reports) if isinstance(reports, list) and reports else "none")
-            )
-            items.append(
-                "repair 1 paths: "
-                + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
-            )
-        else:
-            items.append("repair 1 evidence: not recorded")
-    started = _first_advancing(document, "fix-start")
-    if started is None:
-        items.append("direct fix: none (0)")
-    else:
-        items.append("direct fix started: revision " + _text(started.get("revision")))
-        if fix is not None:
-            paths = fix.get("paths")
-            items.append("direct fix manifest sha256: " + inline(fix.get("manifestSha256")))
-            items.append(
-                "direct fix paths: "
-                + inline(", ".join(paths) if isinstance(paths, list) and paths else "none")
-            )
-        else:
-            items.append("direct fix evidence: not recorded")
-    return Section("repairs", "## repairs", tuple(items))
-
-
-def _model_line(decision: Mapping[str, Any]) -> str:
-    """Return the model a decision shows: the real one only for the endpoint source."""
-    source = decision.get("source")
-    if source == "endpoint":
-        model = decision.get("model")
-        if isinstance(model, str) and model != "":
-            return "model: " + inline(model)
-        return "model: not recorded (endpoint)"
-    return "model: not recorded (response-file)"
-
-
-def _decision_item(index: int, receipt: Mapping[str, Any]) -> str:
-    """Return one decision as one item of the section, the fields the white list keeps."""
-    decision = receipt["decision"]
-    lines = [
-        "decision "
-        + str(index)
-        + " ("
-        + inline(receipt.get("requested"))
-        + ", revision "
-        + _text(receipt.get("revision"))
-        + "):",
-        "  source: " + inline(decision.get("source")),
-        "  " + _model_line(decision),
-        "  pass: " + inline(decision.get("pass")),
-        "  threshold: " + inline(decision.get("threshold")),
-    ]
-    votes = decision.get("votes") if _is_record(decision.get("votes")) else {}
-    for question in sorted(votes):
-        vote = votes[question] if _is_record(votes[question]) else {}
-        lines.append(
-            "  question "
-            + inline(question)
-            + ": label "
-            + inline(vote.get("label"))
-            + ", probability "
-            + inline(vote.get("probability"))
-        )
-    lines.append("  requestSha256: " + inline(decision.get("requestSha256")))
-    lines.append("  responseSha256: " + inline(decision.get("responseSha256")))
-    if not votes:
-        lines.append("  question ids: none")
-    return "\n".join(lines)
-
-
-def _decisions_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the decision seat, without the decisions of the open-pr operation."""
-    items: List[str] = []
-    index = 0
-    for receipt in _receipts_of(document, *SEAT_DECISION_COMMANDS):
-        decision = receipt.get("decision")
-        if not _is_record(decision):
-            continue
-        if _operation_kind(receipt) == "open-pr":
-            continue
-        index += 1
-        items.append(_decision_item(index, receipt))
-    return Section("decisions", "## decisions", tuple(items))
-
-
-def _final_section(document: Mapping[str, Any]) -> Section:
-    """Return the section of the final verification receipt and its guard."""
-    receipt = _effective_receipt(document, "verify")
-    guard = _guard_of(receipt) if receipt is not None else None
-    items = [
-        "verification receipt: "
-        + _text(receipt.get("revision") if receipt else None)
-        + ", outcome: "
-        + inline(_text(receipt.get("outcome")) if receipt else "none")
-        + ", code: "
-        + inline(_text(receipt.get("code")) if receipt else "none")
-    ]
-    if guard is not None:
-        items.append(
-            "verification guard: "
-            + inline(guard.get("status"))
-            + " ("
-            + inline(guard.get("name"))
-            + ")"
-        )
-        items.extend(_check_rows(_checks_of(guard)))
-    return Section("final", "## final verification", tuple(items))
+    rows = tuple(
+        ["- resolved: " + inline(finding.get("title")) for finding in confirmed]
+        + [
+            "- "
+            + ("resolved" if repaired else "pending")
+            + ": "
+            + inline(finding.get("title"))
+            for finding in held
+        ]
+    )
+    if not rows:
+        return None
+    return Section("findings", "## Findings", rows)
 
 
 def _verdict_section(document: Mapping[str, Any]) -> Section:
-    """Return the section that states the verdict the run closed with."""
-    items = [
-        "verdict: " + inline(document.get("verdict")),
-        "state: " + inline(document.get("state")),
-    ]
-    return Section("verdict", "## verdict", tuple(items))
+    """Return the section that states the verdict of the run in one prose sentence."""
+    review = document["review"]
+    return Section(
+        "verdict",
+        "## Verdict",
+        (
+            "The run verified the change: the sealed review closed "
+            + inline(review.get("verdict"))
+            + " and its gate is "
+            + inline(review.get("gate"))
+            + ".",
+        ),
+    )
 
 
-def _sections(document: Mapping[str, Any], items_bytes: int) -> Tuple[Section, ...]:
-    """Return the sections of the body, in their fixed order, the blocking findings one when it blocks."""
+def _sections(document: Mapping[str, Any]) -> Tuple[Section, ...]:
+    """Return the sections of the body, in their fixed order, the findings one when the review left any."""
+    goal = _goal_of(document)
+    steps = _derived_steps(document, goal)
     sections = (
-        _header(document),
-        _baseline_section(document),
-        _guards_section(document),
-        _check_section(document),
-        _reviews_section(document, items_bytes),
-        _pending_section(document),
-        _repairs_section(document),
-        _decisions_section(document),
-        _final_section(document),
+        _change_section(steps),
+        _criteria_section(goal, steps),
+        _findings_section(document),
         _verdict_section(document),
     )
     return tuple(section for section in sections if section is not None)
@@ -857,16 +578,20 @@ def build_pr_body(
     if refused is not None:
         return refused
     document = evidence.document
-    items_bytes = len(evidence.artifactsBySha256[document["review"]["itemsSha256"]])
-    sections = _sections(document, items_bytes)
+    sections = _sections(document)
     complete = "\n\n".join(render_section(section) for section in sections)
     evidence_sha256 = sha256_hex(complete)
+    forbidden = forbidden_of(complete)
+    if forbidden is not None:
+        return Failure(
+            "TOOL_REFUSED",
+            "the body would carry " + repr(forbidden) + ", which the pull request body never names",
+        )
     rendered = [
         cut_section(section, budgets.get(section.name, PR_BODY_MAX_BYTES))
         for section in sections
     ]
-    binding = "## binding\n\nevidenceSha256: " + evidence_sha256
-    body = "\n\n".join(rendered) + "\n\n" + binding + "\n"
+    body = "\n\n".join(rendered) + "\n"
     size = byte_size(body)
     if size > PR_BODY_MAX_BYTES:
         return _size_refusal(size)

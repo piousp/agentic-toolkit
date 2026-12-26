@@ -138,26 +138,8 @@ def body_of(run_dir, label):
     return built.value.text
 
 
-def plan_with_seams(*seams):
-    """Return an approved plan whose steps declare the given seams, one per step."""
-    lines = [
-        str(number)
-        + ". do the work of the step"
-        + " \u2014 where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
-        + " \u2014 covers: R10"
-        + " \u2014 depends on: "
-        + ("none" if number == 1 else "1")
-        + " \u2014 seam: "
-        + seam
-        + " \u2014 tests: T61"
-        + " \u2192 verify: python3 -m pytest tests/atelier/test_pr_body.py -q"
-        for number, seam in enumerate(seams, start=1)
-    ]
-    return "# Approved plan\n\n```atelier-steps\n" + "\n".join(lines) + "\n```\n"
-
-
-def test_the_body_enumerates_every_piece_of_evidence_without_omitting_a_guard(run, tmp_path):
-    """atelier pr body T61: the body enumerates every piece of evidence without omitting a guard"""
+def test_the_body_is_the_golden_projection_of_the_change(run, tmp_path):
+    """atelier pr body T61: the body is the golden projection of the change and carries none of the run state"""
     run_dir = open_run(ledger(), str(tmp_path / "ceremony"))
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, "T61: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -166,48 +148,30 @@ def test_the_body_enumerates_every_piece_of_evidence_without_omitting_a_guard(ru
     assert written == golden, "T61: the body is not the golden: " + repr(written[:600])
     text = written.decode("utf-8")
     for needle in (
-        "# atelier run PR-1",
-        "goal coverage: allowed",
-        "sealed steps: 2",
-        "## baseline",
-        "baseline guard: passed (baseline)",
-        "## guards",
-        "receipt 6: guard attempt passed",
-        "receipt 11: review-record review-gate failed",
-        "receipt 15: guard attempt passed",
-        "receipt 20: review-record review-gate passed",
-        "## objective check",
-        "argv: python3 -m pytest tests/atelier/test\\_pr\\_body.py -q",
-        "timeoutMs: 420000",
-        "stdout:",
-        "stderr:",
-        "## review rounds",
-        "counts: BLOCK=0, HIGH=0, MEDIUM=0, LOW=1, NIT=2, GAP=0, QUESTION=1, FYI=0",
-        "items.json sha256: ",
-        "## repairs",
-        "repair 1 opened: revision 12",
-        "direct fix: none (0)",
-        "## decisions",
-        "requestSha256:",
-        "responseSha256:",
-        "## final verification",
-        "verification guard: passed (verification)",
-        "## verdict",
-        "verdict: verified",
-        "## binding",
-        "evidenceSha256: ",
+        "## What this change does",
+        "- step 1: project the verified ledger into a bounded body \u2014 covers R10",
+        "- step 2: review the whole plan once and repair it inside the same round \u2014 covers R11",
+        "## Success criteria",
+        "- SC-1: the verified ledger projects into a bounded pull request body \u2014 steps: none",
+        "## Findings",
+        "- resolved: the fixture finding",
+        "## Verdict",
+        "The run verified the change: the sealed review closed PASS and its gate is clean.",
     ):
         assert needle in text, "T61: the body omits " + repr(needle)
     for hidden in (
         "O-1",
         "request-O-1",
-        "/run/atelier/PR-1",
         "the approved plan of the pr body",
         "input_tokens",
         "energy_joules",
         "confidence",
         "joint",
         "atelier/workflow/review",
+        "receipt",
+        "decision",
+        "revision",
+        "argv",
     ):
         assert hidden not in text, "T61: the body carries " + repr(hidden)
 
@@ -421,8 +385,8 @@ def test_incomplete_or_stale_evidence_never_yields_a_reassuring_body(run, tmp_pa
     )
 
 
-def test_the_real_model_shows_in_the_external_body_and_never_in_a_versioned_golden(run, tmp_path):
-    """atelier pr body T64: the real model shows in the external body and never in a versioned golden"""
+def test_the_real_model_of_the_seat_never_reaches_the_body(run, tmp_path):
+    """atelier pr body T64: the real model of the seat never reaches the body"""
     server = http.server.HTTPServer((HOST, 0), Seat)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -459,12 +423,10 @@ def test_the_real_model_shows_in_the_external_body_and_never_in_a_versioned_gold
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, "T64: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    assert "model: " + MARKER in text, "T64: the endpoint model is not in the body"
-    assert text.count("model: " + MARKER) == 1, (
-        "T64: the endpoint model appears " + repr(text.count("model: " + MARKER)) + " times"
-    )
-    assert text.count("model: not recorded (response-file)") == 2, (
-        "T64: the saved responses report " + repr(text.count("model: not recorded (response-file)"))
+    assert MARKER not in text, "T64: the endpoint model reached the body: " + repr(text)
+    assert "model:" not in text, "T64: the body names a model: " + repr(text)
+    assert text.encode("utf-8") == read_bytes(os.path.join(FIXTURE, "body.md")), (
+        "T64: an endpoint decision moved the body: " + repr(text)
     )
 
 
@@ -508,47 +470,27 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
         assert len(lone.encode("utf-8")) == 14, (
             "T65: the lone mark is " + str(len(lone.encode("utf-8"))) + " bytes"
         )
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = "\u00f1" * 2048
+    document = ledger_of_steps(("the step reads " + "\u00f1" * 2048, "SC-1", "run-state"))
     run_dir = open_run(document, str(tmp_path / "over-stream"))
     built = pr_body.build_pr_body(bundle(run_dir))
     assert isinstance(built, pr_body.Pass), "T65: the over stream was refused: " + repr(built)
     text = built.value.text
-    guards = section_of(text, "guards")
-    assert pr_body.ELIDED_STREAM in guards, (
-        "T65: the stream inside the guards section is not marked"
+    change = section_of(text, "What this change does")
+    assert pr_body.ELIDED_STREAM in change, (
+        "T65: the stream inside the change section is not marked"
     )
-    BUDGETS = {
-        "header": 1024,
-        "baseline": 1024,
-        "guards": 8192,
-        "check": 8192,
-        "reviews": 6144,
-        "pending": 2048,
-        "repairs": 4096,
-        "decisions": 12288,
-        "final": 4096,
-        "verdict": 1024,
-    }
+    BUDGETS = {"steps": 8192, "criteria": 8192, "findings": 4096, "verdict": 1024}
     assert dict(pr_body.SECTION_BUDGETS) == BUDGETS, (
         "T65: the documented budgets are " + repr(dict(pr_body.SECTION_BUDGETS))
     )
     assert sum(BUDGETS.values()) < pr_body.PR_BODY_MAX_BYTES, (
-        "T65: the ten budgets sum to " + str(sum(BUDGETS.values()))
+        "T65: the budgets sum to " + str(sum(BUDGETS.values()))
     )
-    blocks = [("header", text.split("\n\n## ", 1)[0])] + [
-        (name, section_of(text, title))
-        for title, name in (
-            ("baseline", "baseline"),
-            ("guards", "guards"),
-            ("objective check", "check"),
-            ("review rounds", "reviews"),
-            ("repairs", "repairs"),
-            ("decisions", "decisions"),
-            ("final verification", "final"),
-            ("verdict", "verdict"),
-        )
-    ]
+    blocks = (
+        ("steps", change),
+        ("criteria", section_of(text, "Success criteria")),
+        ("verdict", section_of(text, "Verdict")),
+    )
     for name, block in blocks:
         assert len(block.encode("utf-8")) <= BUDGETS[name], (
             "T65: the " + name + " section is " + str(len(block.encode("utf-8")))
@@ -556,10 +498,9 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     assert len(text.encode("utf-8")) <= pr_body.PR_BODY_MAX_BYTES, (
         "T65: the body is " + str(len(text.encode("utf-8")))
     )
-    assert "verdict: verified" in text, "T65: the cut lost the verdict"
-    huge = ledger()
-    huge["receipts"] = huge["receipts"] + [copy_document(huge["receipts"][22]) for _ in range(130)]
-    run_dir = open_run(huge, str(tmp_path / "huge"))
+    assert "The run verified the change" in text, "T65: the cut lost the verdict"
+    greedy = ledger_of_steps(*[("a" * 3000, "SC-1", "S1")] * 20)
+    run_dir = open_run(greedy, str(tmp_path / "huge"))
     try:
         pr_body.SECTION_BUDGETS["verdict"] = 1
         assert False, "T65: the budget table accepts an assignment"
@@ -575,70 +516,71 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     )
 
 
-def test_a_long_list_declares_what_it_elides_and_keeps_the_full_hash(run, tmp_path):
-    """atelier pr body T66: a long list declares what it elides and keeps the full hash"""
-    document = ledger()
-    document["receipts"] = document["receipts"] + [copy_document(document["receipts"][22]) for _ in range(40)]
+def test_a_long_list_declares_what_it_elides(run, tmp_path):
+    """atelier pr body T66: a long list declares what it elides"""
+    document = ledger_of_steps(
+        *[
+            ("run the step " + str(number) + " " + "a" * 300, "SC-1", "S1")
+            for number in range(1, 41)
+        ]
+    )
     run_dir = open_run(document, str(tmp_path / "long-list"))
     built = pr_body.build_pr_body(bundle(run_dir))
     assert isinstance(built, pr_body.Pass), "T66: the long ledger was refused: " + repr(built)
     text = built.value.text
-    block = section_of(text, "decisions")
-    assert len(block.encode("utf-8")) <= 12288, (
-        "T66: the decisions section is " + str(len(block.encode("utf-8")))
+    block = section_of(text, "What this change does")
+    assert len(block.encode("utf-8")) <= 8192, (
+        "T66: the change section is " + str(len(block.encode("utf-8")))
     )
     assert " item(s) elided]\u2026" in block, "T66: the elided list names no count"
     assert " 1 item(s) elided]\u2026" not in block, "T66: the elided list names a count of one"
-    rows = [row for row in block.split("\n\n", 1)[1].split("\n") if row.startswith("decision ")]
+    rows = [row for row in block.split("\n") if row.startswith("- step ")]
     assert len(rows) >= 2, "T66: the elided list keeps " + str(len(rows)) + " row(s)"
-    assert rows[0] == "decision 1 (operation-decide, revision 8):", (
-        "T66: the elided list starts with " + repr(rows[0])
+    assert rows[0].startswith("- step 1: run the step 1 "), (
+        "T66: the elided list starts with " + repr(rows[0][:60])
     )
-    assert rows[-1] == "decision 43 (operation-decide, revision 23):", (
-        "T66: the elided list ends with " + repr(rows[-1])
+    assert rows[-1].startswith("- step 40: run the step 40 "), (
+        "T66: the elided list ends with " + repr(rows[-1][:60])
     )
     kept = len(rows)
-    total = 3 + 40
+    total = 40
     marker = "\u2026[" + str(total - kept) + " item(s) elided]\u2026"
     assert 0 < total - kept < total, (
         "T66: the section elides " + str(total - kept) + " row(s) of " + str(total)
     )
     assert marker in block, "T66: the elision marker is " + repr(marker)
     assert block.index(rows[0]) < block.index(marker) < block.index(rows[-1]), (
-        "T66: the elision marker is not between the first and the last decision row"
+        "T66: the elision marker is not between the first and the last step row"
     )
     elided = [row for row in block.split("\n") if " item(s) elided]\u2026" in row]
     assert elided == [marker], "T66: the elision marker is " + repr(elided)
     assert "items=" + str(total) in block, "T66: the section does not declare items=" + str(total)
+    assert "sectionSha256" not in text, "T66: the cut carries a hash"
     complete = pr_body.build_pr_body(
-        bundle(run_dir), budgets={**pr_body.SECTION_BUDGETS, "decisions": 10 ** 7}
+        bundle(run_dir), budgets={**pr_body.SECTION_BUDGETS, "steps": 10 ** 7}
     )
-    whole = section_of(complete.value.text, "decisions")
-    digest = hashlib.sha256(whole.encode("utf-8")).hexdigest()
-    assert "sectionSha256=" + digest in block, (
-        "T66: the section hash is not the hash of the complete section"
-    )
+    whole = section_of(complete.value.text, "What this change does")
+    assert " item(s) elided]" not in whole, "T66: the complete section elides a row"
     assert built.value.evidenceSha256 == complete.value.evidenceSha256, (
         "T66: the elision moved the evidence hash"
     )
     small = pr_body.build_pr_body(bundle(open_run(ledger(), str(tmp_path / "small"))))
     assert isinstance(small, pr_body.Pass), "T66: the small fixture was refused: " + repr(small)
-    assert section_of(small.value.text, "guards").count("receipt ") == 4, (
-        "T66: the small fixture loses a guard"
+    assert section_of(small.value.text, "What this change does").count("- step ") == 2, (
+        "T66: the small fixture loses a step"
     )
 
     unit = pr_body.Section("demo", "## demo", ("A" * 3000, "B" * 3000, "Z"))
     cutted = pr_body.cut_section(unit, 3500)
-    lines = cutted.split("\n")
-    assert len(lines) == 7, "T66: the unit cut holds " + str(len(lines)) + " line(s)"
-    assert lines[0] == "## demo" and lines[1] == "", "T66: the unit cut starts " + repr(lines[:2])
-    assert lines[2] == "A" * 3000, "T66: the unit cut lost its first item"
-    assert lines[3] == "\u2026[1 item(s) elided]\u2026", "T66: the unit marker is " + repr(lines[3])
-    assert lines[4] == "Z", "T66: the unit cut lost its final item"
-    assert lines[5] == "items=3", "T66: the unit cut declares " + repr(lines[5])
-    unit_digest = hashlib.sha256(pr_body.render_section(unit).encode("utf-8")).hexdigest()
-    assert lines[6] == "sectionSha256=" + unit_digest, "T66: the unit hash is " + repr(lines[6])
-    assert len(cutted.encode("utf-8")) == 3123, (
+    assert cutted.split("\n") == [
+        "## demo",
+        "",
+        "A" * 3000,
+        "\u2026[1 item(s) elided]\u2026",
+        "Z",
+        "items=3",
+    ], "T66: the unit cut is " + repr(cutted[-80:])
+    assert len(cutted.encode("utf-8")) <= 3500, (
         "T66: the unit cut is " + str(len(cutted.encode("utf-8"))) + " bytes"
     )
     assert "\u2026[2 item(s) elided]\u2026" not in cutted, (
@@ -646,65 +588,44 @@ def test_a_long_list_declares_what_it_elides_and_keeps_the_full_hash(run, tmp_pa
     )
 
 
-def test_secrets_and_paths_neither_escape_nor_break_markdown_even_in_the_elided_part(run, tmp_path):
+def test_secrets_and_paths_neither_escape_nor_break_markdown(run, tmp_path):
     """atelier pr body T67: secrets and paths neither escape nor break Markdown, even in the elided part"""
     key = "sk-" + "k" * 24
     posix = "/" + "home" + "/" + "operator" + "/notes.txt"
     windows = "C" + ":" + chr(92) + "Users" + chr(92) + "operator"
     backticks = "``` and `` and ` in one line"
     detail = (
-        "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0\nstdout:\nthe credential at the end: "
-        + key
-        + "\n"
-        + posix
-        + "\n"
-        + windows
-        + "\n"
-        + backticks
-        + "\nstderr:\nnone"
+        "the credential at the end: " + key + " " + posix + " " + windows + " " + backticks
     )
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = detail
+    document = ledger_of_steps((detail, "SC-1", "run-state"))
     run_dir = open_run(document, str(tmp_path / "sanitized"))
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, "T67: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
     for escaped in (key, posix, windows, "operator"):
         assert escaped not in text, "T67: the body carries " + repr(escaped)
-    assert "[redacted:credential]" in text, "T67: the credential is not redacted"
-    assert "[redacted:absolute-path]" in text, "T67: the absolute path is not redacted"
-    assert "````" in text, "T67: no fence grows past the three backticks of the content"
+    assert "redacted:credential" in text, "T67: the credential is not redacted"
+    assert "redacted:absolute-path" in text, "T67: the absolute path is not redacted"
+    assert "```" not in text, "T67: an unescaped fence reaches the body"
+    assert chr(92) + "`" in text, "T67: the backtick of the row is not escaped"
     assert pr_body.residue_of(text) is None, (
         "T67: the body still carries a residue: " + repr(pr_body.residue_of(text))
     )
-    long_stream = "\u00f1" * 2048 + "\n" + detail
-    credential_late = ledger()
-    credential_late["receipts"][14]["guard"]["checks"][2]["detail"] = long_stream
-    late = pr_body.build_pr_body(bundle(open_run(credential_late, str(tmp_path / "late"))))
+    long_stream = "\u00f1" * 2048 + " " + detail
+    document = ledger_of_steps((long_stream, "SC-1", "run-state"))
+    late = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "late"))))
     assert isinstance(late, pr_body.Pass), "T67: the long stream was refused: " + repr(late)
     assert key not in late.value.text, "T67: the credential of the elided stream escaped"
-    assert "[redacted:credential]" in late.value.text, (
+    assert "redacted:credential" in late.value.text, (
         "T67: the credential of the elided stream was cut away"
     )
-    straddling = ledger()
-    straddling["receipts"][14]["guard"]["checks"][2]["detail"] = (
-        "a" * 1510 + " sk-" + "k" * 1600 + "\n" + "b" * 8
-    )
-    built = pr_body.build_pr_body(bundle(open_run(straddling, str(tmp_path / "straddling"))))
+    straddling = "a" * 1510 + " sk-" + "k" * 1600
+    document = ledger_of_steps((straddling, "SC-1", "run-state"))
+    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "straddling"))))
     assert isinstance(built, pr_body.Pass), "T67: the straddling credential was refused: " + repr(built)
-    assert section_of(built.value.text, "guards").count("[redacted:credential]") == 1, (
-        "T67: the guards section reports "
-        + repr(section_of(built.value.text, "guards").count("[redacted:credential]"))
-        + " redaction(s) of the straddling credential"
-    )
-    assert section_of(built.value.text, "objective check").count("[redacted:credential]") == 1, (
-        "T67: the objective check reports "
-        + repr(section_of(built.value.text, "objective check").count("[redacted:credential]"))
-        + " redaction(s) of the straddling credential"
-    )
-    assert built.value.text.count("[redacted:credential]") == 2, (
+    assert built.value.text.count("redacted:credential") == 1, (
         "T67: the straddling credential is projected "
-        + repr(built.value.text.count("[redacted:credential]"))
+        + repr(built.value.text.count("redacted:credential"))
         + " time(s)"
     )
     assert "sk-" + "kkkk" not in built.value.text, (
@@ -715,8 +636,7 @@ def test_secrets_and_paths_neither_escape_nor_break_markdown_even_in_the_elided_
         "T67: the straddling body carries a residue: " + repr(pr_body.residue_of(built.value.text))
     )
     short = "ghp_" + "b" * 6
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = detail + "\n" + short
+    document = ledger_of_steps(("the check read " + short, "SC-1", "run-state"))
     run_dir = open_run(document, str(tmp_path / "residue"))
     built = pr_body.build_pr_body(bundle(run_dir))
     assert isinstance(built, pr_body.Failure), "T67: a residue was published"
@@ -734,6 +654,7 @@ def test_secrets_and_paths_neither_escape_nor_break_markdown_even_in_the_elided_
 
 def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_path):
     """atelier pr body T68: the projection skips rejected receipts and foreign decisions"""
+    golden = read_bytes(os.path.join(FIXTURE, "body.md"))
     document = ledger()
     rejected = copy_document(document["receipts"][20])
     rejected["revision"] = 21
@@ -743,15 +664,8 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     document["receipts"][20]["revision"] = 22
     document["receipts"] = document["receipts"][:20] + [rejected] + document["receipts"][20:]
     text = body_of(open_run(document, str(tmp_path / "verification")), "T68")
-    final = section_of(text, "final verification")
-    assert "verification receipt: 22, outcome: advanced" in final, (
-        "T68: the final verification is " + repr(final)
-    )
-    assert "verification guard: passed (verification)" in final, (
-        "T68: the final verification guard is " + repr(final)
-    )
-    assert "OBJECTIVE_RECHECK_FAILED" not in text, "T68: the body carries a rejected verification code"
-    assert "verification receipt: 21" not in text, "T68: the body names the rejected verification"
+    assert text.encode("utf-8") == golden, "T68: a rejected receipt moved the body"
+    assert "OBJECTIVE_RECHECK_FAILED" not in text, "T68: the body carries a rejected code"
 
     document = ledger()
     failed_baseline = copy_document(document["receipts"][2])
@@ -762,11 +676,7 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     document["receipts"][2]["revision"] = 4
     document["receipts"] = document["receipts"][:2] + [failed_baseline] + document["receipts"][2:]
     text = body_of(open_run(document, str(tmp_path / "baseline")), "T68")
-    baseline = section_of(text, "baseline")
-    assert "baseline receipt: 4, outcome: advanced" in baseline, "T68: the baseline is " + repr(baseline)
-    assert "baseline guard: passed (baseline)" in baseline, (
-        "T68: the baseline guard is " + repr(baseline)
-    )
+    assert text.encode("utf-8") == golden, "T68: a failed baseline moved the body"
     assert "BASELINE_FAILED" not in text, "T68: the body carries a failed baseline code"
 
     document = ledger()
@@ -775,13 +685,7 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     later["revision"] = 31
     document["receipts"] = document["receipts"] + [later]
     text = body_of(open_run(document, str(tmp_path / "superseded")), "T68")
-    final = section_of(text, "final verification")
-    assert "verification receipt: 31, outcome: advanced" in final, (
-        "T68: the superseding verification is " + repr(final)
-    )
-    assert "verification receipt: 21" not in text, (
-        "T68: the body names the superseded verification"
-    )
+    assert text.encode("utf-8") == golden, "T68: a superseding verification moved the body"
 
     approval = "a" * 64
     document = ledger()
@@ -797,15 +701,8 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     human["operation"] = None
     document["receipts"] = document["receipts"] + [human]
     text = body_of(open_run(document, str(tmp_path / "human")), "T68")
-    decisions = section_of(text, "decisions")
-    rows = [row for row in decisions.split("\n") if row.startswith("decision ")]
-    assert len(rows) == 3, "T68: the decisions section holds " + str(len(rows)) + " rows"
-    assert "decision-human" not in decisions, "T68: a human decision is projected as a seat decision"
-    assert "source: human" not in decisions, "T68: a human record reaches the decisions section"
-    assert approval not in decisions, "T68: the approval hash reaches the decisions section"
-    assert "probabilities none" not in decisions, (
-        "T68: a human label carries fabricated probabilities"
-    )
+    assert text.encode("utf-8") == golden, "T68: a human decision moved the body"
+    assert approval not in text, "T68: the approval hash reaches the body"
 
     recommendation = "b" * 64
     document = ledger()
@@ -823,14 +720,8 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     analyst["operation"] = None
     document["receipts"] = document["receipts"] + [analyst]
     text = body_of(open_run(document, str(tmp_path / "analyst")), "T68")
-    decisions = section_of(text, "decisions")
-    rows = [row for row in decisions.split("\n") if row.startswith("decision ")]
-    assert len(rows) == 3, "T68: the decisions section holds " + str(len(rows)) + " rows"
-    assert "decision-analyst" not in decisions, (
-        "T68: an analyst decision is projected as a seat decision"
-    )
-    assert "source: analyst" not in decisions, "T68: an analyst record reaches the decisions section"
-    assert recommendation not in decisions, "T68: the analyst hash reaches the decisions section"
+    assert text.encode("utf-8") == golden, "T68: an analyst record moved the body"
+    assert recommendation not in text, "T68: the analyst hash reaches the body"
 
     document = ledger()
     seat = copy_document(document["receipts"][16])
@@ -840,50 +731,7 @@ def test_the_projection_skips_rejected_receipts_and_foreign_decisions(run, tmp_p
     seat["operation"] = None
     document["receipts"] = document["receipts"] + [seat]
     text = body_of(open_run(document, str(tmp_path / "seat")), "T68")
-    decisions = section_of(text, "decisions")
-    rows = [row for row in decisions.split("\n") if row.startswith("decision ")]
-    assert len(rows) == 4, "T68: the decisions section holds " + str(len(rows)) + " rows"
-    assert "decision 4 (plan-decide, revision 29):" in decisions, (
-        "T68: the plan decision of the seat is " + repr(rows[-1:])
-    )
-
-
-def test_the_extra_analyst_round_receipt_reaches_the_guards_section_with_its_code(
-    run, tmp_path
-):
-    """atelier pr body T257: the guards section renders the receipt of the extra analyst round with its code and the decisions section no row"""
-    recommendation = "c" * 64
-    document = ledger()
-    analyst = copy_document(document["receipts"][5])
-    analyst["requestId"] = "R-28"
-    analyst["revision"] = 27
-    analyst["requested"] = "decision-analyst"
-    analyst["outcome"] = "rejected"
-    analyst["code"] = "ANALYST_ROUND_PENDING"
-    analyst["operation"] = {
-        "operationId": "C-2",
-        "kind": "commit",
-        "status": "uncertain",
-        "detail": "the extra analyst round answers the operation",
-    }
-    analyst["decision"] = {
-        "source": "analyst",
-        "labels": {"C-2": "uncertain"},
-        "recommendationSha256": recommendation,
-    }
-    document["receipts"] = document["receipts"] + [analyst]
-    text = body_of(open_run(document, str(tmp_path / "analyst-round")), "T257")
-    guards = section_of(text, "guards")
-    assert "receipt 27: decision-analyst" in guards, (
-        "T257: the guards section omits the analyst round: " + repr(guards)
-    )
-    assert "code ANALYST\\_ROUND\\_PENDING" in guards, (
-        "T257: the guards section omits the code of the analyst round: " + repr(guards)
-    )
-    decisions = section_of(text, "decisions")
-    assert "decision-analyst" not in decisions, (
-        "T257: an analyst round is projected as a seat decision: " + repr(decisions)
-    )
+    assert text.encode("utf-8") == golden, "T68: a seat decision moved the body"
 
 
 def test_the_ledger_and_artifact_invariants_of_a_verified_run_are_refused(run, tmp_path):
@@ -968,24 +816,21 @@ def test_the_ledger_and_artifact_invariants_of_a_verified_run_are_refused(run, t
         refused(ledger(), "STORE_INCONSISTENT", label, artifacts)
 
 
-def test_the_guards_section_leaves_the_open_pr_authorization_out(run, tmp_path):
-    """atelier pr body T70: the guards section leaves the open-pr authorization out"""
+def test_the_open_pr_authorization_never_moves_the_body(run, tmp_path):
+    """atelier pr body T70: the open-pr authorization never moves the body"""
     golden = read_bytes(os.path.join(FIXTURE, "body.md"))
 
-    def guards_of(document, base):
+    def body_of_document(document, base):
         built = pr_body.build_pr_body(bundle(open_run(document, base)))
         assert isinstance(built, pr_body.Pass), "T70: the ledger was refused: " + repr(built)
-        return built.value.text, section_of(built.value.text, "guards")
+        return built.value.text
 
-    text, guards = guards_of(ledger(), str(tmp_path / "guarded"))
+    text = body_of_document(ledger(), str(tmp_path / "guarded"))
     assert text.encode("utf-8") == golden, "T70: the guarded fixture is not the golden body"
-    assert guards.count("receipt ") == 4, (
-        "T70: the guards section holds " + str(guards.count("receipt ")) + " receipt(s)"
-    )
-    assert "receipt 24" not in guards, "T70: the guards section projects receipt 24"
-    assert "receipt 25" not in guards, "T70: the guards section projects receipt 25"
-    assert "the approved body was read" not in guards, (
-        "T70: the guards section projects the body check of the open-pr authorization"
+    assert "receipt 24" not in text, "T70: the body projects receipt 24"
+    assert "receipt 25" not in text, "T70: the body projects receipt 25"
+    assert "the approved body was read" not in text, (
+        "T70: the body projects the body check of the open-pr authorization"
     )
 
     failed = ledger()
@@ -994,123 +839,40 @@ def test_the_guards_section_leaves_the_open_pr_authorization_out(run, tmp_path):
     failed["receipts"][24]["guard"]["checks"][6]["detail"] = (
         "TOOL_REFUSED: the approved body is not readable"
     )
-    text, guards = guards_of(failed, str(tmp_path / "failed-open-pr"))
+    text = body_of_document(failed, str(tmp_path / "failed-open-pr"))
     assert text.encode("utf-8") == golden, "T70: a failed open-pr guard moved the body"
-    assert guards.count("receipt ") == 4, "T70: a failed open-pr guard is projected"
 
 
-def test_the_objective_check_and_the_repairs_select_the_advancing_receipt(run, tmp_path):
-    """atelier pr body T71: the objective check and the repairs select the advancing receipt"""
-    golden = read_bytes(os.path.join(FIXTURE, "body.md"))
-
-    def body_of_document(document, base):
-        built = pr_body.build_pr_body(bundle(open_run(document, base)))
-        assert isinstance(built, pr_body.Pass), "T71: the ledger was refused: " + repr(built)
-        return built.value.text
-
-    document = ledger()
-    stray = copy_document(document["receipts"][14])
-    stray["requestId"] = "R-27"
-    stray["revision"] = 27
-    stray["requested"] = "guard"
-    stray["outcome"] = "rejected"
-    stray["code"] = "INVALID_TRANSITION"
-    stray["guard"] = None
-    document["receipts"] = document["receipts"] + [stray]
-    text = body_of_document(document, str(tmp_path / "stray-guard"))
-    assert text.encode("utf-8") == golden, "T71: a rejected guard receipt moved the body"
-    objective = section_of(text, "objective check")
-    assert "outcome: passed" in objective, "T71: the objective check is " + repr(objective)
-    assert "python3 -m pytest tests/atelier/test_pr_body.py -q finished with exit 0" in objective, (
-        "T71: the objective check lost its recorded output: " + repr(objective)
-    )
-
-    document = ledger()
-    extra = copy_document(document["receipts"][11])
-    extra["requestId"] = "R-27"
-    extra["revision"] = 27
-    extra["outcome"] = "rejected"
-    extra["code"] = "INVALID_TRANSITION"
-    document["receipts"] = document["receipts"] + [extra]
-    repairs = section_of(body_of_document(document, str(tmp_path / "extra-repair-open")), "repairs")
-    assert "direct fix: none (0)" in repairs, "T71: the repairs section is " + repr(repairs)
-    assert "repair 1 opened: revision 12" in repairs, "T71: the repairs section is " + repr(repairs)
-    assert "revision 27" not in repairs, "T71: a rejected repair-open receipt is " + repr(repairs)
-
-    document = ledger()
-    rejected = copy_document(document["receipts"][12])
-    rejected["requestId"] = "R-12X"
-    rejected["outcome"] = "rejected"
-    rejected["code"] = "INVALID_TRANSITION"
-    document["receipts"] = document["receipts"][:12] + [rejected] + document["receipts"][12:]
-    for entry in document["receipts"][13:]:
-        entry["revision"] = entry["revision"] + 1
-    repairs = section_of(body_of_document(document, str(tmp_path / "rejected-start")), "repairs")
-    assert "repair 1 started: revision 14" in repairs, (
-        "T71: the repairs section is " + repr(repairs)
-    )
-    assert "revision 13" not in repairs, "T71: a rejected repair-start receipt is " + repr(repairs)
-
-
-def test_a_step_seam_that_opens_a_markdown_block_is_escaped(run, tmp_path):
-    """atelier pr body T72: a step seam that opens a Markdown block is escaped"""
-    for index, seam in enumerate(("- dash", "# hash", "+ plus", "> quote")):
-        document = ledger()
-        document["approvedPlanText"] = plan_with_seams(seam, "S2")
-        text = body_of(open_run(document, str(tmp_path / ("seam-" + str(index)))), "T72")
-        assert "step 1: seam " + chr(92) + seam in text, (
-            "T72: the step seam " + repr(seam) + " is not escaped"
+def test_a_step_action_that_opens_a_markdown_block_is_escaped(run, tmp_path):
+    """atelier pr body T72: a step action that opens a Markdown block is escaped"""
+    for index, action in enumerate(("- dash", "# hash", "+ plus", "> quote")):
+        document = ledger_of_steps((action, "SC-1", "S1"), ("do the next step", "SC-2", "S2"))
+        text = body_of(open_run(document, str(tmp_path / ("action-" + str(index)))), "T72")
+        assert "- step 1: " + chr(92) + action + " \u2014 covers SC-1" in text, (
+            "T72: the step action " + repr(action) + " is not escaped"
         )
-        assert not any(row.startswith(seam) for row in text.split("\n")), (
-            "T72: a body line begins with the raw seam " + repr(seam)
+        assert not any(row.startswith(action) for row in text.split("\n")), (
+            "T72: a body line begins with the raw action " + repr(action)
         )
 
 
-def test_a_seat_decision_names_the_endpoint_model_and_invents_none(run, tmp_path):
-    """atelier pr body T73: a seat decision names the endpoint model and invents none"""
-    document = ledger()
-    document["receipts"][16]["decision"]["source"] = "endpoint"
-    document["receipts"][16]["decision"]["model"] = None
-    decisions = section_of(
-        body_of(open_run(document, str(tmp_path / "no-model")), "T73"), "decisions"
+def test_a_step_section_over_its_budget_is_cut_inside_the_budget(run, tmp_path):
+    """atelier pr body T74: a step section over its budget is cut inside the budget"""
+    document = ledger_of_steps(
+        *[
+            ("do the step " + str(number) + " " + "a" * 2000, "SC-1", "S1")
+            for number in range(1, 9)
+        ]
     )
-    assert "model: not recorded (endpoint)" in decisions, (
-        "T73: an endpoint decision with no model prints " + repr(decisions)
+    text = body_of(open_run(document, str(tmp_path / "long-steps")), "T74")
+    change = section_of(text, "What this change does")
+    assert len(change.encode("utf-8")) <= 8192, (
+        "T74: the change section is " + str(len(change.encode("utf-8"))) + " bytes"
     )
-    assert decisions.count("model: not recorded (response-file)") == 2, (
-        "T73: the saved responses report "
-        + repr(decisions.count("model: not recorded (response-file)"))
-    )
-
-    document = ledger()
-    document["receipts"][16]["decision"]["source"] = "endpoint"
-    document["receipts"][16]["decision"]["model"] = ""
-    decisions = section_of(
-        body_of(open_run(document, str(tmp_path / "empty-model")), "T73"), "decisions"
-    )
-    assert "model: not recorded (endpoint)" in decisions, (
-        "T73: an empty endpoint model prints " + repr(decisions)
-    )
-    assert decisions.count("model: not recorded (response-file)") == 2, (
-        "T73: the saved responses of the empty model report "
-        + repr(decisions.count("model: not recorded (response-file)"))
-    )
-
-
-def test_a_run_title_over_the_header_budget_is_cut_inside_the_budget(run, tmp_path):
-    """atelier pr body T74: a run title over the header budget is cut inside the budget"""
-    document = ledger()
-    document["runId"] = "R" * 1100
-    text = body_of(open_run(document, str(tmp_path / "long-title")), "T74")
-    header = text.split("\n\n## baseline", 1)[0]
-    assert len(header.encode("utf-8")) <= 1024, (
-        "T74: the header section is " + str(len(header.encode("utf-8"))) + " bytes"
-    )
-    assert "items=7" in header, "T74: the header does not declare items=7"
-    assert "7 item(s) elided]\u2026" in header, "T74: the header does not elide its seven items"
-    assert pr_body.ELIDED_STREAM in header, "T74: the header title carries no elision mark"
-    assert "sectionSha256=" in header, "T74: the header carries no section hash"
-    assert "## baseline" in text, "T74: the cut lost the baseline section"
+    assert "items=8" in change, "T74: the change section does not declare items=8"
+    assert " item(s) elided]\u2026" in change, "T74: the change section elides no row"
+    assert "- step 8: do the step 8 " in change, "T74: the cut lost its final row"
+    assert "## Verdict" in text, "T74: the cut lost the verdict section"
 
 
 def test_the_body_target_is_the_sealed_open_pr_body_file_and_nothing_else(run, tmp_path):
@@ -1161,29 +923,26 @@ def test_a_ledger_whose_sealed_request_carries_no_step_renders_instead_of_raisin
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "no-step"))))
     assert isinstance(built, pr_body.Pass), "T76: the ledger was refused: " + repr(built)
     text = built.value.text
-    header = text.split("\n\n## baseline", 1)[0]
-    assert "sealed steps: 0" in header, "T76: the header carries " + repr(header)
-    assert "plan area scope: none" in header, "T76: the header carries " + repr(header)
-    objective = section_of(text, "objective check")
-    assert "timeoutMs: None" in objective, "T76: the objective check carries " + repr(objective)
+    assert "## What this change does" in text, "T76: the body carries " + repr(text)
+    assert "- step " not in text, "T76: the body names a step the ledger does not carry"
+    assert "## Verdict" in text, "T76: the body carries " + repr(text)
 
 
 def test_credential_and_residue_patterns_keep_ordinary_words_whole(run, tmp_path):
     """atelier pr body T77: credential and residue patterns keep ordinary words whole"""
-    document = ledger()
     compound = "-".join(("task", "management", "workflow"))
-    document["approvedPlanText"] = plan_with_seams("the task-list renders", compound)
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = "the check leaves the bearer token alone"
+    document = ledger_of_steps(
+        ("the task-list renders", "SC-1", "S1"),
+        ("the " + compound + " runs", "SC-2", "S2"),
+        ("the check leaves the bearer token alone", "SC-3", "S3"),
+    )
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "ordinary-words"))))
     assert isinstance(built, pr_body.Pass), "T77: an ordinary word was refused: " + repr(built)
     text = built.value.text
-    header = text.split("\n\n## baseline", 1)[0]
-    assert "step 1: seam the task-list renders" in header, "T77: the header carries " + repr(header)
-    assert "step 2: seam " + compound in header, "T77: the header carries " + repr(header)
-    assert "the check leaves the bearer token alone" in text, (
-        "T77: the body carries " + repr(section_of(text, "guards"))
-    )
-    assert "[redacted:credential]" not in text, "T77: an ordinary word was redacted: " + repr(text)
+    assert "- step 1: the task-list renders" in text, "T77: the body carries " + repr(text)
+    assert "- step 2: the " + compound + " runs" in text, "T77: the body carries " + repr(text)
+    assert "the check leaves the bearer token alone" in text, "T77: the body carries " + repr(text)
+    assert "redacted:credential" not in text, "T77: an ordinary word was redacted: " + repr(text)
     assert pr_body.residue_of(text) is None, (
         "T77: the body carries a residue: " + repr(pr_body.residue_of(text))
     )
@@ -1259,8 +1018,8 @@ def test_the_draft_pull_request_publishes_the_body_path_the_projection_reported(
     ), "T78: the tool was called with " + repr(creates[0])
 
 
-def test_a_body_written_for_an_earlier_ledger_never_reaches_gh(run, tmp_path, monkeypatch):
-    """atelier pr body T79: a body written for an earlier ledger never reaches gh"""
+def test_a_body_that_is_not_the_projection_never_reaches_gh(run, tmp_path, monkeypatch):
+    """atelier pr body T79: a body that is not the projection never reaches gh"""
     operation_environment(monkeypatch)
     base = str(tmp_path / "stale")
     push, pull = published_operations()
@@ -1270,14 +1029,9 @@ def test_a_body_written_for_an_earlier_ledger_never_reaches_gh(run, tmp_path, mo
     assert status == 0, (
         "T79: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    assert os.path.exists(os.path.join(ctx["run"], "pr-body.md")), "T79: pr-body wrote no body"
-    stale = os.path.join(ctx["repo"], "src", "stale.txt")
-    write_text(stale, "a change the ledger records\n")
-    status, output, error = change(run, ctx["run"], "complete", request_id="W-9")
-    assert status == 1, (
-        "T79: completing a dirty tree exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    os.remove(stale)
+    body_path = os.path.join(ctx["run"], "pr-body.md")
+    assert os.path.exists(body_path), "T79: pr-body wrote no body"
+    write_text(body_path, "the body a model wrote\n")
     status, output, error = open_document_operation(run, ctx, pull, "stale.json")
     assert status == 1, "T79: the stale body exited " + str(status) + ": " + repr(output)
     assert receipt_code_of(output) == "WORKSPACE_MISMATCH", (
@@ -1313,7 +1067,9 @@ def test_the_exact_body_limit_is_admitted_and_one_byte_more_refused(run, tmp_pat
     items = read_bytes(os.path.join(FIXTURE, "items.json"))
     huge = {name: 10 ** 7 for name in pr_body.SECTION_BUDGETS}
 
-    def built_of(document):
+    def built_of(count, last):
+        rows = [("a" * 3000, "SC-1", "S1")] * count + [("a" * last, "SC-1", "S1")]
+        document = ledger_of_steps(*rows)
         return pr_body.build_pr_body(
             pr_body.EvidenceBundle(document, {document["review"]["itemsSha256"]: items}),
             budgets=huge,
@@ -1322,19 +1078,15 @@ def test_the_exact_body_limit_is_admitted_and_one_byte_more_refused(run, tmp_pat
     assert pr_body.PR_BODY_MAX_BYTES == 49152, (
         "T81: the documented limit is " + repr(pr_body.PR_BODY_MAX_BYTES)
     )
-    document = ledger()
-    document["receipts"] = document["receipts"] + [
-        copy_document(document["receipts"][14]) for _ in range(70)
-    ]
-    built = built_of(document)
-    assert isinstance(built, pr_body.Pass), "T81: the long ledger was refused: " + repr(built)
-    size = len(built.value.text.encode("utf-8"))
-    while size < 46200:
-        document["receipts"] = document["receipts"] + [copy_document(document["receipts"][14])]
-        built = built_of(document)
-        size = len(built.value.text.encode("utf-8"))
-    document["runId"] = "R" * (len(document["runId"]) + pr_body.PR_BODY_MAX_BYTES - size)
-    exact = built_of(document)
+    count = 0
+    while not isinstance(built_of(count + 1, 1), pr_body.Failure):
+        count += 1
+    base = len(built_of(count, 1).value.text.encode("utf-8"))
+    length = 1 + pr_body.PR_BODY_MAX_BYTES - base
+    assert 1 <= length <= pr_body.PR_STREAM_MAX_BYTES, (
+        "T81: the last row measures " + str(length) + " byte(s)"
+    )
+    exact = built_of(count, length)
     assert isinstance(exact, pr_body.Pass), (
         "T81: the body of exactly 49152 bytes was refused: " + repr(exact)
     )
@@ -1342,13 +1094,12 @@ def test_the_exact_body_limit_is_admitted_and_one_byte_more_refused(run, tmp_pat
         "T81: the body of exactly 49152 bytes is "
         + str(len(exact.value.text.encode("utf-8")))
     )
-    document["runId"] = document["runId"] + "R"
-    over = built_of(document)
+    over = built_of(count, length + 1)
     assert isinstance(over, pr_body.Failure), (
         "T81: a body of 49153 bytes was rendered: " + repr(over)
     )
     assert over.code == "EVIDENCE_TOO_LARGE", (
-        "T81: a body of 49153 bytes reports " + repr(over)
+        "T81: a body of 49153 bytes reports " + repr(over.code)
     )
 
 
@@ -1356,94 +1107,55 @@ def test_the_elision_marks_are_pinned_as_literals(run, tmp_path):
     """atelier pr body T82: the elision marks are pinned as literals"""
     cut = pr_body.cut_stream("\u00f1" * 1536 + "a")
     assert "\u2026[elided]\u2026" in cut, "T82: the cut carries " + repr(cut)
-    document = ledger()
-    document["runId"] = "R" * 1100
+    document = ledger_of_steps(
+        *[
+            ("run the step " + str(number) + " " + "a" * 3100, "SC-1", "S1")
+            for number in range(1, 9)
+        ]
+    )
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "elision"))))
     assert isinstance(built, pr_body.Pass), "T82: the ledger was refused: " + repr(built)
-    header = built.value.text.split("\n\n## baseline", 1)[0]
-    assert "\u2026[elided]\u2026" in header, "T82: the header carries " + repr(header)
-    assert "\u2026[7 item(s) elided]\u2026" in header, "T82: the header carries " + repr(header)
+    change = section_of(built.value.text, "What this change does")
+    assert "\u2026[elided]\u2026" in change, "T82: the change section carries " + repr(change[:200])
+    rows = [row for row in change.split("\n") if row.startswith("- step ")]
+    markers = [row for row in change.split("\n") if row.startswith("\u2026[")]
+    assert markers == ["\u2026[" + str(8 - len(rows)) + " item(s) elided]\u2026"], (
+        "T82: the change section carries " + repr(markers)
+    )
 
 
 def test_api_key_password_and_email_shapes_are_redacted(run, tmp_path):
     """atelier pr body T83: api key, password and email shapes are redacted"""
     secret = "pass" + "word=hunter2"
     email = "ops" + "@" + "example.com"
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = (
-        "the check read\n" + secret + " and " + email
+    document = ledger_of_steps(
+        ("the check read " + secret + " and " + email, "SC-1", "run-state")
     )
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "shapes"))))
     assert isinstance(built, pr_body.Pass), "T83: the detail was refused: " + repr(built)
     text = built.value.text
-    guards = section_of(text, "guards")
     assert secret not in text, "T83: the body carries " + repr(secret)
     assert email not in text, "T83: the body carries " + repr(email)
-    assert "hunter2" not in text, "T83: the body carries the secret body: " + repr(guards)
-    assert guards.count("[redacted:credential]") == 2, (
-        "T83: the guards section reports "
-        + repr(guards.count("[redacted:credential]"))
-        + " redaction(s)"
+    assert "hunter2" not in text, "T83: the body carries the secret body: " + repr(text)
+    assert text.count("redacted:credential") == 2, (
+        "T83: the body reports " + repr(text.count("redacted:credential")) + " redaction(s)"
     )
     assert pr_body.residue_of(text) is None, (
         "T83: the body carries a residue: " + repr(pr_body.residue_of(text))
     )
 
 
-def test_a_rejected_receipt_after_the_advancing_one_never_wins(run, tmp_path):
-    """atelier pr body T84: a rejected receipt after the advancing one never wins"""
-    document = ledger()
-    rejected_verify = copy_document(document["receipts"][20])
-    rejected_verify["requestId"] = "R-27"
-    rejected_verify["revision"] = 27
-    rejected_verify["outcome"] = "rejected"
-    rejected_verify["code"] = "OBJECTIVE_RECHECK_FAILED"
-    rejected_verify["guard"]["status"] = "failed"
-    rejected_baseline = copy_document(document["receipts"][2])
-    rejected_baseline["requestId"] = "R-28"
-    rejected_baseline["revision"] = 28
-    rejected_baseline["outcome"] = "rejected"
-    rejected_baseline["code"] = "BASELINE_FAILED"
-    rejected_baseline["guard"]["status"] = "failed"
-    document["receipts"] = document["receipts"] + [rejected_verify, rejected_baseline]
-    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "rejected"))))
-    assert isinstance(built, pr_body.Pass), "T84: the ledger was refused: " + repr(built)
-    text = built.value.text
-    final = section_of(text, "final verification")
-    assert "verification receipt: 21, outcome: advanced" in final, (
-        "T84: the final verification is " + repr(final)
-    )
-    assert "verification guard: passed (verification)" in final, (
-        "T84: the final verification guard is " + repr(final)
-    )
-    baseline = section_of(text, "baseline")
-    assert "baseline receipt: 3, outcome: advanced" in baseline, (
-        "T84: the baseline is " + repr(baseline)
-    )
-    assert "baseline guard: passed (baseline)" in baseline, (
-        "T84: the baseline guard is " + repr(baseline)
-    )
-    assert "receipt 27" not in text, "T84: the body projects receipt 27"
-    assert "receipt 28" not in text, "T84: the body projects receipt 28"
-    assert "OBJECTIVE_RECHECK_FAILED" not in text, (
-        "T84: the body carries a rejected verification code"
-    )
-    assert "BASELINE_FAILED" not in text, "T84: the body carries a failed baseline code"
-
-
 def test_inline_markdown_specials_are_escaped(run, tmp_path):
     """atelier pr body T85: inline Markdown specials are escaped"""
-    document = ledger()
-    document["approvedPlanText"] = plan_with_seams("*em* [x](y) <z> and `tick`", "S2")
+    document = ledger_of_steps(("*em* [x](y) <z> and `tick`", "SC-1", "S1"))
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "specials"))))
     assert isinstance(built, pr_body.Pass), "T85: the ledger was refused: " + repr(built)
-    header = built.value.text.split("\n\n## baseline", 1)[0]
-    rows = [row for row in header.split("\n") if row.startswith("step 1: seam ")]
-    assert len(rows) == 1, "T85: the header carries " + repr(header)
-    assert rows[0] == "step 1: seam \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\`", (
-        "T85: the seam row is " + repr(rows)
-    )
-    assert "<z>" not in header, "T85: the header carries " + repr(header)
+    rows = [row for row in built.value.text.split("\n") if row.startswith("- step 1: ")]
+    assert len(rows) == 1, "T85: the body carries " + repr(built.value.text)
+    assert rows[0] == (
+        "- step 1: \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\` \u2014 covers SC-1"
+    ), "T85: the step row is " + repr(rows)
+    assert "<z>" not in built.value.text, "T85: the body carries " + repr(built.value.text)
 
 
 def test_a_missing_or_non_string_body_file_is_refused_before_writing(run, tmp_path):
@@ -1493,24 +1205,25 @@ def test_a_stale_body_is_replaced_by_the_projection_and_the_next_open_pr_passes(
     assert hashlib.sha256(read_bytes(body_path)).hexdigest() == first, (
         "T87: the first body does not hash to " + repr(first)
     )
-    dirty = os.path.join(ctx["repo"], "src", "dirty.txt")
-    write_text(dirty, "a change the ledger records\n")
-    status, output, error = open_document_operation(run, ctx, pull, "dirty.json", request_id="O-1")
+    write_text(body_path, "the body a model wrote\n")
+    status, output, error = open_document_operation(run, ctx, pull, "stale.json", request_id="O-1")
     assert status == 1, (
-        "T87: the dirty tree exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    assert receipt_code_of(output) == "WORKSPACE_MISMATCH", (
-        "T87: the dirty tree carries " + repr(receipt_code_of(output))
-    )
-    os.remove(dirty)
-    status, output, error = call(run, ctx["run"], "pr-body")
-    assert status == 0, (
         "T87: the stale body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
+    assert receipt_code_of(output) == "WORKSPACE_MISMATCH", (
+        "T87: the stale body carries " + repr(receipt_code_of(output))
+    )
+    status, output, error = call(run, ctx["run"], "pr-body")
+    assert status == 0, (
+        "T87: the replaced body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
     second = json.loads(output)["bodySha256"]
-    assert second != first, "T87: the stale body reports the same " + repr(second)
+    assert second == first, "T87: the projection moved to " + repr(second)
     assert hashlib.sha256(read_bytes(body_path)).hexdigest() == second, (
         "T87: the replaced body does not hash to " + repr(second)
+    )
+    assert read_bytes(body_path) != b"the body a model wrote\n", (
+        "T87: the stale body was not replaced by the projection"
     )
     status, output, error = open_document_operation(run, ctx, pull, "pull.json", request_id="O-1B")
     assert status == 0, (
@@ -1626,22 +1339,18 @@ def test_hyphen_preceded_credentials_are_redacted(run, tmp_path):
     """atelier pr body T90: hyphen-preceded credentials are redacted"""
     api = "X-Api-" + "Key: abc123456"
     secret = "client --" + "pass" + "word=hunter2"
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = (
-        "headers: " + api + "\nrun: " + secret
+    document = ledger_of_steps(
+        ("headers " + api + " run " + secret, "SC-1", "run-state")
     )
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "hyphen-preceded"))))
     assert isinstance(built, pr_body.Pass), (
         "T90: the hyphen-preceded detail was refused: " + repr(built)
     )
     text = built.value.text
-    guards = section_of(text, "guards")
     assert "abc123456" not in text, "T90: the body carries " + repr("abc123456")
-    assert "hunter2" not in text, "T90: the body carries the secret body: " + repr(guards)
-    assert guards.count("[redacted:credential]") == 2, (
-        "T90: the guards section reports "
-        + repr(guards.count("[redacted:credential]"))
-        + " redaction(s)"
+    assert "hunter2" not in text, "T90: the body carries the secret body: " + repr(text)
+    assert text.count("redacted:credential") == 2, (
+        "T90: the body reports " + repr(text.count("redacted:credential")) + " redaction(s)"
     )
     assert pr_body.residue_of(text) is None, (
         "T90: the body carries a residue: " + repr(pr_body.residue_of(text))
@@ -1689,8 +1398,7 @@ def test_every_secret_shape_is_redacted_preserved_and_refused_at_residue_length(
         assert pr_body.residue_of(short) is not None, (
             "T91: the residue of " + repr(prefix) + " was not detected"
         )
-        document = ledger()
-        document["receipts"][14]["guard"]["checks"][2]["detail"] = "the check read\n" + short
+        document = ledger_of_steps(("the check read " + short, "SC-1", "run-state"))
         built = pr_body.build_pr_body(
             bundle(open_run(document, str(tmp_path / ("residue-" + str(credential)))))
         )
@@ -1705,9 +1413,9 @@ def test_every_secret_shape_is_redacted_preserved_and_refused_at_residue_length(
             assert isinstance(built, pr_body.Pass), (
                 "T91: the " + repr(prefix) + " form was refused: " + repr(built)
             )
-            assert "[redacted:credential]" in section_of(built.value.text, "guards"), (
-                "T91: the " + repr(prefix) + " form was not redacted in the guards section"
-            )
+            assert "redacted:credential" in section_of(
+                built.value.text, "What this change does"
+            ), "T91: the " + repr(prefix) + " form was not redacted in the change section"
 
 
 def test_a_sealed_open_pr_naming_a_run_store_file_is_refused_and_the_store_stays_intact(
@@ -1828,8 +1536,7 @@ def test_a_hyphen_preceded_short_credential_fragment_is_refused_as_residue(run, 
     assert pr_body.residue_of(fragment) == "sk-" + "config-parse", (
         "T98: the fragment is not a residue: " + repr(pr_body.residue_of(fragment))
     )
-    document = ledger()
-    document["receipts"][14]["guard"]["checks"][2]["detail"] = "the check read\n" + fragment
+    document = ledger_of_steps(("the check read " + fragment, "SC-1", "run-state"))
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "fragment"))))
     assert isinstance(built, pr_body.Failure), "T98: the body was written: " + repr(built)
     assert built.code == "TOOL_REFUSED", "T98: the body carries " + repr(built.code)
@@ -1839,6 +1546,7 @@ def test_a_review_whose_range_base_is_null_or_empty_measures_its_objective_again
     run, tmp_path
 ):
     """atelier pr body T151: a review whose rangeBase is null or empty measures its objective against the approved base"""
+    golden = read_bytes(os.path.join(FIXTURE, "body.md"))
     for name, value in (("null", None), ("empty", "")):
         document = ledger()
         document["review"]["rangeBase"] = value
@@ -1859,9 +1567,9 @@ def test_a_review_whose_range_base_is_null_or_empty_measures_its_objective_again
         )
         written = os.path.join(run_dir, "pr-body.md")
         assert os.path.isfile(written), "T151: a " + name + " rangeBase wrote no body"
-        assert "objective: " + document["review"]["objective"] in read_bytes(written).decode(
-            "utf-8"
-        ), "T151: a " + name + " rangeBase projected " + repr(read_bytes(written)[:600])
+        assert read_bytes(written) == golden, (
+            "T151: a " + name + " rangeBase projected " + repr(read_bytes(written)[:600])
+        )
     document = ledger()
     document["review"]["rangeBase"] = ""
     document["review"]["objective"] = ".." + document["review"]["head"]
@@ -1886,228 +1594,27 @@ def test_a_review_whose_range_base_is_null_or_empty_measures_its_objective_again
     )
 
 
-def test_the_decision_line_names_only_the_votes_the_receipt_carries(run, tmp_path):
-    """atelier pr body T154: the decision line names only the votes the receipt carries"""
-
-    def decisions_of(record, name):
-        """Return the decisions section of the body the given decision record projects."""
-        document = ledger()
-        document["receipts"][16]["decision"] = record
-        run_dir = open_run(document, str(tmp_path / name))
-        status, output, error = call(run, run_dir, "pr-body")
-        assert status == 0, (
-            "T154: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
-        )
-        written = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-        return section_of(written, "decisions")
-
-    # The vote of one question is the one the receipt recorded: a receipt that scored
-    # two options publishes the vote it cast and never a third one code made up.
-    record = {
-        "source": "response-file",
-        "model": None,
-        "pass": 1,
-        "threshold": 0.7,
-        "requestSha256": "1" * 64,
-        "responseSha256": "2" * 64,
-        "votes": {"C-1": {"label": "allow", "probability": 0.3}},
-        "probabilities": {"C-1": {"allow": 0.3, "deny": 0.1}},
-    }
-    decisions = decisions_of(record, "one-vote")
-    assert "  question C-1: label allow, probability 0.3" in decisions, (
-        "T154: the vote of the receipt renders " + repr(decisions)
-    )
-    assert "deny=" not in decisions, "T154: the decision line fabricates " + repr(decisions)
-    assert "probability 0.1" not in decisions, (
-        "T154: the decision line fabricates the second probability: " + repr(decisions)
-    )
-
-    # A receipt that recorded two questions publishes one line per vote it carries.
-    record = dict(
-        record,
-        votes={
-            "C-1": {"label": "allow", "probability": 0.9},
-            "C-2": {"label": "deny", "probability": 0.8},
-        },
-    )
-    decisions = decisions_of(record, "two-votes")
-    assert "  question C-1: label allow, probability 0.9" in decisions, (
-        "T154: the first vote renders " + repr(decisions)
-    )
-    assert "  question C-2: label deny, probability 0.8" in decisions, (
-        "T154: the second vote renders " + repr(decisions)
-    )
-
-    # A receipt that recorded no vote says none instead of inventing one.
-    record = {key: value for key, value in record.items() if key != "votes"}
-    decisions = decisions_of(record, "no-votes")
-    assert "  question ids: none" in decisions, (
-        "T154: a receipt without votes renders " + repr(decisions)
-    )
-
-
 def test_the_published_body_names_every_step_of_the_plan(run, tmp_path):
-    """atelier pr body T192: the published body names every step of the plan"""
+    """atelier pr body T192: the published body names every step of the plan and its four sections"""
     document = ledger()
     run_dir = open_run(document, str(tmp_path / "plan"))
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, "T192: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    header = text.split("\n\n## baseline", 1)[0]
-    assert header.startswith("# atelier run " + document["runId"]), (
-        "T192: the header of the body is " + repr(header[:80])
+    assert text.startswith("## What this change does"), (
+        "T192: the body opens with " + repr(text[:80])
     )
     steps = document["request"]["steps"]
     assert len(steps) == 2, "T192: the sealed plan carries " + str(len(steps)) + " step(s)"
-    for number, seam in ((1, "S1"), (2, "S2")):
-        named = "step " + str(number) + ": seam " + seam
-        assert named in header, (
-            "T192: the plan section of the body omits " + repr(named) + " in " + repr(header)
+    for number, covers in ((1, "R10"), (2, "R11")):
+        named = "- step " + str(number) + ": "
+        assert named in text, "T192: the plan section of the body omits " + repr(named)
+        assert named in text and " covers " + covers in text, (
+            "T192: the body omits the criterion " + repr(covers) + " in " + repr(text)
         )
-    for section in (
-        "## baseline",
-        "## guards",
-        "## objective check",
-        "## review rounds",
-        "## repairs",
-        "## decisions",
-        "## final verification",
-        "## verdict",
-        "## binding",
-    ):
+    for section in ("## What this change does", "## Success criteria", "## Findings", "## Verdict"):
         assert section in text, "T192: the body omits the section " + repr(section)
-
-
-def test_the_objective_check_section_reports_the_goal_check(run, tmp_path):
-    """atelier pr body T208: the objective check section reports the goal check"""
-    document = ledger()
-    goal_text = document["goalText"]
-    opening = "```atelier-goal\n"
-    start = goal_text.index(opening) + len(opening)
-    end = goal_text.index("\n```", start)
-    block = json.loads(goal_text[start:end])
-    block["check"] = {
-        "argv": ["python3", "-m", "pytest", "tests/atelier", "-q"],
-        "cwd": ".",
-        "timeoutMs": 90000,
-    }
-    document["goalText"] = (
-        goal_text[:start] + json.dumps(block, ensure_ascii=False, indent=2) + goal_text[end:]
-    )
-    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "goal-check"))))
-    assert isinstance(built, pr_body.Pass), "T208: the ledger was refused: " + repr(built)
-    objective = section_of(built.value.text, "objective check")
-    assert "argv: python3 -m pytest tests/atelier -q" in objective, (
-        "T208: the objective check is " + repr(objective)
-    )
-    assert "timeoutMs: 90000" in objective, (
-        "T208: the objective check is " + repr(objective)
-    )
-    assert "test\\_pr\\_body.py" not in objective, (
-        "T208: the objective check still reads a step ticket: " + repr(objective)
-    )
-
-
-def test_a_verified_ledger_whose_sealed_gate_blocks_carries_the_pending_blocking_findings_section(
-    run, tmp_path
-):
-    """atelier pr body T233: a verified ledger whose sealed gate blocks carries the blocking findings section"""
-    document = ledger()
-    document["review"]["verdict"] = "BLOCK"
-    document["review"]["gate"] = "blocked"
-    document["review"]["findings"] = [
-        {
-            "round": 1,
-            "id": "H2",
-            "severity": "HIGH",
-            "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
-            "title": "the fixture finding",
-        },
-        {
-            "round": 2,
-            "id": "B1",
-            "severity": "BLOCK",
-            "location": "src/example.py:1-2",
-            "title": "the sealed finding",
-        },
-    ]
-    text = body_of(open_run(document, str(tmp_path / "blocked")), "T233")
-    assert "## blocking findings" in text, (
-        "T233: the body carries no blocking findings section"
-    )
-    assert text.index("## review rounds") < text.index("## blocking findings") < (
-        text.index("## repairs")
-    ), "T233: the blocking findings section is not between the review rounds and the repairs"
-    pending = section_of(text, "blocking findings")
-    assert len(pending.encode("utf-8")) <= 2048, (
-        "T233: the blocking findings section is " + str(len(pending.encode("utf-8"))) + " bytes"
-    )
-    assert "pending findings: 2" in pending, (
-        "T233: the blocking findings section declares " + repr(pending)
-    )
-    rows = [row for row in pending.split("\n") if row.startswith("- round ")]
-    assert rows == [
-        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
-        " [pending]: the fixture finding",
-        "- round 2 B1 BLOCK src/example.py:1-2 [pending]: the sealed finding",
-    ], "T233: the blocking rows are " + repr(rows)
-
-
-def test_the_same_blocked_ledger_renders_the_same_pending_section_twice_and_a_clean_ledger_carries_none(
-    run, tmp_path
-):
-    """atelier pr body T234: the same blocked ledger renders the same blocking findings section twice and a clean ledger carries none"""
-    document = ledger()
-    document["review"]["gate"] = "blocked"
-    document["review"]["findings"] = [
-        {
-            "round": 2,
-            "id": "B1",
-            "severity": "BLOCK",
-            "location": "src/example.py:1-2",
-            "title": "the sealed finding",
-        }
-    ]
-    run_dir = open_run(document, str(tmp_path / "blocked-twice"))
-    one = pr_body.build_pr_body(bundle(run_dir))
-    two = pr_body.build_pr_body(bundle(run_dir))
-    assert isinstance(one, pr_body.Pass), "T234: the first build was refused: " + repr(one)
-    assert isinstance(two, pr_body.Pass), "T234: the second build was refused: " + repr(two)
-    assert one.value.text == two.value.text, "T234: the two blocked builds differ"
-    assert one.value.sha256 == two.value.sha256, "T234: the body hash moved between builds"
-    assert one.value.evidenceSha256 == two.value.evidenceSha256, (
-        "T234: the evidence hash moved between builds"
-    )
-    pending = section_of(one.value.text, "blocking findings")
-    assert "pending findings: 1" in pending, "T234: the section declares " + repr(pending)
-    clean = pr_body.build_pr_body(bundle(open_run(ledger(), str(tmp_path / "clean"))))
-    assert isinstance(clean, pr_body.Pass), "T234: the clean ledger was refused: " + repr(clean)
-    assert "## blocking findings" not in clean.value.text, (
-        "T234: the clean ledger carries a blocking findings section"
-    )
-    golden = read_bytes(os.path.join(FIXTURE, "body.md"))
-    assert clean.value.text.encode("utf-8") == golden, (
-        "T234: the clean ledger is not the golden body: " + repr(clean.value.text[:400])
-    )
-
-
-def test_a_blocked_gate_with_no_pending_row_still_declares_the_section(run, tmp_path):
-    """atelier pr body T235: a blocked gate with no pending row still declares the section"""
-    document = ledger()
-    document["review"]["gate"] = "blocked"
-    document["review"]["findings"] = []
-    text = body_of(open_run(document, str(tmp_path / "no-row")), "T235")
-    assert "## blocking findings" in text, (
-        "T235: the body carries no blocking findings section"
-    )
-    pending = section_of(text, "blocking findings")
-    assert pending.split("\n") == [
-        "## blocking findings",
-        "",
-        "pending findings: 0",
-        "repaired findings: 0",
-        "none",
-    ], "T235: the empty blocking findings section is " + repr(pending)
+    assert "# atelier run" not in text, "T192: the body carries a run title: " + repr(text[:80])
 
 
 def blocked_fix_ledger(commit_receipt):
@@ -2140,91 +1647,6 @@ def blocked_fix_ledger(commit_receipt):
     document["attempt"] = attempt
     document["sealedAttempts"]["fix"] = copy_document(attempt)
     return document
-
-
-def test_the_body_names_the_findings_of_the_blocked_gate_as_repaired(run, tmp_path):
-    """atelier pr body T295: the body names the findings of the blocked gate as repaired"""
-    run_dir = open_run(blocked_fix_ledger(23), str(tmp_path / "repaired"))
-    status, output, error = call(run, run_dir, "pr-body")
-    assert status == 0, (
-        "T295: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    assert "## blocking findings" in text, "T295: the body carries no blocking findings section"
-    assert text.index("## review rounds") < text.index("## blocking findings") < text.index(
-        "## repairs"
-    ), "T295: the blocking findings section is not between the review rounds and the repairs"
-    blocking = section_of(text, "blocking findings")
-    assert len(blocking.encode("utf-8")) <= 2048, (
-        "T295: the blocking findings section is " + str(len(blocking.encode("utf-8"))) + " bytes"
-    )
-    assert "pending findings: 0" in blocking, "T295: the section declares " + repr(blocking)
-    assert "repaired findings: 2" in blocking, "T295: the section declares " + repr(blocking)
-    rows = [row for row in blocking.split("\n") if row.startswith("- round ")]
-    assert rows == [
-        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
-        " [repaired]: the fixture finding",
-        "- round 2 B1 BLOCK src/example.py:1-2 [repaired]: the sealed finding",
-    ], "T295: the blocking rows are " + repr(rows)
-
-
-def test_the_body_names_a_finding_a_fix_did_not_declare_as_pending(run, tmp_path):
-    """atelier pr body T296: the body names a finding a fix did not declare as pending"""
-    run_dir = open_run(blocked_fix_ledger(None), str(tmp_path / "pending"))
-    status, output, error = call(run, run_dir, "pr-body")
-    assert status == 0, (
-        "T296: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    assert "## blocking findings" in text, "T296: the body carries no blocking findings section"
-    blocking = section_of(text, "blocking findings")
-    assert "pending findings: 2" in blocking, "T296: the section declares " + repr(blocking)
-    assert "repaired findings: 0" in blocking, "T296: the section declares " + repr(blocking)
-    rows = [row for row in blocking.split("\n") if row.startswith("- round ")]
-    assert rows == [
-        "- round 1 H2 HIGH skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py:702"
-        " [pending]: the fixture finding",
-        "- round 2 B1 BLOCK src/example.py:1-2 [pending]: the sealed finding",
-    ], "T296: the blocking rows are " + repr(rows)
-
-
-def test_the_repairs_section_names_the_single_cycle_and_the_direct_fix(run, tmp_path):
-    """atelier pr body T297: the repairs section names the single cycle and the direct fix"""
-    document = blocked_fix_ledger(23)
-    started = copy_document(document["receipts"][11])
-    started["requestId"] = "R-27"
-    started["revision"] = 27
-    started["requested"] = "fix-start"
-    started["reason"] = (
-        "the direct fix of the blocked second pass was sealed before its step is dispatched"
-    )
-    document["receipts"] = document["receipts"] + [started]
-    document["revision"] = 27
-    run_dir = open_run(document, str(tmp_path / "single-cycle"))
-    status, output, error = call(run, run_dir, "pr-body")
-    assert status == 0, (
-        "T297: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    repairs = section_of(text, "repairs")
-    assert "repair 1 opened: revision 12" in repairs, (
-        "T297: the repairs section is " + repr(repairs)
-    )
-    assert "repair 1 recorded: revision 14" in repairs, (
-        "T297: the repairs section is " + repr(repairs)
-    )
-    assert "direct fix started: revision 27" in repairs, (
-        "T297: the repairs section is " + repr(repairs)
-    )
-    assert "direct fix manifest sha256: " + "9" * 64 in repairs, (
-        "T297: the repairs section is " + repr(repairs)
-    )
-    assert "direct fix paths: src/example.py, tests/atelier/test\\_pr\\_body.py" in repairs, (
-        "T297: the repairs section is " + repr(repairs)
-    )
-    assert "repair 2" not in repairs, (
-        "T297: the repairs section names a second cycle: " + repr(repairs)
-    )
 
 
 def test_the_open_pr_operation_freezes_and_records_the_evidence_hash(run, tmp_path, monkeypatch):
@@ -2283,35 +1705,6 @@ def test_a_ledger_that_carries_no_sealed_attempt_record_is_refused_by_the_projec
     )
 
 
-def test_the_repairs_section_names_the_repair_evidence_after_the_direct_fix_replaced_the_attempt(
-    run, tmp_path
-):
-    """atelier pr body T312: the repairs section names the repair evidence after the direct fix replaced the attempt"""
-    run_dir = open_run(blocked_fix_ledger(23), str(tmp_path / "sealed-repair"))
-    status, output, error = call(run, run_dir, "pr-body")
-    assert status == 0, (
-        "T312: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    )
-    repairs = section_of(
-        read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8"), "repairs"
-    )
-    assert (
-        "repair 1 plan sha256: b1bff62a9e54eaed884f3dd15630ae563238842fafa28197ff31f879d18cc7d8"
-        in repairs
-    ), "T312: the repairs section is " + repr(repairs)
-    assert (
-        "repair 1 manifest sha256: 8dbd3c8dcdcd78978adf013e0eeeb41f490a6de72b81ba8cabd24d0e06f27c08"
-        in repairs
-    ), "T312: the repairs section is " + repr(repairs)
-    assert (
-        "repair 1 paths: skills/coding/pablo-atelier/scripts/atelier\\_pr\\_body.py,"
-        " tests/atelier/test\\_pr\\_body.py"
-    ) in repairs, "T312: the repairs section is " + repr(repairs)
-    assert "repair 1 evidence: not recorded" not in repairs, (
-        "T312: the repairs section is " + repr(repairs)
-    )
-
-
 def test_the_ledger_of_a_committed_direct_fix_projects_over_a_registered_head_past_the_review(
     run, tmp_path
 ):
@@ -2328,9 +1721,10 @@ def test_the_ledger_of_a_committed_direct_fix_projects_over_a_registered_head_pa
         "T310: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     text = read_bytes(os.path.join(run_dir, "pr-body.md")).decode("utf-8")
-    blocking = section_of(text, "blocking findings")
-    assert "repaired findings: 2" in blocking, "T310: the section declares " + repr(blocking)
-    assert "pending findings: 0" in blocking, "T310: the section declares " + repr(blocking)
+    assert text.startswith("## What this change does"), (
+        "T310: the body opens with " + repr(text[:80])
+    )
+    assert "## Verdict" in text, "T310: the body carries no verdict: " + repr(text)
 
 
 def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(run, tmp_path):
@@ -2383,44 +1777,202 @@ def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(r
     )
 
 
-def test_the_step_section_names_the_derived_seam_and_dependencies(run, tmp_path):
-    """atelier pr body T44: the step section names the derived seam and the derived dependencies"""
+def test_the_step_section_names_the_derived_step_and_no_ticket_prose(run, tmp_path):
+    """atelier pr body T44: the body names the derived steps of the plan and no ticket prose"""
     text = body_of(open_run(ledger(), str(tmp_path / "derived-steps")), "T44")
-    header = text.split("\n\n## baseline", 1)[0]
-    assert "step 1: seam S1\n  depends on: none" in header, (
-        "T44: the header carries " + repr(header)
+    change = section_of(text, "What this change does")
+    assert "## Findings" in text, "T44: the body carries " + repr(text)
+    assert "- step 1: project the verified ledger into a bounded body \u2014 covers R10" in change, (
+        "T44: the change section carries " + repr(change)
     )
-    assert "step 2: seam S2\n  depends on: 1" in header, (
-        "T44: the header carries " + repr(header)
-    )
-    assert "sealed steps: 2" in header, "T44: the header carries " + repr(header)
+    assert (
+        "- step 2: review the whole plan once and repair it inside the same round \u2014 covers R11"
+        in change
+    ), "T44: the change section carries " + repr(change)
     for prose in ("ticket:", "ticket id:", "ticket title:", "ticket objective:"):
         assert prose not in text, "T44: the body carries " + repr(prose)
 
 
-def test_a_decision_shows_the_votes_of_each_pass_and_no_uncertain(run, tmp_path):
-    """atelier pr body T45: the body shows the votes of each pass and never the token uncertain"""
+def plan_of(*rows):
+    """Return an approved plan whose steps declare the given action, covers and seam, one per row."""
+    lines = [
+        str(number)
+        + ". "
+        + action
+        + " \u2014 where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py"
+        + " \u2014 covers: "
+        + covers
+        + " \u2014 depends on: "
+        + ("none" if number == 1 else "1")
+        + " \u2014 seam: "
+        + seam
+        + " \u2014 tests: T61"
+        + " \u2192 verify: python3 -m pytest tests/atelier/test_pr_body.py -q"
+        for number, (action, covers, seam) in enumerate(rows, start=1)
+    ]
+    return "# Approved plan\n\n```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+
+
+def ledger_of_steps(*rows):
+    """Return the fixture ledger whose approved plan declares one step per given row."""
     document = ledger()
-    document["receipts"][16]["decision"] = {
-        "source": "response-file",
-        "model": None,
-        "pass": 2,
-        "threshold": 0.7,
-        "thresholdKind": "commit",
-        "requestSha256": "1" * 64,
-        "responseSha256": "2" * 64,
-        "probabilities": {"C-2": {"allow": 0.1, "deny": 0.8}},
-        "returnedChoices": {"C-2": "uncertain"},
-        "votes": {"C-2": {"label": "deny", "probability": 0.8}},
+    document["approvedPlanText"] = plan_of(*rows)
+    declared = document["request"]["steps"]
+    document["request"]["steps"] = [
+        copy_document(declared[min(number, len(declared)) - 1])
+        for number in range(1, len(rows) + 1)
+    ]
+    return resealed(document)
+
+
+def resealed(document):
+    """Return the ledger with every fingerprint recomputed over the bytes it now carries."""
+    plan_sha256 = hashlib.sha256(document["approvedPlanText"].encode("utf-8")).hexdigest()
+    goal_sha256 = hashlib.sha256(document["goalText"].encode("utf-8")).hexdigest()
+    document["approvedPlanSha256"] = plan_sha256
+    document["goalSha256"] = goal_sha256
+    document["coverageDecision"]["planSha256"] = plan_sha256
+    document["coverageDecision"]["goalSha256"] = goal_sha256
+    document["requestSha256"] = hashlib.sha256(
+        decision.canonical_json(document["request"]).encode("utf-8")
+    ).hexdigest()
+    return document
+
+
+def test_the_body_names_each_step_action_and_the_requirement_it_covers(run, tmp_path):
+    """atelier pr body T23: the body names each step action and the requirement it covers"""
+    document = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        ("print the run state beside every write", "SC-2", "run-state"),
+        ("fold the repair surface into one command", "SC-1", "single-repair-surface"),
+    )
+    text = body_of(open_run(document, str(tmp_path / "three-steps")), "T23")
+    assert "## What this change does" in text, "T23: the body carries " + repr(text[:400])
+    what = section_of(text, "What this change does")
+    rows = [row for row in what.split("\n") if row.startswith("- step ")]
+    assert rows == [
+        "- step 1: seal the plan in a staging path \u2014 covers SC-1",
+        "- step 2: print the run state beside every write \u2014 covers SC-2",
+        "- step 3: fold the repair surface into one command \u2014 covers SC-1",
+    ], "T23: the step rows are " + repr(rows)
+
+
+def test_the_body_carries_no_hash_receipt_argv_revision_or_seat_decision(run, tmp_path):
+    """atelier pr body T25: the body carries no hash, receipt, argv, revision or seat decision"""
+    document = ledger()
+    text = body_of(open_run(document, str(tmp_path / "forbidden")), "T25")
+    lower = text.lower()
+    for token in ("receipt", "revision", "argv", "cwd", "decision", "endpoint"):
+        assert token not in lower, "T25: the body carries " + repr(token) + " in " + repr(text)
+    for digest in (
+        document["approvedPlanSha256"],
+        document["goalSha256"],
+        document["review"]["itemsSha256"],
+    ):
+        assert digest not in text, "T25: the body carries the hash " + repr(digest)
+    for action, label in (
+        ("print the run state beside every write receipt", "a receipt"),
+        ("drop the stale " + "a" * 64 + " tree", "a sha256 hash"),
+    ):
+        document = ledger_of_steps((action, "SC-1", "run-state"))
+        run_dir = open_run(document, str(tmp_path / ("refused-" + str(len(label)))))
+        status, output, error = call(run, run_dir, "pr-body")
+        assert status == 2, (
+            "T25: a body carrying " + label + " exited " + str(status) + ": " + repr(output)
+        )
+        assert code_of(output) == "TOOL_REFUSED", (
+            "T25: a body carrying " + label + " reports " + repr(output)
+        )
+        assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
+            "T25: a body carrying " + label + " wrote a bodyFile"
+        )
+
+
+def goal_of(*observations):
+    """Return a goal document whose success criteria are SC-1..SC-n with the given observations."""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier", "tests/fixtures/pablo-atelier/pr-body"],
+        "forbiddenPaths": [],
+        "check": {
+            "argv": ["python3", "-m", "pytest", "tests/atelier/test_pr_body.py", "-q"],
+            "cwd": ".",
+            "timeoutMs": 420000,
+        },
+        "successCriteria": [
+            {"id": "SC-" + str(number), "observation": observation}
+            for number, observation in enumerate(observations, start=1)
+        ],
     }
-    text = body_of(open_run(document, str(tmp_path / "votes")), "T45")
-    decisions = section_of(text, "decisions")
-    assert "  pass: 1" in decisions, "T45: the decisions section is " + repr(decisions)
-    assert "  pass: 2" in decisions, "T45: the decisions section is " + repr(decisions)
-    assert "  question C-1: label allow, probability 0.9" in decisions, (
-        "T45: the vote of pass 1 is " + repr(decisions)
+    return (
+        "# Goal: the pull request body names the criteria the change covers\n\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
     )
-    assert "  question C-2: label deny, probability 0.8" in decisions, (
-        "T45: the vote of pass 2 is " + repr(decisions)
+
+
+def test_the_body_names_every_success_criterion_with_the_steps_that_cover_it(run, tmp_path):
+    """atelier pr body T24: the body names every success criterion with the steps that cover it"""
+    document = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        ("print the run state beside every write", "SC-2", "run-state"),
+        ("fold the repair surface into one command", "SC-1", "single-repair-surface"),
     )
-    assert "uncertain" not in text, "T45: the body carries the token uncertain"
+    document["goalText"] = goal_of(
+        "the plan reaches the run by the sealed staging path",
+        "every write prints the state it keeps",
+        "one repair surface answers both blocked rounds",
+    )
+    resealed(document)
+    text = body_of(open_run(document, str(tmp_path / "criteria")), "T24")
+    assert "## Success criteria" in text, "T24: the body carries " + repr(text[:400])
+    criteria = section_of(text, "Success criteria")
+    rows = [row for row in criteria.split("\n") if row.startswith("- SC-")]
+    assert rows == [
+        "- SC-1: the plan reaches the run by the sealed staging path \u2014 steps: 1, 3",
+        "- SC-2: every write prints the state it keeps \u2014 steps: 2",
+        "- SC-3: one repair surface answers both blocked rounds \u2014 steps: none",
+    ], "T24: the criterion rows are " + repr(rows)
+
+
+def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path):
+    """atelier pr body T26: the body lists resolved and pending findings by title"""
+    document = ledger()
+    document["review"]["gate"] = "blocked"
+    document["review"]["verdict"] = "NEEDS WORK"
+    document["review"]["confirms"] = [
+        {
+            "round": 1,
+            "id": "H1",
+            "severity": "HIGH",
+            "location": "src/example.py:1",
+            "title": "the repaired finding",
+        }
+    ]
+    document["review"]["findings"] = [
+        {
+            "round": 2,
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "src/example.py:2",
+            "title": "the pending finding",
+        }
+    ]
+    text = body_of(open_run(document, str(tmp_path / "findings")), "T26")
+    assert "## Findings" in text, "T26: the body carries no findings section: " + repr(text)
+    findings = section_of(text, "Findings")
+    rows = [
+        row
+        for row in findings.split("\n")
+        if row.startswith("- resolved: ") or row.startswith("- pending: ")
+    ]
+    assert rows == [
+        "- resolved: the repaired finding",
+        "- pending: the pending finding",
+    ], "T26: the finding rows are " + repr(rows)
+    clean = ledger()
+    clean["review"]["confirms"] = []
+    clean["review"]["findings"] = []
+    text = body_of(open_run(clean, str(tmp_path / "clean")), "T26")
+    assert "## Findings" not in text, "T26: a clean review carries " + repr(text)
+    assert "- resolved: " not in text and "- pending: " not in text, (
+        "T26: a clean review names a finding: " + repr(text)
+    )

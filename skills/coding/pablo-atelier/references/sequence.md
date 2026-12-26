@@ -66,8 +66,8 @@ The manifest is the request the run was approved with, at `schemaVersion` exactl
 - `runId`;
 - `approvedPlan`, with the SHA-256 of the plan and `goalSha256`;
 - `steps`, one path document per step of the plan, each closed to `repo`, `allowedPaths`
-  and `contextPaths`; `number`, `action`, `dispatch`, `seam`, `dependsOn` and `verify` are
-  derived from the plan, never written in the manifest;
+  and `contextPaths`; `number`, `action`, `dispatch`, `seam`, `covers`, `dependsOn` and
+  `verify` are derived from the plan, never written in the manifest;
 - `workspaces`: the non-empty list of `{repo, branch, baseCommit}` rows, one per declared
   repository, each naming a repository the run measures and the branch it carries;
 - the predeclared `planQuestions` and the approved `operations`.
@@ -87,8 +87,10 @@ N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> 
 
 Lines are numbered `1..N` in order, `depends on:` names only earlier steps, and `seam:
 none` or `tests: none` is refused because such a step cannot be dispatched. `init`
-derives from that block: `number`, `action`, `dispatch`, `seam`, `dependsOn` (the DAG),
-`verify`, and `check` equal to the goal `check` in `argv`, `cwd` and `timeoutMs`. A
+derives from that block: `number`, `action`, `dispatch`, `seam`, `covers` (the goal criterion id
+the step line declares), `dependsOn` (the DAG), `verify`, and `check` equal to the goal `check` in
+`argv`, `cwd` and `timeoutMs`, so the pull request body names the requirement each step covers
+without re-parsing the plan text. A
 missing or malformed block, an unknown path field or a step count mismatch is
 `TICKET_INVALID`. The run document seals the goal text beside `goalSha256`. A step's
 `allowedPaths` must stay inside the goal `areaScope` and out of its `forbiddenPaths`; a

@@ -5382,30 +5382,27 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
         "T309: the verified run projected no body: " + repr(built)
     )
     text = built.value.text
-    start = text.index("## blocking findings")
-    blocking = text[start : text.index("\n\n## repairs", start)]
-    assert "repaired findings: 1" in blocking, "T309: the section declares " + repr(blocking)
-    assert "pending findings: 0" in blocking, "T309: the section declares " + repr(blocking)
-    rows = [row for row in blocking.split("\n") if row.startswith("- round ")]
-    assert rows == [
-        "- round 2 B1 BLOCK src/example.py:1-2 [repaired]: the fixture finding"
-    ], "T309: the blocking rows are " + repr(rows)
-    repairs = text[text.index("## repairs") : text.index("\n\n## ", text.index("## repairs"))]
-    assert "repair 1 plan sha256: " + hashlib.sha256(
-        read_bytes(str(FIXTURES / "workflow-repair-plan.md"))
-    ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
-    assert "repair 1 manifest sha256: " + hashlib.sha256(
-        read_bytes(staging_path(ctx, "repair", "manifest.json"))
-    ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
-    assert "repair 1 paths: src/example.py" in repairs, (
-        "T309: the repairs section is " + repr(repairs)
+    assert text.startswith("## What this change does"), (
+        "T309: the body of the repaired run opens with " + repr(text[:80])
     )
-    assert "direct fix manifest sha256: " + hashlib.sha256(
-        read_bytes(str(FIXTURES / "fix-manifest.json"))
-    ).hexdigest() in repairs, "T309: the repairs section is " + repr(repairs)
-    assert "direct fix paths: src/example.py" in repairs, (
-        "T309: the repairs section is " + repr(repairs)
+    assert "## Verdict" in text, "T309: the body of the repaired run carries no verdict: " + repr(text)
+    findings = text[text.index("## Findings") : text.index("\n\n## Verdict")]
+    rows = [row for row in findings.split("\n") if row.startswith("- resolved: ") or row.startswith("- pending: ")]
+    assert rows, "T309: the repaired run names no finding: " + repr(findings)
+    assert all(row.startswith("- resolved: ") for row in rows), (
+        "T309: a finding of the repaired run reads pending: " + repr(rows)
     )
+    assert rows[0] == "- resolved: the fixture finding", (
+        "T309: the findings of the repaired run are " + repr(rows)
+    )
+    for digest in (
+        hashlib.sha256(read_bytes(str(FIXTURES / "workflow-repair-plan.md"))).hexdigest(),
+        hashlib.sha256(read_bytes(staging_path(ctx, "repair", "manifest.json"))).hexdigest(),
+        hashlib.sha256(read_bytes(str(FIXTURES / "fix-manifest.json"))).hexdigest(),
+        document["repos"][0]["head"],
+        document["review"]["head"],
+    ):
+        assert digest not in text, "T309: the body of the repaired run carries " + repr(digest)
 
 
 def plan_staging_request(base, plan):

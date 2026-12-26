@@ -2435,6 +2435,7 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
         "dispatch": dispatch,
         "dispatchSha256": sha256_hex(dispatch),
         "seam": step.get("seam"),
+        "covers": step.get("covers"),
         "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
         "verify": step.get("verify"),
         "ticket": step.get("ticket"),

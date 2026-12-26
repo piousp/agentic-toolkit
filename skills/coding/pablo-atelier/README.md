@@ -149,8 +149,8 @@ coverage to `pending` for the new `planSha256`. The question is decided at `init
 The run manifest is exactly `schemaVersion` 4. Its `steps` array carries one path document per plan
 step, closed to `repo`, `allowedPaths` and `contextPaths`, and its `workspaces` array is the
 non-empty list of `{repo, branch, baseCommit}` rows the run was approved on, one per declared
-repository; `number`, `action`, `dispatch`, `seam`, `dependsOn` and `verify` are derived by `init`
-from the plan's single fenced `atelier-steps` block, and `check` is the goal check. The run document
+repository; `number`, `action`, `dispatch`, `seam`, `covers`, `dependsOn` and `verify` are derived by
+`init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. The run document
 seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list in the same order. `init`
 measures each repository it is handed with `--repo DIR` repeated once per declared repository and
 refuses a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact
@@ -324,7 +324,7 @@ The full flag list and the exit-code contract live in [references/commands.md](r
 | `M operation-execute` | Repeats the guard, executes once, reconciles the post-state and records the result. |
 | `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | Records `atelier-master`'s resolution of a discrepancy with both votes and the reason. |
 | `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | Seals the analyst rows in one call; defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to `atelier-master`. |
-| `M pr-body` | Projects the verified ledger into the body of the pull request at the sealed `bodyFile` beside the run. |
+| `M pr-body` | Projects the verified ledger into the body of the pull request at the sealed `bodyFile` beside the run: what the change does, the success criteria it covers, its findings and its verdict, and no hash, receipt, `argv`, revision or seat decision. |
 
 Exit codes are part of the contract: `0` for an accepted transition, a read, a body written or an
 exact replay; `1` for a domain rejection, which commits a receipt and keeps the state unless the

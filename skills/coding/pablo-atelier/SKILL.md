@@ -111,7 +111,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M operation-execute` | execute once |
 | `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | resolve |
 | `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | seal analyst rows |
-| `M pr-body` | pull request body |
+| `M pr-body` | pull request body: what the change does, the criteria it covers, its findings and its verdict |
 
 ## The sequence
 
@@ -143,7 +143,11 @@ Full contract in [references/sequence.md](references/sequence.md):
    per target that is handed to `pablo-code-review` verbatim, and `review-record` validates each
    work dir against its own target and aggregates one gate, one verdict and one counts block; one
    repair cycle or the direct fix.
-7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; every
+7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; the body
+   describes the code change — one row per sealed step with its action and its `covers`, one row
+   per success criterion with the steps that cover it, the findings with their title and the
+   verdict in prose — and a hash, a receipt, an `argv`, a revision or a seat decision in it is a
+   refusal, not a cut; every
    operation of a run of several repositories, `pr-body` and the repair commands
    resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`; a run that
    declares no publication closes with `M complete` from `verified`.

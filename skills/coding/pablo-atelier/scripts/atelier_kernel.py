@@ -225,6 +225,7 @@ class ApprovedStep:
     action: str
     dispatch: str
     seam: str
+    covers: str
     dependsOn: Tuple[int, ...]
     verify: str
     ticket: Ticket
@@ -239,6 +240,7 @@ class ApprovedStep:
             seam=self.seam,
             dependsOn=self.dependsOn,
             verify=self.verify,
+            covers=self.covers,
             ticket=self.ticket,
         )
 
@@ -626,6 +628,7 @@ def derived_step_document(
     seam: str,
     dependsOn: Sequence[int],
     verify: str,
+    covers: str,
     ticket: Ticket,
 ) -> Mapping[str, Any]:
     """Return one derived step: the fields its plan line declares and the ticket it is approved with."""
@@ -635,6 +638,7 @@ def derived_step_document(
         "action": action,
         "dispatch": dispatch,
         "seam": seam,
+        "covers": covers,
         "dependsOn": list(dependsOn),
         "verify": verify,
         "ticket": ticket_document(ticket),
@@ -703,6 +707,7 @@ def derive_steps(
                 seam=step.seam,
                 dependsOn=step.dependsOn,
                 verify=step.verify,
+                covers=step.covers,
                 ticket=ticket,
             )
         )
@@ -755,6 +760,7 @@ def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
         action=document["action"],
         dispatch=document["dispatch"],
         seam=document["seam"],
+        covers=document["covers"],
         dependsOn=tuple(document["dependsOn"]),
         verify=document["verify"],
         ticket=Ticket(

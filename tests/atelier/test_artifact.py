@@ -34,7 +34,7 @@ REFACTOR_NEEDLES = (
     "refactor-plan",
     "staging/fix/manifest.json",
     "ATELIER_DECISION_THRESHOLD_REFACTOR",
-    "## blocking findings",
+    "## Findings",
     "the direct fix",
 )
 RETIRED_PROHIBITIONS = (
@@ -725,9 +725,10 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "ATELIER_DECISION_STATE_BYTES_SECOND",
         "ATELIER_DECISION_TIMEOUT_SECONDS",
         "so a run that declares plan questions or an operation still needs them before the",
-        "final verification 4 KiB, verdict 1 KiB",
-        "pending 2 KiB",
-        "## blocking findings",
+        "the steps and the criteria 8 KiB each, the findings 4 KiB and the verdict 1 KiB",
+        "## Findings",
+        "## What this change does",
+        "## Success criteria",
         "ANALYST_ROUND_PENDING",
         "and never a byte of its two streams",
         "config.json",
@@ -1164,13 +1165,13 @@ def test_no_configured_provider_or_model_identity_enters_a_versioned_file(tmp_pa
             + " and the model "
             + repr(record.get("model"))
         )
-    model_lines = [
-        line
-        for line in read_bytes(os.path.join(golden, "body.md")).decode("utf-8").split("\n")
-        if line.strip().startswith("model:")
-    ]
-    assert model_lines == ["  model: not recorded (response-file)"] * 3, (
+    golden_body = read_bytes(os.path.join(golden, "body.md")).decode("utf-8")
+    model_lines = [line for line in golden_body.split("\n") if line.strip().startswith("model:")]
+    assert model_lines == [], (
         "T59: the versioned golden carries the model lines " + repr(model_lines)
+    )
+    assert "not recorded" not in golden_body, (
+        "T59: the versioned golden names a decision of the seat: " + repr(golden_body)
     )
 
 

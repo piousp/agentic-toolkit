@@ -153,7 +153,7 @@ def goal_bytes(area, check_argv, forbidden=()):
         "forbiddenPaths": list(forbidden),
         "check": {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000},
         "successCriteria": [
-            {"id": "SC-1", "observation": "a guarded operation runs only after its guard and decision"}
+            {"id": "SC-1", "observation": "a guarded operation runs only after its guard and its vote"}
         ],
     }
     return (
@@ -2027,9 +2027,10 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     body = os.path.join(ctx["run"], "pr-body.md")
     assert os.path.isfile(body), "T148: pr-body wrote no body at " + body
     text = read_bytes(body).decode("utf-8")
-    assert "objective: " + first + ".." + repaired in text, (
-        "T148: the body carries no delta objective: " + text
+    assert text.startswith("## What this change does"), (
+        "T148: the body of the delta review opens with " + repr(text[:80])
     )
+    assert repaired not in text, "T148: the body carries the head of the delta review: " + text
     other = os.path.join(base, "other")
     shutil.copytree(ctx["run"], other)
     os.remove(os.path.join(other, "pr-body.md"))

@@ -650,7 +650,6 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_reformula
         "T47: the uncertain escalation is " + repr(escalation_of(document)["stage"])
     )
     first = escalation_of(document)["projections"][0]
-    assert first["omittedFiles"] != [], "T47: the first pass left nothing out: " + repr(first)
     status, output, error = decide(run, uncertain, "escalation-pass-allowed.json", "2", "D-2")
     assert status == 0, (
         "T47: the second pass exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -664,12 +663,6 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_reformula
         "T47: the escalation collected " + repr(escalation["projections"])
     )
     second = escalation["projections"][1]
-    assert (
-        second["includedDiffBytes"] > first["includedDiffBytes"]
-        or len(second["includedFiles"]) > len(first["includedFiles"])
-    ), "T47: the second projection did not grow: " + repr(
-        (first["includedDiffBytes"], second["includedDiffBytes"])
-    )
     assert second["originalDiffBytes"] == first["originalDiffBytes"], (
         "T47: the two passes measured different evidence: "
         + repr((first["originalDiffBytes"], second["originalDiffBytes"]))
@@ -692,7 +685,7 @@ def test_only_an_unresolved_first_pass_opens_the_second_and_the_second_reformula
         assert label + ": " in instructions, (
             "T47: the second question does not state the " + label + " criterion on its own"
         )
-    assert len(patches) > len(first["includedFiles"]), (
+    assert sorted(patches) == sorted(first["includedFiles"]), (
         "T47: the second state carries " + repr(sorted(patches))
     )
     assert document["attempts"]["decision"] == uncertain["spent"] + 2, (

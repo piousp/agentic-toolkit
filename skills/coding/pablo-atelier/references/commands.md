@@ -54,7 +54,7 @@ and are refused with `STORE_INCONSISTENT`.
 | `M operation-execute` | repeat the guard, execute once and reconcile the post-state |
 | `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | settle a discrepancy with `atelier-master`'s label and reason, recording both votes |
 | `M decision-analyst --scope plan\|operation\|coverage\|refactor [--recommendation FILE]` | one analyst call sealing the rows; the flag defaults to `<run-dir>/staging/analyst/<scope>.json`; `Unverified` returns the question to `atelier-master` |
-| `M pr-body` | project the verified ledger into the body of the pull request at the sealed `bodyFile` and write it beside the run |
+| `M pr-body` | project the verified ledger into the body of the pull request at the sealed `bodyFile` and write it beside the run: what the change does, the criteria it covers, its findings and its verdict, with no hash, receipt, `argv`, revision or seat decision |
 
 ## Exit codes
 
