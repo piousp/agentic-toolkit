@@ -11415,6 +11415,64 @@ def committed_range_paths(
     return Pass(tuple(sorted(path for path in read.value.split("\n") if path)))
 
 
+def step_fragment(step: Mapping[str, Any]) -> Optional[str]:
+    """Return the documentation fragment one sealed step declares, or None when it declares none."""
+    sealed = step.get("fragment")
+    if isinstance(sealed, str) and is_safe_repository_path(sealed):
+        return sealed
+    return step_line_slot(step, "fragment")
+
+
+def sealed_record_steps(record: Any) -> List[Mapping[str, Any]]:
+    """Return the sealed steps an attempt record carries, or the empty list when it carries none."""
+    if not _is_record(record):
+        return []
+    steps = record.get("steps")
+    if not isinstance(steps, list):
+        return []
+    return [step for step in steps if _is_record(step)]
+
+
+def declared_fragments(
+    document: Mapping[str, Any], repository: Optional[str] = None
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the sorted documentation fragments the sealed steps of a run declare in one repository."""
+    sealed = sealed_steps(document)
+    if isinstance(sealed, Failure):
+        return sealed
+    steps: List[Mapping[str, Any]] = [step for step in sealed.value if _is_record(step)]
+    records = document.get("sealedAttempts")
+    if _is_record(records):
+        for kind in sorted(records):
+            steps.extend(sealed_record_steps(records[kind]))
+    steps.extend(sealed_record_steps(document.get("attempt")))
+    found: List[str] = []
+    for step in steps:
+        if repository is not None and step.get("repo") != repository:
+            continue
+        fragment = step_fragment(step)
+        if fragment is not None and fragment not in found:
+            found.append(fragment)
+    return Pass(tuple(sorted(found)))
+
+
+def surviving_fragments(
+    directory: str, fragments: Sequence[str]
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the declared fragments the committed head tree of one repository still holds."""
+    if not fragments:
+        return Pass(())
+    git = SubprocessGitRunner(directory)
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    read = git_text(git, ("ls-tree", "-r", "--name-only", head.value, "--") + tuple(fragments))
+    if isinstance(read, Failure):
+        return read
+    held = {name for name in read.value.split("\n") if name}
+    return Pass(tuple(fragment for fragment in fragments if fragment in held))
+
+
 def command_verify(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -11560,6 +11618,62 @@ def verify_locked(
             )
         )
         changed_groups.append(changed.value)
+        fragments = declared_fragments(document, name)
+        if isinstance(fragments, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                fragments.code,
+                prefix + fragments.detail,
+                created_at,
+            )
+        surviving = surviving_fragments(directory, fragments.value)
+        if isinstance(surviving, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                surviving.code,
+                prefix + surviving.detail,
+                created_at,
+            )
+        if surviving.value:
+            detail = (
+                "the declared documentation fragment "
+                + ", ".join(surviving.value)
+                + (" survives" if len(surviving.value) == 1 else " survive")
+                + " in the committed head tree"
+            )
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                "FRAGMENT_REMAINS",
+                prefix + detail,
+                created_at,
+                guard=guard_evidence(
+                    "verification",
+                    GuardReceipt(
+                        "failed",
+                        (GuardCheckEntry("fragment-residue", "failed", prefix + detail),),
+                    ),
+                ),
+                paths=surviving.value,
+            )
+        entries.append(
+            GuardCheckEntry(
+                "fragment-residue",
+                "passed",
+                prefix + "no declared documentation fragment survives",
+            )
+        )
         entry = reused_check_entry(document, name)
         if entry is None:
             checked = fresh_objective_check(document, SubprocessCommandRunner(directory))

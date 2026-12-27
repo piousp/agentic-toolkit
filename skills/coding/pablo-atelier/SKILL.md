@@ -107,7 +107,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M review-record --work DIR [--work DIR ...]` | record gate |
 | `M repair-open` | open repair cycle |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal the repair plan with `resolvedFindings` or the direct fix |
-| `M verify` | verify committed range |
+| `M verify` | verify committed range, refusing `FRAGMENT_REMAINS` while a declared fragment survives |
 | `M complete` | close from `verified` |
 | `M operation-open --kind KIND \| --operation FILE` | freeze operation |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | decide operation |

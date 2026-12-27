@@ -139,3 +139,29 @@ def test_the_parallelism_roadmap_records_the_parallel_dispatch_the_fragment_join
     )
     missing = [needle for needle in sentences if needle not in text]
     assert not missing, "T38: the roadmap does not carry " + repr(missing)
+
+
+REFUSALS = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "refusals.md"
+SEQUENCE = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "sequence.md"
+
+
+def test_the_atelier_documents_publish_the_fragment_residue_refusal():
+    """T340 the atelier README, its refusal table and the sequence publish the fragment residue refusal: each names the code and the surviving fragment rule."""
+    sentence = (
+        "verify refuses with `FRAGMENT_REMAINS` while a declared documentation fragment survives "
+        "in the committed head tree"
+    )
+    readme = flat(para(README.read_text(encoding="utf-8"), "`verify` repeats the containment"))
+    refusals = flat(REFUSALS.read_text(encoding="utf-8"))
+    sequence = flat(para(SEQUENCE.read_text(encoding="utf-8"), "`M verify` repeats the containment"))
+    missing = [
+        f"{name}: {needle}"
+        for name, text, needles in (
+            ("README.md", readme, ("`FRAGMENT_REMAINS`", "fragment", "survives", sentence)),
+            ("references/refusals.md", refusals, ("`FRAGMENT_REMAINS`", "surviving")),
+            ("references/sequence.md", sequence, ("`FRAGMENT_REMAINS`", "survives")),
+        )
+        for needle in needles
+        if needle not in text
+    ]
+    assert not missing, "T340: the atelier documents do not carry " + repr(missing)

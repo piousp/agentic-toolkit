@@ -432,7 +432,11 @@ repository's committed range is measured against the union of the `allowedPaths`
 committed path the goal forbids is `DIFF_OUTSIDE_PATHS` naming the repository. `verify`
 runs the approved check once in every declared repository, in that repository's root, and
 reuses that repository's green check receipt when one covers its committed tree;
-otherwise it runs the check fresh. `M complete` then closes the run from `verified` with
+otherwise it runs the check fresh. A declared documentation fragment that survives in the
+committed head tree of its repository refuses the verification with `FRAGMENT_REMAINS`,
+naming the surviving paths and leaving the state the run held, and the fragments the check
+holds are those the sealed steps of the approved plan, of every sealed attempt and of the
+open attempt declare. `M complete` then closes the run from `verified` with
 every declared repository on its registered branch at its recorded head and a clean tree,
 with `code: null`. A run that publishes nothing ends here. A run whose manifest declared a publication operation closes
 only after every declared `push` and `open-pr` carries an executed or reconciled receipt;

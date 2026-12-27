@@ -259,7 +259,9 @@ committed with `commit` and admitted to `verify`.
 
 `verify` repeats the containment of the committed range of every declared repository against the
 paths its own steps declare there, runs the approved check in each repository root reusing that
-repository's green check receipt when one covers its committed tree, and produces `verified`.
+repository's green check receipt when one covers its committed tree, and produces `verified`; verify
+refuses with `FRAGMENT_REMAINS` while a declared documentation fragment survives in the committed
+head tree of its repository, naming the paths that survive and leaving the state the run held.
 `complete` closes the run from `verified` once every declared repository sits on its registered
 branch at its recorded head with a clean tree and every declared `push` and `open-pr` carries an
 executed or reconciled receipt.

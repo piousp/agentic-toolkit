@@ -10,8 +10,8 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary and its 31 codes"""
-    # The two families as they are specified apart from the module: the 31 domain
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 32 codes"""
+    # The two families as they are specified apart from the module: the 32 domain
     # codes, the four additions among them, and the 4 protocol codes.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
@@ -29,6 +29,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "EMPTY_DIFF",
         "ESCALATION_EXHAUSTED",
         "EVIDENCE_TOO_LARGE",
+        "FRAGMENT_REMAINS",
         "GOAL_INVALID",
         "HUMAN_APPROVAL_REQUIRED",
         "INVALID_TRANSITION",
@@ -58,6 +59,53 @@ def test_rejection_vocabulary_is_closed_and_literal():
     )
     assert tuple(kernel.PROTOCOL_ERROR_CODES) == protocol, (
         "T1: the protocol vocabulary is " + repr(tuple(kernel.PROTOCOL_ERROR_CODES))
+    )
+
+
+def test_the_domain_vocabulary_carries_the_fragment_residue_code():
+    """atelier kernel T335: the closed domain vocabulary carries the fragment residue code"""
+    # The 32 domain codes as they are specified apart from the module, with the
+    # fragment residue code between EVIDENCE_TOO_LARGE and GOAL_INVALID.
+    domain = (
+        "ATTEMPT_BUDGET_EXHAUSTED",
+        "ATTEMPT_IN_FLIGHT",
+        "BASELINE_FAILED",
+        "CHECK_DISAGREEMENT",
+        "CHECK_FAILED",
+        "CHECK_TIMEOUT",
+        "CONFIRMATION_DENIED",
+        "DECISION_INVALID",
+        "DECISION_PENDING",
+        "DERIVATION_PENDING",
+        "DIFF_INVALID",
+        "DIFF_OUTSIDE_PATHS",
+        "EMPTY_DIFF",
+        "ESCALATION_EXHAUSTED",
+        "EVIDENCE_TOO_LARGE",
+        "FRAGMENT_REMAINS",
+        "GOAL_INVALID",
+        "HUMAN_APPROVAL_REQUIRED",
+        "INVALID_TRANSITION",
+        "MODEL_OUTPUT_INVALID",
+        "MODEL_UNAVAILABLE",
+        "OBJECTIVE_RECHECK_FAILED",
+        "RESTART_LIMIT_REACHED",
+        "REVIEW_BLOCKED",
+        "RUN_COMPLETED",
+        "SCHEMA_UNSUPPORTED",
+        "STEP_OVERLAP",
+        "TICKET_INVALID",
+        "TICKET_OUTSIDE_GOAL",
+        "TOOL_ENV_MISSING",
+        "TOOL_REFUSED",
+        "WORKSPACE_MISMATCH",
+    )
+    codes = tuple(kernel.DOMAIN_REJECTION_CODES)
+    assert codes == domain, "T335: the domain vocabulary is " + repr(codes)
+    position = codes.index("FRAGMENT_REMAINS")
+    neighbours = codes[position - 1 : position + 2]
+    assert neighbours == ("EVIDENCE_TOO_LARGE", "FRAGMENT_REMAINS", "GOAL_INVALID"), (
+        "T335: the fragment residue code sits at " + repr(neighbours)
     )
 
 

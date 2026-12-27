@@ -9440,3 +9440,269 @@ def test_a_refactor_plan_of_two_disjoint_steps_seals_one_batch_attempt(run, tmp_
     assert [step["ticket"]["allowedPaths"] for step in sealed] == [["src/a.py"], ["src/b.py"]], (
         "T25: the disjoint refactor batch allows " + repr(sealed)
     )
+
+
+def fragment_review_clean(run, base, fragment=None, deleted=False):
+    """A run at the clean review its verification follows, its one planned step declaring the fragment it writes and deletes."""
+    ctx = open_plan(
+        run, base, ("python3", "-V"), ("docs",), (), [("docs",)], fragment=fragment
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the fragment baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1-1"
+    )
+    assert status == 0, (
+        "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged_report(ctx, 1)
+    written = fragment or "docs/notes.md"
+    os.makedirs(os.path.join(ctx["repo"], os.path.dirname(written)), exist_ok=True)
+    with open(os.path.join(ctx["repo"], written), "w", encoding="utf-8") as handle:
+        handle.write("the documentation fragment of step 1\n")
+    commit_attempt(run, ctx, "WF-COMMIT-S1")
+    if deleted:
+        git(ctx["repo"], "rm", "-q", written)
+        git(ctx["repo"], "commit", "-q", "-m", "join the fragments")
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def test_verify_refuses_a_declared_fragment_that_survives_in_the_committed_head_tree(run, tmp_path):
+    """atelier workflow T336: verify refuses a declared fragment that survives in the committed head tree"""
+    ctx = fragment_review_clean(run, str(tmp_path), fragment="docs/changes/step-1.md")
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T336: the verification over a surviving fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T336: the verification carries " + repr(receipt["code"])
+    )
+    assert "docs/changes/step-1.md" in receipt["reason"], (
+        "T336: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["docs/changes/step-1.md"], (
+        "T336: the refusal names " + repr(receipt["paths"])
+    )
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T336: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T336: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_verify_reaches_verified_once_the_join_step_deleted_the_declared_fragment(run, tmp_path):
+    """atelier workflow T337: verify reaches verified once the join step deleted the declared fragment"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs/changes/step-1.md", deleted=True
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 0, (
+        "T337: the verification after the fragment was deleted exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "passed", (
+        "T337: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    renewed = document_of(ctx["run"])
+    assert renewed["state"] == "verified" and renewed["verdict"] == "verified", (
+        "T337: the verification left the run in "
+        + repr(renewed["state"])
+        + " with the verdict "
+        + repr(renewed["verdict"])
+    )
+
+
+def test_a_plan_that_declares_no_fragment_is_not_held_by_the_residue_check(run, tmp_path):
+    """atelier workflow T338: a plan that declares no fragment is not held by the residue check"""
+    ctx = fragment_review_clean(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 0, (
+        "T338: the verification of a plan with no fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] is None, "T338: the verification carries " + repr(receipt["code"])
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "passed", (
+        "T338: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    renewed = document_of(ctx["run"])
+    assert renewed["state"] == "verified" and renewed["verdict"] == "verified", (
+        "T338: the verification left the run in "
+        + repr(renewed["state"])
+        + " with the verdict "
+        + repr(renewed["verdict"])
+    )
+
+
+def fragment_repair_review_clean(run, base, fragment="docs/changes/r1.md"):
+    """A run at the clean review its verification follows, one sealed repair step declaring the fragment the head tree keeps."""
+    ctx = open_plan(run, base, ("python3", "-V"), ("docs", "src"), (), [("docs", "src")])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the fragment repair baseline exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    ctx["commit"] = implementation(run, ctx)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "the fragment repair review-start exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-medium.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "the fragment repair review-record exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "the fragment repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    plan = approved_plan(
+        plan_step_line(
+            1,
+            action="raise the finding the review reported",
+            dispatch="mode: tdd",
+            covers="M1",
+            where="docs",
+            fragment=fragment,
+        )
+    )
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        ctx["goalSha256"],
+        git(ctx["repo"], "rev-parse", "HEAD"),
+        [intent_step(1, ("docs",))],
+        (),
+        "run-workflow",
+    )
+    document = document_of(ctx["run"])
+    manifest["resolvedFindings"] = [
+        {"round": finding["round"], "id": finding["id"]}
+        for finding in (document["review"] or {}).get("findings") or []
+    ]
+    manifest_path = staged_json(ctx, manifest, "repair", "manifest.json")
+    plan_path = staging_path(ctx, "repair", "plan.md")
+    os.makedirs(os.path.dirname(plan_path), exist_ok=True)
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        plan_path,
+        "--manifest",
+        manifest_path,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "the fragment repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    repair_reports(ctx)
+    os.makedirs(os.path.join(ctx["repo"], "docs", "changes"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], fragment), "w", encoding="utf-8") as handle:
+        handle.write("the documentation fragment of the repair step\n")
+    commit_attempt(run, ctx, "WF-COMMIT-R1")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "the review after the fragment repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    work = review_work(
+        ctx,
+        1,
+        confirming(
+            "workflow-items-clean.json",
+            [confirmation_row(finding) for finding in sealed["confirms"]],
+        ),
+        base=ctx["commit"],
+    )
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 0, (
+        "the clean review after the fragment repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    return ctx
+
+
+def test_a_fragment_a_sealed_repair_step_declared_and_the_tree_still_holds_is_refused(run, tmp_path):
+    """atelier workflow T339: a fragment a sealed repair step declared and the tree still holds is refused"""
+    ctx = fragment_repair_review_clean(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-3")
+    assert status == 1, (
+        "T339: the verification over a surviving repair fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T339: the verification carries " + repr(receipt["code"])
+    )
+    assert "docs/changes/r1.md" in receipt["reason"], (
+        "T339: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T339: the refused verification left " + repr(document["state"])
+    )
