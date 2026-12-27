@@ -68,7 +68,9 @@ malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal
 prints the task `code-planner` receives, creating the sealed plan directory it names and writing no
 artifact; the task carries the line
 `plan: <run-dir>/staging/plan/plan.md`, the only path the plan may be written to, and an unreadable
-or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document.
+or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document. The task asks for the
+declared paths of every step, for disjoint ready steps dispatched in one turn and for a final
+`agent: worker` step that joins and deletes the declared fragments.
 
 The manifest is the request the run was approved with, at `schemaVersion` exactly `4`:
 
@@ -92,17 +94,25 @@ exactly one fenced block whose info string is `atelier-steps`, one line per step
 grammar:
 
 ```text
-N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam> — tests: <T1,T2|none> → verify: <check>
+N. <action> — where: <path[:line]>[, <path[:line]>…] — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> [— fragment: <path>] [— agent: code-implementer|worker] → verify: <check>
 ```
 
-Lines are numbered `1..N` in order, `depends on:` names only earlier steps, and `seam:
-none` or `tests: none` is refused because such a step cannot be dispatched. `init`
+Lines are numbered `1..N` in order and `depends on:` names only earlier steps. A line's `where:`
+is the step's declared path list, one repository path per entry with a `:digits` suffix stripped
+and every path checked as a repository path; its optional `fragment:` is one path inside those
+declared paths, and its optional `agent:` is one of the closed set `code-implementer` or `worker`,
+`code-implementer` when the slot is absent. `seam: none` and `tests: none` are refused unless the
+step declares `agent: worker`, because no other step can be dispatched without them. `init`
 derives from that block: `number`, `action`, `dispatch`, `seam`, `covers` (the goal criterion id
 the step line declares), `dependsOn` (the DAG), `verify`, and `check` equal to the goal `check` in
 `argv`, `cwd` and `timeoutMs`, so the pull request body names the requirement each step covers
 without re-parsing the plan text. A
 missing or malformed block, an unknown path field or a step count mismatch is
 `TICKET_INVALID`. The run document seals the goal text beside `goalSha256`. A step's
+`allowedPaths` are the paths its plan line declares, compared as a set after the trailing
+separator is dropped: a manifest that names a path its line does not declare, or that leaves
+one out, is `TICKET_INVALID` naming the step and the paths that differ, before any run
+artifact exists, and the ticket the step carries is the declared list. Those
 `allowedPaths` must stay inside the goal `areaScope` and out of its `forbiddenPaths`; a
 path under a forbidden path or containing one crosses it. The containment of a step is
 measured in the path space of the step's own repository, named by its `repo` field, and a
@@ -188,10 +198,14 @@ whose batch is still open with `DECISION_PENDING`.
 
 ### 5. Implementation of the sealed steps
 
-`M implement-start --step N` seals the N-th derived step and prints one compact dispatch
-block: the line `run-dir: <absolute run dir>` once, then `mode: tdd`, `seam confirmed: <seam>`,
-`report: staging/step-<N>/report.md` and the sealed step line last, byte-identical to the step
-of the plan and hashing to the sealed `dispatchSha256`.
+`M implement-start --step N` seals the N-th derived step, sealing in its record the `agent` and the
+`fragment` its line declares, and prints one compact dispatch
+block: the line `run-dir: <absolute run dir>` once, then the agent, `mode: tdd`,
+`seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last,
+byte-identical to the step of the plan and hashing to the sealed `dispatchSha256`. An
+`agent: worker` step prints `agent: worker` and the report path, drops the `mode:` and
+`seam confirmed:` rows and carries the sealed report template — the four report headings and
+`- Reached: DONE`.
 The steps open by their dependencies: step N opens only once every step its `dependsOn`
 declares already carries its commit receipt. `implement-start` seals in the attempt the
 base head of every declared repository as `baseHeads`, opens each step on the registered
@@ -219,7 +233,10 @@ The steps of a refactor plan are dispatched from the manifest that
 `M refactor-plan --plan FILE --manifest FILE` sealed, never from prose: every step is a
 dispatch in `mode: refactor`, handed to `code-implementer` with `mode: refactor` and one
 line confirming its seam as `seam confirmed: <seam>`; the single attempt of kind
-`refactor` carries every step the refactor plan sealed. A refactor plan that dispatches
+`refactor` carries every step the refactor plan sealed, and the ready steps of that batch whose
+paths are disjoint are dispatched in one turn, one executor per step. Two refactor steps of
+that batch whose paths overlap are refused with `STEP_OVERLAP` naming the step, so one batch
+takes disjoint steps only. A refactor plan that dispatches
 no step closes the stage with only its `planSha256` sealed and no attempt.
 
 ### 6. Guards
@@ -376,13 +393,17 @@ pass only. Then, in this order:
    before any step of it runs; the flags default to the sealed paths. The manifest has the
    run's schema-4 request shape, names the same `runId`, declares a `tdd` dispatch, names
    in `resolvedFindings` the blocking findings of the round that blocked as `{round, id}`
-   rows and keeps every path inside the approved area and off the `contextPaths` of the
-   sealed plan. `repair-start` and the manifest it seals refuse a run of several repositories
-   as [refusals.md](refusals.md) states. Those findings are the rows `review.findings` holds, a confirmation the
-   round answered `open` included, each with the round that left it. A manifest that does
-   not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
-   the approved area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
-4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
+   rows and keeps every path inside the goal area and the union of the sealed plan and the
+   refactor, and off the `contextPaths` of both. A repair step is bounded by that area and
+   union alone, whatever number it carries, and two repair steps whose paths overlap are
+   refused with `STEP_OVERLAP` naming the step. `repair-start` and the manifest it seals
+   refuse a run of several repositories as [refusals.md](refusals.md) states. Those findings
+   are the rows `review.findings` holds, a confirmation the round answered `open` included,
+   each with the round that left it. A manifest that does not name exactly those findings
+   is refused with `TICKET_INVALID`, and one that widens past that bound is refused with
+   `TICKET_OUTSIDE_GOAL` and the paths that left it.
+4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam: every
+   ready repair step whose paths are disjoint is dispatched in one turn, one executor per step.
 5. Stage exactly one closed report per sealed step at `<run-dir>/staging/repair/reports/`,
    where the close reads it.
 6. Take `M step-close` and a fresh review again: a round after a
@@ -415,7 +436,11 @@ repository's committed range is measured against the union of the `allowedPaths`
 committed path the goal forbids is `DIFF_OUTSIDE_PATHS` naming the repository. `verify`
 runs the approved check once in every declared repository, in that repository's root, and
 reuses that repository's green check receipt when one covers its committed tree;
-otherwise it runs the check fresh. `M complete` then closes the run from `verified` with
+otherwise it runs the check fresh. A declared documentation fragment that survives in the
+committed head tree of its repository refuses the verification with `FRAGMENT_REMAINS`,
+naming the surviving paths and leaving the state the run held, and the fragments the check
+holds are those the sealed steps of the approved plan, of every sealed attempt and of the
+open attempt declare. `M complete` then closes the run from `verified` with
 every declared repository on its registered branch at its recorded head and a clean tree,
 with `code: null`. A run that publishes nothing ends here. A run whose manifest declared a publication operation closes
 only after every declared `push` and `open-pr` carries an executed or reconciled receipt;

@@ -7,7 +7,7 @@ import os
 import sys
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, git, plan_declaring, script, staged_plan
 from atelier.test_guards import marker_runs
 from atelier.test_operation import operation_environment
 from atelier.test_run import (
@@ -143,7 +143,7 @@ def manifest_for(plan_bytes, head, check=None, goal_bytes=None):
         "steps": [
             {
                 "repo": "repo",
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
                 "contextPaths": [],
             }
         ],
@@ -422,7 +422,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
         "A second plan that was approved later.\n"
         "\n"
         "```atelier-steps\n"
-        "1. Close the second approved plan \u2014 where: skills/coding/pablo-atelier/scripts"
+        "1. Close the second approved plan \u2014 where: skills/coding/pablo-atelier/scripts/atelier_kernel.py"
         " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S5 run-document"
         " \u2014 tests: T1 \u2192 verify: python3 -V\n"
         "```\n"
@@ -980,7 +980,7 @@ def test_init_freezes_one_threshold_per_family_and_refuses_a_value_it_cannot_rea
         "steps": [
             {
                 "repo": "repo",
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
                 "contextPaths": [],
             }
         ],
@@ -1303,7 +1303,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         "timeoutMs": 300000,
     }
     refused = (
-        ("an invalid goal", "goal-no-prose.md", "skills/coding/pablo-atelier/scripts", "GOAL_INVALID"),
+        ("an invalid goal", "goal-no-prose.md", "skills/coding/pablo-atelier/scripts/atelier_kernel.py", "GOAL_INVALID"),
         ("a step outside the goal", "goal-valid.md", "scripts/check_repo.py", "TICKET_OUTSIDE_GOAL"),
     )
     for position, (label, goal_fixture, allowed, code) in enumerate(refused):
@@ -1311,11 +1311,12 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         goal_path = os.path.join(base, "goal-" + str(position) + ".md")
         with open(goal_path, "wb") as handle:
             handle.write(goal_bytes)
+        case_plan = plan_declaring(plan_bytes, [(allowed,)])
         manifest = {
             "schemaVersion": SCHEMA_FOUR,
             "runId": "run-goal-guard",
             "approvedPlan": {
-                "sha256": hashlib.sha256(plan_bytes).hexdigest(),
+                "sha256": hashlib.sha256(case_plan).hexdigest(),
                 "goalSha256": hashlib.sha256(goal_bytes).hexdigest(),
             },
             "steps": [
@@ -1333,7 +1334,7 @@ def test_an_invalid_goal_or_a_step_outside_it_creates_no_run_and_spends_no_decis
         write_json(request_path, manifest)
         run_dir = os.path.join(base, "run-" + str(position))
         os.makedirs(run_dir)
-        plan_path = staged_plan(run_dir, plan_bytes)
+        plan_path = staged_plan(run_dir, case_plan)
 
         status, output, error = machine_run(
             run,
@@ -1667,7 +1668,7 @@ def test_init_seals_the_measured_identity_of_every_declared_repository(run, tmp_
     manifest["steps"] = [
         {
             "repo": "repo-a",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -1736,7 +1737,7 @@ def test_init_refuses_a_base_commit_that_is_not_the_head_its_repository_carries(
     manifest["steps"] = [
         {
             "repo": "repo-a",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]

@@ -8,7 +8,7 @@
   "steps": [
     {
       "allowedPaths": [
-        "skills/coding/pablo-atelier/scripts"
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py"
       ],
       "contextPaths": []
     }

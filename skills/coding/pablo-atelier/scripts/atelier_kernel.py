@@ -47,6 +47,7 @@ DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
     "EMPTY_DIFF",
     "ESCALATION_EXHAUSTED",
     "EVIDENCE_TOO_LARGE",
+    "FRAGMENT_REMAINS",
     "GOAL_INVALID",
     "HUMAN_APPROVAL_REQUIRED",
     "INVALID_TRANSITION",
@@ -493,6 +494,10 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
 
 PLAN_STEPS_BLOCK_INFO: str = "atelier-steps"
 
+AGENT_ROLES: Tuple[str, ...] = ("code-implementer", "worker")
+
+STEP_AGENT_DEFAULT: str = "code-implementer"
+
 PLAN_STEP_LINE = re.compile(
     r"^(?P<number>[1-9][0-9]*)\. (?P<action>.+?)"
     r" \u2014 where: (?P<where>.+?)"
@@ -500,6 +505,8 @@ PLAN_STEP_LINE = re.compile(
     r" \u2014 depends on: (?P<depends>none|[0-9]+(?:,[0-9]+)*)"
     r" \u2014 seam: (?P<seam>.+?)"
     r" \u2014 tests: (?P<tests>none|[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*)"
+    r"(?: \u2014 fragment: (?P<fragment>\S+))?"
+    r"(?: \u2014 agent: (?P<agent>\S+))?"
     r" \u2192 verify: (?P<verify>.+)$"
 )
 
@@ -512,11 +519,22 @@ class PlanStep:
     dispatch: str
     action: str
     where: str
+    paths: Tuple[str, ...]
     covers: str
     dependsOn: Tuple[int, ...]
     seam: Optional[str]
     tests: Tuple[str, ...]
+    fragment: Optional[str]
+    agent: str
     verify: str
+
+
+_STEP_PATH_LINE = re.compile(r":[0-9]+$")
+
+
+def step_declared_paths(where: str) -> Tuple[str, ...]:
+    """Return the repository paths a step line declares in its where slot."""
+    return tuple(_STEP_PATH_LINE.sub("", entry) for entry in where.split(", "))
 
 
 def _plan_step_lines(plan_text: str) -> Union[Tuple[str, ...], Failure]:
@@ -558,6 +576,17 @@ def _parse_plan_step(line: str, position: int, count: int) -> Union[PlanStep, Fa
         )
     seam = matched.group("seam")
     tests = matched.group("tests")
+    agent = matched.group("agent") or STEP_AGENT_DEFAULT
+    if agent not in AGENT_ROLES:
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " names the agent "
+            + agent
+            + ", and the closed set is "
+            + ", ".join(AGENT_ROLES),
+        )
     depends_on = _step_depends_on(matched.group("depends"))
     later = tuple(each for each in depends_on if each >= number)
     if later:
@@ -569,25 +598,58 @@ def _parse_plan_step(line: str, position: int, count: int) -> Union[PlanStep, Fa
             + ", ".join(str(each) for each in later)
             + ", which does not come before it",
         )
-    if seam == "none":
+    if seam == "none" and agent != "worker":
         return Failure(
             "TICKET_INVALID",
             "step " + str(number) + " declares seam: none and cannot be dispatched",
         )
-    if tests == "none":
+    if tests == "none" and agent != "worker":
         return Failure(
             "TICKET_INVALID",
             "step " + str(number) + " declares tests: none and cannot be dispatched",
+        )
+    paths = step_declared_paths(matched.group("where"))
+    unsafe = tuple(path for path in paths if not is_safe_repository_path(path))
+    if unsafe:
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the path "
+            + ", ".join(unsafe)
+            + ", which is not a repository path",
+        )
+    fragment = matched.group("fragment")
+    if fragment is not None and not is_safe_repository_path(fragment):
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the fragment "
+            + fragment
+            + ", which is not a repository path",
+        )
+    if fragment is not None and not _is_contained(fragment, paths):
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the fragment "
+            + fragment
+            + " outside its declared paths",
         )
     return PlanStep(
         number=number,
         dispatch=line,
         action=matched.group("action"),
         where=matched.group("where"),
+        paths=paths,
         covers=matched.group("covers"),
         dependsOn=depends_on,
-        seam=seam,
-        tests=tuple(tests.split(",")),
+        seam=None if seam == "none" else seam,
+        tests=() if tests == "none" else tuple(tests.split(",")),
+        fragment=fragment,
+        agent=agent,
         verify=matched.group("verify"),
     )
 
@@ -648,6 +710,7 @@ def derived_step_document(
 def _derived_ticket(
     number: int,
     declared: Any,
+    declared_paths: Tuple[str, ...],
     goal_check: TicketCheck,
     workspaces: Optional[Sequence[str]],
 ) -> Union[Tuple[str, Ticket], Failure]:
@@ -669,7 +732,35 @@ def _derived_ticket(
     context = _read_paths(declared, "contextPaths", label, details, allow_empty=True)
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    return (str(repo), Ticket(allowed, context, goal_check))
+    undeclared = _undeclared_paths(allowed, declared_paths)
+    if undeclared:
+        return Failure(
+            "TICKET_INVALID",
+            label
+            + " declares the allowedPaths "
+            + ", ".join(undeclared)
+            + ", which its plan line does not declare",
+        )
+    missing = _undeclared_paths(declared_paths, allowed)
+    if missing:
+        return Failure(
+            "TICKET_INVALID",
+            label
+            + " declares no allowedPaths for "
+            + ", ".join(missing)
+            + ", which its plan line declares",
+        )
+    return (str(repo), Ticket(declared_paths, context, goal_check))
+
+
+def _undeclared_paths(
+    paths: Tuple[str, ...], declared: Tuple[str, ...]
+) -> Tuple[str, ...]:
+    """Return the paths of one list the other list does not carry."""
+    declared_trimmed = tuple(_without_trailing_separator(path) for path in declared)
+    return tuple(
+        path for path in paths if _without_trailing_separator(path) not in declared_trimmed
+    )
 
 
 def derive_steps(
@@ -694,7 +785,7 @@ def derive_steps(
         )
     documents: List[Mapping[str, Any]] = []
     for step, entry in zip(steps, declared):
-        derived = _derived_ticket(step.number, entry, goal_check, workspaces)
+        derived = _derived_ticket(step.number, entry, step.paths, goal_check, workspaces)
         if isinstance(derived, Failure):
             return derived
         repo, ticket = derived
@@ -1115,6 +1206,15 @@ def build_planner_dispatch(
             "",
             "Cover every criterion with at least one step, keep every step's paths inside the"
             " goal area and out of its forbidden paths, and give every step the exact goal check.",
+            "",
+            "Every step line declares in its where: every path the step touches, and those paths are",
+            "the step's allowedPaths; a manifest that differs is refused with TICKET_INVALID.",
+            "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
+            "dispatches them in one turn, one executor per step; a step that shares a path with another",
+            "waits for it in depends on:.",
+            "Step documentation goes to a fragment: each step declares inside its own paths; close the",
+            "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
+            "them.",
             "",
             "The goal document:",
             goal_text,

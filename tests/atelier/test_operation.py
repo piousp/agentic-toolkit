@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, git, plan_declaring, script, staged_plan
 from atelier import pr_body_helpers
 from atelier.test_workflow import (
     refactor_closed,
@@ -229,7 +229,7 @@ def open_run(
     git(repo, "add", "-A")
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
-    plan = read_bytes(str(FIXTURES / "plan.txt"))
+    plan = plan_declaring(read_bytes(str(FIXTURES / "plan.txt")), [tuple(allowed)])
     goal = goal_bytes(tuple(dict.fromkeys(tuple(area) + tuple(allowed))), check_argv)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -1770,11 +1770,15 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
         "state": "verified",
         "repos": [{"name": "repo", "dir": run_dir, "branch": "run-branch", "head": head}],
         "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": base}],
-        "approvedPlanText": read_bytes(str(FIXTURES / "plan.txt")).decode("utf-8"),
+        "approvedPlanText": plan_declaring(read_bytes(str(FIXTURES / "plan.txt")), [("src",)]).decode(
+            "utf-8"
+        ),
         "goalText": goal.decode("utf-8"),
         "receipts": [{"operation": {"operationId": "O-P", "kind": "push", "status": "executed"}}],
         "request": request_document(
-            hashlib.sha256(read_bytes(str(FIXTURES / "plan.txt"))).hexdigest(),
+            hashlib.sha256(
+                plan_declaring(read_bytes(str(FIXTURES / "plan.txt")), [("src",)])
+            ).hexdigest(),
             base,
             ("python3", "-V"),
             ("src",),

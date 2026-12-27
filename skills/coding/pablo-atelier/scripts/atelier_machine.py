@@ -63,6 +63,8 @@ from atelier_kernel import (
     PROTOCOL_ERROR_CODES,
     APPROVED_PLAN_KEYS,
     DEV_NULL,
+    PLAN_STEP_LINE,
+    STEP_AGENT_DEFAULT,
     RESOLUTION_KEYS,
     RUN_REQUEST_KEYS,
     SCHEMA_VERSION,
@@ -381,6 +383,8 @@ REPORT_SECTIONS: Tuple[str, ...] = (
 )
 
 REACHED_LINE = re.compile(r"^-\s+Reached:\s+(DONE|S7)([\s;]|$)")
+
+WORKER_AGENT: str = "worker"
 
 
 @dataclass(frozen=True)
@@ -2430,11 +2434,39 @@ def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> 
     return "\n".join(lines) + "\n"
 
 
-def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
-    """Return the dispatch block of one sealed step: its mode, its seam, its report and its step line."""
+def step_line_slot(step: Mapping[str, Any], slot: str) -> Optional[str]:
+    """Return one slot of the sealed step line, or None when the line declares none."""
+    dispatch = step.get("dispatch")
+    matched = PLAN_STEP_LINE.match(dispatch) if isinstance(dispatch, str) else None
+    return matched.group(slot) if matched is not None else None
+
+
+def step_agent(step: Mapping[str, Any]) -> str:
+    """Return the agent a sealed step is dispatched to, the default when its line names none."""
+    return step_line_slot(step, "agent") or STEP_AGENT_DEFAULT
+
+
+def step_dispatch_header(run_dir: str, step: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the header rows the dispatch block of one sealed step carries, by the agent that runs it."""
     report = os.path.relpath(staged_step_report(run_dir, step["number"]), run_dir)
-    header = ("mode: tdd", "seam confirmed: " + str(step["seam"]), "report: " + report)
-    return dispatch_block(run_dir, header, (str(step["dispatch"]),))
+    agent = step_agent(step)
+    if agent == WORKER_AGENT:
+        return (
+            ("agent: " + agent, "report: " + report)
+            + tuple("## " + name for name in REPORT_SECTIONS)
+            + ("- Reached: DONE",)
+        )
+    return (
+        "agent: " + agent,
+        "mode: tdd",
+        "seam confirmed: " + str(step["seam"]),
+        "report: " + report,
+    )
+
+
+def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
+    """Return the dispatch block of one sealed step: its header rows and its step line."""
+    return dispatch_block(run_dir, step_dispatch_header(run_dir, step), (str(step["dispatch"]),))
 
 
 def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2448,6 +2480,8 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
         "dispatchSha256": sha256_hex(dispatch),
         "seam": step.get("seam"),
         "covers": step.get("covers"),
+        "agent": step_agent(step),
+        "fragment": step_fragment(step),
         "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
         "verify": step.get("verify"),
         "ticket": step.get("ticket"),
@@ -2715,7 +2749,8 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
         )
     attempt = document.get("attempt")
     if document["state"] in ("implementation-open", "implementation-recorded"):
-        overlap = overlapping_step(attempt, step)
+        attempted = attempt.get("steps") if _is_record(attempt) else None
+        overlap = steps_overlap(attempted if isinstance(attempted, list) else (), step)
         if overlap is not None:
             return Failure(
                 "STEP_OVERLAP",
@@ -2734,17 +2769,12 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
     return None
 
 
-def overlapping_step(
-    attempt: Any, step: Mapping[str, Any]
+def steps_overlap(
+    steps: Sequence[Mapping[str, Any]], candidate: Mapping[str, Any]
 ) -> Optional[Mapping[str, Any]]:
     """Return the step of the same repository whose sealed paths overlap the given step, or None."""
-    if not _is_record(attempt):
-        return None
-    steps = attempt.get("steps")
-    if not isinstance(steps, list):
-        return None
-    repo = step.get("repo")
-    declared = step_allowed_paths(step)
+    repo = candidate.get("repo")
+    declared = step_allowed_paths(candidate)
     for row in steps:
         if not _is_record(row) or row.get("repo") != repo:
             continue
@@ -4005,6 +4035,7 @@ def refactor_plan_locked(
             "the refactor manifest belongs to the run " + refactor.runId,
             created_at,
         )
+    seen: List[Mapping[str, Any]] = []
     for step in refactor.steps:
         if dispatch_mode(step.dispatch) != REFACTOR_KIND:
             return reject_transition(
@@ -4017,6 +4048,23 @@ def refactor_plan_locked(
                 "the refactor dispatch is not a refactor dispatch: " + step.dispatch,
                 created_at,
             )
+        overlap = steps_overlap(seen, step.document())
+        if overlap is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                "STEP_OVERLAP",
+                "the refactor step "
+                + str(step.number)
+                + " declares the paths the refactor step "
+                + str(overlap.get("number"))
+                + " already seals, and one batch takes disjoint steps only",
+                created_at,
+            )
+        seen.append(step.document())
         named = step_repository(step.document())
         if isinstance(named, Failure):
             return refuse(named.code, named.detail)
@@ -5658,9 +5706,6 @@ def repair_start_locked(
             "the repair manifest belongs to the run " + sealed_manifest.runId,
             created_at,
         )
-    sealed = sealed_steps(document)
-    if isinstance(sealed, Failure):
-        return refuse(sealed.code, sealed.detail)
     scope = fix_scope(document)
     if isinstance(scope, Failure):
         return reject_transition(
@@ -5673,6 +5718,7 @@ def repair_start_locked(
             scope.detail,
             created_at,
         )
+    seen: List[Mapping[str, Any]] = []
     for repaired in sealed_manifest.steps:
         if dispatch_mode(repaired.dispatch) != "tdd":
             return reject_transition(
@@ -5685,34 +5731,25 @@ def repair_start_locked(
                 "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
                 created_at,
             )
-        areas: Tuple[RepairArea, ...] = ()
-        if repaired.number is not None:
-            destination = next(
-                (step for step in sealed.value if step.get("number") == repaired.number), None
+        overlap = steps_overlap(seen, repaired.document)
+        if overlap is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                requested,
+                "STEP_OVERLAP",
+                "the repair step "
+                + str(repaired.number)
+                + " declares the paths the repair step "
+                + str(overlap.get("number"))
+                + " already seals, and the manifest takes disjoint steps only",
+                created_at,
             )
-            if destination is None:
-                return reject_transition(
-                    run_dir,
-                    document,
-                    request_id,
-                    payload_sha256,
-                    requested,
-                    "TICKET_INVALID",
-                    "the repair manifest repairs the step "
-                    + str(repaired.number)
-                    + ", which the sealed plan does not carry",
-                    created_at,
-                )
-            ticket = destination.get("ticket")
-            areas = (
-                RepairArea(
-                    "the repair plan widens the approved step " + str(repaired.number),
-                    repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-                    (),
-                ),
-            )
+        seen.append(repaired.document)
         refused = refused_area(
-            areas + repair_start_areas(goal.value, scope.value),
+            repair_start_areas(goal.value, scope.value),
             repaired.ticket,
             goal.value.check,
         )
@@ -11260,21 +11297,28 @@ def attempt_label(attempt: Mapping[str, Any], prefix: str) -> str:
     return prefix + str(attempt.get("kind")) + " attempt " + str(attempt.get("number"))
 
 
-def green_check_receipts(
+def attempt_records(
     document: Mapping[str, Any],
 ) -> Tuple[Tuple[str, Mapping[str, Any]], ...]:
-    """Return the attempt record each sealed tree belongs to, the oldest first, with the label it is named by."""
+    """Return every attempt record of one run document, the oldest first, with the prefix its label is named by."""
     records = document.get("sealedAttempts")
-    receipts: List[Tuple[str, Mapping[str, Any]]] = []
+    found: List[Tuple[str, Mapping[str, Any]]] = []
     if _is_record(records):
         for kind in sorted(records):
             sealed = records[kind]
             if _is_record(sealed):
-                receipts.append((attempt_label(sealed, "the "), sealed))
+                found.append(("the ", sealed))
     attempt = document.get("attempt")
     if _is_record(attempt):
-        receipts.append((attempt_label(attempt, "the open "), attempt))
-    return tuple(receipts)
+        found.append(("the open ", attempt))
+    return tuple(found)
+
+
+def green_check_receipts(
+    document: Mapping[str, Any],
+) -> Tuple[Tuple[str, Mapping[str, Any]], ...]:
+    """Return the attempt record each sealed tree belongs to, the oldest first, with the label it is named by."""
+    return tuple((attempt_label(record, prefix), record) for prefix, record in attempt_records(document))
 
 
 def attempt_commit_head(attempt: Mapping[str, Any], repository: str) -> str:
@@ -11378,6 +11422,67 @@ def committed_range_paths(
     return Pass(tuple(sorted(path for path in read.value.split("\n") if path)))
 
 
+def step_fragment(step: Mapping[str, Any]) -> Optional[str]:
+    """Return the documentation fragment one sealed step declares, or None when it declares none."""
+    sealed = step.get("fragment")
+    if isinstance(sealed, str) and is_safe_repository_path(sealed):
+        return sealed
+    return step_line_slot(step, "fragment")
+
+
+def sealed_record_steps(record: Any) -> List[Mapping[str, Any]]:
+    """Return the sealed steps an attempt record carries, or the empty list when it carries none."""
+    if not _is_record(record):
+        return []
+    steps = record.get("steps")
+    if not isinstance(steps, list):
+        return []
+    return [step for step in steps if _is_record(step)]
+
+
+def declared_fragments(
+    document: Mapping[str, Any], repository: Optional[str] = None
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the sorted documentation fragments the sealed steps of a run declare in one repository."""
+    sealed = sealed_steps(document)
+    if isinstance(sealed, Failure):
+        return sealed
+    steps: List[Mapping[str, Any]] = [step for step in sealed.value if _is_record(step)]
+    for _, record in attempt_records(document):
+        steps.extend(sealed_record_steps(record))
+    found: List[str] = []
+    for step in steps:
+        if repository is not None and step.get("repo") != repository:
+            continue
+        fragment = step_fragment(step)
+        if fragment is not None and fragment not in found:
+            found.append(fragment)
+    return Pass(tuple(sorted(found)))
+
+
+def surviving_fragments(
+    directory: str, fragments: Sequence[str]
+) -> Union[Pass[Tuple[str, ...]], Failure]:
+    """Return the declared fragments the committed head tree of one repository still holds."""
+    if not fragments:
+        return Pass(())
+    git = SubprocessGitRunner(directory)
+    head = repository_head(git)
+    if isinstance(head, Failure):
+        return head
+    read = git_text(git, ("ls-tree", "-r", "-z", "--name-only", head.value, "--") + tuple(fragments))
+    if isinstance(read, Failure):
+        return read
+    held = tuple(name for name in read.value.split("\0") if name)
+    return Pass(
+        tuple(
+            fragment
+            for fragment in fragments
+            if any(contained_in(path, (fragment,)) for path in held)
+        )
+    )
+
+
 def command_verify(
     run_dir: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -11402,6 +11507,13 @@ def verify_admitted(document: Mapping[str, Any]) -> bool:
         and _is_record(review)
         and review.get("gate") == "blocked"
         and review.get("round") == 2
+    )
+
+
+def failed_verification_guard(name: str, detail: str) -> Mapping[str, Any]:
+    """Return the guard a refused final verification leaves behind."""
+    return guard_evidence(
+        "verification", GuardReceipt("failed", (GuardCheckEntry(name, "failed", detail),))
     )
 
 
@@ -11500,18 +11612,8 @@ def verify_locked(
                 error.code,
                 prefix + error.detail,
                 created_at,
-                guard=guard_evidence(
-                    "verification",
-                    GuardReceipt(
-                        "failed",
-                        (
-                            GuardCheckEntry(
-                                "path-policy",
-                                "failed",
-                                prefix + error.code + ": " + error.detail,
-                            ),
-                        ),
-                    ),
+                guard=failed_verification_guard(
+                    "path-policy", prefix + error.code + ": " + error.detail
                 ),
                 paths=blamed,
             )
@@ -11523,6 +11625,56 @@ def verify_locked(
             )
         )
         changed_groups.append(changed.value)
+        fragments = declared_fragments(document, name)
+        if isinstance(fragments, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                fragments.code,
+                prefix + fragments.detail,
+                created_at,
+            )
+        surviving = surviving_fragments(directory, fragments.value)
+        if isinstance(surviving, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                surviving.code,
+                prefix + surviving.detail,
+                created_at,
+            )
+        if surviving.value:
+            detail = (
+                "the declared documentation fragment "
+                + ", ".join(surviving.value)
+                + (" survives" if len(surviving.value) == 1 else " survive")
+                + " in the committed head tree"
+            )
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                "FRAGMENT_REMAINS",
+                prefix + detail,
+                created_at,
+                guard=failed_verification_guard("fragment-residue", prefix + detail),
+                paths=surviving.value,
+            )
+        entries.append(
+            GuardCheckEntry(
+                "fragment-residue",
+                "passed",
+                prefix + "no declared documentation fragment survives",
+            )
+        )
         entry = reused_check_entry(document, name)
         if entry is None:
             checked = fresh_objective_check(document, SubprocessCommandRunner(directory))
@@ -11536,18 +11688,8 @@ def verify_locked(
                     checked.code,
                     prefix + checked.detail,
                     created_at,
-                    guard=guard_evidence(
-                        "verification",
-                        GuardReceipt(
-                            "failed",
-                            (
-                                GuardCheckEntry(
-                                    "ticket-check",
-                                    "failed",
-                                    prefix + checked.code + ": " + checked.detail,
-                                ),
-                            ),
-                        ),
+                    guard=failed_verification_guard(
+                        "ticket-check", prefix + checked.code + ": " + checked.detail
                     ),
                 )
             entry = checked.value

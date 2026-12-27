@@ -10,8 +10,8 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary and its 31 codes"""
-    # The two families as they are specified apart from the module: the 31 domain
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 32 codes"""
+    # The two families as they are specified apart from the module: the 32 domain
     # codes, the four additions among them, and the 4 protocol codes.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
@@ -29,6 +29,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "EMPTY_DIFF",
         "ESCALATION_EXHAUSTED",
         "EVIDENCE_TOO_LARGE",
+        "FRAGMENT_REMAINS",
         "GOAL_INVALID",
         "HUMAN_APPROVAL_REQUIRED",
         "INVALID_TRANSITION",
@@ -58,6 +59,53 @@ def test_rejection_vocabulary_is_closed_and_literal():
     )
     assert tuple(kernel.PROTOCOL_ERROR_CODES) == protocol, (
         "T1: the protocol vocabulary is " + repr(tuple(kernel.PROTOCOL_ERROR_CODES))
+    )
+
+
+def test_the_domain_vocabulary_carries_the_fragment_residue_code():
+    """atelier kernel T335: the closed domain vocabulary carries the fragment residue code"""
+    # The 32 domain codes as they are specified apart from the module, with the
+    # fragment residue code between EVIDENCE_TOO_LARGE and GOAL_INVALID.
+    domain = (
+        "ATTEMPT_BUDGET_EXHAUSTED",
+        "ATTEMPT_IN_FLIGHT",
+        "BASELINE_FAILED",
+        "CHECK_DISAGREEMENT",
+        "CHECK_FAILED",
+        "CHECK_TIMEOUT",
+        "CONFIRMATION_DENIED",
+        "DECISION_INVALID",
+        "DECISION_PENDING",
+        "DERIVATION_PENDING",
+        "DIFF_INVALID",
+        "DIFF_OUTSIDE_PATHS",
+        "EMPTY_DIFF",
+        "ESCALATION_EXHAUSTED",
+        "EVIDENCE_TOO_LARGE",
+        "FRAGMENT_REMAINS",
+        "GOAL_INVALID",
+        "HUMAN_APPROVAL_REQUIRED",
+        "INVALID_TRANSITION",
+        "MODEL_OUTPUT_INVALID",
+        "MODEL_UNAVAILABLE",
+        "OBJECTIVE_RECHECK_FAILED",
+        "RESTART_LIMIT_REACHED",
+        "REVIEW_BLOCKED",
+        "RUN_COMPLETED",
+        "SCHEMA_UNSUPPORTED",
+        "STEP_OVERLAP",
+        "TICKET_INVALID",
+        "TICKET_OUTSIDE_GOAL",
+        "TOOL_ENV_MISSING",
+        "TOOL_REFUSED",
+        "WORKSPACE_MISMATCH",
+    )
+    codes = tuple(kernel.DOMAIN_REJECTION_CODES)
+    assert codes == domain, "T335: the domain vocabulary is " + repr(codes)
+    position = codes.index("FRAGMENT_REMAINS")
+    neighbours = codes[position - 1 : position + 2]
+    assert neighbours == ("EVIDENCE_TOO_LARGE", "FRAGMENT_REMAINS", "GOAL_INVALID"), (
+        "T335: the fragment residue code sits at " + repr(neighbours)
     )
 
 
@@ -124,7 +172,7 @@ def test_the_run_request_refuses_an_unsupported_or_unknown_shape():
     assert isinstance(accepted, kernel.Pass), "T4: the valid request gave " + repr(accepted)
     assert accepted.value.runId == "run-fixture", "T4: runId is " + repr(accepted.value.runId)
     assert accepted.value.steps[0].ticket.allowedPaths == (
-        "skills/coding/pablo-atelier/scripts",
+        "skills/coding/pablo-atelier/scripts/atelier_kernel.py",
     ), "T4: allowedPaths is " + repr(accepted.value.steps[0].ticket.allowedPaths)
 
 
@@ -529,7 +577,9 @@ def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
     ):
         manifest = json.loads(fixture("request-valid.json"))
         manifest["steps"][index][field] = value
-        refused = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
+        case_plan = plan_with_steps(plan_step_line(1, where=", ".join(value))).encode("utf-8")
+        manifest["approvedPlan"]["sha256"] = hashlib.sha256(case_plan).hexdigest()
+        refused = kernel.parse_run_request(json.dumps(manifest), case_plan, goal, (identity,))
         assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_OUTSIDE_GOAL", (
             "T171: " + name + " gave " + repr(refused)
         )
@@ -554,7 +604,7 @@ def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_reques
             str(number)
             + ". Close the step "
             + str(number)
-            + " \u2014 where: skills/coding/pablo-atelier/scripts"
+            + " \u2014 where: skills/coding/pablo-atelier/scripts/atelier_kernel.py"
             + " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S1 goal-projection"
             + " \u2014 tests: T1 \u2192 verify: python3 -V"
             for number in (1, 2)
@@ -568,7 +618,7 @@ def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_reques
     base["steps"] = [
         {
             "repo": "agentic-toolkit",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ] * 2
@@ -731,6 +781,8 @@ def plan_step_line(
     seam="atelier_kernel module",
     tests="T1",
     verify="python3 -V",
+    fragment=None,
+    agent=None,
 ):
     """Return one line of an atelier-steps block, with the grammar's separators."""
     return (
@@ -747,6 +799,8 @@ def plan_step_line(
         + seam
         + " \u2014 tests: "
         + tests
+        + ("" if fragment is None else " \u2014 fragment: " + fragment)
+        + ("" if agent is None else " \u2014 agent: " + agent)
         + " \u2192 verify: "
         + verify
     )
@@ -860,7 +914,13 @@ def test_the_same_plan_bytes_derive_the_same_dispatch_bytes():
     )
     lines = (
         plan_step_line(1, "Do the first step"),
-        plan_step_line(2, "Do the second step", depends="1", tests="T2,T3"),
+        plan_step_line(
+            2,
+            "Do the second step",
+            depends="1",
+            tests="T2,T3",
+            where="tests/atelier/test_kernel.py",
+        ),
     )
     declared = (
         {
@@ -950,6 +1010,92 @@ def test_a_step_without_a_seam_or_without_tests_is_refused():
     )
 
 
+def test_a_step_line_declares_its_path_list():
+    """atelier kernel T1: a step line declares several paths in where and parses to that path list"""
+    line = plan_step_line(
+        1,
+        action="Declare the paths the step touches",
+        where="src/a.py:10, tests/test_a.py:3",
+    )
+    parsed = kernel.parse_plan_steps(plan_with_steps(line))
+    assert isinstance(parsed, kernel.Pass), "T1: the one-line plan gave " + repr(parsed)
+    step = parsed.value[0]
+    paths = getattr(step, "paths", None)
+    assert paths == ("src/a.py", "tests/test_a.py"), "T1: the declared paths are " + repr(paths)
+
+
+def test_an_absent_agent_slot_reads_code_implementer_and_a_worker_step_parses():
+    """atelier kernel T2: an absent agent slot reads code-implementer and an explicit agent worker parses"""
+    absent = plan_step_line(1, action="Leave the agent slot out of the line")
+    worker = plan_step_line(1, action="Write the documentation fragment", agent="worker")
+    parsed = kernel.parse_plan_steps(plan_with_steps(absent))
+    assert isinstance(parsed, kernel.Pass), "T2: the line without an agent slot gave " + repr(parsed)
+    agent = getattr(parsed.value[0], "agent", None)
+    assert agent == "code-implementer", "T2: the absent agent slot reads " + repr(agent)
+    parsed = kernel.parse_plan_steps(plan_with_steps(worker))
+    assert isinstance(parsed, kernel.Pass), "T2: the worker line gave " + repr(parsed)
+    agent = getattr(parsed.value[0], "agent", None)
+    assert agent == "worker", "T2: the declared agent is " + repr(agent)
+
+
+def test_an_agent_outside_the_closed_set_is_refused():
+    """atelier kernel T3: an agent outside the closed set is refused naming the step and the agent"""
+    line = plan_step_line(1, action="Name an agent the closed set does not carry", agent="code-reviewer")
+    refused = kernel.parse_plan_steps(plan_with_steps(line))
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T3: the unknown agent line gave " + repr(refused)
+    )
+    assert "step 1" in refused.detail and "code-reviewer" in refused.detail, (
+        "T3: the refusal names " + repr(refused.detail)
+    )
+
+
+def test_a_step_without_a_seam_or_without_tests_opens_only_for_a_worker():
+    """atelier kernel T4: seam none and tests none are refused for a code-implementer step and admitted for a worker step"""
+    refused = plan_step_line(1, action="Dispatch an implementer with no seam", seam="none")
+    worker = plan_step_line(
+        1,
+        action="Join the documentation fragments",
+        seam="none",
+        tests="none",
+        agent="worker",
+    )
+    rejected = kernel.parse_plan_steps(plan_with_steps(refused))
+    assert isinstance(rejected, kernel.Failure) and rejected.code == "TICKET_INVALID", (
+        "T4: the code-implementer line with no seam gave " + repr(rejected)
+    )
+    parsed = kernel.parse_plan_steps(plan_with_steps(worker))
+    assert isinstance(parsed, kernel.Pass), "T4: the worker line gave " + repr(parsed)
+    step = parsed.value[0]
+    assert step.seam is None and step.tests == (), (
+        "T4: the worker step declares seam " + repr(step.seam) + " and tests " + repr(step.tests)
+    )
+
+
+def test_a_fragment_outside_the_declared_paths_is_refused():
+    """atelier kernel T5: a fragment outside the declared paths is refused and one inside is kept"""
+    outside = plan_step_line(
+        1,
+        action="Declare a fragment outside the step",
+        where="src/a.py",
+        fragment="docs/x.md",
+    )
+    inside = plan_step_line(
+        1,
+        action="Declare a fragment inside the step",
+        where="src/a.py, docs/x.md",
+        fragment="docs/x.md",
+    )
+    refused = kernel.parse_plan_steps(plan_with_steps(outside))
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T5: the fragment outside the declared paths gave " + repr(refused)
+    )
+    parsed = kernel.parse_plan_steps(plan_with_steps(inside))
+    assert isinstance(parsed, kernel.Pass), "T5: the fragment inside the step gave " + repr(parsed)
+    fragment = getattr(parsed.value[0], "fragment", None)
+    assert fragment == "docs/x.md", "T5: the kept fragment is " + repr(fragment)
+
+
 def test_the_previous_schema_version_is_refused_as_unsupported():
     """atelier kernel T5: the previous schema version is refused as unsupported"""
     plan = fixture("plan.txt").encode("utf-8")
@@ -967,7 +1113,7 @@ def test_a_request_that_declares_two_workspaces_is_accepted_against_both_measure
     manifest["steps"] = [
         {
             "repo": "repo-a",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -995,7 +1141,7 @@ def test_a_workspace_on_a_branch_its_repository_does_not_carry_is_refused():
     manifest["steps"] = [
         {
             "repo": "repo-b",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -1022,7 +1168,7 @@ def test_a_measured_repository_the_request_leaves_out_is_refused():
     manifest["steps"] = [
         {
             "repo": "repo-a",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -1048,7 +1194,7 @@ def test_a_request_that_declares_the_same_repository_twice_is_refused():
     manifest["steps"] = [
         {
             "repo": "repo-a",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -1071,7 +1217,7 @@ def test_a_step_that_names_a_repository_the_run_does_not_declare_is_refused():
     manifest["steps"] = [
         {
             "repo": "repo-c",
-            "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+            "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
             "contextPaths": [],
         }
     ]
@@ -1109,13 +1255,19 @@ def test_the_goal_area_is_measured_in_the_repository_the_step_names():
         )
         + "\n```\n"
     ).encode("utf-8")
-    plan = plan_with_steps(
-        plan_step_line(1, action="Do the first step"),
-        plan_step_line(2, action="Do the second step", depends="1", tests="T9"),
-    ).encode("utf-8")
     identities = (kernel.RepoIdentity(repo="repo-b", branch="run-b"),)
 
+    def plan_of(paths_first):
+        """The plan of one case: every step line declares the paths its manifest hands over."""
+        return plan_with_steps(
+            plan_step_line(1, action="Do the first step", where=paths_first),
+            plan_step_line(
+                2, action="Do the second step", depends="1", tests="T9", where="src/x"
+            ),
+        ).encode("utf-8")
+
     def request(paths_first):
+        plan = plan_of(paths_first)
         manifest = json.loads(fixture("request-valid.json"))
         manifest["approvedPlan"] = {
             "sha256": hashlib.sha256(plan).hexdigest(),
@@ -1130,14 +1282,14 @@ def test_the_goal_area_is_measured_in_the_repository_the_step_names():
         ]
         return json.dumps(manifest)
 
-    outside = kernel.parse_run_request(request("docs/x"), plan, goal, identities)
+    outside = kernel.parse_run_request(request("docs/x"), plan_of("docs/x"), goal, identities)
     assert isinstance(outside, kernel.Failure) and outside.code == "TICKET_OUTSIDE_GOAL", (
         "T9: a step outside the area of its repository gave " + repr(outside)
     )
     assert (
         "step 1" in outside.detail and "repo-b" in outside.detail and "docs/x" in outside.detail
     ), "T9: the refusal names " + repr(outside.detail)
-    accepted = kernel.parse_run_request(request("src/x"), plan, goal, identities)
+    accepted = kernel.parse_run_request(request("src/x"), plan_of("src/x"), goal, identities)
     assert isinstance(accepted, kernel.Pass), "T9: a step inside the area gave " + repr(accepted)
     assert tuple(step.repo for step in accepted.value.steps) == ("repo-b", "repo-b"), (
         "T9: the sealed steps belong to " + repr(tuple(step.repo for step in accepted.value.steps))

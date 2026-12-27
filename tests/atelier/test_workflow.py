@@ -1,5 +1,6 @@
 """Cases for the workflow transitions of pablo-atelier."""
 
+import ast
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import sys
 import typing
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, declared_paths, git, script, staged_plan
 
 pytestmark = pytest.mark.in_process
 
@@ -133,6 +134,8 @@ def plan_step_line(
     depends="none",
     tests="T31",
     verify="python3 -m pytest tests/atelier/test_workflow.py -q",
+    fragment=None,
+    agent=None,
 ):
     """Return one line of an atelier-steps block, with the grammar's separators."""
     return (
@@ -150,6 +153,8 @@ def plan_step_line(
         + seam
         + " \u2014 tests: "
         + tests
+        + ("" if fragment is None else " \u2014 fragment: " + fragment)
+        + ("" if agent is None else " \u2014 agent: " + agent)
         + " \u2192 verify: "
         + verify
     )
@@ -192,7 +197,21 @@ def step_dispatches(plan_bytes):
     return [line for line in inside.split("```", 1)[0].split("\n") if line != ""]
 
 
-def open_plan(run, base, check_argv, area, questions, steps, depends=None, forbidden=()):
+def open_plan(
+    run,
+    base,
+    check_argv,
+    area,
+    questions,
+    steps,
+    depends=None,
+    forbidden=(),
+    seam="S6 workflow-transitions",
+    tests="T31",
+    fragment=None,
+    agent=None,
+    seeded=(),
+):
     """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
     repo = os.path.join(base, "repo")
     os.makedirs(repo)
@@ -202,13 +221,25 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None, forbi
     git(repo, "checkout", "-q", "-b", "run-branch")
     with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
         handle.write("the base of the run\n")
-    git(repo, "add", "notes.txt")
+    for path in seeded:
+        os.makedirs(os.path.join(repo, os.path.dirname(path)), exist_ok=True)
+        with open(os.path.join(repo, path), "w", encoding="utf-8") as handle:
+            handle.write("the fragment of the base commit\n")
+    git(repo, "add", "notes.txt", *seeded)
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = approved_plan(
         *[
-            plan_step_line(number, depends=step_dependence(number, depends))
-            for number, _ in enumerate(steps, start=1)
+            plan_step_line(
+                number,
+                depends=step_dependence(number, depends),
+                where=", ".join(allowed),
+                seam=seam,
+                tests=tests,
+                fragment=fragment,
+                agent=agent,
+            )
+            for number, allowed in enumerate(steps, start=1)
         ]
     )
     goal = goal_bytes(area, check_argv, forbidden)
@@ -324,7 +355,7 @@ def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
             1,
             action="run the baseline in every declared repository",
             covers="R4",
-            where="src/example.py",
+            where=", ".join(allowed),
             tests="T10",
         )
     )
@@ -392,11 +423,11 @@ def open_repository_plan(run, base, check_argv, steps, area=("src",), depends=No
                 number,
                 action="open a step of its own repository",
                 covers="R3",
-                where="src/example.py",
+                where=", ".join(paths),
                 depends="none" if depends is None else depends[number - 1],
                 tests="T12",
             )
-            for number, _ in enumerate(steps, start=1)
+            for number, (_, paths) in enumerate(steps, start=1)
         ]
     )
     goal = goal_bytes(area, check_argv)
@@ -507,9 +538,10 @@ def staged_json(ctx, document, *parts):
     return path
 
 
-def repair_plan_bytes(steps=1, dispatch="mode: tdd"):
-    """The repair plan of a case: the fixture for one tdd step, a generated block for the rest."""
-    if steps == 1 and dispatch == "mode: tdd":
+def repair_plan_bytes(steps=1, dispatch="mode: tdd", paths=None):
+    """The repair plan of a case: the fixture for one tdd step on the fixture's paths, a generated block for the rest."""
+    declared = list(paths or [("src",)] * steps)
+    if steps == 1 and dispatch == "mode: tdd" and declared == [("src",)]:
         return read_bytes(str(FIXTURES / "workflow-repair-plan.md"))
     return approved_plan(
         *[
@@ -518,42 +550,48 @@ def repair_plan_bytes(steps=1, dispatch="mode: tdd"):
                 action="raise the finding the review reported",
                 dispatch=dispatch,
                 covers="M" + str(number),
+                where=", ".join(allowed),
             )
-            for number in range(1, steps + 1)
+            for number, allowed in enumerate(declared, start=1)
         ]
     )
 
 
-def staged_repair_plan(ctx, steps=1, dispatch="mode: tdd"):
+def staged_repair_plan(ctx, steps=1, dispatch="mode: tdd", paths=None):
     """Write the repair plan of a case where the repair cycle stages it, and return the path."""
     path = staging_path(ctx, "repair", "plan.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
-        handle.write(repair_plan_bytes(steps, dispatch))
+        handle.write(repair_plan_bytes(steps, dispatch, paths))
     return path
 
 
-def refactor_plan_bytes(dispatch="mode: refactor"):
-    """The refactor plan of a case: the fixture for the refactor mode, a generated block otherwise."""
-    if dispatch == "mode: refactor":
+def refactor_plan_bytes(dispatch="mode: refactor", paths=None):
+    """The refactor plan of a case: the fixture for the refactor mode on the fixture's paths, a generated block otherwise."""
+    declared = tuple(paths or (("src",),))
+    if dispatch == "mode: refactor" and declared == (("src",),):
         return read_bytes(str(FIXTURES / "workflow-refactor-plan.md"))
     return approved_plan(
-        plan_step_line(
-            1,
-            action="name the repeated base of the run once",
-            dispatch=dispatch,
-            covers="RF-1",
-            tests="T286",
-        )
+        *[
+            plan_step_line(
+                number,
+                action="name the repeated base of the run once",
+                dispatch=dispatch,
+                covers="RF-" + str(number),
+                tests="T286",
+                where=", ".join(allowed),
+            )
+            for number, allowed in enumerate(declared, start=1)
+        ]
     )
 
 
-def staged_refactor_plan(ctx, dispatch="mode: refactor"):
+def staged_refactor_plan(ctx, dispatch="mode: refactor", paths=None):
     """Write the refactor plan of a case where the refactor stage stages it, and return the path."""
     path = staging_path(ctx, "refactor", "plan.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
-        handle.write(refactor_plan_bytes(dispatch))
+        handle.write(refactor_plan_bytes(dispatch, paths))
     return path
 
 
@@ -684,7 +722,9 @@ def repair_manifest(
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     sealed_numbers = numbers or (number,)
     declarations = declared or [(allowed, ()) for _ in sealed_numbers]
-    plan = repair_plan_bytes(len(sealed_numbers), dispatch)
+    plan = repair_plan_bytes(
+        len(sealed_numbers), dispatch, [tuple(paths) for paths, _ in declarations]
+    )
     document = plan_request(
         hashlib.sha256(plan).hexdigest(),
         ctx["goalSha256"],
@@ -725,7 +765,7 @@ def repair_commit(run, ctx, base, round_number, allowed=("src",)):
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx),
+        staged_repair_plan(ctx, paths=[tuple(allowed)]),
         "--manifest",
         manifest,
         request_id="Q-" + str(round_number),
@@ -786,7 +826,7 @@ def two_step_repair_sealed(run, ctx, base, label, declared):
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 2),
+        staged_repair_plan(ctx, 2, paths=[tuple(paths) for paths, _ in declared]),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -1372,13 +1412,13 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     assert status == 0, "T37: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T37: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    plan = staged_repair_plan(ctx)
     sealed_implementation = document_of(ctx["run"])["attempt"]
 
     # A path outside the approved step is refused before anything is dispatched.
     outside = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"))
+    widening = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
     status, output, error = change(
-        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", outside, request_id="Q-1"
+        run, ctx["run"], "repair-start", "--plan", widening, "--manifest", outside, request_id="Q-1"
     )
     assert status == 1, "T37: the widening path exited " + str(status) + ": " + repr(output) + " " + repr(error)
     receipt = json.loads(output)
@@ -1393,6 +1433,7 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     )
 
     # A repair step that declares a check of its own is refused: the check is the goal's.
+    plan = staged_repair_plan(ctx)
     changed = repair_manifest(run, ctx)
     declared_manifest = read_json(changed)
     declared_manifest["steps"][0]["check"] = {
@@ -2031,7 +2072,7 @@ def test_a_repair_manifest_that_widens_the_area_and_leaves_its_finding_undeclare
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T141: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     sealed_attempt = document_of(ctx["run"])["attempt"]
-    plan = staged_repair_plan(ctx)
+    plan = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
     widened = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"), resolved=[])
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", widened, request_id="Q-1"
@@ -2453,9 +2494,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
-    plan = read_bytes(str(FIXTURES / "plan.txt"))
-    repair_plan = str(FIXTURES / "workflow-repair-plan.md")
-    repair_sha256 = hashlib.sha256(read_bytes(repair_plan)).hexdigest()
+    plan = approved_plan(plan_step_line(1, where=step_area))
     goal_sha256 = hashlib.sha256(goal_bytes).hexdigest()
 
     def step_document(outside):
@@ -2513,14 +2552,36 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
 
+    def repair_plan(outside):
+        """The repair plan of one case: its line declares the paths its manifest hands over."""
+        return approved_plan(
+            plan_step_line(
+                1,
+                action="raise the finding the review reported",
+                dispatch="mode: tdd",
+                covers="M1",
+                seam="S6 workflow-transitions",
+                tests="T34",
+                where=", ".join(outside),
+            )
+        )
+
     def repair_manifest(outside):
         """The repair manifest of the one sealed step, staged where the repair cycle reserves it."""
+        repair = repair_plan((outside,))
+        staged_repair_plan_file = staging_path({"run": run_dir}, "repair", "plan.md")
+        os.makedirs(os.path.dirname(staged_repair_plan_file), exist_ok=True)
+        with open(staged_repair_plan_file, "wb") as handle:
+            handle.write(repair)
         return staged_json(
             {"run": run_dir},
             {
                 "schemaVersion": 4,
                 "runId": run_id,
-                "approvedPlan": {"sha256": repair_sha256, "goalSha256": goal_sha256},
+                "approvedPlan": {
+                    "sha256": hashlib.sha256(repair).hexdigest(),
+                    "goalSha256": goal_sha256,
+                },
                 "steps": [step_document(outside)],
                 "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
                 "planQuestions": [],
@@ -2531,6 +2592,10 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
             "manifest.json",
         )
 
+    def staged_repair_plan(outside):
+        """Stage the repair plan of one case where the repair cycle reserves it."""
+        return staging_path({"run": run_dir}, "repair", "plan.md")
+
     # A repair inside the goal area that writes a goal forbidden path.
     forbidden_manifest = repair_manifest(forbidden)
     status, output, error = change(
@@ -2538,7 +2603,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(forbidden),
         "--manifest",
         forbidden_manifest,
         request_id="Q-1",
@@ -2570,7 +2635,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(step_area + "/atelier_kernel.py"),
         "--manifest",
         changed_manifest,
         request_id="Q-2",
@@ -2588,14 +2653,14 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: the changed repair left " + repr(document_of(run_dir)["state"])
     )
 
-    # A repair contained by the goal, but leaving its sealed step.
+    # A repair contained by the goal, but leaving the sealed plan and refactor union.
     widened_manifest = repair_manifest(area + "/other.py")
     status, output, error = change(
         run,
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(area + "/other.py"),
         "--manifest",
         widened_manifest,
         request_id="Q-3",
@@ -2606,7 +2671,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
         "T186: the widened repair carries " + repr(printed_code(output))
     )
-    assert "the repair plan widens the approved step 1" in json.loads(output)["reason"], (
+    assert "the repair manifest leaves the sealed plan and refactor" in json.loads(output)["reason"], (
         "T186: the widened repair reasons " + repr(json.loads(output)["reason"])
     )
     assert document_of(run_dir)["state"] == "repair-open", (
@@ -2950,13 +3015,18 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     assert status == 0, "T191: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
 
     # The manifest names both steps of the plan and repair-start seals both of them.
-    manifest = repair_manifest(run, ctx, numbers=(1, 2))
+    manifest = repair_manifest(
+        run,
+        ctx,
+        numbers=(1, 2),
+        declared=[(("src/example.py",), ()), (("src/other.py",), ())],
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 2),
+        staged_repair_plan(ctx, 2, paths=[("src/example.py",), ("src/other.py",)]),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -3016,6 +3086,10 @@ def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
     document["goalText"] = goal.decode("utf-8")
     document["goalSha256"] = hashlib.sha256(goal).hexdigest()
     document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    widened_plan = approved_plan(plan_step_line(1, where="src"))
+    document["approvedPlanText"] = widened_plan.decode("utf-8")
+    document["approvedPlanSha256"] = hashlib.sha256(widened_plan).hexdigest()
+    document["coverageDecision"]["planSha256"] = document["approvedPlanSha256"]
     document["request"]["steps"][0]["allowedPaths"] = ["src"]
     document["requestSha256"] = machine.request_sha256(document["request"])
     write_json(os.path.join(ctx["run"], "run.json"), document)
@@ -3179,10 +3253,10 @@ def test_review_start_refuses_a_guarded_attempt_with_no_commit_receipt(run, tmp_
     )
 
 
-def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_carry(
+def test_repair_start_seals_a_manifest_naming_a_step_the_sealed_plan_does_not_carry(
     run, tmp_path
 ):
-    """atelier workflow T212: repair-start refuses a manifest naming a step the sealed plan does not carry"""
+    """atelier workflow T212: repair-start seals a manifest naming a step the sealed plan does not carry while its paths stay in the union"""
     base = str(tmp_path)
     ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
     status, output, error = baseline_of(run, ctx)
@@ -3197,30 +3271,42 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     assert status == 0, "T212: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T212: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    manifest = repair_manifest(run, ctx, numbers=(1, 2, 3))
+    manifest = repair_manifest(
+        run,
+        ctx,
+        numbers=(1, 2, 3),
+        declared=[
+            (("src/example.py",), ()),
+            (("src/other.py",), ()),
+            (("src/third.py",), ()),
+        ],
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 3),
+        staged_repair_plan(
+            ctx, 3, paths=[("src/example.py",), ("src/other.py",), ("src/third.py",)]
+        ),
         "--manifest",
         manifest,
         request_id="Q-1",
     )
-    assert status == 1, (
+    assert status == 0, (
         "T212: the three-step repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    receipt = json.loads(output)
-    assert receipt["code"] == "TICKET_INVALID", (
-        "T212: the three-step repair carries " + repr(receipt["code"])
-    )
-    assert "step 3" in receipt["reason"], (
-        "T212: the three-step repair reasons " + repr(receipt["reason"])
-    )
     document = document_of(ctx["run"])
-    assert document["state"] == "repair-open", (
+    assert document["state"] == "repair-dispatched", (
         "T212: the three-step repair left " + repr(document["state"])
+    )
+    sealed = document["attempt"]["steps"]
+    assert [step["number"] for step in sealed] == [1, 2, 3], (
+        "T212: the three-step repair sealed " + repr(sealed)
+    )
+    assert sealed[2]["ticket"]["allowedPaths"] == ["src/third.py"], (
+        "T212: the step the sealed plan does not carry allows "
+        + repr(sealed[2]["ticket"]["allowedPaths"])
     )
 
 
@@ -4107,16 +4193,21 @@ def refactor_manifest(
     dispatch="mode: refactor",
     number=1,
     context=(),
+    paths=None,
 ):
     """A refactor manifest of the shape the run request has, staged where the stage reserves it."""
-    plan = refactor_plan_bytes(dispatch)
+    declared = [tuple(path) for path in (paths or [allowed])]
+    plan = refactor_plan_bytes(dispatch, declared)
     return staged_json(
         ctx,
         plan_request(
             hashlib.sha256(plan).hexdigest(),
             ctx["goalSha256"],
             git(ctx["repo"], "rev-parse", "HEAD"),
-            [intent_step(number, allowed, context=context)],
+            [
+                intent_step(number + offset, paths_of_step, context=context)
+                for offset, paths_of_step in enumerate(declared)
+            ],
             (),
             "run-workflow",
         ),
@@ -4211,7 +4302,7 @@ def test_a_refactor_step_outside_the_union_of_the_sealed_plan_steps_is_refused(r
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("other/x.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4254,6 +4345,10 @@ def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_
     document["goalText"] = goal.decode("utf-8")
     document["goalSha256"] = hashlib.sha256(goal).hexdigest()
     document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    widened_plan = approved_plan(plan_step_line(1, where="src"))
+    document["approvedPlanText"] = widened_plan.decode("utf-8")
+    document["approvedPlanSha256"] = hashlib.sha256(widened_plan).hexdigest()
+    document["coverageDecision"]["planSha256"] = document["approvedPlanSha256"]
     document["request"]["steps"][0]["allowedPaths"] = ["src"]
     document["requestSha256"] = machine.request_sha256(document["request"])
     write_json(os.path.join(ctx["run"], "run.json"), document)
@@ -4269,7 +4364,7 @@ def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("src/sealed.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4615,7 +4710,6 @@ def test_the_repair_surface_holds_both_containment_areas_for_either_blocked_roun
     assert status == 0, (
         "T22: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    plan = staged_repair_plan(ctx)
     sealed_attempt = document_of(ctx["run"])["attempt"]
     refused = (
         ("the sealed refactor context path", ("src/protected.py",), True),
@@ -4628,7 +4722,7 @@ def test_the_repair_surface_holds_both_containment_areas_for_either_blocked_roun
             ctx["run"],
             "repair-start",
             "--plan",
-            plan,
+            staged_repair_plan(ctx, paths=[allowed]),
             "--manifest",
             widened,
             request_id="Q-" + str(index),
@@ -5553,7 +5647,7 @@ def plan_staging_request(base, plan):
             hashlib.sha256(plan).hexdigest(),
             hashlib.sha256(goal).hexdigest(),
             head,
-            [intent_step(1, ("src",))],
+            [intent_step(number, paths) for number, paths in enumerate(declared_paths(plan), start=1)],
             (),
             "run-plan-staging",
         ),
@@ -7003,7 +7097,7 @@ def test_the_second_selection_pass_reads_the_committed_range_of_every_declared_r
 
 def refactor_pair_manifest(ctx, steps, omitted=()):
     """A refactor manifest of the shape the run request has, staged where the refactor stage reserves it."""
-    plan = refactor_plan_bytes()
+    plan = refactor_plan_bytes(paths=[tuple(step["allowedPaths"]) for step in steps])
     workspaces = [
         {
             "repo": name,
@@ -7041,7 +7135,7 @@ def test_a_refactor_step_outside_the_plan_scope_of_its_repository_is_refused_wit
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("src/x.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -7082,7 +7176,7 @@ def test_a_refactor_manifest_names_the_workspaces_it_runs_on(run, tmp_path):
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("lib",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -8909,4 +9003,893 @@ def test_the_empty_candidate_block_first_pass_replays_its_receipt(run, tmp_path)
     )
     assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
         "T328: the empty first pass replay rewrote the run document"
+    )
+
+
+def test_a_repair_plan_whose_own_line_widens_past_the_union_is_refused_as_outside_the_area(
+    run, tmp_path
+):
+    """atelier workflow T10: a repair plan whose own line widens past the union is refused as outside the area"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T10: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T10: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    plan = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
+    widened = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        plan,
+        "--manifest",
+        widened,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T10: the widened repair plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", (
+        "T10: the widened repair plan carries " + repr(receipt["code"])
+    )
+    assert "docs/notes.md" in receipt["reason"], (
+        "T10: the widened repair plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T10: the widened repair plan left the run in " + repr(document["state"])
+    )
+
+
+def test_a_worker_step_seals_the_agent_and_the_fragment_its_line_declares(run, tmp_path):
+    """atelier parallel T12: the sealed step carries the agent and the fragment its line declares"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src", "docs"),
+        (),
+        [("src", "docs/x.md")],
+        seam="none",
+        tests="none",
+        fragment="docs/x.md",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T12: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["attempt"]["steps"][0]
+    agent = sealed.get("agent")
+    assert agent == "worker", "T12: the sealed step carries the agent " + repr(agent)
+    fragment = sealed.get("fragment")
+    assert fragment == "docs/x.md", "T12: the sealed step carries the fragment " + repr(fragment)
+
+
+def test_the_dispatch_block_of_a_code_implementer_step_names_the_agent_beside_the_mode_and_the_seam(
+    run, tmp_path
+):
+    """atelier parallel T13: the dispatch block of a code-implementer step names the agent beside the mode and the seam"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T13: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T13: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    lines = output.splitlines()
+    expected = [
+        "run-dir: " + os.path.abspath(ctx["run"]),
+        "agent: code-implementer",
+        "mode: tdd",
+        "seam confirmed: S6 workflow-transitions",
+        "report: staging/step-1/report.md",
+        derived_dispatch(read_bytes(ctx["plan"])),
+    ]
+    assert lines == expected, "T13: the dispatch block carries " + repr(lines)
+
+
+def test_the_dispatch_block_of_a_worker_step_omits_the_mode_and_carries_the_sealed_report_template(
+    run, tmp_path
+):
+    """atelier parallel T14: the dispatch block of a worker step omits the mode and carries the sealed report template"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T14: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T14: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    lines = output.splitlines()
+    expected = [
+        "run-dir: " + os.path.abspath(ctx["run"]),
+        "agent: worker",
+        "report: staging/step-1/report.md",
+        "## State and evidence",
+        "## Changed files",
+        "## Flags and open questions",
+        "## Not verified",
+        "- Reached: DONE",
+        derived_dispatch(read_bytes(ctx["plan"])),
+    ]
+    assert lines == expected, "T14: the dispatch block carries " + repr(lines)
+    modes = [row for row in lines if row.startswith(("mode:", "seam confirmed:"))]
+    assert modes == [], "T14: the dispatch block carries the rows " + repr(modes)
+
+
+def test_a_worker_step_opens_without_a_seam_and_the_close_measures_its_declared_paths(run, tmp_path):
+    """atelier parallel T15: a worker step opens without a seam and the close measures its declared paths"""
+    for name, relative in (("inside", "docs/step-1.md"), ("outside", "lib/y.py")):
+        ctx = open_plan(
+            run,
+            os.path.join(str(tmp_path), name),
+            ("python3", "-V"),
+            ("src", "docs"),
+            (),
+            [("src", "docs/step-1.md")],
+            seam="none",
+            tests="none",
+            fragment="docs/step-1.md",
+            agent="worker",
+        )
+        status, output, error = baseline_of(run, ctx)
+        assert status == 0, (
+            "T15: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+        )
+        assert status == 0, (
+            "T15: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        staged_report(ctx, 1)
+        path = os.path.join(ctx["repo"], relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("the documentation fragment the join step deletes\n")
+        status, output, error = change(
+            run, ctx["run"], "step-close", "--step", "1", request_id="SC-1"
+        )
+        if name == "inside":
+            assert status == 0, (
+                "T15: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+            )
+            continue
+        assert status == 1, (
+            "T15: the close of a change outside the declared paths exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+        refusal = json.loads(output)["receipts"][-1]
+        assert refusal["code"] == "DIFF_OUTSIDE_PATHS", (
+            "T15: the close of a change outside the declared paths refused with " + repr(refusal)
+        )
+        assert refusal["paths"] == [relative], (
+            "T15: the close of a change outside the declared paths blames "
+            + repr(refusal["paths"])
+        )
+
+
+def test_a_repair_step_is_sealed_whatever_number_it_carries_while_its_paths_stay_in_the_union(
+    run, tmp_path
+):
+    """atelier parallel T21: a repair step is sealed whatever number it carries while its paths stay in the union"""
+    base = str(tmp_path)
+    ctx = two_step_plan_commits(run, base, "T21")
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T21: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T21: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T21: repair-open exited " + str(status) + ": " + repr(output)
+
+    # The repair step 1 names the paths of the approved step 2.
+    manifest = repair_manifest(run, ctx, allowed=("src/two.py",))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, paths=[("src/two.py",)]),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T21: the repair step naming the approved step 2 paths exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", (
+        "T21: the sealed repair left the run in " + repr(document["state"])
+    )
+    attempt = document["attempt"]
+    assert attempt["kind"] == "repair", (
+        "T21: the sealed attempt is of kind " + repr(attempt["kind"])
+    )
+    sealed = attempt["steps"]
+    assert [step["number"] for step in sealed] == [1], "T21: the repair sealed " + repr(sealed)
+    assert sealed[0]["ticket"]["allowedPaths"] == ["src/two.py"], (
+        "T21: the sealed step allows " + repr(sealed[0]["ticket"]["allowedPaths"])
+    )
+
+
+def test_a_repair_step_leaving_the_sealed_union_is_still_refused_as_outside_the_area(
+    run, tmp_path
+):
+    """atelier parallel T22: a repair step leaving the goal area or the sealed union is still refused"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src", "docs"), (), [("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T22: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T22: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-medium.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T22: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T22: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    # The path stays inside the goal area and leaves the sealed plan and refactor union.
+    widened = repair_manifest(run, ctx, allowed=("docs/notes.md",))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, paths=[("docs/notes.md",)]),
+        "--manifest",
+        widened,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T22: the repair step outside the union exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", (
+        "T22: the repair step outside the union carries " + repr(receipt["code"])
+    )
+    assert "the repair manifest leaves the sealed plan and refactor" in receipt["reason"], (
+        "T22: the repair step outside the union reasons " + repr(receipt["reason"])
+    )
+    assert receipt["reason"].endswith("pathOutsideGoal: docs/notes.md"), (
+        "T22: the repair step outside the union reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["docs/notes.md"], (
+        "T22: the repair step outside the union blames " + repr(receipt["paths"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T22: the repair step outside the union left " + repr(document["state"])
+    )
+
+
+def test_two_repair_steps_of_one_manifest_whose_paths_overlap_are_refused(run, tmp_path):
+    """atelier parallel T23: two repair steps of one manifest whose paths overlap are refused"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T23: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    for step in (1, 2):
+        implementation(run, ctx, step=step)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T23: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T23: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T23: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+
+    # Both repair steps of the manifest name the path `src`.
+    manifest = repair_manifest(run, ctx, numbers=(1, 2))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, 2),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T23: the overlapping repair manifest exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "STEP_OVERLAP", (
+        "T23: the overlapping repair manifest carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T23: the overlapping repair manifest reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T23: the overlapping repair manifest left the run in " + repr(document["state"])
+    )
+    assert document["attempt"] == sealed_attempt, (
+        "T23: the overlapping repair manifest sealed the attempt " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_plan_whose_steps_overlap_is_refused(run, tmp_path):
+    """atelier parallel T26: a refactor plan whose steps overlap is refused"""
+    base = str(tmp_path)
+    ctx = committed_run(run, base)
+    refactor_selected(run, ctx)
+
+    # Both refactor steps of the manifest name the path `src`.
+    manifest = refactor_manifest(run, ctx, paths=[("src",), ("src",)])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx, paths=[("src",), ("src",)]),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T26: the overlapping refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "STEP_OVERLAP", (
+        "T26: the overlapping refactor plan carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T26: the overlapping refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T26: the overlapping refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T26: the overlapping refactor plan dispatched " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_plan_of_two_disjoint_steps_seals_one_batch_attempt(run, tmp_path):
+    """atelier parallel T25: a refactor plan of two disjoint steps seals one batch attempt"""
+    base = str(tmp_path)
+    ctx = committed_run(run, base)
+    refactor_selected(run, ctx)
+    disjoint = [("src/a.py",), ("src/b.py",)]
+    manifest = refactor_manifest(run, ctx, paths=disjoint)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx, paths=disjoint),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 0, (
+        "T25: the disjoint refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    attempt = document["attempt"]
+    assert document["state"] == "refactor-dispatched", (
+        "T25: the disjoint refactor plan left the run in " + repr(document["state"])
+    )
+    assert attempt["kind"] == "refactor" and attempt["number"] == 1, (
+        "T25: the disjoint refactor plan sealed " + repr(attempt)
+    )
+    sealed = attempt["steps"]
+    assert [step["number"] for step in sealed] == [1, 2], (
+        "T25: the disjoint refactor batch holds " + repr(sealed)
+    )
+    assert [step["ticket"]["allowedPaths"] for step in sealed] == [["src/a.py"], ["src/b.py"]], (
+        "T25: the disjoint refactor batch allows " + repr(sealed)
+    )
+
+
+def fragment_review_clean(run, base, fragment=None, deleted=False, seeded=False, written=None):
+    """A run at the clean review its verification follows, its one planned step declaring the fragment it writes and deletes."""
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("docs",),
+        (),
+        [("docs",)],
+        fragment=fragment,
+        seeded=(fragment,) if seeded else (),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the fragment baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1-1"
+    )
+    assert status == 0, (
+        "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged_report(ctx, 1)
+    written = written or ("docs/notes.md" if seeded else (fragment or "docs/notes.md"))
+    os.makedirs(os.path.join(ctx["repo"], os.path.dirname(written)), exist_ok=True)
+    with open(os.path.join(ctx["repo"], written), "w", encoding="utf-8") as handle:
+        handle.write("the documentation fragment of step 1\n")
+    commit_attempt(run, ctx, "WF-COMMIT-S1")
+    if deleted:
+        git(ctx["repo"], "rm", "-q", written)
+        git(ctx["repo"], "commit", "-q", "-m", "join the fragments")
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def test_verify_refuses_a_declared_fragment_that_survives_in_the_committed_head_tree(run, tmp_path):
+    """atelier workflow T336: verify refuses a declared fragment that survives in the committed head tree"""
+    ctx = fragment_review_clean(run, str(tmp_path), fragment="docs/changes/step-1.md")
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T336: the verification over a surviving fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T336: the verification carries " + repr(receipt["code"])
+    )
+    assert "docs/changes/step-1.md" in receipt["reason"], (
+        "T336: the refusal reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["docs/changes/step-1.md"], (
+        "T336: the refusal names " + repr(receipt["paths"])
+    )
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T336: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T336: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_verify_reaches_verified_once_the_join_step_deleted_the_declared_fragment(run, tmp_path):
+    """atelier workflow T337: verify reaches verified once the join step deleted the declared fragment"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs/changes/step-1.md", deleted=True
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 0, (
+        "T337: the verification after the fragment was deleted exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "passed", (
+        "T337: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    renewed = document_of(ctx["run"])
+    assert renewed["state"] == "verified" and renewed["verdict"] == "verified", (
+        "T337: the verification left the run in "
+        + repr(renewed["state"])
+        + " with the verdict "
+        + repr(renewed["verdict"])
+    )
+
+
+def test_a_plan_that_declares_no_fragment_is_not_held_by_the_residue_check(run, tmp_path):
+    """atelier workflow T338: a plan that declares no fragment is not held by the residue check"""
+    ctx = fragment_review_clean(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 0, (
+        "T338: the verification of a plan with no fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] is None, "T338: the verification carries " + repr(receipt["code"])
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "passed", (
+        "T338: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    renewed = document_of(ctx["run"])
+    assert renewed["state"] == "verified" and renewed["verdict"] == "verified", (
+        "T338: the verification left the run in "
+        + repr(renewed["state"])
+        + " with the verdict "
+        + repr(renewed["verdict"])
+    )
+
+
+def fragment_repair_review_clean(run, base, fragment="docs/changes/r1.md"):
+    """A run at the clean review its verification follows, one sealed repair step declaring the fragment the head tree keeps."""
+    ctx = open_plan(run, base, ("python3", "-V"), ("docs", "src"), (), [("docs", "src")])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "the fragment repair baseline exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    ctx["commit"] = implementation(run, ctx)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "the fragment repair review-start exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-medium.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "the fragment repair review-record exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "the fragment repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    plan = approved_plan(
+        plan_step_line(
+            1,
+            action="raise the finding the review reported",
+            dispatch="mode: tdd",
+            covers="M1",
+            where="docs",
+            fragment=fragment,
+        )
+    )
+    manifest = plan_request(
+        hashlib.sha256(plan).hexdigest(),
+        ctx["goalSha256"],
+        git(ctx["repo"], "rev-parse", "HEAD"),
+        [intent_step(1, ("docs",))],
+        (),
+        "run-workflow",
+    )
+    document = document_of(ctx["run"])
+    manifest["resolvedFindings"] = [
+        {"round": finding["round"], "id": finding["id"]}
+        for finding in (document["review"] or {}).get("findings") or []
+    ]
+    manifest_path = staged_json(ctx, manifest, "repair", "manifest.json")
+    plan_path = staging_path(ctx, "repair", "plan.md")
+    os.makedirs(os.path.dirname(plan_path), exist_ok=True)
+    with open(plan_path, "wb") as handle:
+        handle.write(plan)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        plan_path,
+        "--manifest",
+        manifest_path,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "the fragment repair-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    repair_reports(ctx)
+    os.makedirs(os.path.join(ctx["repo"], "docs", "changes"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], fragment), "w", encoding="utf-8") as handle:
+        handle.write("the documentation fragment of the repair step\n")
+    commit_attempt(run, ctx, "WF-COMMIT-R1")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "the review after the fragment repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    sealed = document_of(ctx["run"])["review"]
+    work = review_work(
+        ctx,
+        1,
+        confirming(
+            "workflow-items-clean.json",
+            [confirmation_row(finding) for finding in sealed["confirms"]],
+        ),
+        base=ctx["commit"],
+    )
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-2")
+    assert status == 0, (
+        "the clean review after the fragment repair exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    return ctx
+
+
+def test_a_fragment_a_sealed_repair_step_declared_and_the_tree_still_holds_is_refused(run, tmp_path):
+    """atelier workflow T339: a fragment a sealed repair step declared and the tree still holds is refused"""
+    ctx = fragment_repair_review_clean(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-3")
+    assert status == 1, (
+        "T339: the verification over a surviving repair fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T339: the verification carries " + repr(receipt["code"])
+    )
+    assert "docs/changes/r1.md" in receipt["reason"], (
+        "T339: the refusal reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean", (
+        "T339: the refused verification left " + repr(document["state"])
+    )
+
+
+def test_verify_refuses_a_declared_non_ascii_fragment_the_committed_head_tree_holds(run, tmp_path):
+    """atelier workflow T359: verify refuses a declared non-ASCII fragment the committed head tree still holds"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs/notas-caf\u00e9.md", seeded=True
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T359: the verification over a surviving non-ASCII fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T359: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["paths"] == ["docs/notas-caf\u00e9.md"], (
+        "T359: the refusal names " + repr(receipt["paths"])
+    )
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T359: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T359: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_verify_refuses_a_fragment_declared_as_a_directory_while_a_tracked_file_under_it_survives(
+    run, tmp_path
+):
+    """atelier workflow T360: verify refuses a fragment declared as a directory while a tracked file under it survives"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs", written="docs/notes.md"
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T360: the verification over a surviving directory fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T360: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["paths"] == ["docs"], "T360: the refusal names " + repr(receipt["paths"])
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T360: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T360: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_only_step_fragment_derives_the_fragment_slot_of_a_step_line():
+    """atelier workflow T356: only step_fragment derives the fragment slot of a step line"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)]
+    callers = sorted(
+        node.name
+        for node in functions
+        if any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "step_line_slot"
+            and len(child.args) == 2
+            and isinstance(child.args[0], ast.Name)
+            and child.args[0].id == "step"
+            and isinstance(child.args[1], ast.Constant)
+            and child.args[1].value == "fragment"
+            for child in ast.walk(node)
+        )
+    )
+    assert callers == ["step_fragment"], (
+        "T356: the functions reading the fragment slot are " + repr(callers)
+    )
+
+
+def test_green_check_receipts_and_declared_fragments_share_one_attempt_enumeration():
+    """atelier workflow T357: green_check_receipts and declared_fragments share one attempt enumeration"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = {
+        node.name: node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    naming = {
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Constant) and child.value == "sealedAttempts"
+            for child in ast.walk(node)
+        )
+    }
+    readers = ("green_check_receipts", "declared_fragments")
+    for reader in readers:
+        assert reader not in naming, (
+            "T357: the reader naming the sealedAttempts key itself is " + reader
+        )
+    shared = sorted(
+        name
+        for name in naming
+        if all(
+            any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == name
+                for child in ast.walk(functions[reader])
+            )
+            for reader in readers
+        )
+    )
+    assert len(shared) == 1, (
+        "T357: the sealedAttempts enumerators both readers call are " + repr(shared)
+    )
+
+
+def test_only_failed_verification_guard_builds_a_failed_verification_receipt():
+    """atelier workflow T358: only failed_verification_guard builds a failed verification receipt"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = {
+        node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+    }
+    builders = sorted(
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "guard_evidence"
+            and len(child.args) == 2
+            and isinstance(child.args[0], ast.Constant)
+            and child.args[0].value == "verification"
+            and isinstance(child.args[1], ast.Call)
+            and isinstance(child.args[1].func, ast.Name)
+            and child.args[1].func.id == "GuardReceipt"
+            and len(child.args[1].args) == 2
+            and isinstance(child.args[1].args[0], ast.Constant)
+            and child.args[1].args[0].value == "failed"
+            for child in ast.walk(node)
+        )
+    )
+    assert builders == ["failed_verification_guard"], (
+        "T358: the functions building a failed verification receipt are " + repr(builders)
+    )
+    refused = sorted(
+        child.args[0].value
+        for child in ast.walk(functions["verify_locked"])
+        if isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Name)
+        and child.func.id == "failed_verification_guard"
+        and child.args
+        and isinstance(child.args[0], ast.Constant)
+        and isinstance(child.args[0].value, str)
+    )
+    assert refused == ["fragment-residue", "path-policy", "ticket-check"], (
+        "T358: the checks verify_locked refuses through the guard are " + repr(refused)
     )

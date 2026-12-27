@@ -71,6 +71,7 @@ Needed to proceed: dispatch the same objective to planner.
 - The skill's composition-over-inheritance rule, with its Algebraic Data Types exception, its thin-entry-points rule and its immutability by default apply to the shapes and the seams you specify.
 - Name the design seams and their enabling points, the proposed test seams, the tests and their edge cases.
 - Order the implementation steps in vertical slices, each with `where`, `covers`, `depends on`, `seam`, `tests` and `→ verify:`.
+- A repair plan's findings are grouped by area into few large steps: one step carries every finding whose fix sits in the same area, and every repair step is bounded by the goal area and the union of the sealed plan and the refactor alone, whatever number it carries.
 
 ## Seams
 
@@ -140,16 +141,17 @@ Normal mode is exactly `## PLAN` then `## TECHNICAL`, or `## BLOCKED`, or `## DI
 - **Steps:** block 5, in execution order, in exactly one fenced block whose info string is `atelier-steps`, one step per line and never wrapped:
 
 ```atelier-steps
-N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
+N. <action> — where: <path[:line]>[, <path[:line]>…] — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
 ```
 
 - The block is the declaration: `init` rejects a plan carrying no `atelier-steps` block, more than one, an unterminated fence or a line that leaves the grammar, as `TICKET_INVALID`. Steps are numbered `1..N` densely in execution order, the number is the position of the line, and no slot value carries `—` or `→`.
-- `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`; `where:` names the file the step writes, as `path:line`; `covers:` names the plan criterion or requirement the step covers, as one token `Rk`.
-- `depends on:` names the earlier steps whose writes this one assumes: the coordinator runs them first, and a step counts as done when its `verify:` passed. Several earlier steps are separated by a comma, `none` when the step assumes none; a step that names itself or a later step is `TICKET_INVALID`.
+- `action` names the behavior in `mode: tdd` and the structure the step produces in `mode: refactor`; `where:` declares every path the step touches as a comma-separated `path:line` list, and that declared path list is the step's `allowedPaths`, which `init` refuses with `TICKET_INVALID` when a manifest entry differs; `covers:` names the plan criterion or requirement the step covers, as one token `Rk`.
+- `depends on:` names the earlier steps whose writes this one assumes: the coordinator runs them first, and a step counts as done when its `verify:` passed. Several earlier steps are separated by a comma, `none` when the step assumes none; a step that names itself or a later step is `TICKET_INVALID`. Independent steps of the DAG declare disjoint paths, so the coordinator opens them in one attempt and dispatches them in one turn, one executor per step; a step that shares a path with another waits for it in `depends on:`, because the batch takes disjoint steps only.
 - `seam:` names the test seam the step's test lines observe, the same one the caller confirms to the implementer; `tests:` names the test lines the step carries, by their `T<n>` ids in the test plan, every id existing there.
-- `seam: none` and `tests: none` are not dispatchable: `init` rejects either as `TICKET_INVALID` naming the step, so a plan handed to a run carries no `none` in those two slots.
+- `seam: none` and `tests: none` are admitted only for a step whose `agent:` is `worker`: `init` rejects either as `TICKET_INVALID` naming the step on any other step.
+- `fragment:` and `agent:` are the two optional slots the parser reads between `tests:` and `verify:`, in that order: `fragment:` names the documentation fragment the step writes, inside the paths its `where:` declares, and `agent:` picks the executor out of the closed set `code-implementer` and `worker`, `code-implementer` when the slot is absent. Step documentation goes to a declared `fragment:` instead of a shared document, and the plan closes with an `agent: worker` step that declares the fragments' paths in its own `where:`, joins them into the repository's documents and deletes them.
 - `verify:` is prose: one observable check and its expected result. The check a run executes is the goal's, never parsed out of `verify:`.
-- `init` derives each step document from the block: `number` is the position of the line, `seam` and `dependsOn` are their slots, `dispatch` is the line verbatim, and `check` is the goal's check. `allowedPaths` and `contextPaths` are not derived from the plan: they travel in the manifest, schema 3, as `steps: [{allowedPaths, contextPaths}]` in the plan order, one entry per step.
+- `init` derives each step document from the block: `number` is the position of the line, `seam` and `dependsOn` are their slots, `dispatch` is the line verbatim, and `check` is the goal's check. `contextPaths` are not derived from the plan: they travel in the manifest, schema 4, as `steps: [{repo, allowedPaths, contextPaths}]` in the plan order, one entry per step, and each step's `allowedPaths` equals the paths its plan line declares, because a manifest that differs is `TICKET_INVALID`.
 - Every step of this plan is dispatched `mode: tdd`, and the coordinator adds that line to the dispatch. A restructure whose behavior stays the same is not planned here: `refactor-planner` plans it. A step that cannot run red then green belongs in Out of scope with that reason.
 
 **TECHNICAL** — how and why:

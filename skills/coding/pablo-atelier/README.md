@@ -127,7 +127,9 @@ it. The session produces it with the user, and the run transcribes what that app
 manifest binds the plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run
 document seals the goal text beside `goalSha256`. `plan-dispatch --goal FILE --run-dir DIR` prints
 `GOAL_INVALID` when the goal file cannot be read or is not UTF-8, and its task names the sealed plan
-path `plan: <run-dir>/staging/plan/plan.md`.
+path `plan: <run-dir>/staging/plan/plan.md` and asks for the declared paths of every step, for
+disjoint ready steps dispatched in one turn and for a final `agent: worker` step that joins and
+deletes the declared fragments.
 
 Before any execution, the seat decides whether the steps of the plan cover every success criterion of
 the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
@@ -156,7 +158,13 @@ step, closed to `repo`, `allowedPaths` and `contextPaths`, and its `workspaces` 
 repositories the run was approved on, one row per declared repository in the shape
 [references/commands.md](references/commands.md) publishes; `number`, `action`, `dispatch`, `seam`,
 `covers`, `dependsOn` and `verify` are derived by
-`init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. The run document
+`init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. A step
+line's `where:` is its declared path list, and the paths it declares are the step's `allowedPaths`:
+`init` refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ from the declared paths of
+the step's plan line, so the coordinator's verbatim copy is a check and not a hope;
+its optional `agent` is one of the closed set `code-implementer` or `worker`, `code-implementer`
+when the slot is absent, and its optional `fragment` is one path inside those declared paths, while
+`seam: none` and `tests: none` are admitted only for a `worker` step. The run document
 seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list in the same order. `init`
 measures each repository it is handed with `--repo DIR` repeated once per declared repository and
 refuses a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact
@@ -175,9 +183,11 @@ and judges overlap inside the repository of the steps, so two steps of different
 overlap; a repository that left its registered head is refused with `WORKSPACE_MISMATCH`.
 `implement-start --step N` seals the dispatch and the report path
 `<run-dir>/staging/step-<N>/report.md` and prints one compact dispatch block: `run-dir:` on its
-first line, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the
-sealed step line last, every other path relative to the run directory. `atelier-master` hands that
-block to `code-implementer` verbatim and seals the report with `step-close` (the
+first line, the agent that runs the step, and the sealed step line last, every other path relative
+to the run directory: the block prints `agent: code-implementer` beside `mode: tdd` and
+`seam confirmed:`, and a worker step prints `agent: worker`, the report path, the four report
+headings and `- Reached: DONE` and carries no `mode:` row. `atelier-master` hands that
+block to the agent it names verbatim and seals the report with `step-close` (the
 `--report` flag is optional and another path is `STAGING_PATH_MISMATCH`, exit `2`).
 
 `guard --scope attempt` measures each repository the attempt's sealed steps name against the union
@@ -212,9 +222,12 @@ range, and the staged paths under `<run-dir>/staging/refactor/`: `candidates.jso
 `refactor-decide --pass 1`, which seals the candidate block from
 `<run-dir>/staging/refactor/candidates.json`, and `refactor-plan` read those
 sealed paths by default, decide the candidate selection under the `refactor` threshold family and
-seal the plan; a refactor manifest is read against every declared repository, and a refactor step
+seal the plan; a refactor manifest is read against every declared repository, a refactor step
 whose paths leave the plan scope of its own repository is refused with `TICKET_OUTSIDE_GOAL`
-naming that repository. An empty candidate block and a selection that keeps nothing each close the
+naming that repository, and the steps of a refactor plan are sealed as one batch and overlapping
+steps are refused with `STEP_OVERLAP` naming the step, while the ready steps of that batch whose
+paths are disjoint are dispatched in one turn, one executor per step. An empty candidate block and
+a selection that keeps nothing each close the
 stage at `guarded`. The stage opens once and before any review round.
 
 The review reads the committed range of each declared repository in at most two passes.
@@ -235,8 +248,10 @@ and one set of counts; a missing, stale or mismatched gate is `REVIEW_BLOCKED`, 
 A gate with a `BLOCK`, `HIGH` or `MEDIUM` item or a verdict other than `PASS` blocks. After the
 blocked first pass only, `repair-open` opens the single repair cycle and stages
 `<run-dir>/staging/repair/plan.md` and `manifest.json`; `repair-start` seals the repair plan whose
-manifest names in `resolvedFindings` exactly the blocking findings the round left. A repair manifest
-that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`. A blocked second pass hands over
+manifest names in `resolvedFindings` exactly the blocking findings the round left. Every repair step
+is bounded by the goal area and the union of the sealed plan and the refactor alone, and two repair
+steps of one manifest whose paths overlap are refused with `STEP_OVERLAP`; a manifest that widens
+past that bound is refused with `TICKET_OUTSIDE_GOAL`. A blocked second pass hands over
 to the direct fix: `repair-start` seals `<run-dir>/staging/fix/manifest.json` as the attempt of kind
 `fix`, with a `mode: tdd` dispatch whose paths stay inside the union of the sealed plan and the
 refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest that leaves the goal
@@ -247,7 +262,9 @@ committed with `commit` and admitted to `verify`.
 
 `verify` repeats the containment of the committed range of every declared repository against the
 paths its own steps declare there, runs the approved check in each repository root reusing that
-repository's green check receipt when one covers its committed tree, and produces `verified`.
+repository's green check receipt when one covers its committed tree, and produces `verified`; verify
+refuses with `FRAGMENT_REMAINS` while a declared documentation fragment survives in the committed
+head tree of its repository, naming the paths that survive and leaving the state the run held.
 `complete` closes the run from `verified` once every declared repository sits on its registered
 branch at its recorded head with a clean tree and every declared `push` and `open-pr` carries an
 executed or reconciled receipt.

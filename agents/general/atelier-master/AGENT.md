@@ -129,14 +129,18 @@ invocation and resume at the state it records.
    the schema-4 manifest at `<run-dir>/request.json` with a non-empty `workspaces` list of
    `{repo, branch, baseCommit}` rows, each step's `repo` beside its `allowedPaths` and
    `contextPaths`, the `planQuestions` the plan predeclared and the approved operations the session
-   delivered, and run `M init --repo DIR [--repo DIR ...] --request FILE --plan
+   delivered. Each step's `allowedPaths` are copied verbatim from the paths its plan line declares,
+   and `init` refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ. Run
+   `M init --repo DIR [--repo DIR ...] --request FILE --plan
    <run-dir>/staging/plan/plan.md --goal FILE`, repeating `--repo DIR` once per declared
    repository; any other `--plan` path is `STAGING_PATH_MISMATCH`.
 4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: the baseline runs the
    approved check in every declared repository, and a red baseline in any repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
    before any step opens.
-6. **Implementation.** Run `M implement-start --step N` and hand the compact block it prints to
+6. **Implementation.** Every ready disjoint step of one attempt is dispatched in one turn with one
+   executor per step, in the plan, the repair cycle and the refactor stage. Run
+   `M implement-start --step N` and hand the compact block it prints to
    `code-implementer` verbatim; the report it leaves at the sealed path is sealed by the close.
 7. **Guard and commit.** Run `M step-close [--step N]`: it seals the report of every step the open
    attempt holds, measures the guard over the attempt and commits each repository its sealed steps

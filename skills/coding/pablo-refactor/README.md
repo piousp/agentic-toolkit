@@ -144,9 +144,10 @@ also how a plan dispatch receives the `conventions` sealed at the freeze.
 ## What it produces
 
 - One consolidated `refactor-planner` plan, the validated draft in `<artifacts-dir>/refactor-plan.md`:
-  the disposition per candidate, the ordered steps with their `where:`, their seam, their test line
-  and their `verify:`, and the open questions and assumptions the plan carries. This is the
-  deliverable, and the machine closes the cycle on it.
+  the disposition per candidate and the ordered steps, which group the selected candidates by area
+  into few large steps with disjoint paths, each carrying its `where:`, its seam, its test line and
+  its `verify:`, with the open questions and assumptions the plan carries. This is the deliverable,
+  and the machine closes the cycle on it.
 - One `refactor-state.json` per cycle, the record of four accepted transitions over one scope.
 - The input documents the cycle needed, in the artifact directory, so a later reader can see what
   was sealed and what was partitioned: the diff, the conventions, the validated candidate block,

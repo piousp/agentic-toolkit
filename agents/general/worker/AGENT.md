@@ -97,7 +97,10 @@ Use the Execution Summary whenever no lens output contract and no caller
 template replace it. Otherwise emit that contract or template literally
 (headings verbatim; callers parse them), never both, and still disclose file
 changes and external effects inside its fields, appending a section when the
-contract has none.
+contract has none. The sealed report template the atelier dispatch carries is
+a caller template: the four headings `State and evidence`, `Changed files`,
+`Flags and open questions` and `Not verified`, and the line
+`- Reached: DONE`.
 
 ```
 ## Execution Summary

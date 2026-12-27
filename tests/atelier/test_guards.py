@@ -764,7 +764,7 @@ def test_the_refactor_manifest_is_refused_naming_the_repository_that_stands_at_a
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("lib",)]),
         "--manifest",
         manifest,
         request_id="F-4",

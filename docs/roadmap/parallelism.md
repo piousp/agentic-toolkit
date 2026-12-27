@@ -54,3 +54,15 @@
   repository.
 - A goal constraint that forces a shared file into every step should say so, because it silently
   turns the DAG back into a chain.
+
+## Settled by the parallelism change (2026-12-27)
+
+- Parallel dispatch: `atelier-master` opens every ready disjoint step of one attempt and dispatches
+  all of them in one turn, one executor per step, in the plan, the repair cycle and the refactor
+  stage; two steps whose paths overlap are refused with `STEP_OVERLAP`, so a batch of one tree
+  holds only disjoint steps.
+- Fragment join: each step's documentation goes to a declared `fragment:` inside its declared
+  paths, a final `agent: worker` step joins the fragments and deletes them, and `verify` refuses
+  with `FRAGMENT_REMAINS` while a declared fragment survives in the committed head tree.
+- Deferred measurement: the real atelier run that would observe the parallel batch and the merged
+  fragment is deferred to a later piece of work; this change closes in contract, code and suite.

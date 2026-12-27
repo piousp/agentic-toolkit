@@ -92,7 +92,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path |
+| `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path and asking for the declared paths of every step, for disjoint ready steps dispatched in one turn and for the `agent: worker` step that joins the declared fragments |
 | `M status [--json]` | print the state projection every receipt carries, or the whole document with `--json` |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 from the plan staged at `staging/plan/plan.md` |
 | `M baseline` | clean-base check |
@@ -107,7 +107,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 | `M review-record --work DIR [--work DIR ...]` | record gate |
 | `M repair-open` | open repair cycle |
 | `M repair-start [--plan FILE] [--manifest FILE]` | seal the repair plan with `resolvedFindings` or the direct fix |
-| `M verify` | verify committed range |
+| `M verify` | verify committed range, refusing `FRAGMENT_REMAINS` while a declared fragment survives |
 | `M complete` | close from `verified` |
 | `M operation-open --kind KIND \| --operation FILE` | freeze operation |
 | `M operation-decide --pass 1\|2 [--response-file FILE]` | decide operation |
@@ -132,8 +132,10 @@ Full contract in [references/sequence.md](references/sequence.md):
 4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt and
    `implement-start` seals the base head of every declared repository in `baseHeads`, judging
    overlap inside one repository, and prints one compact dispatch block — the run directory once,
-   then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed
-   step line last — that is handed to `code-implementer` verbatim.
+   then the agent it names, `mode: tdd`, `seam confirmed: <seam>`,
+   `report: staging/step-<N>/report.md` and the sealed step line last, while an `agent: worker`
+   step prints `agent: worker`, the report path, the four report headings and `- Reached: DONE`
+   and carries no `mode:` row — that is handed to that agent verbatim.
 5. Guards and commit: `M step-close [--step N]` seals the report of every step the open attempt
    holds, measures the guard and commits the sealed steps in one invocation, printing
    `{"receipts": [...]}`; the guard measures each repository against the union of the paths its
@@ -170,7 +172,10 @@ the items into one gate, verdict and counts; absent, stale or mismatched is `REV
 
 A blocking item or a verdict other than `PASS` blocks. After a blocked first pass only, `repair-open`
 opens the single repair cycle; `repair-start` seals a manifest naming in `resolvedFindings` every
-blocking finding, and a manifest that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`.
+blocking finding, and every repair step is bounded by the goal area and the union of the sealed plan
+and the refactor alone, whatever number it carries, and two repair steps whose paths overlap are
+refused with `STEP_OVERLAP` naming the step; a manifest that widens past that bound is refused with
+`TICKET_OUTSIDE_GOAL`.
 A blocked second pass is the direct fix: `repair-start` seals the manifest staged at
 `<run-dir>/staging/fix/manifest.json` as the attempt of kind `fix`, with a `mode: tdd` dispatch inside
 the union of plan and refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest

@@ -656,7 +656,7 @@ def configuration_manifest(plan_bytes, head, *, run_id, operations=()):
         "steps": [
             {
                 "repo": "repo",
-                "allowedPaths": ["skills/coding/pablo-atelier/scripts"],
+                "allowedPaths": ["skills/coding/pablo-atelier/scripts/atelier_kernel.py"],
                 "contextPaths": [],
             }
         ],

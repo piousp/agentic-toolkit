@@ -35,15 +35,27 @@ order. The steps are one fenced block, whose info string is `atelier-steps`, one
 never wrapped:
 
 ```atelier-steps
-N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
+N. <action> — where: <path[:line]>[, <path[:line]>…] — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> → verify: <check>
 ```
 
 That block is the declaration a run reads: the steps are numbered `1..N` densely in execution order,
 the number is the position of the line, no slot value carries `—` or `→`, `action` names the behavior
 in `mode: tdd` and the structure in `mode: refactor`, `covers:` is one token `Rk`, and `depends on:`
-names the earlier steps whose writes the step assumes, comma separated, or `none`. `seam: none` and
-`tests: none` are not dispatchable. A plan carrying no `atelier-steps` block, more than one, or a
-line outside that grammar is rejected where it is read.
+names the earlier steps whose writes the step assumes, comma separated, or `none`. A step's `where:`
+is its declared path list, one repository path per entry, and that list is the step's `allowedPaths`.
+Independent steps of the DAG declare disjoint paths, so the coordinator opens them in one attempt and
+dispatches them in one turn, one executor per step; a step that shares a path with another waits for
+it in `depends on:`. `fragment:` and `agent:` are the two optional slots the parser reads between
+`tests:` and `verify:`: the first names the documentation fragment the step writes inside its
+declared paths, the second picks the executor out of `code-implementer` and `worker`. Step
+documentation goes to a declared `fragment:` instead of a shared document, and the plan closes with
+an `agent: worker` step that declares the fragments' paths, joins them and deletes them. `seam: none`
+and `tests: none` are admitted only for an `agent: worker` step. A plan carrying no `atelier-steps`
+block, more than one, or a line outside that grammar is rejected where it is read.
+
+A repair plan's findings are grouped by area into few large steps: one step carries every finding
+whose fix sits in the same area, and every repair step is bounded by the goal area and the union of
+the sealed plan and the refactor alone, whatever number it carries.
 
 `## TECHNICAL` holds the evidence, the rejected alternative, the `D<n>` lines, the contracts as
 signatures and data shapes, the test lines grouped by seam, the acceptance scenarios and the risks
@@ -66,8 +78,8 @@ proposal.
   only other copy.
 - The seams. The plan proposes them and never confirms them. The caller writes one literal line per
   seam, `seam confirmed: <seam>`, copying the identifier the step's `seam:` slot holds, and puts it
-  in the dispatch of the step that observes it. A step whose slot says `seam: none` is not
-  dispatchable and needs no line.
+  in the dispatch of the step that observes it. `seam: none` and `tests: none` are admitted only for
+  an `agent: worker` step, which needs no `seam confirmed:` line.
 - The options. An `O<n>` is the caller's to replace; the plan is built on its recommended option,
   tagged `[ASSUMED]`, and the caller may pick another one before dispatching the implementation.
 
