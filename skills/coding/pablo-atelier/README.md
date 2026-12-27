@@ -220,9 +220,11 @@ range, and the staged paths under `<run-dir>/staging/refactor/`: `candidates.jso
 `refactor-decide --pass 1`, which seals the candidate block from
 `<run-dir>/staging/refactor/candidates.json`, and `refactor-plan` read those
 sealed paths by default, decide the candidate selection under the `refactor` threshold family and
-seal the plan; a refactor manifest is read against every declared repository, and a refactor step
+seal the plan; a refactor manifest is read against every declared repository, a refactor step
 whose paths leave the plan scope of its own repository is refused with `TICKET_OUTSIDE_GOAL`
-naming that repository. An empty candidate block and a selection that keeps nothing each close the
+naming that repository, and the steps of a refactor plan are sealed as one batch and overlapping
+steps are refused with `STEP_OVERLAP` naming the step. An empty candidate block and a selection
+that keeps nothing each close the
 stage at `guarded`. The stage opens once and before any review round.
 
 The review reads the committed range of each declared repository in at most two passes.

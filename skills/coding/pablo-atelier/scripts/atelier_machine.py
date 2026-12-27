@@ -4035,6 +4035,7 @@ def refactor_plan_locked(
             "the refactor manifest belongs to the run " + refactor.runId,
             created_at,
         )
+    seen: List[Mapping[str, Any]] = []
     for step in refactor.steps:
         if dispatch_mode(step.dispatch) != REFACTOR_KIND:
             return reject_transition(
@@ -4047,6 +4048,23 @@ def refactor_plan_locked(
                 "the refactor dispatch is not a refactor dispatch: " + step.dispatch,
                 created_at,
             )
+        overlap = steps_overlap(seen, step.document())
+        if overlap is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "refactor-plan",
+                "STEP_OVERLAP",
+                "the refactor step "
+                + str(step.number)
+                + " declares the paths the refactor step "
+                + str(overlap.get("number"))
+                + " already seals, and one batch takes disjoint steps only",
+                created_at,
+            )
+        seen.append(step.document())
         named = step_repository(step.document())
         if isinstance(named, Failure):
             return refuse(named.code, named.detail)

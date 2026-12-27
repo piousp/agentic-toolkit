@@ -4187,16 +4187,21 @@ def refactor_manifest(
     dispatch="mode: refactor",
     number=1,
     context=(),
+    paths=None,
 ):
     """A refactor manifest of the shape the run request has, staged where the stage reserves it."""
-    plan = refactor_plan_bytes(dispatch, [tuple(allowed)])
+    declared = [tuple(path) for path in (paths or [allowed])]
+    plan = refactor_plan_bytes(dispatch, declared)
     return staged_json(
         ctx,
         plan_request(
             hashlib.sha256(plan).hexdigest(),
             ctx["goalSha256"],
             git(ctx["repo"], "rev-parse", "HEAD"),
-            [intent_step(number, allowed, context=context)],
+            [
+                intent_step(number + offset, paths_of_step, context=context)
+                for offset, paths_of_step in enumerate(declared)
+            ],
             (),
             "run-workflow",
         ),
@@ -9350,4 +9355,88 @@ def test_two_repair_steps_of_one_manifest_whose_paths_overlap_are_refused(run, t
     )
     assert document["attempt"] == sealed_attempt, (
         "T23: the overlapping repair manifest sealed the attempt " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_plan_whose_steps_overlap_is_refused(run, tmp_path):
+    """atelier parallel T26: a refactor plan whose steps overlap is refused"""
+    base = str(tmp_path)
+    ctx = committed_run(run, base)
+    refactor_selected(run, ctx)
+
+    # Both refactor steps of the manifest name the path `src`.
+    manifest = refactor_manifest(run, ctx, paths=[("src",), ("src",)])
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx, paths=[("src",), ("src",)]),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 1, (
+        "T26: the overlapping refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "STEP_OVERLAP", (
+        "T26: the overlapping refactor plan carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T26: the overlapping refactor plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "refactor-open", (
+        "T26: the overlapping refactor plan left the run in " + repr(document["state"])
+    )
+    assert document["attempt"]["kind"] == "implementation", (
+        "T26: the overlapping refactor plan dispatched " + repr(document["attempt"])
+    )
+
+
+def test_a_refactor_plan_of_two_disjoint_steps_seals_one_batch_attempt(run, tmp_path):
+    """atelier parallel T25: a refactor plan of two disjoint steps seals one batch attempt"""
+    base = str(tmp_path)
+    ctx = committed_run(run, base)
+    refactor_selected(run, ctx)
+    disjoint = [("src/a.py",), ("src/b.py",)]
+    manifest = refactor_manifest(run, ctx, paths=disjoint)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "refactor-plan",
+        "--plan",
+        staged_refactor_plan(ctx, paths=disjoint),
+        "--manifest",
+        manifest,
+        request_id="F-4",
+    )
+    assert status == 0, (
+        "T25: the disjoint refactor plan exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = status_document(run, ctx)
+    attempt = document["attempt"]
+    assert document["state"] == "refactor-dispatched", (
+        "T25: the disjoint refactor plan left the run in " + repr(document["state"])
+    )
+    assert attempt["kind"] == "refactor" and attempt["number"] == 1, (
+        "T25: the disjoint refactor plan sealed " + repr(attempt)
+    )
+    sealed = attempt["steps"]
+    assert [step["number"] for step in sealed] == [1, 2], (
+        "T25: the disjoint refactor batch holds " + repr(sealed)
+    )
+    assert [step["ticket"]["allowedPaths"] for step in sealed] == [["src/a.py"], ["src/b.py"]], (
+        "T25: the disjoint refactor batch allows " + repr(sealed)
     )

@@ -75,3 +75,20 @@ def test_the_atelier_readme_publishes_the_repair_bound_and_its_overlap_refusal()
         if needle not in paragraph
     ]
     assert not missing, "T24: the repair paragraph does not carry " + repr(missing)
+
+
+def test_the_atelier_readme_publishes_the_refactor_batch_and_its_overlap_refusal():
+    """T27 the atelier README publishes the refactor batch and its overlap refusal: the refactor paragraph carries one batch and the STEP_OVERLAP refusal."""
+    paragraph = flat(
+        para(README.read_text(encoding="utf-8"), "Between the last commit and the review")
+    )
+    sentence = (
+        "the steps of a refactor plan are sealed as one batch and overlapping steps are refused with "
+        "`STEP_OVERLAP`"
+    )
+    missing = [
+        needle
+        for needle in ("refactor plan", "`STEP_OVERLAP`", "one batch", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T27: the refactor paragraph does not carry " + repr(missing)

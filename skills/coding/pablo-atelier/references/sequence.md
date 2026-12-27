@@ -231,7 +231,9 @@ The steps of a refactor plan are dispatched from the manifest that
 `M refactor-plan --plan FILE --manifest FILE` sealed, never from prose: every step is a
 dispatch in `mode: refactor`, handed to `code-implementer` with `mode: refactor` and one
 line confirming its seam as `seam confirmed: <seam>`; the single attempt of kind
-`refactor` carries every step the refactor plan sealed. A refactor plan that dispatches
+`refactor` carries every step the refactor plan sealed. Two refactor steps of that batch whose
+paths overlap are refused with `STEP_OVERLAP` naming the step, so one batch takes disjoint steps
+only. A refactor plan that dispatches
 no step closes the stage with only its `planSha256` sealed and no attempt.
 
 ### 6. Guards
