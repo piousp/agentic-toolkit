@@ -233,9 +233,10 @@ The steps of a refactor plan are dispatched from the manifest that
 `M refactor-plan --plan FILE --manifest FILE` sealed, never from prose: every step is a
 dispatch in `mode: refactor`, handed to `code-implementer` with `mode: refactor` and one
 line confirming its seam as `seam confirmed: <seam>`; the single attempt of kind
-`refactor` carries every step the refactor plan sealed. Two refactor steps of that batch whose
-paths overlap are refused with `STEP_OVERLAP` naming the step, so one batch takes disjoint steps
-only. A refactor plan that dispatches
+`refactor` carries every step the refactor plan sealed, and the ready steps of that batch whose
+paths are disjoint are dispatched in one turn, one executor per step. Two refactor steps of
+that batch whose paths overlap are refused with `STEP_OVERLAP` naming the step, so one batch
+takes disjoint steps only. A refactor plan that dispatches
 no step closes the stage with only its `planSha256` sealed and no attempt.
 
 ### 6. Guards
@@ -401,7 +402,8 @@ pass only. Then, in this order:
    each with the round that left it. A manifest that does not name exactly those findings
    is refused with `TICKET_INVALID`, and one that widens past that bound is refused with
    `TICKET_OUTSIDE_GOAL` and the paths that left it.
-4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
+4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam: every
+   ready repair step whose paths are disjoint is dispatched in one turn, one executor per step.
 5. Stage exactly one closed report per sealed step at `<run-dir>/staging/repair/reports/`,
    where the close reads it.
 6. Take `M step-close` and a fresh review again: a round after a

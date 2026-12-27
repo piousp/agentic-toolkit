@@ -192,3 +192,103 @@ def test_the_atelier_documents_publish_the_planner_dispatch_task_lines():
         if needle not in text
     ]
     assert not missing, "T345: the planner dispatch paragraphs do not carry " + repr(missing)
+
+
+ATELIER_MASTER = ROOT / "agents" / "general" / "atelier-master" / "AGENT.md"
+WORKER = ROOT / "agents" / "general" / "worker" / "AGENT.md"
+SKILL = ROOT / "skills" / "coding" / "pablo-atelier" / "SKILL.md"
+
+
+def test_atelier_master_dispatches_every_ready_disjoint_step_of_one_attempt_in_one_turn():
+    """T346 atelier-master dispatches every ready disjoint step of one attempt in one turn, one executor per step, across the plan, the repair cycle and the refactor stage: the dispatch item carries the one-turn rule for the three stages."""
+    paragraph = flat(para(ATELIER_MASTER.read_text(encoding="utf-8"), "**Implementation.**"))
+    sentence = (
+        "Every ready disjoint step of one attempt is dispatched in one turn with one executor per "
+        "step, in the plan, the repair cycle and the refactor stage"
+    )
+    missing = [
+        needle
+        for needle in ("in one turn", "one executor per step", "repair", "refactor", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T346: the atelier-master dispatch item does not carry " + repr(missing)
+
+
+def test_atelier_master_copies_each_steps_declared_paths_verbatim_into_the_manifest():
+    """T347 atelier-master copies each step's declared paths verbatim into the manifest: the manifest item carries the verbatim copy of the paths the plan line declares and the refusal of a manifest that differs."""
+    paragraph = flat(para(ATELIER_MASTER.read_text(encoding="utf-8"), "**Manifest and init.**"))
+    sentence = (
+        "Each step's `allowedPaths` are copied verbatim from the paths its plan line declares, and "
+        "`init` refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ"
+    )
+    missing = [
+        needle
+        for needle in ("verbatim", "`allowedPaths`", "`TICKET_INVALID`", "differ", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T347: the atelier-master manifest item does not carry " + repr(missing)
+
+
+def test_the_worker_contract_admits_the_sealed_report_template_as_a_caller_template():
+    """T348 the worker contract admits the sealed report template as a caller template: the output format paragraph names the four report headings and the reached line the atelier dispatch carries."""
+    paragraph = flat(
+        para(
+            WORKER.read_text(encoding="utf-8"),
+            "Use the Execution Summary whenever no lens output contract",
+        )
+    )
+    sentence = (
+        "The sealed report template the atelier dispatch carries is a caller template: the four "
+        "headings `State and evidence`, `Changed files`, `Flags and open questions` and `Not "
+        "verified`, and the line `- Reached: DONE`"
+    )
+    missing = [
+        needle
+        for needle in (
+            "State and evidence",
+            "Flags and open questions",
+            "Not verified",
+            "- Reached: DONE",
+            sentence,
+        )
+        if needle not in paragraph
+    ]
+    assert not missing, "T348: the worker output paragraph does not carry " + repr(missing)
+
+
+def test_the_sequence_dispatches_the_repair_and_the_refactor_steps_in_one_turn():
+    """T349 the sequence dispatches the repair and the refactor steps in one turn: the repair dispatch item and the refactor paragraph carry the one-turn batch with one executor per step."""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    repair = flat(para(text, "Dispatch `code-implementer` once per sealed step"))
+    refactor = flat(para(text, "The steps of a refactor plan are dispatched"))
+    missing = [
+        f"{name}: {needle}"
+        for name, body in (("repair", repair), ("refactor", refactor))
+        for needle in ("in one turn", "one executor per step")
+        if needle not in body
+    ]
+    assert not missing, "T349: the sequence does not dispatch the steps in one turn: " + repr(missing)
+
+
+def test_the_skill_repair_paragraph_bounds_a_repair_step_by_the_goal_area_and_the_union():
+    """T350 the skill's repair paragraph bounds a repair step by the goal area and the union of the sealed plan and the refactor: the repair paragraph carries the union bound and the overlap refusal and drops the widening of the approved step."""
+    paragraph = flat(
+        para(
+            SKILL.read_text(encoding="utf-8"),
+            "A blocking item or a verdict other than `PASS` blocks",
+        )
+    )
+    sentence = (
+        "every repair step is bounded by the goal area and the union of the sealed plan and the "
+        "refactor alone, whatever number it carries, and two repair steps whose paths overlap are "
+        "refused with `STEP_OVERLAP`"
+    )
+    missing = [
+        needle
+        for needle in ("the union of the sealed plan and the refactor", "`STEP_OVERLAP`", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T350: the skill repair paragraph does not carry " + repr(missing)
+    assert "widens the approved step" not in paragraph, (
+        "T350: the skill repair paragraph still widens the approved step"
+    )

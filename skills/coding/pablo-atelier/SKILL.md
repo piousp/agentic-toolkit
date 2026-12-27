@@ -172,7 +172,10 @@ the items into one gate, verdict and counts; absent, stale or mismatched is `REV
 
 A blocking item or a verdict other than `PASS` blocks. After a blocked first pass only, `repair-open`
 opens the single repair cycle; `repair-start` seals a manifest naming in `resolvedFindings` every
-blocking finding, and a manifest that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`.
+blocking finding, and every repair step is bounded by the goal area and the union of the sealed plan
+and the refactor alone, whatever number it carries, and two repair steps whose paths overlap are
+refused with `STEP_OVERLAP` naming the step; a manifest that widens past that bound is refused with
+`TICKET_OUTSIDE_GOAL`.
 A blocked second pass is the direct fix: `repair-start` seals the manifest staged at
 `<run-dir>/staging/fix/manifest.json` as the attempt of kind `fix`, with a `mode: tdd` dispatch inside
 the union of plan and refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest

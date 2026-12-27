@@ -225,8 +225,9 @@ sealed paths by default, decide the candidate selection under the `refactor` thr
 seal the plan; a refactor manifest is read against every declared repository, a refactor step
 whose paths leave the plan scope of its own repository is refused with `TICKET_OUTSIDE_GOAL`
 naming that repository, and the steps of a refactor plan are sealed as one batch and overlapping
-steps are refused with `STEP_OVERLAP` naming the step. An empty candidate block and a selection
-that keeps nothing each close the
+steps are refused with `STEP_OVERLAP` naming the step, while the ready steps of that batch whose
+paths are disjoint are dispatched in one turn, one executor per step. An empty candidate block and
+a selection that keeps nothing each close the
 stage at `guarded`. The stage opens once and before any review round.
 
 The review reads the committed range of each declared repository in at most two passes.
