@@ -92,7 +92,7 @@ it already has; `M status --json` returns the whole document when it needs it.
 
 | Command | What it asks for |
 |---|---|
-| `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path |
+| `G plan-dispatch --goal FILE --run-dir DIR` | `code-planner` dispatch naming the sealed plan path and asking for the declared paths of every step, for disjoint ready steps dispatched in one turn and for the `agent: worker` step that joins the declared fragments |
 | `M status [--json]` | print the state projection every receipt carries, or the whole document with `--json` |
 | `M init --repo DIR [--repo DIR ...] --request FILE --plan FILE --goal FILE` | seal revision 1 from the plan staged at `staging/plan/plan.md` |
 | `M baseline` | clean-base check |

@@ -255,6 +255,100 @@ def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path
     )
 
 
+def planner_task(run, tmp_path):
+    """The task `G plan-dispatch` prints for the valid goal fixture, under the run dir of the case."""
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, (
+        "plan-dispatch exited " + str(result.code) + ": " + str(result)
+    )
+    return json.loads(result.out)["task"]
+
+
+def test_the_planner_dispatch_asks_for_the_declared_paths_of_every_step(run, tmp_path):
+    """atelier goal T341: the planner dispatch asks that every step declare in where every path it touches"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    sentence = (
+        "Every step line declares in its where: every path the step touches, and those paths are "
+        "the step's allowedPaths; a manifest that differs is refused with TICKET_INVALID."
+    )
+    assert sentence in task, "T341: the task drops the declared-path rule: " + repr(task)
+
+
+def test_the_planner_dispatch_asks_for_disjoint_ready_steps_dispatched_in_one_turn(run, tmp_path):
+    """atelier goal T342: the planner dispatch asks for disjoint ready steps dispatched in one turn"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    sentence = (
+        "Independent steps declare disjoint paths so the coordinator opens them in one attempt and "
+        "dispatches them in one turn, one executor per step; a step that shares a path with another "
+        "waits for it in depends on:."
+    )
+    missing = [
+        needle
+        for needle in ("disjoint", "in one turn", "one executor per step", sentence)
+        if needle not in task
+    ]
+    assert not missing, "T342: the task drops the disjoint ready steps rule: " + repr(missing)
+
+
+def test_the_planner_dispatch_asks_for_a_final_worker_step_that_joins_the_declared_fragments(run, tmp_path):
+    """atelier goal T343: the planner dispatch asks for a final worker step that joins and deletes the declared fragments"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    sentence = (
+        "Step documentation goes to a fragment: each step declares inside its own paths; close the "
+        "plan with an agent: worker step that declares the fragments' paths, joins them and deletes "
+        "them."
+    )
+    missing = [
+        needle
+        for needle in (
+            "fragment:",
+            "agent: worker",
+            "joins them and deletes them",
+            sentence,
+        )
+        if needle not in task
+    ]
+    assert not missing, "T343: the task drops the fragment join rule: " + repr(missing)
+
+
+def test_the_planner_dispatch_keeps_the_goal_the_criteria_the_check_and_the_single_staged_path(
+    run, tmp_path
+):
+    """atelier goal T344: the planner dispatch keeps the goal, the criteria, the check and the single staged plan path"""
+    task = planner_task(run, tmp_path)
+    flat_task = " ".join(task.split())
+    criteria = (
+        ("SC-1", "a goal document projects into the closed types of the kernel"),
+        ("SC-2", "a goal document with any defect is refused with GOAL_INVALID"),
+        ("SC-3", "every path of every step stays inside the goal area"),
+    )
+    missing = [
+        identifier + " " + observation
+        for identifier, observation in criteria
+        if identifier not in flat_task or observation not in flat_task
+    ]
+    check = "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)"
+    if check not in flat_task:
+        missing.append(check)
+    sealed = os.path.join(str(tmp_path), "run", "staging", "plan", "plan.md")
+    staging = [line for line in task.split("\n") if "staging/" in line]
+    if staging != ["plan: " + sealed]:
+        missing.append("staging lines " + repr(staging))
+    assert not missing, "T344: the task loses the criteria, the check or the single staged path: " + repr(missing)
+
+
 def test_the_planner_dispatch_creates_the_sealed_plan_directory_and_writes_no_artifact(run, tmp_path):
     """atelier goal T242: the planner dispatch creates the sealed plan directory and writes no artifact"""
     base = str(tmp_path)

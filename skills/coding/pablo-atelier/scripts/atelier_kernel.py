@@ -1207,6 +1207,15 @@ def build_planner_dispatch(
             "Cover every criterion with at least one step, keep every step's paths inside the"
             " goal area and out of its forbidden paths, and give every step the exact goal check.",
             "",
+            "Every step line declares in its where: every path the step touches, and those paths are",
+            "the step's allowedPaths; a manifest that differs is refused with TICKET_INVALID.",
+            "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
+            "dispatches them in one turn, one executor per step; a step that shares a path with another",
+            "waits for it in depends on:.",
+            "Step documentation goes to a fragment: each step declares inside its own paths; close the",
+            "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
+            "them.",
+            "",
             "The goal document:",
             goal_text,
         )

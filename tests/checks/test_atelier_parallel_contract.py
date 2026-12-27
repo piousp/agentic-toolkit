@@ -165,3 +165,30 @@ def test_the_atelier_documents_publish_the_fragment_residue_refusal():
         if needle not in text
     ]
     assert not missing, "T340: the atelier documents do not carry " + repr(missing)
+
+
+PLANNER_DISPATCH = "plan-dispatch --goal FILE --run-dir DIR"
+
+
+def test_the_atelier_documents_publish_the_planner_dispatch_task_lines():
+    """T345 the sequence and the README publish the planner dispatch task lines: both carry the declared path rule, the disjoint ready steps rule and the fragment join rule."""
+    sentence = (
+        "the declared paths of every step, for disjoint ready steps dispatched in one turn and for "
+        "a final `agent: worker` step that joins and deletes the declared fragments"
+    )
+    readme = flat(para(README.read_text(encoding="utf-8"), PLANNER_DISPATCH))
+    sequence = flat(para(SEQUENCE.read_text(encoding="utf-8"), PLANNER_DISPATCH))
+    missing = [
+        f"{name}: {needle}"
+        for name, text, needles in (
+            ("README.md", readme, ("declared path", "disjoint", "fragment", sentence)),
+            (
+                "references/sequence.md",
+                sequence,
+                ("declared path", "disjoint", "agent: worker", sentence),
+            ),
+        )
+        for needle in needles
+        if needle not in text
+    ]
+    assert not missing, "T345: the planner dispatch paragraphs do not carry " + repr(missing)

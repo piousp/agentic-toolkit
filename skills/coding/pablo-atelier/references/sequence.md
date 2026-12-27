@@ -68,7 +68,9 @@ malformed element is `GOAL_INVALID` before a run exists. `G plan-dispatch --goal
 prints the task `code-planner` receives, creating the sealed plan directory it names and writing no
 artifact; the task carries the line
 `plan: <run-dir>/staging/plan/plan.md`, the only path the plan may be written to, and an unreadable
-or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document.
+or non-UTF-8 goal is refused with `GOAL_INVALID` in the error document. The task asks for the
+declared paths of every step, for disjoint ready steps dispatched in one turn and for a final
+`agent: worker` step that joins and deletes the declared fragments.
 
 The manifest is the request the run was approved with, at `schemaVersion` exactly `4`:
 

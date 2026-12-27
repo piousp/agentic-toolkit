@@ -127,7 +127,9 @@ it. The session produces it with the user, and the run transcribes what that app
 manifest binds the plan to it by two hashes, `approvedPlan.sha256` and `goalSha256`, and the run
 document seals the goal text beside `goalSha256`. `plan-dispatch --goal FILE --run-dir DIR` prints
 `GOAL_INVALID` when the goal file cannot be read or is not UTF-8, and its task names the sealed plan
-path `plan: <run-dir>/staging/plan/plan.md`.
+path `plan: <run-dir>/staging/plan/plan.md` and asks for the declared paths of every step, for
+disjoint ready steps dispatched in one turn and for a final `agent: worker` step that joins and
+deletes the declared fragments.
 
 Before any execution, the seat decides whether the steps of the plan cover every success criterion of
 the goal: `coverage-decide`, whose one question is `goal-coverage` in the `plan` family, over the two
