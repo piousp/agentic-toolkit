@@ -35,8 +35,6 @@ from atelier_kernel import (  # noqa: E402
     sha256_hex,
 )
 
-VOTES: Tuple[str, ...] = ("allow", "deny", "tie")
-
 VOTE_LABELS: Tuple[str, ...] = ("allow", "deny")
 
 SOURCE_ENDPOINT = "endpoint"

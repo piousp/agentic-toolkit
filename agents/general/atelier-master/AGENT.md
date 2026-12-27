@@ -166,13 +166,14 @@ invocation and resume at the state it records.
    direct fix through `M repair-start`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
     repository and the objective verification, running the approved check in each repository root.
-11. **Publication and close.** Every operation of a run of several repositories, `M pr-body`
-    and the repair commands resolve through `sole_repository` and are refused with
-    `STORE_INCONSISTENT`; a run of one repository keeps its shape and behaviour. A run whose
-    manifest declares publication operations runs the approved `push`, then `M pr-body`, then the
-    approved `open-pr`, and closes `completed` when the pull request is recorded. A run whose
-    manifest declares no publication closes with `M complete` from `verified`. Nothing further: the
-    merge waits for a person.
+11. **Publication and close.** Each operation names the repository it acts on in `repo`, and
+    `global-install` runs at the level of the run from the run directory. A run whose manifest
+    declares publication operations runs the approved `push` of each repository, then `M pr-body`,
+    which writes one body per approved `open-pr` operation into that repository's `bodyFile` and
+    prints `{"bodies": [...]}` with one row per `open-pr` operation of the sealed request, then the
+    approved `open-pr` of each repository, and closes `completed` when every pull request is
+    recorded. A run whose manifest declares no publication closes with `M complete` from
+    `verified`. Nothing further: the merge waits for a person.
 
 This section is the orchestration summary, not the contract. The contract, the staged paths and the
 command grammar live in `references/sequence.md` and `references/commands.md` of the `pablo-atelier`

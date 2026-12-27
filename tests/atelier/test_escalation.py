@@ -370,7 +370,7 @@ def baselined_run(
 
 def delete_operation(path="src/alpha.py", operation_id="O-1"):
     """The removal of one tracked file the sealed request of the run approved."""
-    return {"kind": "delete", "operationId": operation_id, "paths": [path]}
+    return {"kind": "delete", "operationId": operation_id, "repo": "repo", "paths": [path]}
 
 
 def open_operation(run, ctx, request_id="O-1"):
@@ -486,14 +486,14 @@ def test_the_open_pr_body_file_is_the_one_inside_the_run_directory(run, tmp_path
     operation_environment(monkeypatch)
     for name in ("/" + "tmp" + "/" + "outside.md", "../outside.md", ".git/body.md"):
         refused = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(refused, machine.Failure), "T77: the contract parsed " + repr(name)
         assert refused.code == "TOOL_REFUSED", (
             "T77: " + repr(name) + " carries " + repr(refused.code)
         )
     accepted = machine.parse_operation(
-        {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": "pr-body.md"}
+        {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": "pr-body.md"}
     )
     assert isinstance(accepted, machine.Pass), (
         "T77: the relative body file was refused: " + repr(accepted)

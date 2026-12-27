@@ -21,12 +21,22 @@ from atelier.pr_body_helpers import (
     git_tamper_shim,
     ledger,
     open_run,
+    pair_ledger,
     pr_body,
     read_bytes,
     sealed_body_file,
     section_of,
     store_of,
     write_json,
+)
+from atelier.test_workflow import (
+    PAIR_PUBLICATION_OPERATIONS,
+    pair_decide_operation,
+    pair_gh_shim,
+    pair_open_operation,
+    pair_operation,
+    pair_remotes,
+    pair_verified,
 )
 from atelier.test_operation import (
     allowing,
@@ -133,6 +143,11 @@ class Seat(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def reported_body(output):
+    """Return the body row one pr-body payload carries for its first operation."""
+    return json.loads(output)["bodies"][0]
+
+
 def body_of(run_dir, label):
     """Return the body one prepared run projects, refused when the projection refuses it."""
     built = pr_body.build_pr_body(bundle(run_dir))
@@ -140,8 +155,10 @@ def body_of(run_dir, label):
     return built.value.text
 
 
-def test_the_body_is_the_golden_projection_of_the_change(run, tmp_path):
-    """atelier pr body T61: the body is the golden projection of the change and carries none of the run state"""
+def test_the_golden_body_of_the_one_repository_ledger_keeps_its_steps_findings_and_verdict_and_reads_none_for_uncovered_criteria(
+    run, tmp_path
+):
+    """atelier pr body T54: the golden body of the one repository ledger keeps its steps, findings and verdict and reads none for uncovered criteria"""
     run_dir = open_run(ledger(), str(tmp_path / "ceremony"))
     status, output, error = call(run, run_dir, "pr-body")
     assert status == 0, "T61: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -153,14 +170,16 @@ def test_the_body_is_the_golden_projection_of_the_change(run, tmp_path):
         "## What this change does",
         "- step 1: project the verified ledger into a bounded body \u2014 covers R10",
         "- step 2: review the whole plan once and repair it inside the same round \u2014 covers R11",
-        "## Success criteria",
-        "- SC-1: the verified ledger projects into a bounded pull request body \u2014 steps: none",
+        "## Success criteria\n\nnone",
         "## Findings",
         "- resolved: the fixture finding",
         "## Verdict",
         "The run verified the change: the sealed review closed PASS and its gate is clean.",
     ):
         assert needle in text, "T61: the body omits " + repr(needle)
+    assert "SC-1" not in text and "SC-2" not in text, (
+        "T54: the golden body names a criterion no step covers: " + repr(text)
+    )
     for hidden in (
         "O-1",
         "request-O-1",
@@ -230,15 +249,22 @@ def test_the_same_ledger_produces_the_same_body_with_no_network_and_no_environme
     assert first == second, "T62: a second run wrote other bytes"
     assert read_bytes(os.path.join(run_dir, "run.json")) == before, "T62: pr-body mutated run.json"
     payload = json.loads(output)
-    assert sorted(payload) == ["bodyBytes", "bodyFile", "bodySha256", "evidenceSha256"], (
-        "T62: the payload names " + repr(sorted(payload))
+    assert sorted(payload) == ["bodies"], "T62: the payload names " + repr(sorted(payload))
+    row = reported_body(output)
+    assert sorted(row) == [
+        "bodyBytes",
+        "bodyFile",
+        "bodySha256",
+        "evidenceSha256",
+        "operationId",
+        "repo",
+    ], "T62: the body row names " + repr(sorted(row))
+    assert row["bodySha256"] == hashlib.sha256(first).hexdigest(), (
+        "T62: bodySha256 is " + repr(row)
     )
-    assert payload["bodySha256"] == hashlib.sha256(first).hexdigest(), (
-        "T62: bodySha256 is " + repr(payload)
-    )
-    assert payload["bodyBytes"] == len(first), "T62: bodyBytes is " + repr(payload)
-    assert payload["evidenceSha256"] == one.value.evidenceSha256, (
-        "T62: evidenceSha256 is " + repr(payload)
+    assert row["bodyBytes"] == len(first), "T62: bodyBytes is " + repr(row)
+    assert row["evidenceSha256"] == one.value.evidenceSha256, (
+        "T62: evidenceSha256 is " + repr(row)
     )
     os.remove(os.path.join(run_dir, "pr-body.md"))
     poisoned = call(
@@ -362,11 +388,11 @@ def test_incomplete_or_stale_evidence_never_yields_a_reassuring_body(run, tmp_pa
     twice.append(copy_document([entry for entry in twice if entry["kind"] == "open-pr"][0]))
     output = closed(
         open_run(sealed(twice), str(tmp_path / "two-open-pr")),
-        "T63: a request with two open-pr operations",
-        "INVALID_TRANSITION",
+        "T63: a request whose two open-pr operations write the same body file",
+        "TOOL_REFUSED",
     )
-    assert "2 open-pr operation(s)" in output, (
-        "T63: the doubled operation count reports " + repr(output)
+    assert "pr-body.md" in output, (
+        "T63: the doubled body file names the file: " + repr(output)
     )
 
     absent = os.path.join(str(tmp_path), "absent")
@@ -972,7 +998,7 @@ def test_the_draft_pull_request_publishes_the_body_path_the_projection_reported(
     assert status == 0, (
         "T78: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    reported = json.loads(output)["bodyFile"]
+    reported = reported_body(output)["bodyFile"]
     assert os.path.isabs(reported) and reported == os.path.join(ctx["run"], "pr-body.md"), (
         "T78: pr-body reported " + repr(reported)
     )
@@ -1203,7 +1229,7 @@ def test_a_stale_body_is_replaced_by_the_projection_and_the_next_open_pr_passes(
     assert status == 0, (
         "T87: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    first = json.loads(output)["bodySha256"]
+    first = reported_body(output)["bodySha256"]
     assert hashlib.sha256(read_bytes(body_path)).hexdigest() == first, (
         "T87: the first body does not hash to " + repr(first)
     )
@@ -1219,7 +1245,7 @@ def test_a_stale_body_is_replaced_by_the_projection_and_the_next_open_pr_passes(
     assert status == 0, (
         "T87: the replaced body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    second = json.loads(output)["bodySha256"]
+    second = reported_body(output)["bodySha256"]
     assert second == first, "T87: the projection moved to " + repr(second)
     assert hashlib.sha256(read_bytes(body_path)).hexdigest() == second, (
         "T87: the replaced body does not hash to " + repr(second)
@@ -1266,8 +1292,8 @@ def test_the_published_body_bytes_equal_the_verified_projection(run, tmp_path, m
     assert status == 0, (
         "T88: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    reported = json.loads(output)["bodyFile"]
-    verified = json.loads(output)["bodySha256"]
+    reported = reported_body(output)["bodyFile"]
+    verified = reported_body(output)["bodySha256"]
     status, output, error = open_document_operation(run, ctx, pull, "pull.json", request_id="O-1")
     assert status == 0, (
         "T88: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -1627,6 +1653,7 @@ def blocked_fix_ledger(commit_receipt):
     document["review"]["findings"] = [
         {
             "round": 1,
+            "repo": "agentic-toolkit",
             "id": "H2",
             "severity": "HIGH",
             "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",
@@ -1634,6 +1661,7 @@ def blocked_fix_ledger(commit_receipt):
         },
         {
             "round": 2,
+            "repo": "agentic-toolkit",
             "id": "B1",
             "severity": "BLOCK",
             "location": "src/example.py:1-2",
@@ -1662,7 +1690,7 @@ def test_the_open_pr_operation_freezes_and_records_the_evidence_hash(run, tmp_pa
     assert status == 0, (
         "T267: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    reported = json.loads(output)
+    reported = reported_body(output)
     status, output, error = open_document_operation(run, ctx, pull, "pull.json", request_id="O-1")
     assert status == 0, (
         "T267: operation-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
@@ -1927,8 +1955,10 @@ def test_the_body_names_every_success_criterion_with_the_steps_that_cover_it(run
     assert rows == [
         "- SC-1: the plan reaches the run by the sealed staging path \u2014 steps: 1, 3",
         "- SC-2: every write prints the state it keeps \u2014 steps: 2",
-        "- SC-3: one repair surface answers both blocked rounds \u2014 steps: none",
     ], "T24: the criterion rows are " + repr(rows)
+    assert "SC-3" not in criteria, (
+        "T24: a criterion no step covers stays in the body: " + repr(criteria)
+    )
 
 
 def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path):
@@ -1939,6 +1969,7 @@ def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path
     document["review"]["confirms"] = [
         {
             "round": 1,
+            "repo": "agentic-toolkit",
             "id": "H1",
             "severity": "HIGH",
             "location": "src/example.py:1",
@@ -1948,6 +1979,7 @@ def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path
     document["review"]["findings"] = [
         {
             "round": 2,
+            "repo": "agentic-toolkit",
             "id": "B1",
             "severity": "BLOCK",
             "location": "src/example.py:2",
@@ -2073,3 +2105,332 @@ def test_the_shapes_the_run_owns_still_refuse_the_body(run, tmp_path):
         assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
             "T315: a body carrying " + label + " wrote a bodyFile"
         )
+
+
+def test_pr_body_writes_one_body_per_open_pr_operation_and_prints_bodies(run, tmp_path):
+    """atelier pr body T46: pr-body writes one body per open-pr operation and prints every body"""
+    run_dir = open_run(pair_ledger(), str(tmp_path / "bodies"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T46: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    payload = json.loads(output)
+    assert sorted(payload) == ["bodies"], "T46: the payload names " + repr(sorted(payload))
+    rows = payload["bodies"]
+    assert [row["repo"] for row in rows] == ["repo-a", "repo-b"], (
+        "T46: the bodies name " + repr([row.get("repo") for row in rows])
+    )
+    assert [row["operationId"] for row in rows] == ["O-A", "O-B"], (
+        "T46: the bodies answer " + repr([row.get("operationId") for row in rows])
+    )
+    for row, name in zip(rows, ("pr-body-a.md", "pr-body-b.md")):
+        assert sorted(row) == [
+            "bodyBytes",
+            "bodyFile",
+            "bodySha256",
+            "evidenceSha256",
+            "operationId",
+            "repo",
+        ], "T46: the row names " + repr(sorted(row))
+        assert row["bodyFile"] == os.path.abspath(os.path.join(run_dir, name)), (
+            "T46: the row writes " + repr(row["bodyFile"])
+        )
+        written = read_bytes(os.path.join(run_dir, name))
+        assert hashlib.sha256(written).hexdigest() == row["bodySha256"], (
+            "T46: bodySha256 is " + repr(row)
+        )
+        assert row["bodyBytes"] == len(written), "T46: bodyBytes is " + repr(row)
+    assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
+        "T46: pr-body wrote a body outside the bodyFile of its operations"
+    )
+
+
+def test_the_body_of_one_repository_names_only_the_steps_of_that_repository(run, tmp_path):
+    """atelier pr body T47: the body of one repository names only the steps of that repository"""
+    run_dir = open_run(pair_ledger(), str(tmp_path / "steps"))
+    texts = {}
+    for name in ("repo-a", "repo-b"):
+        built = pr_body.build_pr_body(bundle(run_dir, name))
+        assert isinstance(built, pr_body.Pass), "T47: " + name + " was refused: " + repr(built)
+        texts[name] = built.value.text
+    for name, own, foreign in (
+        (
+            "repo-a",
+            "- step 1: project the verified ledger into a bounded body \u2014 covers R10",
+            "- step 2: review the whole plan once and repair it inside the same round",
+        ),
+        (
+            "repo-b",
+            "- step 2: review the whole plan once and repair it inside the same round"
+            " \u2014 covers R11",
+            "- step 1: project the verified ledger into a bounded body",
+        ),
+    ):
+        change = section_of(texts[name], "What this change does")
+        rows = [row for row in change.split("\n") if row.startswith("- step ")]
+        assert rows == [own], "T47: the body of " + name + " carries " + repr(rows)
+        assert foreign not in texts[name], (
+            "T47: the body of " + name + " names the step of another repository: " + repr(texts[name])
+        )
+
+
+def test_the_criteria_of_one_body_are_the_criteria_its_own_steps_cover_or_none(run, tmp_path):
+    """atelier pr body T48: the criteria of one body are the criteria its own steps cover, none when they cover none"""
+    document = pair_ledger(
+        rows=(
+            ("project the verified ledger into a bounded body", "SC-1", "S1", "repo-a"),
+            (
+                "review the whole plan once and repair it inside the same round",
+                "SC-2",
+                "S2",
+                "repo-b",
+            ),
+        ),
+        observations=(
+            "the verified ledger projects into a bounded pull request body",
+            "every section of the body stays inside its byte budget",
+        ),
+    )
+    run_dir = open_run(document, str(tmp_path / "criteria"))
+    for name, own, foreign in (
+        (
+            "repo-a",
+            "- SC-1: the verified ledger projects into a bounded pull request body"
+            " \u2014 steps: 1",
+            "- SC-2",
+        ),
+        (
+            "repo-b",
+            "- SC-2: every section of the body stays inside its byte budget \u2014 steps: 2",
+            "- SC-1",
+        ),
+    ):
+        built = pr_body.build_pr_body(bundle(run_dir, name))
+        assert isinstance(built, pr_body.Pass), "T48: " + name + " was refused: " + repr(built)
+        criteria = section_of(built.value.text, "Success criteria")
+        rows = [row for row in criteria.split("\n") if row.startswith("- SC-")]
+        assert rows == [own], "T48: the body of " + name + " carries " + repr(rows)
+        assert foreign not in criteria, (
+            "T48: the body of " + name + " names a criterion of another repository: " + repr(criteria)
+        )
+    uncovered = pr_body.build_pr_body(
+        bundle(open_run(ledger(), str(tmp_path / "uncovered")))
+    )
+    assert isinstance(uncovered, pr_body.Pass), (
+        "T48: the ledger whose steps cover no criterion was refused: " + repr(uncovered)
+    )
+    assert section_of(uncovered.value.text, "Success criteria") == (
+        "## Success criteria\n\nnone"
+    ), "T48: the criteria of an uncovered goal are " + repr(uncovered.value.text)
+
+
+def test_the_findings_of_one_body_are_the_findings_of_its_own_repository(run, tmp_path):
+    """atelier pr body T49: the findings of one body are the findings of its own repository"""
+    document = pair_ledger()
+    document["review"]["confirms"] = [
+        {
+            "round": 1,
+            "repo": "repo-a",
+            "id": "H1",
+            "severity": "HIGH",
+            "location": "src/x.py:1",
+            "title": "the resolved finding of repo-a",
+        }
+    ]
+    document["review"]["findings"] = [
+        {
+            "round": 1,
+            "repo": "repo-b",
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "lib/y.py:1",
+            "title": "the pending finding of repo-b",
+        }
+    ]
+    run_dir = open_run(document, str(tmp_path / "findings"))
+    for name, own, foreign in (
+        (
+            "repo-a",
+            "- resolved: the resolved finding of repo-a",
+            "the pending finding of repo-b",
+        ),
+        (
+            "repo-b",
+            "- pending: the pending finding of repo-b",
+            "the resolved finding of repo-a",
+        ),
+    ):
+        built = pr_body.build_pr_body(bundle(run_dir, name))
+        assert isinstance(built, pr_body.Pass), "T49: " + name + " was refused: " + repr(built)
+        findings = section_of(built.value.text, "Findings")
+        rows = [
+            row
+            for row in findings.split("\n")
+            if row.startswith("- resolved: ") or row.startswith("- pending: ")
+        ]
+        assert rows == [own], "T49: the body of " + name + " carries " + repr(rows)
+        assert foreign not in built.value.text, (
+            "T49: the body of " + name + " names a finding of another repository"
+        )
+    quiet = pair_ledger()
+    quiet["review"]["confirms"] = []
+    quiet["review"]["findings"] = []
+    clean = open_run(quiet, str(tmp_path / "quiet"))
+    for name in ("repo-a", "repo-b"):
+        built = pr_body.build_pr_body(bundle(clean, name))
+        assert isinstance(built, pr_body.Pass), "T49: " + name + " was refused: " + repr(built)
+        assert "## Findings" not in built.value.text, (
+            "T49: the body of " + name + " carries a findings section with no finding"
+        )
+
+
+def test_the_verdict_of_one_body_is_the_verdict_and_gate_of_its_own_target(run, tmp_path):
+    """atelier pr body T50: the verdict of one body is the verdict and gate of its own target"""
+    document = pair_ledger(verdicts=(("PASS", "clean"), ("BLOCK", "blocked")))
+    assert document["review"]["gate"] == "blocked", (
+        "T50: the aggregate of the fixture is " + repr(document["review"]["gate"])
+    )
+    run_dir = open_run(document, str(tmp_path / "verdicts"))
+    for name, own in (
+        ("repo-a", "The run verified the change: the sealed review closed PASS and its gate is clean."),
+        (
+            "repo-b",
+            "The run verified the change: the sealed review closed BLOCK and its gate is blocked.",
+        ),
+    ):
+        built = pr_body.build_pr_body(bundle(run_dir, name))
+        assert isinstance(built, pr_body.Pass), "T50: " + name + " was refused: " + repr(built)
+        verdict = section_of(built.value.text, "Verdict")
+        assert own in verdict, "T50: the verdict of " + name + " is " + repr(verdict)
+
+
+def test_a_body_that_carries_a_step_or_a_finding_of_another_repository_is_refused(run, tmp_path):
+    """atelier pr body T51: a body that carries a step or a finding of another repository is refused"""
+    document = pair_ledger()
+    document["review"]["findings"] = [
+        {
+            "round": 1,
+            "repo": "repo-b",
+            "id": "B1",
+            "severity": "BLOCK",
+            "location": "lib/y.py:1",
+            "title": "the pending finding of repo-b",
+        }
+    ]
+    run_dir = open_run(document, str(tmp_path / "foreign"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 0, (
+        "T51: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    written = read_bytes(os.path.join(run_dir, "pr-body-a.md")).decode("utf-8")
+    evidence = bundle(run_dir, "repo-a")
+    foreign_step = "- step 2: review the whole plan once and repair it inside the same round"
+    foreign_finding = "- pending: the pending finding of repo-b"
+    assert foreign_step not in written, "T51: the body of repo-a names the step of repo-b"
+    assert foreign_finding not in written, "T51: the body of repo-a names the finding of repo-b"
+    for row, heading in ((foreign_step, "## What this change does"), (foreign_finding, "## Findings")):
+        tampered = written.replace(heading + "\n\n", heading + "\n\n" + row + "\n", 1)
+        assert tampered != written, "T51: the body of repo-a carries no " + repr(heading)
+        refused = pr_body.verify_pr_body(evidence, tampered.encode("utf-8"))
+        assert isinstance(refused, pr_body.Failure), (
+            "T51: a body carrying " + repr(row) + " was accepted: " + repr(refused)
+        )
+        assert refused.code == "WORKSPACE_MISMATCH", (
+            "T51: a body carrying " + repr(row) + " reports " + repr(refused)
+        )
+    other = pr_body.verify_pr_body(
+        evidence, read_bytes(os.path.join(run_dir, "pr-body-b.md"))
+    )
+    assert isinstance(other, pr_body.Failure), (
+        "T51: the body of repo-b passed for the body of repo-a: " + repr(other)
+    )
+    assert other.code == "WORKSPACE_MISMATCH", (
+        "T51: the body of repo-b reports " + repr(other)
+    )
+
+
+def test_pr_body_refuses_while_one_repository_of_its_open_pr_operations_carries_no_executed_push(
+    run, tmp_path
+):
+    """atelier pr body T52: pr-body writes the body of the pushed repository and refuses the one without its push"""
+    document = pair_ledger()
+    operations = [row for row in document["request"]["operations"] if row["kind"] != "open-pr"]
+    open_pr = [row for row in document["request"]["operations"] if row["kind"] == "open-pr"]
+    document["request"]["operations"] = operations + list(reversed(open_pr))
+    for receipt in document["receipts"]:
+        operation = receipt.get("operation")
+        if isinstance(operation, dict) and operation.get("operationId") == "P-A":
+            operation["status"] = "open"
+    resealed(document)
+    run_dir = open_run(document, str(tmp_path / "half-pushed"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 2, (
+        "T52: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert code_of(output) == "INVALID_TRANSITION", (
+        "T52: the repository without its push reports " + repr(output)
+    )
+    assert "repo-a" in output, "T52: the refusal names no repository: " + repr(output)
+    pushed = os.path.join(run_dir, "pr-body-b.md")
+    assert os.path.exists(pushed), "T52: pr-body wrote no body for the pushed repository"
+    built = pr_body.build_pr_body(bundle(run_dir, "repo-b"))
+    assert isinstance(built, pr_body.Pass), "T52: repo-b was refused: " + repr(built)
+    assert read_bytes(pushed) == built.value.text.encode("utf-8"), (
+        "T52: the body of repo-b is not its projection"
+    )
+    assert not os.path.exists(os.path.join(run_dir, "pr-body-a.md")), (
+        "T52: pr-body wrote a body for the repository without its push"
+    )
+
+
+def test_the_body_pr_body_writes_is_the_file_the_open_pr_guard_reads_and_the_pull_request_publishes(
+    run, tmp_path, monkeypatch
+):
+    """atelier pr body T53: the body pr-body writes is the file the open-pr guard reads and the pull request publishes"""
+    base = str(tmp_path)
+    state = pair_gh_shim(base, monkeypatch)
+    ctx = pair_verified(
+        run,
+        base,
+        operations=PAIR_PUBLICATION_OPERATIONS,
+        covers=("SC-1", "SC-2"),
+        criteria=("the step of repo-a opens its own repository", "the step of repo-b opens its own repository"),
+    )
+    pair_remotes(ctx, base)
+    pair_operation(run, ctx, base, PAIR_PUBLICATION_OPERATIONS[0])
+    pair_operation(run, ctx, base, PAIR_PUBLICATION_OPERATIONS[1])
+    status, output, error = call(run, ctx["run"], "pr-body")
+    assert status == 0, (
+        "T53: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    rows = {row["repo"]: row for row in json.loads(output)["bodies"]}
+    assert sorted(rows) == ["repo-a", "repo-b"], "T53: the bodies name " + repr(sorted(rows))
+    written = read_bytes(os.path.join(ctx["run"], "pr-body-b.md"))
+    assert written != read_bytes(os.path.join(ctx["run"], "pr-body-a.md")), (
+        "T53: the two repositories project the same body"
+    )
+    frozen = pair_open_operation(run, ctx, base, PAIR_PUBLICATION_OPERATIONS[3])
+    assert frozen["body"] == written.decode("utf-8"), (
+        "T53: the guard froze the body " + repr(frozen.get("body"))
+    )
+    assert frozen["bodySha256"] == rows["repo-b"]["bodySha256"], (
+        "T53: the guard froze the body hash " + repr(frozen.get("bodySha256"))
+    )
+    assert frozen["evidenceSha256"] == rows["repo-b"]["evidenceSha256"], (
+        "T53: the guard froze the evidence hash " + repr(frozen.get("evidenceSha256"))
+    )
+    executed = pair_decide_operation(run, ctx, base, PAIR_PUBLICATION_OPERATIONS[3])
+    checks = {entry["name"]: entry for entry in executed["guard"]["checks"]}
+    assert checks["body"]["status"] == "passed", "T53: the body check is " + repr(checks.get("body"))
+    assert executed["operation"]["evidenceSha256"] == rows["repo-b"]["evidenceSha256"], (
+        "T53: the operation recorded " + repr(executed["operation"])
+    )
+    assert written == read_bytes(os.path.join(state, "published-run-b")), (
+        "T53: the pull request published bytes that are not the body pr-body wrote"
+    )
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    creates = [line for line in calls if line.startswith("pr create")]
+    assert creates == [
+        "pr create --draft --head run-b --base main --title the change of repo-b --body-file "
+        + os.path.abspath(os.path.join(ctx["run"], "pr-body-b.md"))
+    ], "T53: the tool was called " + repr(creates)

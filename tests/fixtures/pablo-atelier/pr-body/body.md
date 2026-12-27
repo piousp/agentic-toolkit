@@ -5,8 +5,7 @@
 
 ## Success criteria
 
-- SC-1: the verified ledger projects into a bounded pull request body — steps: none
-- SC-2: every section of the body stays inside its byte budget — steps: none
+none
 
 ## Findings
 

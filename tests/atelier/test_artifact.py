@@ -71,7 +71,6 @@ MULTI_REPO_HOME_LINKS = (
     ),
     ("references/sequence.md", ("SKILL.md", "README.md", "references/refusals.md")),
 )
-MULTI_REPO_OPERATION_NEEDLES = ("`M pr-body`", "`review-record`", "`sole_repository`", "`STORE_INCONSISTENT`")
 MULTI_REPO_RULES = (
     ("the workspaces list", ("`workspaces`", "baseCommit")),
     ("the step's repository", ("`repo`", "allowedPaths")),
@@ -443,51 +442,15 @@ def multi_repository_problems(documents):
     return problems
 
 
-OPERATION_SENTENCE_NEEDLES = ("every operation", "of a run of several repositories")
-OPERATION_SENTENCE_CODES = ("`sole_repository`", "`STORE_INCONSISTENT`")
-
-
 def sentences(text):
     """The sentences of a markdown document, whitespace collapsed."""
     return [part for part in re.split(r"(?<=[.;])\s+", flat(text)) if part]
 
 
-def publication_only_sentence(sentence):
-    """Whether a sentence refuses only a publication operation over several repositories."""
-    return "publication operation" in sentence.lower() and "`sole_repository`" in sentence
-
-
-def operation_vocabulary_sentence(sentence):
-    """Whether a sentence resolves every operation of a run of several repositories and refuses it."""
-    lowered = sentence.lower()
-    return (
-        "refus" in lowered
-        and all(needle in lowered for needle in OPERATION_SENTENCE_NEEDLES)
-        and all(code in sentence for code in OPERATION_SENTENCE_CODES)
-    )
-
-
-def operation_vocabulary_problems(documents):
-    """One line per way a runbook document fails to refuse every operation of several repositories."""
-    problems = []
-    for name, text in sorted(documents.items()):
-        parts = sentences(text)
-        if not any(operation_vocabulary_sentence(part) for part in parts):
-            problems.append(
-                name
-                + " states no sentence resolving every operation of a run of several "
-                + "repositories through `sole_repository` and refusing it"
-            )
-        for part in parts:
-            if publication_only_sentence(part):
-                problems.append(name + " still refuses only a publication operation: " + part)
-    return problems
-
-
 SINGLE_RULE_HOMES = (
     (
-        "the operation vocabulary refused over several repositories",
-        "`sole_repository`",
+        "the per-repository rule of an operation, the body and the review",
+        "keeps one guard, one gate and one publication per repository",
         "references/refusals.md",
         (
             "SKILL.md",
@@ -626,7 +589,6 @@ SINGLE_RULE_HOMES = (
         ),
     ),
 )
-OPERATION_VOCABULARY_RULE = "the operation vocabulary refused over several repositories"
 
 
 def multi_repository_home_problems(documents):
@@ -646,34 +608,6 @@ def multi_repository_home_problems(documents):
             if retired in body:
                 problems.append(name + " still states " + repr(retired))
     return problems
-
-
-def refusal_sentence(text):
-    """The sentence of a document that refuses every operation of a run of several repositories, or an empty string."""
-    for part in sentences(text):
-        if operation_vocabulary_sentence(part):
-            return part
-    return ""
-
-
-def multi_repository_refusal_problems(text):
-    """One line per name the refusal sentence of several repositories misses."""
-    sentence = refusal_sentence(text)
-    if not sentence:
-        return ["the refusal sentence of several repositories is absent"]
-    return [
-        "the refusal sentence of several repositories misses " + needle
-        for needle in MULTI_REPO_OPERATION_NEEDLES
-        if needle not in sentence
-    ]
-
-
-def rule_row(rule):
-    """The row of `SINGLE_RULE_HOMES` that names `rule`."""
-    for row in SINGLE_RULE_HOMES:
-        if row[0] == rule:
-            return row
-    raise AssertionError("no rule row names " + repr(rule))
 
 
 def skill_documents():
@@ -715,23 +649,6 @@ def single_rule_home_problems(documents):
             forms = rule_home_link_forms(name, home)
             if not any(form in flat(documents[name]) for form in forms):
                 problems.append(name + " links no " + home + " for " + rule)
-    return problems
-
-
-def operation_vocabulary_home_problems(documents):
-    """One line per way a runbook document fails to leave the operation vocabulary in its one home."""
-    _, _, home, linked = rule_row(OPERATION_VOCABULARY_RULE)
-    problems = operation_vocabulary_problems({home: documents[home]})
-    for name in linked:
-        if name not in documents:
-            continue
-        for part in sentences(documents[name]):
-            if operation_vocabulary_sentence(part):
-                problems.append(
-                    name + " restates the operation vocabulary instead of linking " + home + ": " + part
-                )
-            if publication_only_sentence(part):
-                problems.append(name + " still refuses only a publication operation: " + part)
     return problems
 
 
@@ -1301,53 +1218,6 @@ def test_the_runbook_states_the_multi_repository_contract_of_a_run():
         assert multi_repository_home_problems(mutated), "T30: the check stays green with " + label
 
 
-def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_resolves_through_sole_repository():
-    """atelier artifact T12: the runbook declares the whole operation vocabulary refused over several repositories in one home the other documents link"""
-    documents = {
-        name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
-    }
-    problems = operation_vocabulary_home_problems(documents)
-    problems += multi_repository_refusal_problems(documents["references/refusals.md"])
-    assert not problems, "\n".join("T12: " + problem for problem in problems)
-
-    commands_text = documents["references/commands.md"]
-    refusals_text = documents["references/refusals.md"]
-    mutants = (
-        (
-            "the publication-only refusal restored on a document that links the rule",
-            {
-                **documents,
-                "references/commands.md": commands_text
-                + "\nPublication operations, `M pr-body` and the repair and fix commands resolve"
-                + " through `sole_repository` and refuse a run of several repositories with"
-                + " `STORE_INCONSISTENT`.\n",
-            },
-        ),
-        (
-            "the home loses the operation vocabulary",
-            {
-                **documents,
-                "references/refusals.md": refusals_text.replace(
-                    "Every operation of a run of several repositories,",
-                    "A run of several repositories and every kind of operation",
-                ),
-            },
-        ),
-        (
-            "the review record dropped from the refusal sentence",
-            {
-                **documents,
-                "references/refusals.md": refusals_text.replace("`review-record`", "`review`"),
-            },
-        ),
-    )
-    for label, mutated in mutants:
-        assert mutated != documents, "T12: the mutant " + label + " changes nothing"
-        found = operation_vocabulary_home_problems(mutated)
-        found += multi_repository_refusal_problems(mutated["references/refusals.md"])
-        assert found, "T12: the check stays green with " + label
-
-
 def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
     """atelier artifact T27: each script-imposed rule has one home in the skill documents"""
     documents = skill_documents()
@@ -1360,11 +1230,11 @@ def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
     configuration_text = documents["references/configuration.md"]
     mutants = (
         (
-            "the operation vocabulary repeated in a second document",
+            "the per-repository rule repeated in a second document",
             {
                 **documents,
                 "README.md": readme_text
-                + "\nThe repair commands resolve through `sole_repository`.\n",
+                + "\nThe run keeps one guard, one gate and one publication per repository.\n",
             },
         ),
         (
@@ -2355,10 +2225,25 @@ def atelier_master_multi_repo_problems(text):
     return problems
 
 
-def atelier_master_operation_problems(text):
-    """One line per way the atelier-master agent fails to refuse every operation of several repositories."""
-    body = agent_body(text)
-    problems = operation_vocabulary_problems({ATELIER_MASTER_NAME: body})
+MASTER_OPERATION_RULE = "names the repository it acts on in `repo`"
+MASTER_INSTALL_RULE = "`global-install` runs at the level of the run from the run directory"
+MASTER_BODIES_RULE = "prints `{\"bodies\": [...]}` with one row per `open-pr` operation"
+
+
+def atelier_master_publication_problems(text):
+    """One line per way the atelier-master agent fails to publish its per-repository operations and publication."""
+    body = flat(agent_body(text))
+    problems = []
+    for retired in ("sole_repository", "sole_workspace"):
+        if retired in body:
+            problems.append(ATELIER_MASTER_NAME + " keeps the retired " + repr(retired))
+    for what, needle in (
+        ("the repository of every operation", MASTER_OPERATION_RULE),
+        ("the global install at the level of the run", MASTER_INSTALL_RULE),
+        ("one body per open-pr operation", MASTER_BODIES_RULE),
+    ):
+        if needle not in body:
+            problems.append(ATELIER_MASTER_NAME + " misses " + what + ": " + repr(needle))
     fields, error = check_repo_module().parse_frontmatter(text)
     if error is not None or not isinstance(fields, dict):
         problems.append(ATELIER_MASTER_NAME + " frontmatter does not parse: " + str(error))
@@ -2390,27 +2275,580 @@ def test_the_atelier_master_agent_coordinates_a_run_of_several_repositories():
         )
 
 
-def test_the_atelier_master_agent_states_every_operation_of_a_run_of_several_repositories_refuses():
-    """atelier artifact T13: the coordinator contract covers the whole operation vocabulary"""
+def test_the_atelier_master_agent_states_the_repository_of_every_operation_and_the_per_repository_publication():
+    """atelier artifact T65: the coordinator agent names the repository of every operation and the per-repository publication"""
     text = atelier_master_text()
-    problems = atelier_master_operation_problems(text)
-    assert not problems, "\n".join("T13: " + problem for problem in problems)
+    problems = atelier_master_publication_problems(text)
+    assert not problems, "\n".join("T65: " + problem for problem in problems)
 
     mutants = (
         (
-            "the publication-only refusal restored",
+            "the sole-repository refusal restored",
+            text + "\nEvery operation resolves through `sole_repository`.\n",
+        ),
+        (
+            "the global install given a repository",
             text.replace(
-                "Every operation of a run of several repositories,", "Publication operations,"
+                "`global-install` runs at the level of the run from the run directory",
+                "`global-install` carries its `repo` and runs in that repository",
             ),
         ),
         (
-            "the whole operation vocabulary unresolvable",
-            text.replace("`sole_repository`", "`sole_workspace`"),
+            "the bodies output removed",
+            text.replace(
+                "prints `{\"bodies\": [...]}` with one row per `open-pr` operation",
+                "prints the body of the pull request",
+            ),
+        ),
+        (
+            "the repository of an operation removed",
+            text.replace("names the repository it acts on in `repo`", "names the operation it opens"),
         ),
         ("the frontmatter summary changed", text.replace(ATELIER_MASTER_SUMMARY, "Drives a run.")),
     )
     for label, mutated in mutants:
-        assert mutated != text, "T13: the mutant " + label + " changes nothing"
-        assert atelier_master_operation_problems(mutated), (
-            "T13: the check stays green with " + label
+        assert mutated != text, "T65: the mutant " + label + " changes nothing"
+        assert atelier_master_publication_problems(mutated), (
+            "T65: the check stays green with " + label
         )
+
+
+GOAL_SECTION = "### 1. Preconditions"
+GOAL_BLOCK_SENTENCE = (
+    "closed to `areaScope`, `forbiddenPaths`, `check`, `checks` and `successCriteria`"
+)
+GOAL_EFFECTIVE_CHECK_RULE = "each declared repository resolves one effective check"
+GOAL_MISSING_CHECK_RULE = "is `GOAL_INVALID` naming the repository"
+PLANNER_DISPATCH_CHECKS = "checks: <repo> <argv> (cwd ., timeoutMs N)"
+STEP_CHECK_RULE = "`check` equal to the effective check of the step's repository"
+
+
+def goal_section_problems(text):
+    """One line per goal rule the first section of the sequence fails to publish."""
+    body = flat(section(text, GOAL_SECTION))
+    needles = (
+        ("the closed atelier-goal block", GOAL_BLOCK_SENTENCE),
+        ("the effective check of a repository", GOAL_EFFECTIVE_CHECK_RULE),
+        ("the refusal of a declared repository without a check", GOAL_MISSING_CHECK_RULE),
+        ("the checks line of the planner dispatch", PLANNER_DISPATCH_CHECKS),
+        ("the ticket of the check of its repository", STEP_CHECK_RULE),
+    )
+    return [
+        "the goal paragraph misses " + what + ": " + repr(needle)
+        for what, needle in needles
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
+    """atelier artifact T60: the sequence publishes the closed goal block, the effective check of a repository and its refusal"""
+    text = flat(text_of(os.path.join(str(SKILL), "references", "sequence.md")))
+    problems = goal_section_problems(text)
+    assert not problems, "\n".join("T60: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the checks key leaves the closed block",
+            text.replace(
+                "`check`, `checks` and `successCriteria`", "`check` and `successCriteria`"
+            ),
+        ),
+        (
+            "the effective check rule removed",
+            text.replace(GOAL_EFFECTIVE_CHECK_RULE, "each declared repository names one check"),
+        ),
+        (
+            "the refusal of a repository without a check removed",
+            text.replace(GOAL_MISSING_CHECK_RULE, "is `GOAL_INVALID`"),
+        ),
+        (
+            "the checks line of the planner dispatch removed",
+            text.replace(PLANNER_DISPATCH_CHECKS, "checks: <repo> <argv>"),
+        ),
+        (
+            "the step ticket given the universal check",
+            text.replace(STEP_CHECK_RULE, "`check` equal to the goal `check`"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T60: the mutant " + label + " changes nothing"
+        assert goal_section_problems(mutated), "T60: the check stays green with " + label
+
+
+MULTI_REPO_CHANGE_PATHS = (
+    "skills/coding/pablo-atelier/references/sequence.md",
+    "skills/coding/pablo-atelier/references/commands.md",
+    "skills/coding/pablo-atelier/references/refusals.md",
+    "skills/coding/pablo-atelier/references/operations.md",
+    "skills/coding/pablo-atelier/SKILL.md",
+    "agents/general/atelier-master/AGENT.md",
+    "docs/roadmap/atelier-multi-repo.md",
+    "skills/coding/pablo-atelier/scripts/atelier_machine.py",
+    "tests/atelier/test_contract.py",
+    "tests/atelier/test_artifact.py",
+)
+
+
+def dated_entry_problems(changelog, paths):
+    """One line per path no entry of the newest dated block of `changelog` names."""
+    check_changelog = script_module("check_changelog")
+    recorded = set()
+    for line in newest_block(changelog):
+        entry = check_changelog.ENTRY_RE.match(line)
+        if entry:
+            recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", entry.group(1)))
+    return [
+        "no entry of the newest dated block names the changed path " + path
+        for path in paths
+        if not any(
+            path == token or (token.endswith("/") and path.startswith(token))
+            for token in recorded
+        )
+    ]
+
+
+def test_every_changed_path_of_the_change_is_named_by_a_dated_changelog_entry():
+    """atelier artifact T66: every path the multi-repository document change touches is named by a dated changelog entry"""
+    changelog = text_of(os.path.join(str(ROOT), CHANGELOG_SELF))
+    problems = dated_entry_problems(changelog, MULTI_REPO_CHANGE_PATHS)
+    assert not problems, "\n".join("T66: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "a path no entry names",
+            dated_entry_problems(
+                changelog, MULTI_REPO_CHANGE_PATHS + ("docs/roadmap/unrecorded.md",)
+            ),
+        ),
+        (
+            "a path named only in the description of an entry",
+            dated_entry_problems(
+                "## 2099-01-01\n\n- `notes/other.md`: mentions `notes/unrecorded.md` in its description.\n",
+                ("notes/unrecorded.md",),
+            ),
+        ),
+        (
+            "the newest dated block names another change",
+            dated_entry_problems(
+                "## 2099-01-01\n\n- `notes/other.md`: describes another change.\n",
+                MULTI_REPO_CHANGE_PATHS,
+            ),
+        ),
+    )
+    for label, found in mutants:
+        assert found, "T66: the check stays green with " + label
+
+
+ROADMAP_MULTI_REPO = ROOT / "docs" / "roadmap" / "atelier-multi-repo.md"
+RETIRED_ACCESSORS = ("sole_repository", "sole_workspace")
+OPERATION_KINDS = ("delete", "push", "rebase", "open-pr")
+OPERATION_KIND_BLOCKS = (
+    ("delete", '{"kind": "delete", "operationId": "", "repo": "", "paths": []}'),
+    ("push", '{"kind": "push", "operationId": "", "repo": "", "remote": ""}'),
+    ("rebase", '{"kind": "rebase", "operationId": "", "repo": "", "baseRef": ""}'),
+    ("open-pr", '{"kind": "open-pr", "operationId": "", "repo": "", "title": "", "bodyFile": ""}'),
+)
+GLOBAL_INSTALL_BLOCK = '{"kind": "global-install", "operationId": "", "argv": [], "verifyArgv": []}'
+
+
+def published_documents():
+    """The text of every document the multi-repository change publishes, keyed by its path."""
+    documents = skill_documents()
+    documents[ATELIER_MASTER_NAME] = agent_body(text_of(str(ATELIER_MASTER)))
+    documents["docs/roadmap/atelier-multi-repo.md"] = text_of(str(ROADMAP_MULTI_REPO))
+    return documents
+
+
+def retired_accessor_problems(documents):
+    """One line per document that keeps the retired single-repository accessor."""
+    return [
+        name + " keeps the retired " + repr(accessor)
+        for name, text in sorted(documents.items())
+        for accessor in RETIRED_ACCESSORS
+        if accessor in flat(text)
+    ]
+
+
+def paragraphs(text):
+    """The paragraphs of a markdown document, whitespace collapsed."""
+    return [flat(part) for part in re.split(r"\n\s*\n", text) if part.strip()]
+
+
+def several_repositories_refusal(sentence):
+    """Whether a sentence refuses a run or an operation for the number of repositories it declares."""
+    lowered = sentence.lower()
+    return "several repositories" in lowered and "refus" in lowered
+
+
+def several_repositories_refusal_problems(documents):
+    """One line per document that still refuses a run or an operation of several repositories."""
+    return [
+        name + " refuses several repositories: " + part
+        for name, text in sorted(documents.items())
+        for block in paragraphs(text)
+        for part in sentences(block)
+        if several_repositories_refusal(part)
+    ]
+
+
+def operation_kind_bullet(text, kind):
+    """The guard bullet of the operation `kind`, whitespace collapsed."""
+    guards = text[text.index("## Guards per kind"):]
+    start = guards.index("- **" + kind + "**")
+    rest = guards[start:]
+    ends = [index for index in (rest.find("\n- ", 1), rest.find("\n## ", 1)) if index >= 0]
+    return flat(rest[:min(ends) if ends else len(rest)])
+
+
+def operation_repository_problems(operations_text, commands_text):
+    """One line per operation kind whose guard or documented block fails to name its repository."""
+    problems = []
+    for kind in OPERATION_KINDS:
+        bullet = operation_kind_bullet(operations_text, kind)
+        if "`repo`" not in bullet or "repository" not in bullet:
+            problems.append("the guard of " + kind + " names no repository: " + bullet[:120])
+    install = operation_kind_bullet(operations_text, "global-install")
+    if "no `repo`" not in install:
+        problems.append("the guard of global-install does not state that it carries no `repo`")
+    if "run directory" not in install:
+        problems.append("the guard of global-install does not run from the run directory")
+    body = flat(commands_text)
+    for kind, payload in OPERATION_KIND_BLOCKS:
+        if payload not in body:
+            problems.append("the block of " + kind + " names no repository: " + repr(payload))
+    if GLOBAL_INSTALL_BLOCK not in body:
+        problems.append("the block of global-install does not keep its closed keys")
+    return problems
+
+
+def test_no_document_keeps_the_sole_repository_refusal_sentence_and_the_operations_name_their_repository():
+    """atelier artifact T61: no document keeps the sole_repository refusal and every operation names its repository"""
+    documents = published_documents()
+    problems = retired_accessor_problems(documents)
+    problems += several_repositories_refusal_problems(documents)
+    operations_text = documents["references/operations.md"]
+    commands_text = documents["references/commands.md"]
+    problems += operation_repository_problems(operations_text, commands_text)
+    assert not problems, "\n".join("T61: " + problem for problem in problems)
+
+    delete_block = OPERATION_KIND_BLOCKS[0][1]
+    without_delete_repo = delete_block.replace('"repo": "", ', "")
+    mutants = (
+        (
+            "the retired accessor restored in a document",
+            {
+                **documents,
+                "references/refusals.md": documents["references/refusals.md"]
+                + "\nEvery operation resolves through `sole_repository`.\n",
+            },
+        ),
+        (
+            "a refusal of several repositories restored",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"]
+                + "\nA run of several repositories is refused with `STORE_INCONSISTENT`.\n",
+            },
+        ),
+        (
+            "the global install given a repository",
+            {
+                **documents,
+                "references/operations.md": operations_text.replace(
+                    "carries no `repo`", "carries `repo`"
+                ),
+            },
+        ),
+        (
+            "an operation block without its repository",
+            {
+                **documents,
+                "references/commands.md": commands_text.replace(delete_block, without_delete_repo),
+            },
+        ),
+        (
+            "a guard that names no repository",
+            {
+                **documents,
+                "references/operations.md": operations_text.replace(
+                    "- **push**, from `verified`: in the repository its `repo` names,",
+                    "- **push**, from `verified`: in its repository,",
+                ),
+            },
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T61: the mutant " + label + " changes nothing"
+        found = retired_accessor_problems(mutated)
+        found += several_repositories_refusal_problems(mutated)
+        found += operation_repository_problems(
+            mutated["references/operations.md"], mutated["references/commands.md"]
+        )
+        assert found, "T61: the check stays green with " + label
+
+
+REVIEW_TARGET_GATE_RULE = "its `workDir`, its `itemsSha256`, its `verdict`, its `counts` and its `gate`"
+REVIEW_AGGREGATE_RULE = "beside the aggregate of the run in `review.verdict`, `review.counts` and `review.gate`"
+REVIEW_OUT_DIR_BINDING = "binds to the target whose sealed `outDir` holds it"
+REVIEW_FINDING_ROW = "`{round, repo, id, severity, location, title}` rows"
+REVIEW_CONFIRM_FILE = "`<outDir>/confirm-r<k>.json` of its target"
+REVIEW_SINGLE_SHAPE = "neither `targets` nor `workDirs`"
+
+
+def review_section_problems(body):
+    """One line per per-target review rule the review section of the sequence fails to publish."""
+    needles = (
+        ("the gate, the verdict and the counts of a target", REVIEW_TARGET_GATE_RULE),
+        ("the aggregate of the run beside the targets", REVIEW_AGGREGATE_RULE),
+        ("the work dir bound to the target of its outDir", REVIEW_OUT_DIR_BINDING),
+        ("the longest prefix of the binding", "the longest prefix"),
+        ("the repository of a finding row", REVIEW_FINDING_ROW),
+        ("the confirm file of a target", REVIEW_CONFIRM_FILE),
+        ("the single shape of a run of one", REVIEW_SINGLE_SHAPE),
+    )
+    return [
+        "the review section misses " + what + ": " + repr(needle)
+        for what, needle in needles
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_per_target_review_gate_the_finding_repo_and_the_out_dir_binding():
+    """atelier artifact T62: the review section publishes the per-target gate, the repository of a finding and the outDir binding"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    body = section(text, REVIEW_HEADING)
+    problems = review_section_problems(body)
+    assert not problems, "\n".join("T62: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the per-target gate removed",
+            body.replace(REVIEW_TARGET_GATE_RULE, "its `gate`"),
+        ),
+        (
+            "the aggregate of the run removed",
+            body.replace(REVIEW_AGGREGATE_RULE, "at the end of the round"),
+        ),
+        (
+            "the work dir bound by hand",
+            body.replace(REVIEW_OUT_DIR_BINDING, "sits inside the sealed output directory"),
+        ),
+        (
+            "the repository of a finding row removed",
+            body.replace("`{round, repo, id, severity, location, title}` rows", "`{round, id}` rows"),
+        ),
+        (
+            "the confirm file of a target given to the run",
+            body.replace(REVIEW_CONFIRM_FILE, "`<run-dir>/review/confirm-r<k>.json`"),
+        ),
+        (
+            "the single shape of a run of one removed",
+            body.replace(REVIEW_SINGLE_SHAPE, "its targets and work dirs"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != body, "T62: the mutant " + label + " changes nothing"
+        assert review_section_problems(mutated), "T62: the check stays green with " + label
+
+
+REPAIR_FINDING_ROW = "`{round, repo, id}` rows"
+REPAIR_STEP_REPO_RULE = "every repair step names its repository in `repo`"
+REPAIR_PER_REPOSITORY_RULE = "The containment, the overlap and the base are measured per repository"
+REPAIR_BASE_HEADS_RULE = "seals in `baseHeads` the head of every declared repository"
+REPAIR_STEP_BLOCK = '{"repo": "", "dispatch": "", "seam": "", "allowedPaths": [], "contextPaths": []}'
+REPAIR_FINDING_BLOCK = '{"round": 1, "repo": "", "id": "B1"}'
+
+
+def repair_repository_problems(sequence_text, commands_text):
+    """One line per per-repository repair rule the sequence or the command table fails to publish."""
+    body = repair_section(sequence_text)
+    needles = (
+        ("the repository of a resolved finding", REPAIR_FINDING_ROW),
+        ("the repository of every repair step", REPAIR_STEP_REPO_RULE),
+        ("the per-repository containment, overlap and base", REPAIR_PER_REPOSITORY_RULE),
+        ("the base head of every declared repository", REPAIR_BASE_HEADS_RULE),
+    )
+    problems = [
+        "the repair section misses " + what + ": " + repr(needle)
+        for what, needle in needles
+        if needle not in body
+    ]
+    problems += [
+        "the repair section refuses several repositories: " + part
+        for part in sentences(body)
+        if several_repositories_refusal(part)
+    ]
+    flat_commands = flat(commands_text)
+    for what, needle in (
+        ("the block of a repair step", REPAIR_STEP_BLOCK),
+        ("the block of a resolved finding", REPAIR_FINDING_BLOCK),
+    ):
+        if needle not in flat_commands:
+            problems.append("the command reference misses " + what + ": " + repr(needle))
+    rows = command_rows(commands_text)
+    if len(rows) != 1:
+        problems.append("the command reference carries " + str(len(rows)) + " repair-start rows")
+    else:
+        for what, needle in (
+            ("the repository of the step", "`repo`"),
+            ("the base head of every declared repository", "`baseHeads`"),
+            ("the repository of a resolved finding", "`{round, repo, id}`"),
+        ):
+            if needle not in rows[0]:
+                problems.append("the repair-start row misses " + what + ": " + rows[0])
+    return problems
+
+
+def test_the_sequence_and_the_command_table_publish_the_per_repository_repair_step_and_the_fix_manifest_repo():
+    """atelier artifact T63: the sequence and the command table publish the per-repository repair step and the fix manifest repository"""
+    sequence_text = flat(text_of(os.path.join(str(SKILL), "references", "sequence.md")))
+    commands_text = text_of(os.path.join(str(SKILL), "references", "commands.md"))
+    problems = repair_repository_problems(sequence_text, commands_text)
+    assert not problems, "\n".join("T63: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the repository of the repair step removed",
+            (
+                sequence_text.replace(
+                    REPAIR_STEP_REPO_RULE, "every repair step is sealed in its own repository"
+                ),
+                commands_text,
+            ),
+        ),
+        (
+            "the blocks of the repair manifest without their repository",
+            (
+                sequence_text,
+                commands_text.replace(REPAIR_STEP_BLOCK, REPAIR_STEP_BLOCK.replace('"repo": "", ', ""))
+                .replace(REPAIR_FINDING_BLOCK, '{"round": 1, "id": "B1"}'),
+            ),
+        ),
+        (
+            "the base head of every repository removed",
+            (sequence_text.replace(REPAIR_BASE_HEADS_RULE, "seals a base"), commands_text),
+        ),
+        (
+            "the refusal of several repositories restored",
+            (
+                sequence_text.replace(
+                    "Those findings are the rows",
+                    "`repair-start` refuses a run of several repositories. Those findings are the rows",
+                ),
+                commands_text,
+            ),
+        ),
+        (
+            "the repair-start row without its repository",
+            (sequence_text, commands_text.replace("each step names its repository in `repo`, ", "")),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != (sequence_text, commands_text), (
+            "T63: the mutant " + label + " changes nothing"
+        )
+        assert repair_repository_problems(*mutated), "T63: the check stays green with " + label
+
+
+PUBLICATION_HEADING = "### 12. Publication"
+PUBLICATION_BODY_PER_OPERATION = (
+    "writing one body per `open-pr` operation to the `bodyFile` that operation names"
+)
+PUBLICATION_FILTER_RULE = (
+    "the steps of that repository, the criteria those steps cover or `none`, the findings of its own "
+    "repository, and the verdict and gate of its own target"
+)
+PUBLICATION_BODIES_OUTPUT = 'prints `{"bodies": [...]}` with one row per `open-pr` operation'
+PUBLICATION_BODIES_FIELDS = "its `bodySha256`, its `evidenceSha256` and its `bodyBytes`"
+
+
+def command_row_text(text, name):
+    """The whole table row of the subcommand `name`, whitespace collapsed."""
+    for line in text.split("\n"):
+        columns = re.split(r"(?<!\\)\|", line)
+        if not line.startswith("|") or len(columns) <= 2:
+            continue
+        found = COMMAND_ROW.search(columns[1])
+        if found and found.group(1) == name:
+            return flat(line)
+    return None
+
+
+def publication_problems(sequence_text, commands_text):
+    """One line per per-repository publication rule the sequence or the command table fails to publish."""
+    body = section(sequence_text, PUBLICATION_HEADING)
+    needles = (
+        ("one body per open-pr operation", PUBLICATION_BODY_PER_OPERATION),
+        ("the per-repository filter of a body", PUBLICATION_FILTER_RULE),
+        ("the bodies output of the command", PUBLICATION_BODIES_OUTPUT),
+        ("the hashes and the size of the output", PUBLICATION_BODIES_FIELDS),
+    )
+    problems = [
+        "the publication section misses " + what + ": " + repr(needle)
+        for what, needle in needles
+        if needle not in body
+    ]
+    problems += [
+        "the publication section refuses several repositories: " + part
+        for part in sentences(body)
+        if several_repositories_refusal(part)
+    ]
+    cell = command_row_text(commands_text, "pr-body")
+    if cell is None:
+        problems.append("the command reference documents no pr-body row")
+    else:
+        for what, needle in (
+            ("the bodies output", "bodies"),
+            ("the open-pr operation of a body", "open-pr"),
+            ("the repository of a body", "`repo`"),
+        ):
+            if needle not in cell:
+                problems.append("the pr-body row misses " + what + ": " + cell)
+    return problems
+
+
+def test_the_sequence_and_the_command_table_publish_one_body_per_open_pr_filtered_by_repository_and_the_bodies_output():
+    """atelier artifact T64: the sequence and the command table publish one body per open-pr operation, its filter and the bodies output"""
+    sequence_text = flat(text_of(os.path.join(str(SKILL), "references", "sequence.md")))
+    commands_text = text_of(os.path.join(str(SKILL), "references", "commands.md"))
+    problems = publication_problems(sequence_text, commands_text)
+    assert not problems, "\n".join("T64: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the body of one operation removed",
+            (
+                sequence_text.replace(
+                    PUBLICATION_BODY_PER_OPERATION, "writing the body of the pull request"
+                ),
+                commands_text,
+            ),
+        ),
+        (
+            "the per-repository filter removed",
+            (sequence_text.replace(PUBLICATION_FILTER_RULE, "the criteria it covers"), commands_text),
+        ),
+        (
+            "the bodies output removed",
+            (sequence_text.replace(PUBLICATION_BODIES_OUTPUT, "prints the path"), commands_text),
+        ),
+        (
+            "the refusal of several repositories restored",
+            (
+                sequence_text.replace(
+                    "Before a pull request is opened,",
+                    "A run of several repositories is refused with `STORE_INCONSISTENT`. Before a pull request is opened,",
+                ),
+                commands_text,
+            ),
+        ),
+        (
+            "the pr-body row without its bodies output",
+            (sequence_text, commands_text.replace("`{\"bodies\": [...]}`", "the body")),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != (sequence_text, commands_text), (
+            "T64: the mutant " + label + " changes nothing"
+        )
+        assert publication_problems(*mutated), "T64: the check stays green with " + label

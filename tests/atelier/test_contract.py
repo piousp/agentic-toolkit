@@ -44,6 +44,15 @@ COMMANDS_HEADER = "| Command | Kind | What it does |"
 INVENTED_COMMAND = "t4-synthetic-command"
 MACHINE_ROWS = 22
 GOAL_ROWS = 1
+GOAL_ARTIFACTS = ("goal", "goal.check")
+REPO_ARTIFACTS = (
+    "manifest.operation.delete",
+    "manifest.operation.push",
+    "manifest.operation.rebase",
+    "manifest.operation.open-pr",
+    "repair.manifest.step",
+    "manifest.resolvedFindings",
+)
 
 
 def text_of(path):
@@ -194,6 +203,31 @@ def extra_key_payload(text, artifact, key):
     return json.dumps(parsed, ensure_ascii=False)
 
 
+def without_key_payload(text, artifact, key):
+    """The payload of the block of `artifact` with one of the keys the code accepts removed."""
+    parsed = parse_block(text, artifact)
+    parsed.pop(key, None)
+    return json.dumps(parsed, ensure_ascii=False)
+
+
+def goal_artifact_problems(artifacts):
+    """One line per goal artifact COORDINATOR_ARTIFACTS leaves out."""
+    return [
+        "COORDINATOR_ARTIFACTS carries no artifact " + artifact
+        for artifact in GOAL_ARTIFACTS
+        if artifact not in artifacts
+    ]
+
+
+def repository_artifact_problems(artifacts):
+    """One line per artifact whose closed key set names no repository."""
+    return [
+        "the artifact " + artifact + " of COORDINATOR_ARTIFACTS carries no repo key"
+        for artifact in REPO_ARTIFACTS
+        if "repo" not in tuple(artifacts.get(artifact, ()))
+    ]
+
+
 def duplicated(text, artifact):
     """The text with the heading and block of `artifact` documented a second time."""
     lines = text.split("\n")
@@ -325,10 +359,13 @@ def test_the_documented_artifact_blocks_name_every_closed_key_of_the_code():
     text = text_of(COMMANDS)
     artifacts = table()
     problems = contract_problems(text, artifacts)
+    problems += goal_artifact_problems(artifacts)
+    problems += repository_artifact_problems(artifacts)
     assert not problems, "\n".join("T1: " + problem for problem in problems)
 
     ordered = "manifest.approvedPlan"
     reordered = with_payload(text, ordered, reordered_payload(text, ordered))
+    operation = "manifest.operation.push"
     mutants = (
         (
             "an artifact documented twice",
@@ -344,6 +381,36 @@ def test_the_documented_artifact_blocks_name_every_closed_key_of_the_code():
             "two documented keys in another order",
             contract_problems(reordered, artifacts),
             ordered,
+        ),
+        (
+            "the goal artifact left undocumented",
+            contract_problems(without_block(text, "goal"), artifacts),
+            "goal",
+        ),
+        (
+            "the table without the goal artifact",
+            goal_artifact_problems(
+                {key: value for key, value in artifacts.items() if key != "goal"}
+            ),
+            "goal",
+        ),
+        (
+            "an operation documented without its repository",
+            contract_problems(
+                with_payload(text, operation, without_key_payload(text, operation, "repo")),
+                artifacts,
+            ),
+            "repo",
+        ),
+        (
+            "a table whose operation names no repository",
+            repository_artifact_problems(
+                {
+                    **artifacts,
+                    operation: tuple(key for key in artifacts[operation] if key != "repo"),
+                }
+            ),
+            "repo",
         ),
     )
     for label, found, needle in mutants:

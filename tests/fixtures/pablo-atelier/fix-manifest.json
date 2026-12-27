@@ -3,10 +3,12 @@
   "resolvedFindings": [
     {
       "round": 2,
+      "repo": "repo",
       "id": "B1"
     }
   ],
   "step": {
+    "repo": "repo",
     "dispatch": "mode: tdd",
     "seam": "S6 workflow-transitions",
     "allowedPaths": [

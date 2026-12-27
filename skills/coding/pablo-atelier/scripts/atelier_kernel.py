@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import (
     Any,
+    Dict,
     Generic,
     List,
     Mapping,
@@ -33,7 +34,6 @@ T = TypeVar("T")
 
 DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
     "ATTEMPT_BUDGET_EXHAUSTED",
-    "ATTEMPT_IN_FLIGHT",
     "BASELINE_FAILED",
     "CHECK_DISAGREEMENT",
     "CHECK_FAILED",
@@ -41,11 +41,9 @@ DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
     "CONFIRMATION_DENIED",
     "DECISION_INVALID",
     "DECISION_PENDING",
-    "DERIVATION_PENDING",
     "DIFF_INVALID",
     "DIFF_OUTSIDE_PATHS",
     "EMPTY_DIFF",
-    "ESCALATION_EXHAUSTED",
     "EVIDENCE_TOO_LARGE",
     "FRAGMENT_REMAINS",
     "GOAL_INVALID",
@@ -54,7 +52,6 @@ DOMAIN_REJECTION_CODES: Tuple[str, ...] = (
     "MODEL_OUTPUT_INVALID",
     "MODEL_UNAVAILABLE",
     "OBJECTIVE_RECHECK_FAILED",
-    "RESTART_LIMIT_REACHED",
     "REVIEW_BLOCKED",
     "RUN_COMPLETED",
     "SCHEMA_UNSUPPORTED",
@@ -100,12 +97,25 @@ RUN_REQUEST_KEYS: Tuple[str, ...] = (
     "operations",
     "resolvedFindings",
 )
-RESOLUTION_KEYS: Tuple[str, ...] = ("round", "id")
+RESOLUTION_KEYS: Tuple[str, ...] = ("round", "repo", "id")
+REVIEW_TARGET_KEYS: Tuple[str, ...] = (
+    "repo",
+    "base",
+    "rangeBase",
+    "head",
+    "objective",
+    "outDir",
+    "workDir",
+    "itemsSha256",
+    "verdict",
+    "counts",
+    "gate",
+)
 APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
 STEP_KEYS: Tuple[str, ...] = ("repo", "allowedPaths", "contextPaths")
 TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
-GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "successCriteria")
+GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 
 SCHEMA_VERSION: int = 4
@@ -265,15 +275,70 @@ class RepoIdentity:
 
 @dataclass(frozen=True)
 class FindingIdentity:
-    """The finding one repair resolves: the round that left it and the id it carried there."""
+    """The finding one repair resolves: the round, the repository and the id it carried there."""
 
     round: int
+    repo: str
     id: str
 
 
-def finding_identity(round_number: int, identifier: str) -> str:
-    """Return the identity one finding carries across the kernel and the machine: r<round>:<id>."""
-    return "r" + str(round_number) + ":" + identifier
+def finding_identity(round_number: int, repository: str, identifier: str) -> str:
+    """Return the identity one finding carries across the kernel and the machine: r<round>:<repo>:<id>."""
+    return "r" + str(round_number) + ":" + repository + ":" + identifier
+
+
+def _review_target_row(row: Any) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return one sealed row of review targets, or the rejection that refuses its shape."""
+    if not isinstance(row, Mapping):
+        return Failure("STORE_INCONSISTENT", "the sealed review target is not a JSON object")
+    unknown = _unknown_fields(row, REVIEW_TARGET_KEYS)
+    if unknown:
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed review target carries the unknown field: " + unknown[0]
+        )
+    for key in REVIEW_TARGET_KEYS:
+        if key not in row:
+            return Failure(
+                "STORE_INCONSISTENT", "the sealed review target is missing the field: " + key
+            )
+    name = row.get("repo")
+    if not isinstance(name, str) or name == "":
+        return Failure("STORE_INCONSISTENT", "the sealed review target names no repo")
+    return Pass(row)
+
+
+def review_targets(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the sealed review of a run as one row per repository: its targets, or its own fields."""
+    review = document.get("review")
+    if not isinstance(review, Mapping):
+        return Failure("STORE_INCONSISTENT", "the run carries no sealed review")
+    rows = review.get("targets")
+    if isinstance(rows, list):
+        if rows == []:
+            return Failure("STORE_INCONSISTENT", "the sealed review names no target")
+        read: List[Mapping[str, Any]] = []
+        for row in rows:
+            parsed = _review_target_row(row)
+            if isinstance(parsed, Failure):
+                return parsed
+            read.append(parsed.value)
+        return Pass(tuple(read))
+    found = repositories(document)
+    if len(found) != 1:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review of "
+            + str(len(found))
+            + " repositories is missing the field: targets",
+        )
+    single: Dict[str, Any] = {"repo": str(found[0].get("name"))}
+    for key in REVIEW_TARGET_KEYS[1:]:
+        if key not in review:
+            return Failure("STORE_INCONSISTENT", "the sealed review is missing the field: " + key)
+        single[key] = review[key]
+    return Pass((single,))
 
 
 def repositories(document: Mapping[str, Any]) -> Tuple[Mapping[str, Any], ...]:
@@ -306,8 +371,10 @@ def workspace_of(
     return Failure("STORE_INCONSISTENT", "the run declares no workspace for repository " + name)
 
 
-def sole_repository(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]], Failure]:
-    """Return the one repository of a run of one, and refuse a run of several fail-closed."""
+def one_declared_repository(
+    document: Mapping[str, Any]
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the sealed repository of a run of one, and refuse a run of none or several."""
     found = repositories(document)
     if len(found) != 1:
         return Failure(
@@ -315,19 +382,6 @@ def sole_repository(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Any]
             "the run declares " + str(len(found)) + " repositories and this command reads one",
         )
     return Pass(found[0])
-
-
-def sole_workspace(
-    document: Mapping[str, Any]
-) -> Union[Pass[Tuple[Mapping[str, Any], Mapping[str, Any]]], Failure]:
-    """Return the one repository and its workspace of a run of one, and refuse a run of several."""
-    repo = sole_repository(document)
-    if isinstance(repo, Failure):
-        return repo
-    workspace = workspace_of(document, str(repo.value.get("name")))
-    if isinstance(workspace, Failure):
-        return workspace
-    return Pass((repo.value, workspace.value))
 
 
 @dataclass(frozen=True)
@@ -386,12 +440,27 @@ class GoalSuccessCriterion:
 
 
 @dataclass(frozen=True)
+class GoalChecks:
+    """The checks a goal declares: the universal one and the row of every repository it names."""
+
+    universal: Optional[TicketCheck]
+    rows: Tuple[Tuple[str, TicketCheck], ...]
+
+    def of(self, repository: str) -> Optional[TicketCheck]:
+        """Return the check that governs one repository: its own row wins over the universal one."""
+        for name, check in self.rows:
+            if name == repository:
+                return check
+        return self.universal
+
+
+@dataclass(frozen=True)
 class GoalProjection:
     """The goal document as closed types: the area it grants, what it forbids and its criteria."""
 
     areaScope: Tuple[str, ...]
     forbiddenPaths: Tuple[str, ...]
-    check: TicketCheck
+    checks: GoalChecks
     successCriteria: Tuple[GoalSuccessCriterion, ...]
 
 
@@ -475,6 +544,30 @@ def _read_goal_criteria(value: Any, details: List[str]) -> Tuple[GoalSuccessCrit
     return tuple(criteria)
 
 
+def _read_goal_checks(block: Mapping[str, Any], details: List[str]) -> GoalChecks:
+    """Return the checks a goal declares: the universal one and one row per repository it names."""
+    defects = len(details)
+    universal = None
+    if "check" in block:
+        universal = _read_check(block.get("check"), "the goal.check", details)
+    rows: List[Tuple[str, TicketCheck]] = []
+    if "checks" in block:
+        declared = block.get("checks")
+        if not _is_record(declared):
+            details.append("the goal.checks must be a JSON object")
+        else:
+            for name, row in declared.items():
+                if not is_safe_repository_path(name) or "/" in name:
+                    details.append("the goal.checks key must be a repository name, got " + name)
+                    continue
+                check = _read_check(row, "the goal.checks[" + name + "]", details)
+                if check is not None:
+                    rows.append((name, check))
+    if universal is None and not rows and len(details) == defects:
+        details.append("the goal declares neither check nor checks")
+    return GoalChecks(universal, tuple(rows))
+
+
 def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
     """Return the projection a goal document declares, or the rejection that refuses it."""
     block = _goal_block(raw)
@@ -485,11 +578,32 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
         details.append("the atelier-goal block carries the unknown field: " + key)
     area_scope = _read_paths(block, "areaScope", "the goal", details, allow_empty=False)
     forbidden_paths = _read_paths(block, "forbiddenPaths", "the goal", details, allow_empty=True)
-    check = _read_check(block.get("check"), "the goal.check", details)
+    checks = _read_goal_checks(block, details)
     criteria = _read_goal_criteria(block.get("successCriteria"), details)
     if details:
         return Failure("GOAL_INVALID", "; ".join(details))
-    return Pass(GoalProjection(area_scope, forbidden_paths, check, criteria))
+    return Pass(GoalProjection(area_scope, forbidden_paths, checks, criteria))
+
+
+def goal_check(goal: GoalProjection, repository: str) -> Union[Pass[TicketCheck], Failure]:
+    """Return the check that governs one repository, or the rejection of a goal that names none."""
+    check = goal.checks.of(repository)
+    if check is None:
+        return Failure("GOAL_INVALID", "the goal names no check for repository " + repository)
+    return Pass(check)
+
+
+def declared_checks(
+    goal: GoalProjection, declared: Sequence[str]
+) -> Union[Pass[Tuple[Tuple[str, TicketCheck], ...]], Failure]:
+    """Return the effective check of every declared repository, or the rejection of the one without one."""
+    rows: List[Tuple[str, TicketCheck]] = []
+    for repository in declared:
+        resolved = goal_check(goal, repository)
+        if isinstance(resolved, Failure):
+            return resolved
+        rows.append((repository, resolved.value))
+    return Pass(tuple(rows))
 
 
 PLAN_STEPS_BLOCK_INFO: str = "atelier-steps"
@@ -711,10 +825,10 @@ def _derived_ticket(
     number: int,
     declared: Any,
     declared_paths: Tuple[str, ...],
-    goal_check: TicketCheck,
+    checks: Mapping[str, TicketCheck],
     workspaces: Optional[Sequence[str]],
 ) -> Union[Tuple[str, Ticket], Failure]:
-    """Return the repository and the ticket of one derived step: its declared paths and the goal check."""
+    """Return the repository and the ticket of one derived step: its declared paths and the check of its repository."""
     label = "step " + str(number)
     if not isinstance(declared, Mapping):
         return Failure("TICKET_INVALID", label + " carries no declared paths document")
@@ -750,7 +864,16 @@ def _derived_ticket(
             + ", ".join(missing)
             + ", which its plan line declares",
         )
-    return (str(repo), Ticket(declared_paths, context, goal_check))
+    resolved = checks.get(str(repo))
+    if resolved is None:
+        return Failure(
+            "GOAL_INVALID",
+            label
+            + " names the repository "
+            + str(repo)
+            + ", which the goal declares no check for",
+        )
+    return (str(repo), Ticket(declared_paths, context, resolved))
 
 
 def _undeclared_paths(
@@ -766,10 +889,10 @@ def _undeclared_paths(
 def derive_steps(
     plan_text: str,
     declared: Sequence[Mapping[str, Any]],
-    goal_check: TicketCheck,
+    checks: Mapping[str, TicketCheck],
     workspaces: Optional[Sequence[str]] = None,
 ) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
-    """Return one step document per step an approved plan declares."""
+    """Return one step document per step an approved plan declares, each with the check of its repository."""
     parsed = parse_plan_steps(plan_text)
     if isinstance(parsed, Failure):
         return parsed
@@ -785,7 +908,7 @@ def derive_steps(
         )
     documents: List[Mapping[str, Any]] = []
     for step, entry in zip(steps, declared):
-        derived = _derived_ticket(step.number, entry, step.paths, goal_check, workspaces)
+        derived = _derived_ticket(step.number, entry, step.paths, checks, workspaces)
         if isinstance(derived, Failure):
             return derived
         repo, ticket = derived
@@ -865,7 +988,7 @@ def _approved_step(document: Mapping[str, Any]) -> ApprovedStep:
 def _derived_steps(
     approved_plan_bytes: bytes,
     declared: Sequence[Mapping[str, Any]],
-    goal_check: TicketCheck,
+    checks: Mapping[str, TicketCheck],
     workspaces: Optional[Sequence[str]],
 ) -> Union[Pass[Tuple[ApprovedStep, ...]], Failure]:
     """Return the steps the approved plan derives from its own bytes and the declared paths."""
@@ -873,7 +996,7 @@ def _derived_steps(
         plan_text = approved_plan_bytes.decode("utf-8")
     except UnicodeDecodeError:
         return Failure("TICKET_INVALID", "the approved plan is not UTF-8")
-    derived = derive_steps(plan_text, declared, goal_check, workspaces)
+    derived = derive_steps(plan_text, declared, checks, workspaces)
     if isinstance(derived, Failure):
         return derived
     return Pass(tuple(_approved_step(document) for document in derived.value))
@@ -963,11 +1086,15 @@ def _read_resolved_findings(value: Any) -> Union[Tuple[FindingIdentity, ...], Fa
         identifier = row.get("id")
         if not isinstance(identifier, str) or identifier == "":
             return Failure("TICKET_INVALID", "resolvedFindings.id must be a non-empty string")
-        identity = FindingIdentity(round_number, identifier)
+        repository = row.get("repo")
+        if not isinstance(repository, str) or repository == "":
+            return Failure("TICKET_INVALID", "resolvedFindings.repo must be a non-empty string")
+        identity = FindingIdentity(round_number, repository, identifier)
         if identity in identities:
             return Failure(
                 "TICKET_INVALID",
-                "resolvedFindings repeats the finding " + finding_identity(round_number, identifier),
+                "resolvedFindings repeats the finding "
+                + finding_identity(round_number, repository, identifier),
             )
         identities.append(identity)
     return tuple(identities)
@@ -995,12 +1122,15 @@ def _contain_sealed_steps(
 ) -> Optional[Failure]:
     """Return the rejection of the first step the goal does not contain, or None."""
     for step in steps:
+        resolved = goal_check(goal, step.repo)
+        if isinstance(resolved, Failure):
+            return resolved
         contained = contain_step(
             goal.areaScope,
             goal.forbiddenPaths,
             step.ticket.allowedPaths,
             step.ticket.check,
-            goal.check,
+            resolved.value,
         )
         if contained.ok:
             continue
@@ -1069,11 +1199,15 @@ def parse_run_request(
     goal = _goal_of(goal_bytes)
     if isinstance(goal, Failure):
         return goal
+    declared_repositories = tuple(workspace.repo for workspace in workspaces)
+    checks = declared_checks(goal, declared_repositories)
+    if isinstance(checks, Failure):
+        return checks
     steps = _derived_steps(
         approved_plan_bytes,
         declared,
-        goal.check,
-        tuple(workspace.repo for workspace in workspaces),
+        dict(checks.value),
+        declared_repositories,
     )
     if isinstance(steps, Failure):
         return steps
@@ -1176,6 +1310,18 @@ class PlannerDispatch:
     task: str
 
 
+def _dispatch_check_line(check: TicketCheck) -> str:
+    """Return one check as the dispatch spells it: its argv, its root and its limit."""
+    return (
+        " ".join(check.argv)
+        + " (cwd "
+        + check.cwd
+        + ", timeoutMs "
+        + str(check.timeoutMs)
+        + ")"
+    )
+
+
 def build_planner_dispatch(
     goal_text: str, goal: GoalProjection, plan_path: str
 ) -> PlannerDispatch:
@@ -1185,21 +1331,27 @@ def build_planner_dispatch(
         "- " + criterion.id + ": " + criterion.observation
         for criterion in goal.successCriteria
     )
+    lines = [
+        "Plan the goal this dispatch declares, and answer with a code-planner plan.",
+        "",
+        "goalSha256: " + goal_sha256,
+        "plan: " + plan_path,
+        "areaScope: " + ", ".join(goal.areaScope),
+        "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
+    ]
+    universal = goal.checks.universal
+    if universal is not None:
+        lines.append("check: " + _dispatch_check_line(universal))
+    if goal.checks.rows:
+        lines.append(
+            "checks: "
+            + "; ".join(
+                name + " " + _dispatch_check_line(check) for name, check in goal.checks.rows
+            )
+        )
     task = "\n".join(
-        (
-            "Plan the goal this dispatch declares, and answer with a code-planner plan.",
-            "",
-            "goalSha256: " + goal_sha256,
-            "plan: " + plan_path,
-            "areaScope: " + ", ".join(goal.areaScope),
-            "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
-            "check: "
-            + " ".join(goal.check.argv)
-            + " (cwd "
-            + goal.check.cwd
-            + ", timeoutMs "
-            + str(goal.check.timeoutMs)
-            + ")",
+        lines
+        + [
             "",
             "Success criteria:",
             criteria,
@@ -1218,7 +1370,7 @@ def build_planner_dispatch(
             "",
             "The goal document:",
             goal_text,
-        )
+        ]
     )
     return PlannerDispatch("code-planner", goal_sha256, task)
 

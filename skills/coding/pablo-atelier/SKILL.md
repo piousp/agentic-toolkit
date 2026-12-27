@@ -105,7 +105,7 @@ rule live there. The mandatory commit of a step is not an operation of this cont
 - Exit `1` is a domain rejection with its receipt committed: read the code and act on it.
 - A corrupt store is reported and the run stops: the script never resets, repairs or archives it.
 
-[references/refusals.md](references/refusals.md) is the one home of the code → action table; the refusal of an operation of a run of several repositories lives there too.
+[references/refusals.md](references/refusals.md) is the one home of the code → action table, and it states how an operation, `M pr-body`, the review and the repair commands act on the repository each one names.
 
 ## Never
 
