@@ -133,6 +133,8 @@ def plan_step_line(
     depends="none",
     tests="T31",
     verify="python3 -m pytest tests/atelier/test_workflow.py -q",
+    fragment=None,
+    agent=None,
 ):
     """Return one line of an atelier-steps block, with the grammar's separators."""
     return (
@@ -150,6 +152,8 @@ def plan_step_line(
         + seam
         + " \u2014 tests: "
         + tests
+        + ("" if fragment is None else " \u2014 fragment: " + fragment)
+        + ("" if agent is None else " \u2014 agent: " + agent)
         + " \u2192 verify: "
         + verify
     )
@@ -192,7 +196,20 @@ def step_dispatches(plan_bytes):
     return [line for line in inside.split("```", 1)[0].split("\n") if line != ""]
 
 
-def open_plan(run, base, check_argv, area, questions, steps, depends=None, forbidden=()):
+def open_plan(
+    run,
+    base,
+    check_argv,
+    area,
+    questions,
+    steps,
+    depends=None,
+    forbidden=(),
+    seam="S6 workflow-transitions",
+    tests="T31",
+    fragment=None,
+    agent=None,
+):
     """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
     repo = os.path.join(base, "repo")
     os.makedirs(repo)
@@ -208,7 +225,13 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None, forbi
     plan = approved_plan(
         *[
             plan_step_line(
-                number, depends=step_dependence(number, depends), where=", ".join(allowed)
+                number,
+                depends=step_dependence(number, depends),
+                where=", ".join(allowed),
+                seam=seam,
+                tests=tests,
+                fragment=fragment,
+                agent=agent,
             )
             for number, allowed in enumerate(steps, start=1)
         ]
@@ -8996,3 +9019,153 @@ def test_a_repair_plan_whose_own_line_widens_past_the_union_is_refused_as_outsid
     assert document["state"] == "repair-open", (
         "T10: the widened repair plan left the run in " + repr(document["state"])
     )
+
+
+def test_a_worker_step_seals_the_agent_and_the_fragment_its_line_declares(run, tmp_path):
+    """atelier parallel T12: the sealed step carries the agent and the fragment its line declares"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src", "docs"),
+        (),
+        [("src", "docs/x.md")],
+        seam="none",
+        tests="none",
+        fragment="docs/x.md",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T12: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    sealed = document_of(ctx["run"])["attempt"]["steps"][0]
+    agent = sealed.get("agent")
+    assert agent == "worker", "T12: the sealed step carries the agent " + repr(agent)
+    fragment = sealed.get("fragment")
+    assert fragment == "docs/x.md", "T12: the sealed step carries the fragment " + repr(fragment)
+
+
+def test_the_dispatch_block_of_a_code_implementer_step_names_the_agent_beside_the_mode_and_the_seam(
+    run, tmp_path
+):
+    """atelier parallel T13: the dispatch block of a code-implementer step names the agent beside the mode and the seam"""
+    ctx = open_run(run, str(tmp_path))
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T13: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T13: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    lines = output.splitlines()
+    expected = [
+        "run-dir: " + os.path.abspath(ctx["run"]),
+        "agent: code-implementer",
+        "mode: tdd",
+        "seam confirmed: S6 workflow-transitions",
+        "report: staging/step-1/report.md",
+        derived_dispatch(read_bytes(ctx["plan"])),
+    ]
+    assert lines == expected, "T13: the dispatch block carries " + repr(lines)
+
+
+def test_the_dispatch_block_of_a_worker_step_omits_the_mode_and_carries_the_sealed_report_template(
+    run, tmp_path
+):
+    """atelier parallel T14: the dispatch block of a worker step omits the mode and carries the sealed report template"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T14: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T14: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    lines = output.splitlines()
+    expected = [
+        "run-dir: " + os.path.abspath(ctx["run"]),
+        "agent: worker",
+        "report: staging/step-1/report.md",
+        "## State and evidence",
+        "## Changed files",
+        "## Flags and open questions",
+        "## Not verified",
+        "- Reached: DONE",
+        derived_dispatch(read_bytes(ctx["plan"])),
+    ]
+    assert lines == expected, "T14: the dispatch block carries " + repr(lines)
+    modes = [row for row in lines if row.startswith(("mode:", "seam confirmed:"))]
+    assert modes == [], "T14: the dispatch block carries the rows " + repr(modes)
+
+
+def test_a_worker_step_opens_without_a_seam_and_the_close_measures_its_declared_paths(run, tmp_path):
+    """atelier parallel T15: a worker step opens without a seam and the close measures its declared paths"""
+    for name, relative in (("inside", "docs/step-1.md"), ("outside", "lib/y.py")):
+        ctx = open_plan(
+            run,
+            os.path.join(str(tmp_path), name),
+            ("python3", "-V"),
+            ("src", "docs"),
+            (),
+            [("src", "docs/step-1.md")],
+            seam="none",
+            tests="none",
+            fragment="docs/step-1.md",
+            agent="worker",
+        )
+        status, output, error = baseline_of(run, ctx)
+        assert status == 0, (
+            "T15: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+        )
+        assert status == 0, (
+            "T15: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        )
+        staged_report(ctx, 1)
+        path = os.path.join(ctx["repo"], relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("the documentation fragment the join step deletes\n")
+        status, output, error = change(
+            run, ctx["run"], "step-close", "--step", "1", request_id="SC-1"
+        )
+        if name == "inside":
+            assert status == 0, (
+                "T15: step-close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+            )
+            continue
+        assert status == 1, (
+            "T15: the close of a change outside the declared paths exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+        refusal = json.loads(output)["receipts"][-1]
+        assert refusal["code"] == "DIFF_OUTSIDE_PATHS", (
+            "T15: the close of a change outside the declared paths refused with " + repr(refusal)
+        )
+        assert refusal["paths"] == [relative], (
+            "T15: the close of a change outside the declared paths blames "
+            + repr(refusal["paths"])
+        )

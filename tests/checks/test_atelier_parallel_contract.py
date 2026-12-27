@@ -35,3 +35,27 @@ def test_the_atelier_readme_publishes_the_manifest_equality():
         if needle not in paragraph
     ]
     assert not missing, "T11: the schema-4 paragraph does not carry " + repr(missing)
+
+
+def test_the_atelier_readme_publishes_the_agent_row_and_the_worker_block():
+    """T16 the atelier README publishes the agent row and the worker block: the dispatch paragraph carries the implementer block, the worker block and its missing mode row."""
+    paragraph = flat(
+        para(README.read_text(encoding="utf-8"), "A step opens only once every step its")
+    )
+    sentence = (
+        "the block prints `agent: code-implementer` beside `mode: tdd` and `seam confirmed:`, and a "
+        "worker step prints `agent: worker`, the report path, the four report headings and "
+        "`- Reached: DONE` and carries no `mode:` row"
+    )
+    missing = [
+        needle
+        for needle in (
+            "agent: code-implementer",
+            "agent: worker",
+            "Reached: DONE",
+            "no `mode:` ",
+            sentence,
+        )
+        if needle not in paragraph
+    ]
+    assert not missing, "T16: the dispatch paragraph does not carry " + repr(missing)

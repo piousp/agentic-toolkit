@@ -132,8 +132,10 @@ Full contract in [references/sequence.md](references/sequence.md):
 4. Implementation: ready steps open by `dependsOn`; disjoint steps share one attempt and
    `implement-start` seals the base head of every declared repository in `baseHeads`, judging
    overlap inside one repository, and prints one compact dispatch block — the run directory once,
-   then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed
-   step line last — that is handed to `code-implementer` verbatim.
+   then the agent it names, `mode: tdd`, `seam confirmed: <seam>`,
+   `report: staging/step-<N>/report.md` and the sealed step line last, while an `agent: worker`
+   step prints `agent: worker`, the report path, the four report headings and `- Reached: DONE`
+   and carries no `mode:` row — that is handed to that agent verbatim.
 5. Guards and commit: `M step-close [--step N]` seals the report of every step the open attempt
    holds, measures the guard and commits the sealed steps in one invocation, printing
    `{"receipts": [...]}`; the guard measures each repository against the union of the paths its

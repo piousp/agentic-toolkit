@@ -196,10 +196,14 @@ whose batch is still open with `DECISION_PENDING`.
 
 ### 5. Implementation of the sealed steps
 
-`M implement-start --step N` seals the N-th derived step and prints one compact dispatch
-block: the line `run-dir: <absolute run dir>` once, then `mode: tdd`, `seam confirmed: <seam>`,
-`report: staging/step-<N>/report.md` and the sealed step line last, byte-identical to the step
-of the plan and hashing to the sealed `dispatchSha256`.
+`M implement-start --step N` seals the N-th derived step, sealing in its record the `agent` and the
+`fragment` its line declares, and prints one compact dispatch
+block: the line `run-dir: <absolute run dir>` once, then the agent, `mode: tdd`,
+`seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the sealed step line last,
+byte-identical to the step of the plan and hashing to the sealed `dispatchSha256`. An
+`agent: worker` step prints `agent: worker` and the report path, drops the `mode:` and
+`seam confirmed:` rows and carries the sealed report template — the four report headings and
+`- Reached: DONE`.
 The steps open by their dependencies: step N opens only once every step its `dependsOn`
 declares already carries its commit receipt. `implement-start` seals in the attempt the
 base head of every declared repository as `baseHeads`, opens each step on the registered

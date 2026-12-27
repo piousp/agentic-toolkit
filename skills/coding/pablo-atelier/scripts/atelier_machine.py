@@ -63,6 +63,8 @@ from atelier_kernel import (
     PROTOCOL_ERROR_CODES,
     APPROVED_PLAN_KEYS,
     DEV_NULL,
+    PLAN_STEP_LINE,
+    STEP_AGENT_DEFAULT,
     RESOLUTION_KEYS,
     RUN_REQUEST_KEYS,
     SCHEMA_VERSION,
@@ -381,6 +383,8 @@ REPORT_SECTIONS: Tuple[str, ...] = (
 )
 
 REACHED_LINE = re.compile(r"^-\s+Reached:\s+(DONE|S7)([\s;]|$)")
+
+WORKER_AGENT: str = "worker"
 
 
 @dataclass(frozen=True)
@@ -2430,11 +2434,39 @@ def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> 
     return "\n".join(lines) + "\n"
 
 
-def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
-    """Return the dispatch block of one sealed step: its mode, its seam, its report and its step line."""
+def step_line_slot(step: Mapping[str, Any], slot: str) -> Optional[str]:
+    """Return one slot of the sealed step line, or None when the line declares none."""
+    dispatch = step.get("dispatch")
+    matched = PLAN_STEP_LINE.match(dispatch) if isinstance(dispatch, str) else None
+    return matched.group(slot) if matched is not None else None
+
+
+def step_agent(step: Mapping[str, Any]) -> str:
+    """Return the agent a sealed step is dispatched to, the default when its line names none."""
+    return step_line_slot(step, "agent") or STEP_AGENT_DEFAULT
+
+
+def step_dispatch_header(run_dir: str, step: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Return the header rows the dispatch block of one sealed step carries, by the agent that runs it."""
     report = os.path.relpath(staged_step_report(run_dir, step["number"]), run_dir)
-    header = ("mode: tdd", "seam confirmed: " + str(step["seam"]), "report: " + report)
-    return dispatch_block(run_dir, header, (str(step["dispatch"]),))
+    agent = step_agent(step)
+    if agent == WORKER_AGENT:
+        return (
+            ("agent: " + agent, "report: " + report)
+            + tuple("## " + name for name in REPORT_SECTIONS)
+            + ("- Reached: DONE",)
+        )
+    return (
+        "agent: " + agent,
+        "mode: tdd",
+        "seam confirmed: " + str(step["seam"]),
+        "report: " + report,
+    )
+
+
+def implement_dispatch_block(run_dir: str, step: Mapping[str, Any]) -> str:
+    """Return the dispatch block of one sealed step: its header rows and its step line."""
+    return dispatch_block(run_dir, step_dispatch_header(run_dir, step), (str(step["dispatch"]),))
 
 
 def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2448,6 +2480,8 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
         "dispatchSha256": sha256_hex(dispatch),
         "seam": step.get("seam"),
         "covers": step.get("covers"),
+        "agent": step_agent(step),
+        "fragment": step_line_slot(step, "fragment"),
         "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
         "verify": step.get("verify"),
         "ticket": step.get("ticket"),

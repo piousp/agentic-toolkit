@@ -181,9 +181,11 @@ and judges overlap inside the repository of the steps, so two steps of different
 overlap; a repository that left its registered head is refused with `WORKSPACE_MISMATCH`.
 `implement-start --step N` seals the dispatch and the report path
 `<run-dir>/staging/step-<N>/report.md` and prints one compact dispatch block: `run-dir:` on its
-first line, then `mode: tdd`, `seam confirmed: <seam>`, `report: staging/step-<N>/report.md` and the
-sealed step line last, every other path relative to the run directory. `atelier-master` hands that
-block to `code-implementer` verbatim and seals the report with `step-close` (the
+first line, the agent that runs the step, and the sealed step line last, every other path relative
+to the run directory: the block prints `agent: code-implementer` beside `mode: tdd` and
+`seam confirmed:`, and a worker step prints `agent: worker`, the report path, the four report
+headings and `- Reached: DONE` and carries no `mode:` row. `atelier-master` hands that
+block to the agent it names verbatim and seals the report with `step-close` (the
 `--report` flag is optional and another path is `STAGING_PATH_MISMATCH`, exit `2`).
 
 `guard --scope attempt` measures each repository the attempt's sealed steps name against the union
