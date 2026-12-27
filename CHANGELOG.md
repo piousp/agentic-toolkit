@@ -2,6 +2,16 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-26
+
+### Added
+
+- `docs/roadmap/atelier-durable.md`, `docs/roadmap/README.md`: the roadmap records the verification of migrating only the `atelier-master` role to `pi-durable`, with the agents and the decision seat unchanged.
+
+### Changed
+
+- `docs/roadmap/parallelism.md`: the serialisation measured in cheaper-run-1 is recorded, with its cause in the goal and the levers that keep shared documents out of per-step allowed paths.
+
 ## 2026-12-23
 
 ### Added

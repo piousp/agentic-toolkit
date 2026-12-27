@@ -33,3 +33,24 @@
   tree is shared.
 - Consider running the approved check of each repository in parallel in `baseline` and `verify`,
   if the receipt model admits it.
+
+## Measured in cheaper-run-1 (2026-12-26)
+
+- The 11-step plan declares `CHANGELOG.md` in every step's `allowedPaths`, and steps 1, 2, 8 and 10
+  also share `SKILL.md`, `README.md` or `atelier_machine.py`. Every pair of ready steps overlaps, so
+  `implement-start` refuses a batch with `STEP_OVERLAP` and the run dispatches 11
+  `code-implementer` calls one at a time. Steps 1, 2, 8, 10 and 11 start with `depends on: none`, and
+  the smallest overlap between any two of them is `CHANGELOG.md`.
+- Cause: the goal required every behaviour change to update `SKILL.md`, `README.md`, `references/`
+  and `CHANGELOG.md` in the same commit, so `code-planner` put the shared documents in every step.
+  One shared file is enough to serialise the whole plan.
+- Cost of serialising: each step pays its own cold-start `code-implementer` and its own
+  `implement-start`/`implement-record`/`guard`/`commit` turns; the plan's width never helps.
+- Levers, in order of value: keep the shared documents (`CHANGELOG.md`, `SKILL.md`, `README.md`) out
+  of per-step `allowedPaths` and land them in one final doc step; tell `code-planner` in its
+  AGENT.md to emit independent DAG branches with disjoint `allowedPaths` whenever the work allows;
+  have `atelier-master` open every ready disjoint step and dispatch all of them in one turn (the
+  contract already allows it); and only then consider per-step worktrees for concurrency inside one
+  repository.
+- A goal constraint that forces a shared file into every step should say so, because it silently
+  turns the DAG back into a chain.
