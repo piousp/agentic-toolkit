@@ -2,13 +2,14 @@
 """The goal stage of the atelier: the offline dispatch the coordinator hands to code-planner.
 
 The goal document is the authority of a run, and this stage reads it before a run
-directory exists. Nothing here writes: the projection is parsed and the dispatch is
-printed as canonical JSON on stdout.
+directory exists. The projection is parsed and the dispatch is printed as canonical JSON
+on stdout; the one directory it creates is the sealed plan directory the dispatch names.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from atelier_decision import canonical_json  # noqa: E402
 from atelier_kernel import Failure, Pass, build_planner_dispatch, parse_goal  # noqa: E402
+from atelier_machine import sealed_plan_path  # noqa: E402
 
 
 def read_goal(goal_path: str) -> Union[Pass[str], Failure]:
@@ -29,7 +31,7 @@ def read_goal(goal_path: str) -> Union[Pass[str], Failure]:
         return Failure("GOAL_INVALID", "the goal is not UTF-8")
 
 
-def command_plan_dispatch(goal_path: str) -> Tuple[int, Dict[str, Any]]:
+def command_plan_dispatch(goal_path: str, run_dir: str) -> Tuple[int, Dict[str, Any]]:
     """Return the exit code and the document of the offline dispatch of one goal."""
     loaded = read_goal(goal_path)
     if isinstance(loaded, Failure):
@@ -37,7 +39,21 @@ def command_plan_dispatch(goal_path: str) -> Tuple[int, Dict[str, Any]]:
     parsed = parse_goal(loaded.value)
     if isinstance(parsed, Failure):
         return 1, {"error": {"code": parsed.code, "detail": parsed.detail}}
-    dispatch = build_planner_dispatch(loaded.value, parsed.value)
+    plan_path = sealed_plan_path(run_dir)
+    directory = os.path.dirname(plan_path)
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as error:
+        return 1, {
+            "error": {
+                "code": None,
+                "detail": "cannot create the sealed plan directory "
+                + directory
+                + ": "
+                + str(error),
+            }
+        }
+    dispatch = build_planner_dispatch(loaded.value, parsed.value, plan_path)
     return 0, {"agent": dispatch.agent, "goalSha256": dispatch.goalSha256, "task": dispatch.task}
 
 
@@ -51,13 +67,14 @@ def build_parser() -> argparse.ArgumentParser:
         "plan-dispatch", help="print the offline code-planner dispatch of one goal document"
     )
     dispatch.add_argument("--goal", required=True, dest="goal")
+    dispatch.add_argument("--run-dir", required=True, dest="run_dir")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run one command and return the exit code the caller observes."""
     arguments = build_parser().parse_args(argv)
-    status, document = command_plan_dispatch(arguments.goal)
+    status, document = command_plan_dispatch(arguments.goal, arguments.run_dir)
     sys.stdout.write(canonical_json(document) + "\n")
     return status
 

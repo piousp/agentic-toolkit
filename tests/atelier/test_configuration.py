@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-from atelier.helpers import FIXTURES, SCRIPTS
+from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_state import (
     MACHINE,
     approved_plan,
@@ -75,8 +75,10 @@ def prepared_request(base, check=None):
     return repo, plan_path, request_path, goal_path
 
 
-def init_arguments(repo, request_path, plan_path, goal_path):
-    """The arguments one case initials its run with."""
+def init_arguments(repo, request_path, plan_path, goal_path, run_dir):
+    """The arguments one case initials its run with, its approved plan staged in the run directory."""
+    with open(plan_path, "rb") as handle:
+        plan = handle.read()
     return (
         "init",
         "--repo",
@@ -84,7 +86,7 @@ def init_arguments(repo, request_path, plan_path, goal_path):
         "--request",
         request_path,
         "--plan",
-        plan_path,
+        staged_plan(run_dir, plan),
         "--goal",
         goal_path,
         "--request-id",
@@ -143,13 +145,13 @@ def test_a_non_finite_decision_value_refuses_init_with_decision_invalid(run, tmp
     """atelier state T114: a non-finite decision value refuses init with DECISION_INVALID"""
     base = str(tmp_path)
     repo, plan_path, request_path, goal_path = prepared_request(base)
-    arguments = init_arguments(repo, request_path, plan_path, goal_path)
 
     for position, (name, value) in enumerate(
         (name, value) for name in NUMERIC for value in ("nan", "inf")
     ):
         run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
         os.makedirs(run_dir)
+        arguments = init_arguments(repo, request_path, plan_path, goal_path, run_dir)
         status, output, error = configured_run(run, run_dir, name, value, *arguments)
         label = "T114: with " + name + " = " + repr(value)
         assert status == 2, (
@@ -181,13 +183,13 @@ def test_the_refusal_of_an_unreadable_decision_value_names_exactly_that_name(run
     """atelier state T115: the refusal of an unreadable decision value names exactly that name"""
     base = str(tmp_path)
     repo, plan_path, request_path, goal_path = prepared_request(base)
-    arguments = init_arguments(repo, request_path, plan_path, goal_path)
 
     for position, (name, value) in enumerate(
         (name, value) for name in NUMERIC for value in ("abc", "")
     ):
         run_dir = os.path.join(base, "run-" + str(position) + "-" + name)
         os.makedirs(run_dir)
+        arguments = init_arguments(repo, request_path, plan_path, goal_path, run_dir)
         status, output, error = configured_run(run, run_dir, name, value, *arguments)
         label = "T115: with " + name + " = " + repr(value)
         assert status == 2, (
@@ -217,7 +219,7 @@ def test_a_passing_check_records_its_exit_code_and_the_tail_of_its_output(run, t
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T116: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -268,7 +270,7 @@ def test_a_failing_check_records_its_exit_code_and_the_failing_output(run, tmp_p
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T117: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -327,7 +329,7 @@ def test_the_recorded_tail_keeps_the_last_three_lines_of_each_stream_and_the_las
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T118: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -383,7 +385,7 @@ def test_a_verdict_printed_on_stdout_after_the_progress_lines_on_stderr_survives
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T119: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -434,7 +436,7 @@ def test_a_blank_line_a_check_prints_leaves_no_empty_line_in_the_guard_detail(ru
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T120: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -477,7 +479,7 @@ def test_a_check_that_prints_nothing_leaves_the_bare_finished_detail_with_no_tra
     os.makedirs(run_dir)
 
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T121: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -519,7 +521,7 @@ def test_init_freezes_the_refactor_threshold_family_beside_the_seven(run, tmp_pa
             sys.executable,
             str(MACHINE),
             run_dir,
-            *init_arguments(repo, request_path, plan_path, goal_path),
+            *init_arguments(repo, request_path, plan_path, goal_path, run_dir),
         ],
         env=env,
     )
@@ -549,7 +551,7 @@ def test_the_refactor_threshold_variable_sets_the_frozen_family(run, tmp_path):
         run_dir,
         "ATELIER_DECISION_THRESHOLD_REFACTOR",
         "0.85",
-        *init_arguments(repo, request_path, plan_path, goal_path),
+        *init_arguments(repo, request_path, plan_path, goal_path, run_dir),
     )
     assert status == 0, (
         "T270: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -575,7 +577,7 @@ def test_a_frozen_configuration_of_seven_families_is_refused_by_the_family_check
     run_dir = os.path.join(base, "run")
     os.makedirs(run_dir)
     status, output, error = machine_run(
-        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path)
+        run, run_dir, *init_arguments(repo, request_path, plan_path, goal_path, run_dir)
     )
     assert status == 0, (
         "T271: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -633,7 +635,7 @@ def test_a_budget_that_cannot_hold_the_evidence_mutates_nothing(run, tmp_path):
         run_dir,
         "ATELIER_DECISION_STATE_BYTES",
         "64",
-        *init_arguments(repo, request_path, plan_path, goal_path),
+        *init_arguments(repo, request_path, plan_path, goal_path, run_dir),
     )
     assert status == 0, (
         "T16: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
@@ -700,7 +702,7 @@ def test_the_configuration_cases_still_spawn_the_machine(run, tmp_path, monkeypa
         run_dir,
         "ATELIER_DECISION_THRESHOLD_REFACTOR",
         "0.85",
-        *init_arguments(repo, request_path, plan_path, goal_path),
+        *init_arguments(repo, request_path, plan_path, goal_path, run_dir),
     )
     assert status == 0, (
         "T13: init exited " + str(status) + " printing " + repr(output) + " and " + repr(error)

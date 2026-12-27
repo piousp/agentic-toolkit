@@ -111,6 +111,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "c4793fb94443793eb32e1128b2d4d2cb4c20bed467a6929ec09f78cb87af21a1",
+      "state": {"runId": "PR-1", "state": "initialized", "revision": 1, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "baseline"},
       "createdAt": "2026-01-01T00:00:01Z",
       "decision": null,
       "operation": null
@@ -128,6 +129,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "8145cd419c11dd8767ca74294cb482f5f6951a8450a6b8c0a3178865faed311f",
+      "state": {"runId": "PR-1", "state": "initialized", "revision": 2, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "baseline"},
       "createdAt": "2026-01-01T00:00:01Z",
       "decision": {
         "source": "response-file",
@@ -204,6 +206,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "65b52ff3986b5ad33bd0ebdb49a989113e42ea761a96a4558f6644f86c8b582f",
+      "state": {"runId": "PR-1", "state": "baselined", "revision": 3, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "implement-start"},
       "createdAt": "2026-01-01T00:00:02Z",
       "decision": null,
       "operation": null
@@ -226,6 +229,7 @@
         "attempt": 1
       },
       "artifactSha256": "bdf22aa21729fcbda0ac8229fd4d505fa2b4a6aca8af1e426f4a3730b0e18a5f",
+      "state": {"runId": "PR-1", "state": "implementation-open", "revision": 4, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "implement-record"},
       "createdAt": "2026-01-01T00:00:03Z",
       "decision": null,
       "operation": null
@@ -246,6 +250,7 @@
         "attempt": 1
       },
       "artifactSha256": "475f97e65731b7707d9dd8376690219bc698dadc4449604efac24c50d9b0b3f3",
+      "state": {"runId": "PR-1", "state": "implementation-recorded", "revision": 5, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "guard"},
       "createdAt": "2026-01-01T00:00:04Z",
       "decision": null,
       "operation": null
@@ -288,6 +293,7 @@
         "attempt": 1
       },
       "artifactSha256": "36998731436ea986236f68f6d924c70e31d9be9599c77fdb8cfa56ab0cc71995",
+      "state": {"runId": "PR-1", "state": "guarded", "revision": 6, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "review-start"},
       "createdAt": "2026-01-01T00:00:05Z",
       "decision": null,
       "operation": null
@@ -310,6 +316,7 @@
         "attempt": 1
       },
       "artifactSha256": "73654e0523a09eb782a048cc15a988bc4b0b4766aaf58c5ab6e1948d261c3606",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 7, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:06Z",
       "decision": null,
       "operation": {
@@ -335,6 +342,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "b57647e6e01b108f4bd54adfd2a9c1339047d1d4c0c8d812d18088df5eb50498",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 8, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:07Z",
       "decision": {
         "source": "response-file",
@@ -413,6 +421,7 @@
         "attempt": 1
       },
       "artifactSha256": "825ee78b58042a3dfa3c205fc382fde0604485d1cb567a3106f517255c7b8b25",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 9, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:08Z",
       "decision": null,
       "operation": {
@@ -441,6 +450,7 @@
         "attempt": 1
       },
       "artifactSha256": "63e83dfaa4990466384e1810ee617c0245e20abec2e2b498b5580823485d94c0",
+      "state": {"runId": "PR-1", "state": "review-open", "revision": 10, "attempt": {"kind": "implementation", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "review-record"},
       "createdAt": "2026-01-01T00:00:09Z",
       "decision": null,
       "operation": null
@@ -490,6 +500,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "d4be594fef1ef33922949032f3501b2bf9bb9fe63649140dce5baae0d71cec25",
+      "state": {"runId": "PR-1", "state": "review-recorded", "revision": 11, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "repair-open"},
       "createdAt": "2026-01-01T00:00:00Z",
       "decision": null,
       "operation": null
@@ -507,6 +518,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "f19fa61b5b298ae0214067628f8365690ebaabd866b4b902b17c5092b00ab0ab",
+      "state": {"runId": "PR-1", "state": "review-recorded", "revision": 12, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "repair-open"},
       "createdAt": "2026-01-01T00:00:01Z",
       "decision": null,
       "operation": null
@@ -530,6 +542,7 @@
         "attempt": 1
       },
       "artifactSha256": "6febf5bb53803665239591fafeece94a452a2135ca668acf089d0b16c4b59077",
+      "state": {"runId": "PR-1", "state": "repair-dispatched", "revision": 13, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "guard"},
       "createdAt": "2026-01-01T00:00:02Z",
       "decision": null,
       "operation": null
@@ -550,6 +563,7 @@
         "attempt": 1
       },
       "artifactSha256": "dae76331f13c1244d3fe77eaad15a2df80dc40283cc194fd8d756f7aa7a434ea",
+      "state": {"runId": "PR-1", "state": "repair-recorded", "revision": 14, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "guard"},
       "createdAt": "2026-01-01T00:00:03Z",
       "decision": null,
       "operation": null
@@ -593,6 +607,7 @@
         "attempt": 1
       },
       "artifactSha256": "b3449e4fd109f675eec268d7117456047343e97a5390a6284e8e71f49f90434f",
+      "state": {"runId": "PR-1", "state": "guarded", "revision": 15, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "review-start"},
       "createdAt": "2026-01-01T00:00:04Z",
       "decision": null,
       "operation": null
@@ -616,6 +631,7 @@
         "attempt": 1
       },
       "artifactSha256": "29d562a7618784c3fcde62ddcd453b66021131ea6d908624eb88cf0475028c3e",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 16, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:05Z",
       "decision": null,
       "operation": {
@@ -641,6 +657,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "4e19a9aa105ec4fbcee4e30aaf6f02a089892c9f08cbb2889772bd847ac5e061",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 17, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:06Z",
       "decision": {
         "source": "response-file",
@@ -720,6 +737,7 @@
         "attempt": 1
       },
       "artifactSha256": "eb8358d8eab94759e399f4f69bb10f7c5256ae16e87762afab8ed0fb4eba3b1a",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 18, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:07Z",
       "decision": null,
       "operation": {
@@ -748,6 +766,7 @@
         "attempt": 1
       },
       "artifactSha256": "b8b0469c1a0574416915ad22865d39cf2d98a27306d96dc5ebef1d638c49fb68",
+      "state": {"runId": "PR-1", "state": "review-open", "revision": 19, "attempt": {"kind": "repair", "steps": [1], "repos": []}, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "review-record"},
       "createdAt": "2026-01-01T00:00:08Z",
       "decision": null,
       "operation": null
@@ -798,6 +817,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "98eb9d066e347769ecf2c0e100c3f94af77f3411426759a2d3842adee186011f",
+      "state": {"runId": "PR-1", "state": "review-clean", "revision": 20, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "verify"},
       "createdAt": "2026-01-01T00:00:09Z",
       "decision": null,
       "operation": null
@@ -833,6 +853,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "768c014fc2c45f626de777c5418070c3f2cda49ac14cf6e16db799b750fd14e3",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 21, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:00Z",
       "decision": null,
       "operation": null
@@ -853,6 +874,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "c2c9e3cf7f1b12e3a3c8bd8e82c3ec0978e48369f97325c33a094ec5ae4747f3",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 22, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:01Z",
       "decision": null,
       "operation": {
@@ -878,6 +900,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "0c5f58fee78f6e94a68ed83392189f423e74af29c25b02988665c281a570e1e2",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 23, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:02Z",
       "decision": {
         "source": "response-file",
@@ -954,6 +977,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "c72983f17d97b4dd893fbcb54140fee63a3c84b2d0d79cb9867f0449478bb70b",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 24, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:03Z",
       "decision": null,
       "operation": {
@@ -1027,6 +1051,7 @@
       ],
       "attemptRef": null,
       "artifactSha256": "5c80025bcf0d8895b87c1783da3dea6bf205ac9bfe75b01460023cc46d263444",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 25, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:04Z",
       "decision": null,
       "operation": {
@@ -1097,6 +1122,7 @@
       "paths": [],
       "attemptRef": null,
       "artifactSha256": "ec703da5f157b6a0cf488e70502c9cf7c872c01c0229e6a25a4e6ba4c7c6a2cc",
+      "state": {"runId": "PR-1", "state": "verified", "revision": 26, "attempt": null, "planQuestions": "closed", "escalation": null, "refactor": null, "review": null, "pendingOperation": null, "next": "complete"},
       "createdAt": "2026-01-01T00:00:05Z",
       "decision": {
         "source": "response-file",
