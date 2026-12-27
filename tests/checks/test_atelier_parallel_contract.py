@@ -59,3 +59,19 @@ def test_the_atelier_readme_publishes_the_agent_row_and_the_worker_block():
         if needle not in paragraph
     ]
     assert not missing, "T16: the dispatch paragraph does not carry " + repr(missing)
+
+
+def test_the_atelier_readme_publishes_the_repair_bound_and_its_overlap_refusal():
+    """T24 the atelier README publishes the repair bound and its overlap refusal: the repair paragraph carries the union bound and the STEP_OVERLAP refusal."""
+    paragraph = flat(para(README.read_text(encoding="utf-8"), "A gate with a `BLOCK`"))
+    sentence = (
+        "Every repair step is bounded by the goal area and the union of the sealed plan and the "
+        "refactor alone, and two repair steps of one manifest whose paths overlap are refused "
+        "with `STEP_OVERLAP`"
+    )
+    missing = [
+        needle
+        for needle in ("the union of the sealed plan and the refactor", "`STEP_OVERLAP`", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T24: the repair paragraph does not carry " + repr(missing)

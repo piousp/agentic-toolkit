@@ -2749,7 +2749,8 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
         )
     attempt = document.get("attempt")
     if document["state"] in ("implementation-open", "implementation-recorded"):
-        overlap = overlapping_step(attempt, step)
+        attempted = attempt.get("steps") if _is_record(attempt) else None
+        overlap = steps_overlap(attempted if isinstance(attempted, list) else (), step)
         if overlap is not None:
             return Failure(
                 "STEP_OVERLAP",
@@ -2768,17 +2769,12 @@ def step_opening_refusal(document: Mapping[str, Any], step_number: int) -> Optio
     return None
 
 
-def overlapping_step(
-    attempt: Any, step: Mapping[str, Any]
+def steps_overlap(
+    steps: Sequence[Mapping[str, Any]], candidate: Mapping[str, Any]
 ) -> Optional[Mapping[str, Any]]:
     """Return the step of the same repository whose sealed paths overlap the given step, or None."""
-    if not _is_record(attempt):
-        return None
-    steps = attempt.get("steps")
-    if not isinstance(steps, list):
-        return None
-    repo = step.get("repo")
-    declared = step_allowed_paths(step)
+    repo = candidate.get("repo")
+    declared = step_allowed_paths(candidate)
     for row in steps:
         if not _is_record(row) or row.get("repo") != repo:
             continue
@@ -5692,9 +5688,6 @@ def repair_start_locked(
             "the repair manifest belongs to the run " + sealed_manifest.runId,
             created_at,
         )
-    sealed = sealed_steps(document)
-    if isinstance(sealed, Failure):
-        return refuse(sealed.code, sealed.detail)
     scope = fix_scope(document)
     if isinstance(scope, Failure):
         return reject_transition(
@@ -5707,6 +5700,7 @@ def repair_start_locked(
             scope.detail,
             created_at,
         )
+    seen: List[Mapping[str, Any]] = []
     for repaired in sealed_manifest.steps:
         if dispatch_mode(repaired.dispatch) != "tdd":
             return reject_transition(
@@ -5719,34 +5713,25 @@ def repair_start_locked(
                 "the repair dispatch is not a tdd dispatch: " + repaired.dispatch,
                 created_at,
             )
-        areas: Tuple[RepairArea, ...] = ()
-        if repaired.number is not None:
-            destination = next(
-                (step for step in sealed.value if step.get("number") == repaired.number), None
+        overlap = steps_overlap(seen, repaired.document)
+        if overlap is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                requested,
+                "STEP_OVERLAP",
+                "the repair step "
+                + str(repaired.number)
+                + " declares the paths the repair step "
+                + str(overlap.get("number"))
+                + " already seals, and the manifest takes disjoint steps only",
+                created_at,
             )
-            if destination is None:
-                return reject_transition(
-                    run_dir,
-                    document,
-                    request_id,
-                    payload_sha256,
-                    requested,
-                    "TICKET_INVALID",
-                    "the repair manifest repairs the step "
-                    + str(repaired.number)
-                    + ", which the sealed plan does not carry",
-                    created_at,
-                )
-            ticket = destination.get("ticket")
-            areas = (
-                RepairArea(
-                    "the repair plan widens the approved step " + str(repaired.number),
-                    repository_paths(ticket.get("allowedPaths")) if _is_record(ticket) else (),
-                    (),
-                ),
-            )
+        seen.append(repaired.document)
         refused = refused_area(
-            areas + repair_start_areas(goal.value, scope.value),
+            repair_start_areas(goal.value, scope.value),
             repaired.ticket,
             goal.value.check,
         )

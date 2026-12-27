@@ -243,8 +243,10 @@ and one set of counts; a missing, stale or mismatched gate is `REVIEW_BLOCKED`, 
 A gate with a `BLOCK`, `HIGH` or `MEDIUM` item or a verdict other than `PASS` blocks. After the
 blocked first pass only, `repair-open` opens the single repair cycle and stages
 `<run-dir>/staging/repair/plan.md` and `manifest.json`; `repair-start` seals the repair plan whose
-manifest names in `resolvedFindings` exactly the blocking findings the round left. A repair manifest
-that widens the approved step is refused with `TICKET_OUTSIDE_GOAL`. A blocked second pass hands over
+manifest names in `resolvedFindings` exactly the blocking findings the round left. Every repair step
+is bounded by the goal area and the union of the sealed plan and the refactor alone, and two repair
+steps of one manifest whose paths overlap are refused with `STEP_OVERLAP`; a manifest that widens
+past that bound is refused with `TICKET_OUTSIDE_GOAL`. A blocked second pass hands over
 to the direct fix: `repair-start` seals `<run-dir>/staging/fix/manifest.json` as the attempt of kind
 `fix`, with a `mode: tdd` dispatch whose paths stay inside the union of the sealed plan and the
 refactor. Either blocked round refuses with `TICKET_OUTSIDE_GOAL` a manifest that leaves the goal

@@ -2647,7 +2647,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: the changed repair left " + repr(document_of(run_dir)["state"])
     )
 
-    # A repair contained by the goal, but leaving its sealed step.
+    # A repair contained by the goal, but leaving the sealed plan and refactor union.
     widened_manifest = repair_manifest(area + "/other.py")
     status, output, error = change(
         run,
@@ -2665,7 +2665,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     assert printed_code(output) == "TICKET_OUTSIDE_GOAL", (
         "T186: the widened repair carries " + repr(printed_code(output))
     )
-    assert "the repair plan widens the approved step 1" in json.loads(output)["reason"], (
+    assert "the repair manifest leaves the sealed plan and refactor" in json.loads(output)["reason"], (
         "T186: the widened repair reasons " + repr(json.loads(output)["reason"])
     )
     assert document_of(run_dir)["state"] == "repair-open", (
@@ -3009,13 +3009,18 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     assert status == 0, "T191: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
 
     # The manifest names both steps of the plan and repair-start seals both of them.
-    manifest = repair_manifest(run, ctx, numbers=(1, 2))
+    manifest = repair_manifest(
+        run,
+        ctx,
+        numbers=(1, 2),
+        declared=[(("src/example.py",), ()), (("src/other.py",), ())],
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 2),
+        staged_repair_plan(ctx, 2, paths=[("src/example.py",), ("src/other.py",)]),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -3242,10 +3247,10 @@ def test_review_start_refuses_a_guarded_attempt_with_no_commit_receipt(run, tmp_
     )
 
 
-def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_carry(
+def test_repair_start_seals_a_manifest_naming_a_step_the_sealed_plan_does_not_carry(
     run, tmp_path
 ):
-    """atelier workflow T212: repair-start refuses a manifest naming a step the sealed plan does not carry"""
+    """atelier workflow T212: repair-start seals a manifest naming a step the sealed plan does not carry while its paths stay in the union"""
     base = str(tmp_path)
     ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
     status, output, error = baseline_of(run, ctx)
@@ -3260,30 +3265,42 @@ def test_repair_start_refuses_a_manifest_naming_a_step_the_sealed_plan_does_not_
     assert status == 0, "T212: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T212: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    manifest = repair_manifest(run, ctx, numbers=(1, 2, 3))
+    manifest = repair_manifest(
+        run,
+        ctx,
+        numbers=(1, 2, 3),
+        declared=[
+            (("src/example.py",), ()),
+            (("src/other.py",), ()),
+            (("src/third.py",), ()),
+        ],
+    )
     status, output, error = change(
         run,
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 3),
+        staged_repair_plan(
+            ctx, 3, paths=[("src/example.py",), ("src/other.py",), ("src/third.py",)]
+        ),
         "--manifest",
         manifest,
         request_id="Q-1",
     )
-    assert status == 1, (
+    assert status == 0, (
         "T212: the three-step repair exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    receipt = json.loads(output)
-    assert receipt["code"] == "TICKET_INVALID", (
-        "T212: the three-step repair carries " + repr(receipt["code"])
-    )
-    assert "step 3" in receipt["reason"], (
-        "T212: the three-step repair reasons " + repr(receipt["reason"])
-    )
     document = document_of(ctx["run"])
-    assert document["state"] == "repair-open", (
+    assert document["state"] == "repair-dispatched", (
         "T212: the three-step repair left " + repr(document["state"])
+    )
+    sealed = document["attempt"]["steps"]
+    assert [step["number"] for step in sealed] == [1, 2, 3], (
+        "T212: the three-step repair sealed " + repr(sealed)
+    )
+    assert sealed[2]["ticket"]["allowedPaths"] == ["src/third.py"], (
+        "T212: the step the sealed plan does not carry allows "
+        + repr(sealed[2]["ticket"]["allowedPaths"])
     )
 
 
@@ -9169,3 +9186,168 @@ def test_a_worker_step_opens_without_a_seam_and_the_close_measures_its_declared_
             "T15: the close of a change outside the declared paths blames "
             + repr(refusal["paths"])
         )
+
+
+def test_a_repair_step_is_sealed_whatever_number_it_carries_while_its_paths_stay_in_the_union(
+    run, tmp_path
+):
+    """atelier parallel T21: a repair step is sealed whatever number it carries while its paths stay in the union"""
+    base = str(tmp_path)
+    ctx = two_step_plan_commits(run, base, "T21")
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, (
+        "T21: review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T21: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T21: repair-open exited " + str(status) + ": " + repr(output)
+
+    # The repair step 1 names the paths of the approved step 2.
+    manifest = repair_manifest(run, ctx, allowed=("src/two.py",))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, paths=[("src/two.py",)]),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "T21: the repair step naming the approved step 2 paths exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-dispatched", (
+        "T21: the sealed repair left the run in " + repr(document["state"])
+    )
+    attempt = document["attempt"]
+    assert attempt["kind"] == "repair", (
+        "T21: the sealed attempt is of kind " + repr(attempt["kind"])
+    )
+    sealed = attempt["steps"]
+    assert [step["number"] for step in sealed] == [1], "T21: the repair sealed " + repr(sealed)
+    assert sealed[0]["ticket"]["allowedPaths"] == ["src/two.py"], (
+        "T21: the sealed step allows " + repr(sealed[0]["ticket"]["allowedPaths"])
+    )
+
+
+def test_a_repair_step_leaving_the_sealed_union_is_still_refused_as_outside_the_area(
+    run, tmp_path
+):
+    """atelier parallel T22: a repair step leaving the goal area or the sealed union is still refused"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src", "docs"), (), [("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T22: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    ctx["commit"] = implementation(run, ctx)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T22: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-medium.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T22: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T22: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+
+    # The path stays inside the goal area and leaves the sealed plan and refactor union.
+    widened = repair_manifest(run, ctx, allowed=("docs/notes.md",))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, paths=[("docs/notes.md",)]),
+        "--manifest",
+        widened,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T22: the repair step outside the union exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", (
+        "T22: the repair step outside the union carries " + repr(receipt["code"])
+    )
+    assert "the repair manifest leaves the sealed plan and refactor" in receipt["reason"], (
+        "T22: the repair step outside the union reasons " + repr(receipt["reason"])
+    )
+    assert receipt["reason"].endswith("pathOutsideGoal: docs/notes.md"), (
+        "T22: the repair step outside the union reasons " + repr(receipt["reason"])
+    )
+    assert receipt["paths"] == ["docs/notes.md"], (
+        "T22: the repair step outside the union blames " + repr(receipt["paths"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T22: the repair step outside the union left " + repr(document["state"])
+    )
+
+
+def test_two_repair_steps_of_one_manifest_whose_paths_overlap_are_refused(run, tmp_path):
+    """atelier parallel T23: two repair steps of one manifest whose paths overlap are refused"""
+    base = str(tmp_path)
+    ctx = open_plan(run, base, ("python3", "-V"), ("src",), (), [("src",), ("src",)])
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T23: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    for step in (1, 2):
+        implementation(run, ctx, step=step)
+    refactor_closed(run, ctx)
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "T23: the review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-block.json")
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T23: the blocking round exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T23: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    sealed_attempt = document_of(ctx["run"])["attempt"]
+
+    # Both repair steps of the manifest name the path `src`.
+    manifest = repair_manifest(run, ctx, numbers=(1, 2))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, 2),
+        "--manifest",
+        manifest,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T23: the overlapping repair manifest exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "STEP_OVERLAP", (
+        "T23: the overlapping repair manifest carries " + repr(receipt["code"])
+    )
+    assert "step 2" in receipt["reason"], (
+        "T23: the overlapping repair manifest reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T23: the overlapping repair manifest left the run in " + repr(document["state"])
+    )
+    assert document["attempt"] == sealed_attempt, (
+        "T23: the overlapping repair manifest sealed the attempt " + repr(document["attempt"])
+    )

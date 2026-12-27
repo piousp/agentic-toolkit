@@ -388,12 +388,15 @@ pass only. Then, in this order:
    before any step of it runs; the flags default to the sealed paths. The manifest has the
    run's schema-4 request shape, names the same `runId`, declares a `tdd` dispatch, names
    in `resolvedFindings` the blocking findings of the round that blocked as `{round, id}`
-   rows and keeps every path inside the approved area and off the `contextPaths` of the
-   sealed plan. `repair-start` and the manifest it seals refuse a run of several repositories
-   as [refusals.md](refusals.md) states. Those findings are the rows `review.findings` holds, a confirmation the
-   round answered `open` included, each with the round that left it. A manifest that does
-   not name exactly those findings is refused with `TICKET_INVALID`, and one that widens
-   the approved area is refused with `TICKET_OUTSIDE_GOAL` and the paths that left it.
+   rows and keeps every path inside the goal area and the union of the sealed plan and the
+   refactor, and off the `contextPaths` of both. A repair step is bounded by that area and
+   union alone, whatever number it carries, and two repair steps whose paths overlap are
+   refused with `STEP_OVERLAP` naming the step. `repair-start` and the manifest it seals
+   refuse a run of several repositories as [refusals.md](refusals.md) states. Those findings
+   are the rows `review.findings` holds, a confirmation the round answered `open` included,
+   each with the round that left it. A manifest that does not name exactly those findings
+   is refused with `TICKET_INVALID`, and one that widens past that bound is refused with
+   `TICKET_OUTSIDE_GOAL` and the paths that left it.
 4. Dispatch `code-implementer` once per sealed step, confirming only that step's seam.
 5. Stage exactly one closed report per sealed step at `<run-dir>/staging/repair/reports/`,
    where the close reads it.
