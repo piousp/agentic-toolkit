@@ -157,7 +157,9 @@ repositories the run was approved on, one row per declared repository in the sha
 [references/commands.md](references/commands.md) publishes; `number`, `action`, `dispatch`, `seam`,
 `covers`, `dependsOn` and `verify` are derived by
 `init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. A step
-line's `where:` is its declared path list, and the paths it declares are the step's `allowedPaths`;
+line's `where:` is its declared path list, and the paths it declares are the step's `allowedPaths`:
+`init` refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ from the declared paths of
+the step's plan line, so the coordinator's verbatim copy is a check and not a hope;
 its optional `agent` is one of the closed set `code-implementer` or `worker`, `code-implementer`
 when the slot is absent, and its optional `fragment` is one path inside those declared paths, while
 `seam: none` and `tests: none` are admitted only for a `worker` step. The run document

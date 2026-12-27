@@ -20,3 +20,18 @@ def test_the_atelier_readme_publishes_the_declared_path_list_the_agent_slot_and_
         if needle not in paragraph
     ]
     assert not missing, "T6: the schema-4 paragraph does not carry " + repr(missing)
+
+
+def test_the_atelier_readme_publishes_the_manifest_equality():
+    """T11 the atelier README publishes the manifest equality: the schema-4 paragraph carries the refusal of a manifest that differs from the plan line."""
+    paragraph = flat(para(README.read_text(encoding="utf-8"), "The run manifest is exactly"))
+    sentence = (
+        "refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ from the declared "
+        "paths of the step's plan line"
+    )
+    missing = [
+        needle
+        for needle in ("`allowedPaths`", "differ", "`TICKET_INVALID`", sentence)
+        if needle not in paragraph
+    ]
+    assert not missing, "T11: the schema-4 paragraph does not carry " + repr(missing)

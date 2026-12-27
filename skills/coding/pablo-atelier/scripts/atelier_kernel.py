@@ -709,6 +709,7 @@ def derived_step_document(
 def _derived_ticket(
     number: int,
     declared: Any,
+    declared_paths: Tuple[str, ...],
     goal_check: TicketCheck,
     workspaces: Optional[Sequence[str]],
 ) -> Union[Tuple[str, Ticket], Failure]:
@@ -730,7 +731,35 @@ def _derived_ticket(
     context = _read_paths(declared, "contextPaths", label, details, allow_empty=True)
     if details:
         return Failure("TICKET_INVALID", "; ".join(details))
-    return (str(repo), Ticket(allowed, context, goal_check))
+    undeclared = _undeclared_paths(allowed, declared_paths)
+    if undeclared:
+        return Failure(
+            "TICKET_INVALID",
+            label
+            + " declares the allowedPaths "
+            + ", ".join(undeclared)
+            + ", which its plan line does not declare",
+        )
+    missing = _undeclared_paths(declared_paths, allowed)
+    if missing:
+        return Failure(
+            "TICKET_INVALID",
+            label
+            + " declares no allowedPaths for "
+            + ", ".join(missing)
+            + ", which its plan line declares",
+        )
+    return (str(repo), Ticket(declared_paths, context, goal_check))
+
+
+def _undeclared_paths(
+    paths: Tuple[str, ...], declared: Tuple[str, ...]
+) -> Tuple[str, ...]:
+    """Return the paths of one list the other list does not carry."""
+    declared_trimmed = tuple(_without_trailing_separator(path) for path in declared)
+    return tuple(
+        path for path in paths if _without_trailing_separator(path) not in declared_trimmed
+    )
 
 
 def derive_steps(
@@ -755,7 +784,7 @@ def derive_steps(
         )
     documents: List[Mapping[str, Any]] = []
     for step, entry in zip(steps, declared):
-        derived = _derived_ticket(step.number, entry, goal_check, workspaces)
+        derived = _derived_ticket(step.number, entry, step.paths, goal_check, workspaces)
         if isinstance(derived, Failure):
             return derived
         repo, ticket = derived

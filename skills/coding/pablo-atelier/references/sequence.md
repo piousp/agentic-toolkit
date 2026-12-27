@@ -107,6 +107,10 @@ the step line declares), `dependsOn` (the DAG), `verify`, and `check` equal to t
 without re-parsing the plan text. A
 missing or malformed block, an unknown path field or a step count mismatch is
 `TICKET_INVALID`. The run document seals the goal text beside `goalSha256`. A step's
+`allowedPaths` are the paths its plan line declares, compared as a set after the trailing
+separator is dropped: a manifest that names a path its line does not declare, or that leaves
+one out, is `TICKET_INVALID` naming the step and the paths that differ, before any run
+artifact exists, and the ticket the step carries is the declared list. Those
 `allowedPaths` must stay inside the goal `areaScope` and out of its `forbiddenPaths`; a
 path under a forbidden path or containing one crosses it. The containment of a step is
 measured in the path space of the step's own repository, named by its `repo` field, and a

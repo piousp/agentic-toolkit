@@ -7,7 +7,7 @@ import re
 import sys
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, git, plan_declaring, script, staged_plan
 from atelier.test_workflow import staged_report
 from atelier.test_operation import (
     allowing,
@@ -152,7 +152,7 @@ def open_run(
     git(repo, "add", "-A")
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
-    plan = read_bytes(fixture("plan.txt"))
+    plan = plan_declaring(read_bytes(fixture("plan.txt")), [tuple(allowed)])
     goal = goal_bytes(area)
     goal_path = os.path.join(directory, "goal.md")
     with open(goal_path, "wb") as handle:
@@ -242,7 +242,7 @@ def open_pair_run(
     os.makedirs(directory)
     repo_a, head_a = pair_repository(directory, "repo-a", "run-a", files_a)
     repo_b, head_b = pair_repository(directory, "repo-b", "run-b", files_b)
-    plan = read_bytes(fixture("plan.txt"))
+    plan = plan_declaring(read_bytes(fixture("plan.txt")), [tuple(allowed)])
     goal = goal_bytes(area)
     goal_path = os.path.join(directory, "goal.md")
     with open(goal_path, "wb") as handle:

@@ -5,7 +5,7 @@ import json
 import os
 
 import pytest
-from atelier.helpers import FIXTURES, git, staged_plan
+from atelier.helpers import FIXTURES, git, plan_declaring, staged_plan
 from atelier.test_operation import (
     answer,
     code_of,
@@ -48,7 +48,7 @@ def open_run(run, base, check_argv=("python3", "-V"), allowed=("src",), area=("s
     git(repo, "add", "notes.txt")
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
-    plan = read_bytes(str(FIXTURES / "plan.txt"))
+    plan = plan_declaring(read_bytes(str(FIXTURES / "plan.txt")), [tuple(allowed)])
     plan_sha256 = hashlib.sha256(plan).hexdigest()
     goal = goal_bytes(area, check_argv)
     goal_path = os.path.join(base, "goal.md")
@@ -143,11 +143,12 @@ def walked_run(run, base, name="run", check_argv=("python3", "-V")):
     return ctx
 
 
-def schema_step_line(number=1, seam="S9 run-schema", tests="T36"):
+def schema_step_line(number=1, seam="S9 run-schema", tests="T36", where="src"):
     """One line of an atelier-steps block, with the grammar's separators."""
     return (
         str(number)
-        + ". Close the run request of the step \u2014 where: src"
+        + ". Close the run request of the step \u2014 where: "
+        + where
         + " \u2014 covers: R8"
         + " \u2014 depends on: none"
         + " \u2014 seam: "
@@ -169,7 +170,7 @@ def schema_plan(line=None):
     ).encode("utf-8")
 
 
-def schema_init(run, base, version, steps, line=None):
+def schema_init(run, base, version, steps, line=None, area=("src",)):
     """One init of a one-step plan and its run request, at the schema and the steps the case hands it."""
     repo = os.path.join(base, "repo")
     os.makedirs(repo)
@@ -182,7 +183,7 @@ def schema_init(run, base, version, steps, line=None):
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = schema_plan(line)
-    goal = goal_bytes(("src",), ("python3", "-V"))
+    goal = goal_bytes(area, ("python3", "-V"))
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
@@ -809,3 +810,108 @@ def test_a_manifest_that_transcribes_a_derived_field_is_refused(run, tmp_path):
         assert not os.path.exists(os.path.join(run_dir, "run.json")), (
             "T37: the refused request of " + field + " sealed a run document"
         )
+
+
+def test_the_declared_paths_of_the_plan_line_are_the_step_allowed_paths(run, tmp_path):
+    """atelier run T7: the declared paths of the plan line are the step's allowedPaths"""
+    base = os.path.join(str(tmp_path), "declared")
+    line = schema_step_line(where="src/a.py, tests/test_a.py")
+    steps = [
+        {
+            "repo": "repo",
+            "allowedPaths": ["tests/test_a.py", "src/a.py/"],
+            "contextPaths": [],
+        }
+    ]
+    status, output, error, run_dir = schema_init(
+        run, base, 4, steps, line=line, area=("src", "tests")
+    )
+    assert status == 0, (
+        "T7: the manifest that declares the plan line's paths exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    ctx = {"base": base, "repo": os.path.join(base, "repo"), "run": run_dir}
+    coverage_of(run, ctx, "CV-1")
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T7: the baseline exited " + str(status) + " printing " + repr(output) + " and " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T7: implement-start exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    ticket = document_of(run_dir)["attempt"]["steps"][0]["ticket"]
+    assert ticket["allowedPaths"] == ["src/a.py", "tests/test_a.py"], (
+        "T7: the sealed ticket allows " + repr(ticket["allowedPaths"])
+    )
+
+
+def test_a_manifest_that_names_a_path_the_plan_line_does_not_declare_is_refused(run, tmp_path):
+    """atelier run T8: a manifest naming a path the plan line does not declare is refused"""
+    base = os.path.join(str(tmp_path), "extra")
+    line = schema_step_line(where="src/a.py, tests/test_a.py")
+    steps = [
+        {
+            "repo": "repo",
+            "allowedPaths": ["src/a.py", "tests/test_a.py", "CHANGELOG.md"],
+            "contextPaths": [],
+        }
+    ]
+    status, output, error, run_dir = schema_init(
+        run, base, 4, steps, line=line, area=("src", "tests")
+    )
+    assert status == 2, (
+        "T8: the manifest that adds a path exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    refusal = refusal_of(output)
+    assert refusal["code"] == "TICKET_INVALID", (
+        "T8: the manifest that adds a path refused with " + repr(refusal)
+    )
+    assert "step 1" in refusal["detail"] and "CHANGELOG.md" in refusal["detail"], (
+        "T8: the manifest that adds a path reported " + repr(refusal["detail"])
+    )
+    assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+        "T8: the refused manifest sealed a run document"
+    )
+
+
+def test_a_manifest_that_drops_a_declared_path_is_refused(run, tmp_path):
+    """atelier run T9: a manifest dropping a path the plan line declares is refused"""
+    base = os.path.join(str(tmp_path), "short")
+    line = schema_step_line(where="src/a.py, tests/test_a.py")
+    steps = [{"repo": "repo", "allowedPaths": ["src/a.py"], "contextPaths": []}]
+    status, output, error, run_dir = schema_init(
+        run, base, 4, steps, line=line, area=("src", "tests")
+    )
+    assert status == 2, (
+        "T9: the manifest that drops a path exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    refusal = refusal_of(output)
+    assert refusal["code"] == "TICKET_INVALID", (
+        "T9: the manifest that drops a path refused with " + repr(refusal)
+    )
+    assert "tests/test_a.py" in refusal["detail"], (
+        "T9: the manifest that drops a path reported " + repr(refusal["detail"])
+    )
+    assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+        "T9: the refused manifest sealed a run document"
+    )

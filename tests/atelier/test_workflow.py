@@ -9,7 +9,7 @@ import sys
 import typing
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, declared_paths, git, script, staged_plan
 
 pytestmark = pytest.mark.in_process
 
@@ -207,8 +207,10 @@ def open_plan(run, base, check_argv, area, questions, steps, depends=None, forbi
     head = git(repo, "rev-parse", "HEAD")
     plan = approved_plan(
         *[
-            plan_step_line(number, depends=step_dependence(number, depends))
-            for number, _ in enumerate(steps, start=1)
+            plan_step_line(
+                number, depends=step_dependence(number, depends), where=", ".join(allowed)
+            )
+            for number, allowed in enumerate(steps, start=1)
         ]
     )
     goal = goal_bytes(area, check_argv, forbidden)
@@ -324,7 +326,7 @@ def open_pair(run, base, check_argv, area=("src",), allowed=("src",)):
             1,
             action="run the baseline in every declared repository",
             covers="R4",
-            where="src/example.py",
+            where=", ".join(allowed),
             tests="T10",
         )
     )
@@ -392,11 +394,11 @@ def open_repository_plan(run, base, check_argv, steps, area=("src",), depends=No
                 number,
                 action="open a step of its own repository",
                 covers="R3",
-                where="src/example.py",
+                where=", ".join(paths),
                 depends="none" if depends is None else depends[number - 1],
                 tests="T12",
             )
-            for number, _ in enumerate(steps, start=1)
+            for number, (_, paths) in enumerate(steps, start=1)
         ]
     )
     goal = goal_bytes(area, check_argv)
@@ -507,9 +509,10 @@ def staged_json(ctx, document, *parts):
     return path
 
 
-def repair_plan_bytes(steps=1, dispatch="mode: tdd"):
-    """The repair plan of a case: the fixture for one tdd step, a generated block for the rest."""
-    if steps == 1 and dispatch == "mode: tdd":
+def repair_plan_bytes(steps=1, dispatch="mode: tdd", paths=None):
+    """The repair plan of a case: the fixture for one tdd step on the fixture's paths, a generated block for the rest."""
+    declared = list(paths or [("src",)] * steps)
+    if steps == 1 and dispatch == "mode: tdd" and declared == [("src",)]:
         return read_bytes(str(FIXTURES / "workflow-repair-plan.md"))
     return approved_plan(
         *[
@@ -518,42 +521,48 @@ def repair_plan_bytes(steps=1, dispatch="mode: tdd"):
                 action="raise the finding the review reported",
                 dispatch=dispatch,
                 covers="M" + str(number),
+                where=", ".join(allowed),
             )
-            for number in range(1, steps + 1)
+            for number, allowed in enumerate(declared, start=1)
         ]
     )
 
 
-def staged_repair_plan(ctx, steps=1, dispatch="mode: tdd"):
+def staged_repair_plan(ctx, steps=1, dispatch="mode: tdd", paths=None):
     """Write the repair plan of a case where the repair cycle stages it, and return the path."""
     path = staging_path(ctx, "repair", "plan.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
-        handle.write(repair_plan_bytes(steps, dispatch))
+        handle.write(repair_plan_bytes(steps, dispatch, paths))
     return path
 
 
-def refactor_plan_bytes(dispatch="mode: refactor"):
-    """The refactor plan of a case: the fixture for the refactor mode, a generated block otherwise."""
-    if dispatch == "mode: refactor":
+def refactor_plan_bytes(dispatch="mode: refactor", paths=None):
+    """The refactor plan of a case: the fixture for the refactor mode on the fixture's paths, a generated block otherwise."""
+    declared = tuple(paths or (("src",),))
+    if dispatch == "mode: refactor" and declared == (("src",),):
         return read_bytes(str(FIXTURES / "workflow-refactor-plan.md"))
     return approved_plan(
-        plan_step_line(
-            1,
-            action="name the repeated base of the run once",
-            dispatch=dispatch,
-            covers="RF-1",
-            tests="T286",
-        )
+        *[
+            plan_step_line(
+                number,
+                action="name the repeated base of the run once",
+                dispatch=dispatch,
+                covers="RF-" + str(number),
+                tests="T286",
+                where=", ".join(allowed),
+            )
+            for number, allowed in enumerate(declared, start=1)
+        ]
     )
 
 
-def staged_refactor_plan(ctx, dispatch="mode: refactor"):
+def staged_refactor_plan(ctx, dispatch="mode: refactor", paths=None):
     """Write the refactor plan of a case where the refactor stage stages it, and return the path."""
     path = staging_path(ctx, "refactor", "plan.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
-        handle.write(refactor_plan_bytes(dispatch))
+        handle.write(refactor_plan_bytes(dispatch, paths))
     return path
 
 
@@ -684,7 +693,9 @@ def repair_manifest(
     """A repair manifest of the shape the run request has, based on the head the repair starts from."""
     sealed_numbers = numbers or (number,)
     declarations = declared or [(allowed, ()) for _ in sealed_numbers]
-    plan = repair_plan_bytes(len(sealed_numbers), dispatch)
+    plan = repair_plan_bytes(
+        len(sealed_numbers), dispatch, [tuple(paths) for paths, _ in declarations]
+    )
     document = plan_request(
         hashlib.sha256(plan).hexdigest(),
         ctx["goalSha256"],
@@ -725,7 +736,7 @@ def repair_commit(run, ctx, base, round_number, allowed=("src",)):
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx),
+        staged_repair_plan(ctx, paths=[tuple(allowed)]),
         "--manifest",
         manifest,
         request_id="Q-" + str(round_number),
@@ -786,7 +797,7 @@ def two_step_repair_sealed(run, ctx, base, label, declared):
         ctx["run"],
         "repair-start",
         "--plan",
-        staged_repair_plan(ctx, 2),
+        staged_repair_plan(ctx, 2, paths=[tuple(paths) for paths, _ in declared]),
         "--manifest",
         manifest,
         request_id="Q-1",
@@ -1372,13 +1383,13 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     assert status == 0, "T37: review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T37: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
-    plan = staged_repair_plan(ctx)
     sealed_implementation = document_of(ctx["run"])["attempt"]
 
     # A path outside the approved step is refused before anything is dispatched.
     outside = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"))
+    widening = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
     status, output, error = change(
-        run, ctx["run"], "repair-start", "--plan", plan, "--manifest", outside, request_id="Q-1"
+        run, ctx["run"], "repair-start", "--plan", widening, "--manifest", outside, request_id="Q-1"
     )
     assert status == 1, "T37: the widening path exited " + str(status) + ": " + repr(output) + " " + repr(error)
     receipt = json.loads(output)
@@ -1393,6 +1404,7 @@ def test_a_repair_plan_cannot_widen_the_approved_step(run, tmp_path):
     )
 
     # A repair step that declares a check of its own is refused: the check is the goal's.
+    plan = staged_repair_plan(ctx)
     changed = repair_manifest(run, ctx)
     declared_manifest = read_json(changed)
     declared_manifest["steps"][0]["check"] = {
@@ -2031,7 +2043,7 @@ def test_a_repair_manifest_that_widens_the_area_and_leaves_its_finding_undeclare
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
     assert status == 0, "T141: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     sealed_attempt = document_of(ctx["run"])["attempt"]
-    plan = staged_repair_plan(ctx)
+    plan = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
     widened = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"), resolved=[])
     status, output, error = change(
         run, ctx["run"], "repair-start", "--plan", plan, "--manifest", widened, request_id="Q-1"
@@ -2453,9 +2465,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal_bytes)
-    plan = read_bytes(str(FIXTURES / "plan.txt"))
-    repair_plan = str(FIXTURES / "workflow-repair-plan.md")
-    repair_sha256 = hashlib.sha256(read_bytes(repair_plan)).hexdigest()
+    plan = approved_plan(plan_step_line(1, where=step_area))
     goal_sha256 = hashlib.sha256(goal_bytes).hexdigest()
 
     def step_document(outside):
@@ -2513,14 +2523,36 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         "T186: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
 
+    def repair_plan(outside):
+        """The repair plan of one case: its line declares the paths its manifest hands over."""
+        return approved_plan(
+            plan_step_line(
+                1,
+                action="raise the finding the review reported",
+                dispatch="mode: tdd",
+                covers="M1",
+                seam="S6 workflow-transitions",
+                tests="T34",
+                where=", ".join(outside),
+            )
+        )
+
     def repair_manifest(outside):
         """The repair manifest of the one sealed step, staged where the repair cycle reserves it."""
+        repair = repair_plan((outside,))
+        staged_repair_plan_file = staging_path({"run": run_dir}, "repair", "plan.md")
+        os.makedirs(os.path.dirname(staged_repair_plan_file), exist_ok=True)
+        with open(staged_repair_plan_file, "wb") as handle:
+            handle.write(repair)
         return staged_json(
             {"run": run_dir},
             {
                 "schemaVersion": 4,
                 "runId": run_id,
-                "approvedPlan": {"sha256": repair_sha256, "goalSha256": goal_sha256},
+                "approvedPlan": {
+                    "sha256": hashlib.sha256(repair).hexdigest(),
+                    "goalSha256": goal_sha256,
+                },
                 "steps": [step_document(outside)],
                 "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
                 "planQuestions": [],
@@ -2531,6 +2563,10 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
             "manifest.json",
         )
 
+    def staged_repair_plan(outside):
+        """Stage the repair plan of one case where the repair cycle reserves it."""
+        return staging_path({"run": run_dir}, "repair", "plan.md")
+
     # A repair inside the goal area that writes a goal forbidden path.
     forbidden_manifest = repair_manifest(forbidden)
     status, output, error = change(
@@ -2538,7 +2574,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(forbidden),
         "--manifest",
         forbidden_manifest,
         request_id="Q-1",
@@ -2570,7 +2606,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(step_area + "/atelier_kernel.py"),
         "--manifest",
         changed_manifest,
         request_id="Q-2",
@@ -2595,7 +2631,7 @@ def test_a_repair_is_contained_by_the_goal_as_well_as_its_step(run, tmp_path):
         run_dir,
         "repair-start",
         "--plan",
-        staged_repair_plan({"run": run_dir}),
+        staged_repair_plan(area + "/other.py"),
         "--manifest",
         widened_manifest,
         request_id="Q-3",
@@ -3016,6 +3052,10 @@ def test_the_guard_refuses_a_change_to_a_goal_forbidden_path(run, tmp_path):
     document["goalText"] = goal.decode("utf-8")
     document["goalSha256"] = hashlib.sha256(goal).hexdigest()
     document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    widened_plan = approved_plan(plan_step_line(1, where="src"))
+    document["approvedPlanText"] = widened_plan.decode("utf-8")
+    document["approvedPlanSha256"] = hashlib.sha256(widened_plan).hexdigest()
+    document["coverageDecision"]["planSha256"] = document["approvedPlanSha256"]
     document["request"]["steps"][0]["allowedPaths"] = ["src"]
     document["requestSha256"] = machine.request_sha256(document["request"])
     write_json(os.path.join(ctx["run"], "run.json"), document)
@@ -4109,7 +4149,7 @@ def refactor_manifest(
     context=(),
 ):
     """A refactor manifest of the shape the run request has, staged where the stage reserves it."""
-    plan = refactor_plan_bytes(dispatch)
+    plan = refactor_plan_bytes(dispatch, [tuple(allowed)])
     return staged_json(
         ctx,
         plan_request(
@@ -4211,7 +4251,7 @@ def test_a_refactor_step_outside_the_union_of_the_sealed_plan_steps_is_refused(r
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("other/x.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4254,6 +4294,10 @@ def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_
     document["goalText"] = goal.decode("utf-8")
     document["goalSha256"] = hashlib.sha256(goal).hexdigest()
     document["coverageDecision"]["goalSha256"] = document["goalSha256"]
+    widened_plan = approved_plan(plan_step_line(1, where="src"))
+    document["approvedPlanText"] = widened_plan.decode("utf-8")
+    document["approvedPlanSha256"] = hashlib.sha256(widened_plan).hexdigest()
+    document["coverageDecision"]["planSha256"] = document["approvedPlanSha256"]
     document["request"]["steps"][0]["allowedPaths"] = ["src"]
     document["requestSha256"] = machine.request_sha256(document["request"])
     write_json(os.path.join(ctx["run"], "run.json"), document)
@@ -4269,7 +4313,7 @@ def test_a_refactor_step_on_a_goal_forbidden_path_is_refused_whatever_its_union_
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("src/sealed.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -4615,7 +4659,6 @@ def test_the_repair_surface_holds_both_containment_areas_for_either_blocked_roun
     assert status == 0, (
         "T22: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
-    plan = staged_repair_plan(ctx)
     sealed_attempt = document_of(ctx["run"])["attempt"]
     refused = (
         ("the sealed refactor context path", ("src/protected.py",), True),
@@ -4628,7 +4671,7 @@ def test_the_repair_surface_holds_both_containment_areas_for_either_blocked_roun
             ctx["run"],
             "repair-start",
             "--plan",
-            plan,
+            staged_repair_plan(ctx, paths=[allowed]),
             "--manifest",
             widened,
             request_id="Q-" + str(index),
@@ -5553,7 +5596,7 @@ def plan_staging_request(base, plan):
             hashlib.sha256(plan).hexdigest(),
             hashlib.sha256(goal).hexdigest(),
             head,
-            [intent_step(1, ("src",))],
+            [intent_step(number, paths) for number, paths in enumerate(declared_paths(plan), start=1)],
             (),
             "run-plan-staging",
         ),
@@ -7003,7 +7046,7 @@ def test_the_second_selection_pass_reads_the_committed_range_of_every_declared_r
 
 def refactor_pair_manifest(ctx, steps, omitted=()):
     """A refactor manifest of the shape the run request has, staged where the refactor stage reserves it."""
-    plan = refactor_plan_bytes()
+    plan = refactor_plan_bytes(paths=[tuple(step["allowedPaths"]) for step in steps])
     workspaces = [
         {
             "repo": name,
@@ -7041,7 +7084,7 @@ def test_a_refactor_step_outside_the_plan_scope_of_its_repository_is_refused_wit
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("src/x.py",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -7082,7 +7125,7 @@ def test_a_refactor_manifest_names_the_workspaces_it_runs_on(run, tmp_path):
         ctx["run"],
         "refactor-plan",
         "--plan",
-        staged_refactor_plan(ctx),
+        staged_refactor_plan(ctx, paths=[("lib",)]),
         "--manifest",
         manifest,
         request_id="F-4",
@@ -8909,4 +8952,47 @@ def test_the_empty_candidate_block_first_pass_replays_its_receipt(run, tmp_path)
     )
     assert read_bytes(os.path.join(ctx["run"], "run.json")) == sealed, (
         "T328: the empty first pass replay rewrote the run document"
+    )
+
+
+def test_a_repair_plan_whose_own_line_widens_past_the_union_is_refused_as_outside_the_area(
+    run, tmp_path
+):
+    """atelier workflow T10: a repair plan whose own line widens past the union is refused as outside the area"""
+    base = str(tmp_path)
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, (
+        "T10: the blocking review exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, (
+        "T10: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    plan = staged_repair_plan(ctx, paths=[("src", "docs/notes.md")])
+    widened = repair_manifest(run, ctx, allowed=("src", "docs/notes.md"))
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        plan,
+        "--manifest",
+        widened,
+        request_id="Q-1",
+    )
+    assert status == 1, (
+        "T10: the widened repair plan exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "TICKET_OUTSIDE_GOAL", (
+        "T10: the widened repair plan carries " + repr(receipt["code"])
+    )
+    assert "docs/notes.md" in receipt["reason"], (
+        "T10: the widened repair plan reasons " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "repair-open", (
+        "T10: the widened repair plan left the run in " + repr(document["state"])
     )
