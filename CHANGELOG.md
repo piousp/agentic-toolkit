@@ -10,6 +10,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `surviving_fragments` reads the committed head tree with a NUL-separated `git ls-tree -r -z --name-only` and judges each declared fragment through `contained_in`, so a declared non-ASCII fragment and a declared directory fragment the head tree still holds refuse the final verification with `FRAGMENT_REMAINS` while a tracked path under the declared directory survives, and T359 and T360 pin both.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: the sealed step `attempt_step` derives its documentation fragment through `step_fragment`, so the `fragment:` slot of a step line is read in one place, and T356 reads that structure off the AST of the machine module.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `attempt_records` enumerates the attempt records of a run document in one helper that `green_check_receipts` and `declared_fragments` both consume, and T357 reads that structure off the AST of the machine module.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `verify_locked` builds the guard of a refused final verification through the one `failed_verification_guard` construction its three refusing check sites call, and T358 reads that structure off the AST of the machine module.

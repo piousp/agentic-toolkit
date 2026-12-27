@@ -210,6 +210,7 @@ def open_plan(
     tests="T31",
     fragment=None,
     agent=None,
+    seeded=(),
 ):
     """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
     repo = os.path.join(base, "repo")
@@ -220,7 +221,11 @@ def open_plan(
     git(repo, "checkout", "-q", "-b", "run-branch")
     with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as handle:
         handle.write("the base of the run\n")
-    git(repo, "add", "notes.txt")
+    for path in seeded:
+        os.makedirs(os.path.join(repo, os.path.dirname(path)), exist_ok=True)
+        with open(os.path.join(repo, path), "w", encoding="utf-8") as handle:
+            handle.write("the fragment of the base commit\n")
+    git(repo, "add", "notes.txt", *seeded)
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = approved_plan(
@@ -9443,10 +9448,17 @@ def test_a_refactor_plan_of_two_disjoint_steps_seals_one_batch_attempt(run, tmp_
     )
 
 
-def fragment_review_clean(run, base, fragment=None, deleted=False):
+def fragment_review_clean(run, base, fragment=None, deleted=False, seeded=False, written=None):
     """A run at the clean review its verification follows, its one planned step declaring the fragment it writes and deletes."""
     ctx = open_plan(
-        run, base, ("python3", "-V"), ("docs",), (), [("docs",)], fragment=fragment
+        run,
+        base,
+        ("python3", "-V"),
+        ("docs",),
+        (),
+        [("docs",)],
+        fragment=fragment,
+        seeded=(fragment,) if seeded else (),
     )
     status, output, error = baseline_of(run, ctx)
     assert status == 0, (
@@ -9459,7 +9471,7 @@ def fragment_review_clean(run, base, fragment=None, deleted=False):
         "implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     staged_report(ctx, 1)
-    written = fragment or "docs/notes.md"
+    written = written or ("docs/notes.md" if seeded else (fragment or "docs/notes.md"))
     os.makedirs(os.path.join(ctx["repo"], os.path.dirname(written)), exist_ok=True)
     with open(os.path.join(ctx["repo"], written), "w", encoding="utf-8") as handle:
         handle.write("the documentation fragment of step 1\n")
@@ -9706,6 +9718,74 @@ def test_a_fragment_a_sealed_repair_step_declared_and_the_tree_still_holds_is_re
     document = document_of(ctx["run"])
     assert document["state"] == "review-clean", (
         "T339: the refused verification left " + repr(document["state"])
+    )
+
+
+def test_verify_refuses_a_declared_non_ascii_fragment_the_committed_head_tree_holds(run, tmp_path):
+    """atelier workflow T359: verify refuses a declared non-ASCII fragment the committed head tree still holds"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs/notas-caf\u00e9.md", seeded=True
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T359: the verification over a surviving non-ASCII fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T359: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["paths"] == ["docs/notas-caf\u00e9.md"], (
+        "T359: the refusal names " + repr(receipt["paths"])
+    )
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T359: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T359: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
+    )
+
+
+def test_verify_refuses_a_fragment_declared_as_a_directory_while_a_tracked_file_under_it_survives(
+    run, tmp_path
+):
+    """atelier workflow T360: verify refuses a fragment declared as a directory while a tracked file under it survives"""
+    ctx = fragment_review_clean(
+        run, str(tmp_path), fragment="docs", written="docs/notes.md"
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-2")
+    assert status == 1, (
+        "T360: the verification over a surviving directory fragment exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "FRAGMENT_REMAINS", (
+        "T360: the verification carries " + repr(receipt["code"])
+    )
+    assert receipt["paths"] == ["docs"], "T360: the refusal names " + repr(receipt["paths"])
+    entries = {entry["name"]: entry for entry in receipt["guard"]["checks"]}
+    assert entries.get("fragment-residue", {}).get("status") == "failed", (
+        "T360: the fragment residue entry is " + repr(receipt["guard"]["checks"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "review-clean" and document["verdict"] is None, (
+        "T360: the refused verification left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
     )
 
 

@@ -11470,11 +11470,17 @@ def surviving_fragments(
     head = repository_head(git)
     if isinstance(head, Failure):
         return head
-    read = git_text(git, ("ls-tree", "-r", "--name-only", head.value, "--") + tuple(fragments))
+    read = git_text(git, ("ls-tree", "-r", "-z", "--name-only", head.value, "--") + tuple(fragments))
     if isinstance(read, Failure):
         return read
-    held = {name for name in read.value.split("\n") if name}
-    return Pass(tuple(fragment for fragment in fragments if fragment in held))
+    held = tuple(name for name in read.value.split("\0") if name)
+    return Pass(
+        tuple(
+            fragment
+            for fragment in fragments
+            if any(contained_in(path, (fragment,)) for path in held)
+        )
+    )
 
 
 def command_verify(
