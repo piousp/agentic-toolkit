@@ -92,11 +92,15 @@ exactly one fenced block whose info string is `atelier-steps`, one line per step
 grammar:
 
 ```text
-N. <action> — where: <path:line> — covers: <C> — depends on: <M[,M]|none> — seam: <seam> — tests: <T1,T2|none> → verify: <check>
+N. <action> — where: <path[:line]>[, <path[:line]>…] — covers: <C> — depends on: <M[,M]|none> — seam: <seam|none> — tests: <T1,T2|none> [— fragment: <path>] [— agent: code-implementer|worker] → verify: <check>
 ```
 
-Lines are numbered `1..N` in order, `depends on:` names only earlier steps, and `seam:
-none` or `tests: none` is refused because such a step cannot be dispatched. `init`
+Lines are numbered `1..N` in order and `depends on:` names only earlier steps. A line's `where:`
+is the step's declared path list, one repository path per entry with a `:digits` suffix stripped
+and every path checked as a repository path; its optional `fragment:` is one path inside those
+declared paths, and its optional `agent:` is one of the closed set `code-implementer` or `worker`,
+`code-implementer` when the slot is absent. `seam: none` and `tests: none` are refused unless the
+step declares `agent: worker`, because no other step can be dispatched without them. `init`
 derives from that block: `number`, `action`, `dispatch`, `seam`, `covers` (the goal criterion id
 the step line declares), `dependsOn` (the DAG), `verify`, and `check` equal to the goal `check` in
 `argv`, `cwd` and `timeoutMs`, so the pull request body names the requirement each step covers

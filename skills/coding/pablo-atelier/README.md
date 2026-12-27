@@ -156,7 +156,11 @@ step, closed to `repo`, `allowedPaths` and `contextPaths`, and its `workspaces` 
 repositories the run was approved on, one row per declared repository in the shape
 [references/commands.md](references/commands.md) publishes; `number`, `action`, `dispatch`, `seam`,
 `covers`, `dependsOn` and `verify` are derived by
-`init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. The run document
+`init` from the plan's single fenced `atelier-steps` block, and `check` is the goal check. A step
+line's `where:` is its declared path list, and the paths it declares are the step's `allowedPaths`;
+its optional `agent` is one of the closed set `code-implementer` or `worker`, `code-implementer`
+when the slot is absent, and its optional `fragment` is one path inside those declared paths, while
+`seam: none` and `tests: none` are admitted only for a `worker` step. The run document
 seals `repos: [{name, dir, branch, head}]` beside the `workspaces` list in the same order. `init`
 measures each repository it is handed with `--repo DIR` repeated once per declared repository and
 refuses a `baseCommit` that is not its measured HEAD with `WORKSPACE_MISMATCH` before any artifact

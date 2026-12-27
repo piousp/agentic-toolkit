@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Changed
 
 - `docs/roadmap/parallelism.md`: the serialisation measured in cheaper-run-1 is recorded, with its cause in the goal and the levers that keep shared documents out of per-step allowed paths.
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`, `tests/checks/test_atelier_parallel_contract.py`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/refusals.md`, `skills/coding/pablo-atelier/README.md`, `CHANGELOG.md`: a plan step line declares the path list in `where:`, an optional `fragment:` inside those paths and an optional `agent:` of the closed set `code-implementer` or `worker`, `seam: none` and `tests: none` are admitted only for a worker step, and the skill documentation states the same grammar.
 
 ## 2026-12-23
 

@@ -493,6 +493,10 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
 
 PLAN_STEPS_BLOCK_INFO: str = "atelier-steps"
 
+AGENT_ROLES: Tuple[str, ...] = ("code-implementer", "worker")
+
+STEP_AGENT_DEFAULT: str = "code-implementer"
+
 PLAN_STEP_LINE = re.compile(
     r"^(?P<number>[1-9][0-9]*)\. (?P<action>.+?)"
     r" \u2014 where: (?P<where>.+?)"
@@ -500,6 +504,8 @@ PLAN_STEP_LINE = re.compile(
     r" \u2014 depends on: (?P<depends>none|[0-9]+(?:,[0-9]+)*)"
     r" \u2014 seam: (?P<seam>.+?)"
     r" \u2014 tests: (?P<tests>none|[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*)"
+    r"(?: \u2014 fragment: (?P<fragment>\S+))?"
+    r"(?: \u2014 agent: (?P<agent>\S+))?"
     r" \u2192 verify: (?P<verify>.+)$"
 )
 
@@ -512,11 +518,22 @@ class PlanStep:
     dispatch: str
     action: str
     where: str
+    paths: Tuple[str, ...]
     covers: str
     dependsOn: Tuple[int, ...]
     seam: Optional[str]
     tests: Tuple[str, ...]
+    fragment: Optional[str]
+    agent: str
     verify: str
+
+
+_STEP_PATH_LINE = re.compile(r":[0-9]+$")
+
+
+def step_declared_paths(where: str) -> Tuple[str, ...]:
+    """Return the repository paths a step line declares in its where slot."""
+    return tuple(_STEP_PATH_LINE.sub("", entry) for entry in where.split(", "))
 
 
 def _plan_step_lines(plan_text: str) -> Union[Tuple[str, ...], Failure]:
@@ -558,6 +575,17 @@ def _parse_plan_step(line: str, position: int, count: int) -> Union[PlanStep, Fa
         )
     seam = matched.group("seam")
     tests = matched.group("tests")
+    agent = matched.group("agent") or STEP_AGENT_DEFAULT
+    if agent not in AGENT_ROLES:
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " names the agent "
+            + agent
+            + ", and the closed set is "
+            + ", ".join(AGENT_ROLES),
+        )
     depends_on = _step_depends_on(matched.group("depends"))
     later = tuple(each for each in depends_on if each >= number)
     if later:
@@ -569,25 +597,58 @@ def _parse_plan_step(line: str, position: int, count: int) -> Union[PlanStep, Fa
             + ", ".join(str(each) for each in later)
             + ", which does not come before it",
         )
-    if seam == "none":
+    if seam == "none" and agent != "worker":
         return Failure(
             "TICKET_INVALID",
             "step " + str(number) + " declares seam: none and cannot be dispatched",
         )
-    if tests == "none":
+    if tests == "none" and agent != "worker":
         return Failure(
             "TICKET_INVALID",
             "step " + str(number) + " declares tests: none and cannot be dispatched",
+        )
+    paths = step_declared_paths(matched.group("where"))
+    unsafe = tuple(path for path in paths if not is_safe_repository_path(path))
+    if unsafe:
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the path "
+            + ", ".join(unsafe)
+            + ", which is not a repository path",
+        )
+    fragment = matched.group("fragment")
+    if fragment is not None and not is_safe_repository_path(fragment):
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the fragment "
+            + fragment
+            + ", which is not a repository path",
+        )
+    if fragment is not None and not _is_contained(fragment, paths):
+        return Failure(
+            "TICKET_INVALID",
+            "step "
+            + str(number)
+            + " declares the fragment "
+            + fragment
+            + " outside its declared paths",
         )
     return PlanStep(
         number=number,
         dispatch=line,
         action=matched.group("action"),
         where=matched.group("where"),
+        paths=paths,
         covers=matched.group("covers"),
         dependsOn=depends_on,
-        seam=seam,
-        tests=tuple(tests.split(",")),
+        seam=None if seam == "none" else seam,
+        tests=() if tests == "none" else tuple(tests.split(",")),
+        fragment=fragment,
+        agent=agent,
         verify=matched.group("verify"),
     )
 
