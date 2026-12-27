@@ -292,3 +292,130 @@ def test_the_skill_repair_paragraph_bounds_a_repair_step_by_the_goal_area_and_th
     assert "widens the approved step" not in paragraph, (
         "T350: the skill repair paragraph still widens the approved step"
     )
+
+
+CODE_PLANNER = ROOT / "agents" / "coding" / "code-planner" / "AGENT.md"
+CODE_PLANNER_README = ROOT / "agents" / "coding" / "code-planner" / "README.md"
+
+
+def test_code_planner_declares_in_where_every_path_a_step_touches():
+    """T351 code-planner declares in where every path a step touches: the grammar line and the where rule carry the declared path list whose paths are the step's allowedPaths."""
+    text = CODE_PLANNER.read_text(encoding="utf-8")
+    grammar = flat(para(text, "N. <action>"))
+    rules = flat(para(text, "- `action` names the behavior in"))
+    sentence = (
+        "`where:` declares every path the step touches as a comma-separated `path:line` list, and "
+        "that declared path list is the step's `allowedPaths`, which `init` refuses with "
+        "`TICKET_INVALID` when a manifest entry differs"
+    )
+    missing = [
+        f"{name}: {needle}"
+        for name, body, needles in (
+            ("grammar line", grammar, ("where: <path[:line]>[, <path[:line]>…]",)),
+            (
+                "where rule",
+                rules,
+                ("declared path", "`allowedPaths`", "`TICKET_INVALID`", sentence),
+            ),
+        )
+        for needle in needles
+        if needle not in body
+    ]
+    assert not missing, (
+        "T351: code-planner does not declare in where every path a step touches: " + repr(missing)
+    )
+
+
+def test_code_planner_keeps_independent_dag_branches_disjoint():
+    """T352 code-planner keeps independent DAG branches disjoint: the depends-on rule carries the disjoint independent steps and the shared path that forces a depends-on."""
+    rules = flat(para(CODE_PLANNER.read_text(encoding="utf-8"), "- `depends on:` names the earlier steps"))
+    sentence = (
+        "Independent steps of the DAG declare disjoint paths, so the coordinator opens them in one "
+        "attempt and dispatches them in one turn, one executor per step; a step that shares a path "
+        "with another waits for it in `depends on:`, because the batch takes disjoint steps only"
+    )
+    missing = [
+        needle
+        for needle in ("disjoint", "one attempt", "one executor per step", "shares a path", sentence)
+        if needle not in rules
+    ]
+    assert not missing, "T352: the depends-on rule does not keep independent branches disjoint: " + repr(
+        missing
+    )
+
+
+def test_code_planner_writes_step_documentation_to_declared_fragments_closed_by_a_worker_join_step():
+    """T353 code-planner writes step documentation to declared fragments closed by an agent worker join step: the slot rule carries fragment:, agent: worker and the join step that declares the fragments' paths and deletes them."""
+    rules = flat(para(CODE_PLANNER.read_text(encoding="utf-8"), "- `seam:` names the test seam"))
+    sentence = (
+        "Step documentation goes to a declared `fragment:` instead of a shared document, and the "
+        "plan closes with an `agent: worker` step that declares the fragments' paths in its own "
+        "`where:`, joins them into the repository's documents and deletes them"
+    )
+    missing = [
+        needle
+        for needle in (
+            "fragment:",
+            "agent: worker",
+            "declares the fragments' paths",
+            sentence,
+        )
+        if needle not in rules
+    ]
+    assert not missing, (
+        "T353: code-planner does not write step documentation to declared fragments closed by a "
+        "worker join step: " + repr(missing)
+    )
+
+
+def test_code_planner_groups_a_repair_plans_findings_by_area_into_few_large_steps():
+    """T354 code-planner groups a repair plan's findings by area into few large steps: the specify rules carry the grouping rule and the repair bound by the union of the sealed plan and the refactor."""
+    rules = flat(section(CODE_PLANNER.read_text(encoding="utf-8"), "## Phase 3 - Specify"))
+    sentence = (
+        "A repair plan's findings are grouped by area into few large steps: one step carries every "
+        "finding whose fix sits in the same area, and every repair step is bounded by the goal area "
+        "and the union of the sealed plan and the refactor alone, whatever number it carries"
+    )
+    missing = [
+        needle
+        for needle in (
+            "grouped by area",
+            "few large steps",
+            "the union of the sealed plan and the refactor",
+            sentence,
+        )
+        if needle not in rules
+    ]
+    assert not missing, "T354: a repair plan does not group its findings by area: " + repr(missing)
+
+
+def test_the_code_planner_readme_publishes_the_declared_paths_the_fragments_and_the_grouping():
+    """T355 the code-planner README publishes the declared paths, the fragments and the grouping: the atelier-steps block names the declared path list and the body carries fragment:, agent: worker and the grouping rule."""
+    text = CODE_PLANNER_README.read_text(encoding="utf-8")
+    block = flat(para(text, "```atelier-steps"))
+    body = flat(para(text, "That block is the declaration a run reads"))
+    whole = flat(text)
+    sentence = (
+        "Step documentation goes to a declared `fragment:` instead of a shared document, and the "
+        "plan closes with an `agent: worker` step that declares the fragments' paths, joins them "
+        "and deletes them"
+    )
+    missing = [
+        f"{name}: {needle}"
+        for name, chunk, needles in (
+            ("atelier-steps block", block, ("where: <path[:line]>[, <path[:line]>…]",)),
+            ("body", body, ("declared path", "fragment:", "agent: worker", sentence)),
+            (
+                "README",
+                whole,
+                (
+                    "grouped by area",
+                    "few large steps",
+                    "the union of the sealed plan and the refactor",
+                ),
+            ),
+        )
+        for needle in needles
+        if needle not in chunk
+    ]
+    assert not missing, "T355: the code-planner README does not publish them: " + repr(missing)
