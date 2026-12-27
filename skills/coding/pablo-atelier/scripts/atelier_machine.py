@@ -2481,7 +2481,7 @@ def attempt_step(step: Mapping[str, Any]) -> Dict[str, Any]:
         "seam": step.get("seam"),
         "covers": step.get("covers"),
         "agent": step_agent(step),
-        "fragment": step_line_slot(step, "fragment"),
+        "fragment": step_fragment(step),
         "dependsOn": list(depends) if isinstance(depends, (list, tuple)) else [],
         "verify": step.get("verify"),
         "ticket": step.get("ticket"),
@@ -11297,21 +11297,28 @@ def attempt_label(attempt: Mapping[str, Any], prefix: str) -> str:
     return prefix + str(attempt.get("kind")) + " attempt " + str(attempt.get("number"))
 
 
-def green_check_receipts(
+def attempt_records(
     document: Mapping[str, Any],
 ) -> Tuple[Tuple[str, Mapping[str, Any]], ...]:
-    """Return the attempt record each sealed tree belongs to, the oldest first, with the label it is named by."""
+    """Return every attempt record of one run document, the oldest first, with the prefix its label is named by."""
     records = document.get("sealedAttempts")
-    receipts: List[Tuple[str, Mapping[str, Any]]] = []
+    found: List[Tuple[str, Mapping[str, Any]]] = []
     if _is_record(records):
         for kind in sorted(records):
             sealed = records[kind]
             if _is_record(sealed):
-                receipts.append((attempt_label(sealed, "the "), sealed))
+                found.append(("the ", sealed))
     attempt = document.get("attempt")
     if _is_record(attempt):
-        receipts.append((attempt_label(attempt, "the open "), attempt))
-    return tuple(receipts)
+        found.append(("the open ", attempt))
+    return tuple(found)
+
+
+def green_check_receipts(
+    document: Mapping[str, Any],
+) -> Tuple[Tuple[str, Mapping[str, Any]], ...]:
+    """Return the attempt record each sealed tree belongs to, the oldest first, with the label it is named by."""
+    return tuple((attempt_label(record, prefix), record) for prefix, record in attempt_records(document))
 
 
 def attempt_commit_head(attempt: Mapping[str, Any], repository: str) -> str:
@@ -11441,11 +11448,8 @@ def declared_fragments(
     if isinstance(sealed, Failure):
         return sealed
     steps: List[Mapping[str, Any]] = [step for step in sealed.value if _is_record(step)]
-    records = document.get("sealedAttempts")
-    if _is_record(records):
-        for kind in sorted(records):
-            steps.extend(sealed_record_steps(records[kind]))
-    steps.extend(sealed_record_steps(document.get("attempt")))
+    for _, record in attempt_records(document):
+        steps.extend(sealed_record_steps(record))
     found: List[str] = []
     for step in steps:
         if repository is not None and step.get("repo") != repository:
@@ -11497,6 +11501,13 @@ def verify_admitted(document: Mapping[str, Any]) -> bool:
         and _is_record(review)
         and review.get("gate") == "blocked"
         and review.get("round") == 2
+    )
+
+
+def failed_verification_guard(name: str, detail: str) -> Mapping[str, Any]:
+    """Return the guard a refused final verification leaves behind."""
+    return guard_evidence(
+        "verification", GuardReceipt("failed", (GuardCheckEntry(name, "failed", detail),))
     )
 
 
@@ -11595,18 +11606,8 @@ def verify_locked(
                 error.code,
                 prefix + error.detail,
                 created_at,
-                guard=guard_evidence(
-                    "verification",
-                    GuardReceipt(
-                        "failed",
-                        (
-                            GuardCheckEntry(
-                                "path-policy",
-                                "failed",
-                                prefix + error.code + ": " + error.detail,
-                            ),
-                        ),
-                    ),
+                guard=failed_verification_guard(
+                    "path-policy", prefix + error.code + ": " + error.detail
                 ),
                 paths=blamed,
             )
@@ -11658,13 +11659,7 @@ def verify_locked(
                 "FRAGMENT_REMAINS",
                 prefix + detail,
                 created_at,
-                guard=guard_evidence(
-                    "verification",
-                    GuardReceipt(
-                        "failed",
-                        (GuardCheckEntry("fragment-residue", "failed", prefix + detail),),
-                    ),
-                ),
+                guard=failed_verification_guard("fragment-residue", prefix + detail),
                 paths=surviving.value,
             )
         entries.append(
@@ -11687,18 +11682,8 @@ def verify_locked(
                     checked.code,
                     prefix + checked.detail,
                     created_at,
-                    guard=guard_evidence(
-                        "verification",
-                        GuardReceipt(
-                            "failed",
-                            (
-                                GuardCheckEntry(
-                                    "ticket-check",
-                                    "failed",
-                                    prefix + checked.code + ": " + checked.detail,
-                                ),
-                            ),
-                        ),
+                    guard=failed_verification_guard(
+                        "ticket-check", prefix + checked.code + ": " + checked.detail
                     ),
                 )
             entry = checked.value

@@ -1,5 +1,6 @@
 """Cases for the workflow transitions of pablo-atelier."""
 
+import ast
 import hashlib
 import json
 import os
@@ -9705,4 +9706,110 @@ def test_a_fragment_a_sealed_repair_step_declared_and_the_tree_still_holds_is_re
     document = document_of(ctx["run"])
     assert document["state"] == "review-clean", (
         "T339: the refused verification left " + repr(document["state"])
+    )
+
+
+def test_only_step_fragment_derives_the_fragment_slot_of_a_step_line():
+    """atelier workflow T356: only step_fragment derives the fragment slot of a step line"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)]
+    callers = sorted(
+        node.name
+        for node in functions
+        if any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "step_line_slot"
+            and len(child.args) == 2
+            and isinstance(child.args[0], ast.Name)
+            and child.args[0].id == "step"
+            and isinstance(child.args[1], ast.Constant)
+            and child.args[1].value == "fragment"
+            for child in ast.walk(node)
+        )
+    )
+    assert callers == ["step_fragment"], (
+        "T356: the functions reading the fragment slot are " + repr(callers)
+    )
+
+
+def test_green_check_receipts_and_declared_fragments_share_one_attempt_enumeration():
+    """atelier workflow T357: green_check_receipts and declared_fragments share one attempt enumeration"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = {
+        node.name: node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    naming = {
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Constant) and child.value == "sealedAttempts"
+            for child in ast.walk(node)
+        )
+    }
+    readers = ("green_check_receipts", "declared_fragments")
+    for reader in readers:
+        assert reader not in naming, (
+            "T357: the reader naming the sealedAttempts key itself is " + reader
+        )
+    shared = sorted(
+        name
+        for name in naming
+        if all(
+            any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == name
+                for child in ast.walk(functions[reader])
+            )
+            for reader in readers
+        )
+    )
+    assert len(shared) == 1, (
+        "T357: the sealedAttempts enumerators both readers call are " + repr(shared)
+    )
+
+
+def test_only_failed_verification_guard_builds_a_failed_verification_receipt():
+    """atelier workflow T358: only failed_verification_guard builds a failed verification receipt"""
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = {
+        node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+    }
+    builders = sorted(
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "guard_evidence"
+            and len(child.args) == 2
+            and isinstance(child.args[0], ast.Constant)
+            and child.args[0].value == "verification"
+            and isinstance(child.args[1], ast.Call)
+            and isinstance(child.args[1].func, ast.Name)
+            and child.args[1].func.id == "GuardReceipt"
+            and len(child.args[1].args) == 2
+            and isinstance(child.args[1].args[0], ast.Constant)
+            and child.args[1].args[0].value == "failed"
+            for child in ast.walk(node)
+        )
+    )
+    assert builders == ["failed_verification_guard"], (
+        "T358: the functions building a failed verification receipt are " + repr(builders)
+    )
+    refused = sorted(
+        child.args[0].value
+        for child in ast.walk(functions["verify_locked"])
+        if isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Name)
+        and child.func.id == "failed_verification_guard"
+        and child.args
+        and isinstance(child.args[0], ast.Constant)
+        and isinstance(child.args[0].value, str)
+    )
+    assert refused == ["fragment-residue", "path-policy", "ticket-check"], (
+        "T358: the checks verify_locked refuses through the guard are " + repr(refused)
     )
