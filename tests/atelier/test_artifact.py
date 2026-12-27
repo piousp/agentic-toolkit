@@ -1,6 +1,5 @@
 """Cases for the published artifact of pablo-atelier."""
 
-import argparse
 import glob
 import hashlib
 import importlib
@@ -11,7 +10,7 @@ import shutil
 import subprocess
 import sys
 
-from atelier.helpers import FIXTURES, SCRIPTS, script, staged_plan
+from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
 from support.paths import ROOT
 
@@ -22,8 +21,8 @@ INDEX_ROW = "[`pablo-atelier`](./coding/pablo-atelier/SKILL.md)"
 DATED = "## 2026-12-15"
 ARTIFACT = "`skills/coding/pablo-atelier/"
 CHANGELOG_ENTRY = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
-REPAIR = "### 9. Repair"
-REVIEW_HEADING = "### 8. Review"
+REPAIR = "### 10. Repair and the direct fix"
+REVIEW_HEADING = "### 9. Review"
 REPAIR_START_ROW = "| `M repair-start"
 CATALOG_SKILLS = ("pablo-atelier", "pablo-refactor")
 CHANGELOG_SELF = "CHANGELOG.md"
@@ -34,7 +33,6 @@ REFACTOR_NEEDLES = (
     "refactor-plan",
     "staging/fix/manifest.json",
     "ATELIER_DECISION_THRESHOLD_REFACTOR",
-    "## Findings",
     "the direct fix",
 )
 RETIRED_PROHIBITIONS = (
@@ -52,6 +50,28 @@ MULTI_REPO_DOCUMENTS = (
     "references/commands.md",
     "references/refusals.md",
 )
+# The one home of every multi-repository rule of the runbook, and the documents that link it.
+MULTI_REPO_HOMES = (
+    ("the workspaces list", ("`workspaces`", "baseCommit"), "references/commands.md"),
+    ("the step's repository", ("`repo`", "allowedPaths"), "references/commands.md"),
+    ("the per-repository guard", ("guard", "each repository"), "references/sequence.md"),
+    ("the per-repository commit", ("commit", "registered branch"), "references/sequence.md"),
+    (
+        "the per-repository verify",
+        ("verify", "every declared repository"),
+        "references/sequence.md",
+    ),
+    ("the per-repository refactor", ("refactor", "ranges"), "references/sequence.md"),
+    ("the per-repository review", ("review", "targets"), "references/sequence.md"),
+)
+MULTI_REPO_HOME_LINKS = (
+    (
+        "references/commands.md",
+        ("SKILL.md", "README.md", "references/refusals.md", "references/sequence.md"),
+    ),
+    ("references/sequence.md", ("SKILL.md", "README.md", "references/refusals.md")),
+)
+MULTI_REPO_OPERATION_NEEDLES = ("`M pr-body`", "`review-record`", "`sole_repository`", "`STORE_INCONSISTENT`")
 MULTI_REPO_RULES = (
     ("the workspaces list", ("`workspaces`", "baseCommit")),
     ("the step's repository", ("`repo`", "allowedPaths")),
@@ -74,7 +94,6 @@ MULTI_REPO_FLAGS = (
     ("step-close", ("--step N",)),
     ("review-record", ("--work DIR", "[--work DIR ...]")),
 )
-UNDOCUMENTED = "t60-synthetic-command"
 COMMAND_ROW = re.compile(r"`M\s+([a-z][a-z0-9-]*)")
 MODEL_VALUE = "atelier-synthetic-primary-model-value"
 SECOND_VALUE = "atelier-synthetic-second-pass-budget"
@@ -348,17 +367,55 @@ def repair_section(text):
     return section(text, REPAIR)
 
 
-def refactor_contract_problems(skill_text, reference_texts):
+def guard_union_problems(sequence_text, runbook_text, guide_text):
+    """One line per way the guard union rule loses its home in the sequence or a link to it."""
+    problems = []
+    if GUARD_UNION_RULE not in flat(sequence_text):
+        problems.append(
+            "references/sequence.md does not state the rule the guard measures an attempt by"
+        )
+    for name, text in (("SKILL.md", runbook_text), ("README.md", guide_text)):
+        if rule_home_link(name, "references/sequence.md") not in flat(text):
+            problems.append(name + " links no references/sequence.md for the guard rule")
+    return problems
+
+
+def repair_refusal_problems(sequence_text, commands_text):
+    """One line per way the repair section or the repair-start row breaks the widening refusal."""
+    problems = []
+    if REPAIR not in sequence_text:
+        return ["references/sequence.md carries no " + REPAIR + " section"]
+    body = repair_section(sequence_text)
+    if "widen" not in body:
+        problems.append("the repair section states no widening refusal")
+    else:
+        at = body.index("widen")
+        clause = body[at:body.index(".", at)]
+        if "TICKET_OUTSIDE_GOAL" not in clause:
+            problems.append("the widening clause names no TICKET_OUTSIDE_GOAL: " + clause)
+        if "TICKET_INVALID" in clause:
+            problems.append("the widening clause names TICKET_INVALID: " + clause)
+    rows = command_rows(commands_text)
+    if len(rows) != 1:
+        problems.append(
+            "references/commands.md carries " + str(len(rows)) + " repair-start command rows"
+        )
+    elif "resolvedFindings" not in rows[0]:
+        problems.append("the repair-start row names no resolvedFindings: " + rows[0])
+    return problems
+
+
+def refactor_contract_problems(skill_text, sequence_text, reference_texts):
     """One line per way the runbook and its references fail to publish the refactor stage and the two passes."""
     problems = []
-    body = flat(" ".join([skill_text] + list(reference_texts)))
+    body = flat(" ".join([skill_text, sequence_text] + list(reference_texts)))
     for needle in REFACTOR_NEEDLES:
         if flat(needle) not in body:
             problems.append("the runbook does not publish " + repr(needle))
     for retired in RETIRED_PROHIBITIONS:
         if retired in body:
             problems.append("the runbook still states " + repr(retired))
-    review = section(skill_text, REVIEW_HEADING)
+    review = section(sequence_text, REVIEW_HEADING)
     if "refactor stage" not in review:
         problems.append("the review section does not name the refactor stage it waits for")
     if "two passes" not in review:
@@ -432,22 +489,183 @@ SINGLE_RULE_HOMES = (
         "the operation vocabulary refused over several repositories",
         "`sole_repository`",
         "references/refusals.md",
-        ("SKILL.md", "README.md", "references/commands.md", "references/sequence.md"),
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/sequence.md",
+        ),
     ),
     (
         "the shape of a workspaces entry",
         "`{repo, branch, baseCommit}`",
         "references/commands.md",
-        ("SKILL.md", "README.md", "references/sequence.md"),
+        (
+            "SKILL.md",
+            "README.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
     ),
     (
         "a committed step of several repositories",
         "counts as committed only when every repository its paths name carries",
         "references/sequence.md",
-        ("SKILL.md", "README.md"),
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+        ),
+    ),
+    (
+        "the three run authority labels",
+        "**Approved run:**",
+        "SKILL.md",
+        (
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
+    ),
+    (
+        "the one table of commands",
+        "| Command | Kind | What it does |",
+        "references/commands.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
+    ),
+    (
+        "the table of sealed staging paths",
+        "| Artifact | Sealed path |",
+        "references/sequence.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+        ),
+    ),
+    (
+        "the table of actions by refusal code",
+        "| Code | Action |",
+        "references/refusals.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/sequence.md",
+        ),
+    ),
+    (
+        "the vote aggregation of the decision seat",
+        "two `allow` votes authorize even when both stay under it",
+        "references/decision-seat.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/operations.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
+    ),
+    (
+        "the guard of each operation kind",
+        "## Guards per kind",
+        "references/operations.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/configuration.md",
+            "references/decision-seat.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
+    ),
+    (
+        "the names of the decision environment",
+        "ATELIER_DECISION_THRESHOLD_PLAN",
+        "references/configuration.md",
+        (
+            "SKILL.md",
+            "README.md",
+            "references/commands.md",
+            "references/decision-seat.md",
+            "references/operations.md",
+            "references/refusals.md",
+            "references/sequence.md",
+        ),
     ),
 )
 OPERATION_VOCABULARY_RULE = "the operation vocabulary refused over several repositories"
+
+
+def multi_repository_home_problems(documents):
+    """One line per way a multi-repository rule leaves its home, a link to it is lost or a retired phrase returns."""
+    problems = []
+    for rule, needles, home in MULTI_REPO_HOMES:
+        missing = [needle for needle in needles if needle not in flat(documents[home])]
+        if missing:
+            problems.append(home + " does not state " + rule + ": missing " + repr(missing))
+    for home, linked in MULTI_REPO_HOME_LINKS:
+        for name in linked:
+            if rule_home_link(name, home) not in flat(documents[name]):
+                problems.append(name + " links no " + home)
+    for name, text in sorted(documents.items()):
+        body = flat(text)
+        for retired in MULTI_REPO_RETIRED:
+            if retired in body:
+                problems.append(name + " still states " + repr(retired))
+    return problems
+
+
+def refusal_sentence(text):
+    """The sentence of a document that refuses every operation of a run of several repositories, or an empty string."""
+    for part in sentences(text):
+        if operation_vocabulary_sentence(part):
+            return part
+    return ""
+
+
+def multi_repository_refusal_problems(text):
+    """One line per name the refusal sentence of several repositories misses."""
+    sentence = refusal_sentence(text)
+    if not sentence:
+        return ["the refusal sentence of several repositories is absent"]
+    return [
+        "the refusal sentence of several repositories misses " + needle
+        for needle in MULTI_REPO_OPERATION_NEEDLES
+        if needle not in sentence
+    ]
 
 
 def rule_row(rule):
@@ -473,6 +691,14 @@ def rule_home_link(name, home):
     return "](" + os.path.relpath(home, os.path.dirname(name) or ".") + ")"
 
 
+def rule_home_link_forms(name, home):
+    """The markdown link targets a document at `name` writes to reach the rule document `home`."""
+    forms = [rule_home_link(name, home)]
+    if os.path.dirname(name) == os.path.dirname(home):
+        forms.append("](" + os.path.join(".", home).replace(os.sep, "/") + ")")
+    return tuple(forms)
+
+
 def single_rule_home_problems(documents):
     """One line per way a script-imposed rule loses its one home among the skill documents."""
     problems = []
@@ -482,8 +708,12 @@ def single_rule_home_problems(documents):
             problems.append(
                 rule + " is stated in " + repr(houses) + " instead of only " + repr(home)
             )
+        unlinked = sorted(name for name in documents if name != home and name not in linked)
+        if unlinked:
+            problems.append(rule + " requires no link from " + repr(unlinked))
         for name in linked:
-            if rule_home_link(name, home) not in flat(documents[name]):
+            forms = rule_home_link_forms(name, home)
+            if not any(form in flat(documents[name]) for form in forms):
                 problems.append(name + " links no " + home + " for " + rule)
     return problems
 
@@ -493,6 +723,8 @@ def operation_vocabulary_home_problems(documents):
     _, _, home, linked = rule_row(OPERATION_VOCABULARY_RULE)
     problems = operation_vocabulary_problems({home: documents[home]})
     for name in linked:
+        if name not in documents:
+            continue
         for part in sentences(documents[name]):
             if operation_vocabulary_sentence(part):
                 problems.append(
@@ -558,63 +790,6 @@ def frontmatter_model(path):
         if line.startswith("model:"):
             return True
     return False
-
-
-def commands_section(text):
-    """The lines under the Commands heading of the skill, or an empty list without that heading."""
-    lines = text.split("\n")
-    if "## Commands" not in lines:
-        return []
-    start = lines.index("## Commands")
-    section = []
-    for line in lines[start + 1:]:
-        if line.startswith("## "):
-            break
-        section.append(line)
-    return section
-
-
-def documented_commands(text):
-    """The subcommands the Commands table of the skill documents."""
-    commands = []
-    for line in commands_section(text):
-        columns = line.split("|")
-        if line.startswith("|") and len(columns) > 2:
-            found = COMMAND_ROW.search(columns[1])
-            if found:
-                commands.append(found.group(1))
-    return commands
-
-
-def parser_commands(module):
-    """The subcommands the parser of `module` registers."""
-    for action in module.build_parser()._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return list(action.choices)
-    return []
-
-
-def repeated(names):
-    """The names that appear more than once, sorted."""
-    return sorted({name for name in names if names.count(name) > 1})
-
-
-def compare(documented, accepted):
-    """One line per difference between the documented and the accepted subcommands."""
-    problems = []
-    if not documented:
-        problems.append("the Commands table documents no subcommand")
-    if not accepted:
-        problems.append("the parser registers no subcommand")
-    if repeated(documented):
-        problems.append("the Commands table repeats " + repr(repeated(documented)))
-    if repeated(accepted):
-        problems.append("the parser registers " + repr(repeated(accepted)) + " twice")
-    for name in sorted(set(documented) - set(accepted)):
-        problems.append("the Commands table documents and the parser refuses " + repr(name))
-    for name in sorted(set(accepted) - set(documented)):
-        problems.append("the parser accepts and the Commands table does not document " + repr(name))
-    return problems
 
 
 ONE_RUN_CHAIN = "task → `goal.md` → `plan-dispatch` → coverage → run → draft PR"
@@ -761,18 +936,15 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "## Never",
         "HUMAN_APPROVAL_REQUIRED",
         "**Approved run:**",
-        "**Corrida aprobada:**",
         "**Irreversible operations in a run:**",
-        "**Operaciones irreversibles en corrida:**",
         "**Run staging writes:**",
-        "**Escrituras de staging en corrida:**",
         "code-implementer",
         "mode: tdd",
         "seam confirmed:",
         "code-planner",
         "analyst",
         "code-review",
-        "status --json",
+        "status [--json]",
         "init",
         "baseline",
         "plan-decide",
@@ -791,22 +963,14 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "operation-decide",
         "operation-execute",
         "decision-analyst",
-        "decision-human",
         "SYSTEMONE_BASE_URL",
         "SYSTEMONE_API_KEY",
         "SYSTEMONE_MODEL",
-        "ATELIER_DECISION_THRESHOLD",
         "ATELIER_DECISION_THRESHOLD_REFACTOR",
         "ATELIER_DECISION_STATE_BYTES",
         "ATELIER_DECISION_STATE_BYTES_SECOND",
         "ATELIER_DECISION_TIMEOUT_SECONDS",
-        "so a run that declares plan questions or an operation still needs them before the",
-        "the steps and the criteria 8 KiB each, the findings 4 KiB and the verdict 1 KiB",
-        "## Findings",
-        "## What this change does",
-        "## Success criteria",
-        "ANALYST_ROUND_PENDING",
-        "and never a byte of its two streams",
+        "the three names of the account carry no default",
         "config.json",
         "DECISION_PENDING",
         "CONFIRMATION_DENIED",
@@ -816,7 +980,6 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "RUN_COMPLETED",
         "REVIEW_BLOCKED",
         "INVALID_TRANSITION",
-        "needsHuman",
     )
     # A needle is a phrase of the runbook, not a byte sequence of one of its lines: both sides are read
     # with their runs of whitespace collapsed, so a re-wrap of a sentence keeps the case green while a
@@ -849,7 +1012,6 @@ def test_the_skill_declares_its_dependencies_and_its_contracts_without_another_r
         "references/commands.md",
         "references/decision-seat.md",
         "references/operations.md",
-        "references/pr-body.md",
         "references/refusals.md",
         "references/sequence.md",
         "scripts/atelier_decision.py",
@@ -892,9 +1054,7 @@ def test_the_generated_catalog_and_the_dated_changelog_describe_the_artifact():
 
 def test_the_runbook_states_one_run_is_one_approved_plan_and_the_goal_gate():
     """atelier artifact T193: the runbook states one run is one approved plan and the goal gate"""
-    problems = []
-    for name, text in runbook_documents().items():
-        problems += plan_unit_problems(name, text)
+    problems = plan_unit_problems("SKILL.md", text_of(os.path.join(str(SKILL), "SKILL.md")))
     assert not problems, "\n".join("T193: " + problem for problem in problems)
 
     mutants = (
@@ -909,11 +1069,12 @@ def test_the_runbook_states_one_run_is_one_approved_plan_and_the_goal_gate():
 def test_the_runbook_consumes_the_planner_options_as_given():
     """atelier artifact T194: the runbook consumes the planner options as given"""
     problems = []
-    for name, text in runbook_documents().items():
-        if "O<n>" not in text:
-            problems.append(name + " does not name the O<n> options a plan carries")
-        if "asks nothing about" not in text:
-            problems.append(name + " does not state that the run asks nothing about them")
+    name = "SKILL.md"
+    text = text_of(os.path.join(str(SKILL), name))
+    if "O<n>" not in text:
+        problems.append(name + " does not name the O<n> options a plan carries")
+    if "asks nothing about" not in text:
+        problems.append(name + " does not state that the run asks nothing about them")
     planner = flat(
         text_of(os.path.join(str(ROOT), "agents", "coding", "code-planner", "README.md"))
     )
@@ -934,8 +1095,8 @@ def command_cells(text):
     return cells
 
 
-def contract_problems(name, text):
-    """One line per way the document at `name` fails to describe the sealed contract."""
+def command_problems(name, text):
+    """One line per way the command table of the document at `name` fails to describe the sealed contract."""
     problems = []
     cells = command_cells(text)
     documented = (
@@ -945,62 +1106,128 @@ def contract_problems(name, text):
             "the coverage scope of the analyst",
             any("decision-analyst" in c and "coverage" in c for c in cells),
         ),
-        ("the coverage scope a person signs", any("decision-human" in c and "coverage" in c for c in cells)),
-        ("the goal file", "goal.md" in flat(text)),
-        ("the sealed goal hash", "goalSha256" in flat(text).replace("`", "")),
     )
     for what, present in documented:
         if not present:
             problems.append(name + " does not document " + what)
-    replaced = ("approval mark", "approval field", "schemaVersion` exactly `1")
-    for gone in replaced:
-        if gone in flat(text):
-            problems.append(name + " still describes " + repr(gone))
+    if any("decision-human" in c for c in cells):
+        problems.append(name + " still documents the retired decision-human row")
+    problems += retired_contract_problems(name, text)
+    return problems
+
+
+REPLACED_CONTRACT = ("approval mark", "approval field", "schemaVersion` exactly `1")
+
+
+def retired_contract_problems(name, text):
+    """One line per replaced phrase of the old contract the document still describes."""
+    body = flat(text)
+    return [name + " still describes " + repr(gone) for gone in REPLACED_CONTRACT if gone in body]
+
+
+def goal_contract_problems(name, text):
+    """One line per goal needle the document fails to carry."""
+    problems = []
+    body = flat(text)
+    if "goal.md" not in body:
+        problems.append(name + " does not document the goal file")
+    if "goalSha256" not in body.replace("`", ""):
+        problems.append(name + " does not document the sealed goal hash")
     return problems
 
 
 def test_the_published_artifacts_describe_only_the_new_contract():
-    """atelier artifact T195: the published artifacts describe only the new contract"""
-    problems = []
-    for name in ("SKILL.md", "README.md"):
-        problems += contract_problems(name, text_of(os.path.join(str(SKILL), name)))
+    """atelier artifact T195: the command table and the runbook describe only the new contract"""
+    commands_text = text_of(os.path.join(str(SKILL), "references", "commands.md"))
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = command_problems("references/commands.md", commands_text)
+    problems += goal_contract_problems("references/commands.md", commands_text)
+    problems += retired_contract_problems("references/commands.md", commands_text)
+    problems += retired_contract_problems("SKILL.md", skill_text)
+    if "goal.md" not in flat(skill_text):
+        problems.append("SKILL.md does not document the goal file")
     assert not problems, "\n".join("T195: " + problem for problem in problems)
 
-    mutant = (
-        "One run is one approved plan. It reads `goal.md`, and the manifest carries "
-        "`schemaVersion` exactly `1` with an approval mark beside the plan hash."
+    mutants = (
+        (
+            "the init row without the goal file flag",
+            command_problems(
+                "references/commands.md", commands_text.replace("--goal FILE", "--goal ARG")
+            ),
+        ),
+        (
+            "the retired decision-human row restored",
+            command_problems(
+                "references/commands.md",
+                commands_text
+                + "\n| `M decision-human --scope coverage` | writer | ask a person |\n",
+            ),
+        ),
+        (
+            "the analyst row without the coverage scope",
+            command_problems(
+                "references/commands.md",
+                commands_text.replace(
+                    "decision-analyst --scope plan\\|operation\\|coverage\\|refactor",
+                    "decision-analyst --scope plan",
+                ),
+            ),
+        ),
+        (
+            "the replaced contract described",
+            retired_contract_problems(
+                "a-mutant",
+                "One run is one approved plan. It reads `goal.md`, and the manifest carries "
+                "`schemaVersion` exactly `1` with an approval mark beside the plan hash.",
+            ),
+        ),
     )
-    assert contract_problems("a-mutant", mutant), "T195: the check stays green on the replaced contract"
+    for label, found in mutants:
+        assert found, "T195: the check stays green with " + label
 
 
 def test_the_runbook_publishes_the_refactor_stage_and_the_two_pass_review():
-    """atelier artifact T298: the runbook publishes the refactor stage and the two-pass review"""
+    """atelier artifact T298: the sequence publishes the refactor stage and the review in two passes"""
     skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    sequence_text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
     reference_texts = [
         text_of(path) for path in sorted(glob.glob(os.path.join(str(SKILL), "references", "*.md")))
     ]
-    problems = refactor_contract_problems(skill_text, reference_texts)
+    problems = refactor_contract_problems(skill_text, sequence_text, reference_texts)
     assert not problems, "\n".join("T298: " + problem for problem in problems)
 
     mutants = (
         (
             "the refactor-selection command removed",
             skill_text.replace("refactor-decide", "decide"),
+            sequence_text.replace("refactor-decide", "decide"),
             [text.replace("refactor-decide", "decide") for text in reference_texts],
         ),
         (
             "the retired prohibition restored",
             skill_text + "\n[DO NOT] open a refactor lane.\n",
+            sequence_text,
             reference_texts,
         ),
         (
             "the review section without the refactor stage",
-            skill_text.replace("refactor stage", "stage"),
+            skill_text,
+            sequence_text.replace("refactor stage", "stage"),
+            reference_texts,
+        ),
+        (
+            "the review section without the two passes",
+            skill_text,
+            sequence_text.replace("in at most two passes", "once"),
             reference_texts,
         ),
     )
-    for label, mutated_skill, mutated_references in mutants:
-        assert refactor_contract_problems(mutated_skill, mutated_references), (
+    original = (skill_text, sequence_text, tuple(reference_texts))
+    for label, mutated_skill, mutated_sequence, mutated_references in mutants:
+        assert (mutated_skill, mutated_sequence, tuple(mutated_references)) != original, (
+            "T298: the mutant " + label + " changes nothing"
+        )
+        assert refactor_contract_problems(mutated_skill, mutated_sequence, mutated_references), (
             "T298: the check stays green with " + label
         )
 
@@ -1040,19 +1267,21 @@ def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contra
 
 
 def test_the_runbook_states_the_multi_repository_contract_of_a_run():
-    """atelier artifact T30: the runbook states the multi-repository contract of a run"""
+    """atelier artifact T30: each multi-repository rule lives in its one home and the other documents link it"""
     documents = {
         name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
     }
-    problems = multi_repository_problems(documents)
+    problems = multi_repository_home_problems(documents)
     assert not problems, "\n".join("T30: " + problem for problem in problems)
 
     skill_text = documents["SKILL.md"]
     commands_text = documents["references/commands.md"]
+    sequence_text = documents["references/sequence.md"]
+    refusals_text = documents["references/refusals.md"]
     mutants = (
         (
-            "the contract absent",
-            {**documents, "SKILL.md": "One run is one approved plan."},
+            "the workspaces rule absent from its home",
+            {**documents, "references/commands.md": commands_text.replace("`workspaces`", "the repositories")},
         ),
         (
             "the retired single-repository phrase restored",
@@ -1060,11 +1289,16 @@ def test_the_runbook_states_the_multi_repository_contract_of_a_run():
         ),
         (
             "the per-repository refactor needle removed",
-            {**documents, "references/commands.md": commands_text.replace("ranges", "rows")},
+            {**documents, "references/sequence.md": sequence_text.replace("ranges", "rows")},
+        ),
+        (
+            "the link to the commit rule home removed",
+            {**documents, "references/refusals.md": refusals_text.replace("](sequence.md)", "")},
         ),
     )
     for label, mutated in mutants:
-        assert multi_repository_problems(mutated), "T30: the check stays green with " + label
+        assert mutated != documents, "T30: the mutant " + label + " changes nothing"
+        assert multi_repository_home_problems(mutated), "T30: the check stays green with " + label
 
 
 def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_resolves_through_sole_repository():
@@ -1073,6 +1307,7 @@ def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_res
         name: text_of(os.path.join(str(SKILL), name)) for name in MULTI_REPO_DOCUMENTS
     }
     problems = operation_vocabulary_home_problems(documents)
+    problems += multi_repository_refusal_problems(documents["references/refusals.md"])
     assert not problems, "\n".join("T12: " + problem for problem in problems)
 
     commands_text = documents["references/commands.md"]
@@ -1098,10 +1333,19 @@ def test_the_runbook_states_every_operation_of_a_run_of_several_repositories_res
                 ),
             },
         ),
+        (
+            "the review record dropped from the refusal sentence",
+            {
+                **documents,
+                "references/refusals.md": refusals_text.replace("`review-record`", "`review`"),
+            },
+        ),
     )
     for label, mutated in mutants:
         assert mutated != documents, "T12: the mutant " + label + " changes nothing"
-        assert operation_vocabulary_home_problems(mutated), "T12: the check stays green with " + label
+        found = operation_vocabulary_home_problems(mutated)
+        found += multi_repository_refusal_problems(mutated["references/refusals.md"])
+        assert found, "T12: the check stays green with " + label
 
 
 def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
@@ -1111,7 +1355,9 @@ def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
     assert not problems, "\n".join("T27: " + problem for problem in problems)
 
     readme_text = documents["README.md"]
+    commands_text = documents["references/commands.md"]
     sequence_text = documents["references/sequence.md"]
+    configuration_text = documents["references/configuration.md"]
     mutants = (
         (
             "the operation vocabulary repeated in a second document",
@@ -1143,6 +1389,33 @@ def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
             "the link to the rule home removed from the guide",
             {**documents, "README.md": readme_text.replace("](references/refusals.md)", "")},
         ),
+        (
+            "an authority label repeated in the guide",
+            {**documents, "README.md": readme_text + "\n**Approved run:** the skill declares it.\n"},
+        ),
+        (
+            "the link to the decision seat removed from the sequence",
+            {**documents, "references/sequence.md": sequence_text.replace("](decision-seat.md)", "")},
+        ),
+        (
+            "the link to the skill home removed from the guide",
+            {**documents, "README.md": readme_text.replace("](./SKILL.md)", "")},
+        ),
+        (
+            "the link to the skill home removed from the sequence",
+            {**documents, "references/sequence.md": sequence_text.replace("](../SKILL.md)", "")},
+        ),
+        (
+            "the link to the operations removed from the command reference",
+            {**documents, "references/commands.md": commands_text.replace("](operations.md)", "")},
+        ),
+        (
+            "the link to the command reference removed from the configuration",
+            {
+                **documents,
+                "references/configuration.md": configuration_text.replace("](commands.md)", ""),
+            },
+        ),
     )
     for label, mutated in mutants:
         assert mutated != documents, "T27: the mutant " + label + " changes nothing"
@@ -1150,86 +1423,97 @@ def test_each_script_imposed_rule_has_one_home_among_the_skill_documents():
 
 
 def test_the_command_rows_name_the_multi_repository_flags():
-    """atelier artifact T31: the command rows name the multi-repository flags"""
-    documents = {
-        name: text_of(os.path.join(str(SKILL), name))
-        for name in ("SKILL.md", "references/commands.md")
-    }
-    problems = []
-    for name, text in sorted(documents.items()):
-        problems += multi_repository_flag_problems(name, text)
+    """atelier artifact T31: the command rows of references/commands.md name the multi-repository flags"""
+    name = "references/commands.md"
+    commands_text = text_of(os.path.join(str(SKILL), name))
+    problems = multi_repository_flag_problems(name, commands_text)
     assert not problems, "\n".join("T31: " + problem for problem in problems)
 
-    skill_text = documents["SKILL.md"]
-    commands_text = documents["references/commands.md"]
     mutants = (
         (
             "the repeated init flag removed",
-            {
-                "SKILL.md": skill_text.replace("[--repo DIR ...]", "--repo DIR"),
-                "references/commands.md": commands_text,
-            },
-        ),
-        (
-            "the close step flag removed in the reference",
-            {
-                "SKILL.md": skill_text,
-                "references/commands.md": commands_text.replace("--step N", "STEP"),
-            },
-        ),
-        (
-            "the repeated review work flag removed",
-            {
-                "SKILL.md": skill_text.replace("[--work DIR ...]", ""),
-                "references/commands.md": commands_text,
-            },
+            commands_text.replace("[--repo DIR ...]", "--repo DIR"),
         ),
         (
             "the close step flag removed",
-            {
-                "SKILL.md": skill_text.replace("M step-close [--step N]", "M step-close"),
-                "references/commands.md": commands_text,
-            },
+            commands_text.replace("--step N", "STEP"),
+        ),
+        (
+            "the repeated review work flag removed",
+            commands_text.replace("[--work DIR ...]", ""),
+        ),
+        (
+            "the close step flag removed from its row",
+            commands_text.replace("M step-close [--step N]", "M step-close"),
         ),
     )
     for label, mutated in mutants:
-        found = []
-        for name, text in sorted(mutated.items()):
-            found += multi_repository_flag_problems(name, text)
+        assert mutated != commands_text, "T31: the mutant " + label + " changes nothing"
+        found = multi_repository_flag_problems(name, mutated)
         assert found, "T31: the check stays green with " + label
 
 
 def test_the_runbook_states_the_guard_measures_the_attempt_against_the_union_of_its_sealed_steps():
-    """atelier artifact T263: the runbook states the guard measures the attempt against the union of its sealed steps"""
-    problems = []
-    for name, text in runbook_documents().items():
-        if GUARD_UNION_RULE not in text:
-            problems.append(name + " does not state the rule the guard measures an attempt by")
+    """atelier artifact T263: the sequence states the guard measures the attempt against the union of its sealed steps and the other documents link it"""
+    sequence = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    guide = text_of(os.path.join(str(SKILL), "README.md"))
+    runbook = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = guard_union_problems(sequence, runbook, guide)
     assert not problems, "\n".join("T263: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the rule absent from the sequence",
+            (sequence.replace(GUARD_UNION_RULE, "the paths of the attempt"), runbook, guide),
+        ),
+        (
+            "the link removed from the runbook",
+            (sequence, runbook.replace("](references/sequence.md)", ""), guide),
+        ),
+        (
+            "the link removed from the guide",
+            (sequence, runbook, guide.replace("](references/sequence.md)", "")),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != (sequence, runbook, guide), "T263: the mutant " + label + " changes nothing"
+        assert guard_union_problems(*mutated), "T263: the check stays green with " + label
 
 
 def test_the_runbook_pairs_the_widening_refusal_with_ticket_outside_goal_and_both_rows_name_resolved_findings():
-    """atelier artifact T140: the runbook pairs the widening refusal with TICKET_OUTSIDE_GOAL and both repair-start rows name resolvedFindings"""
-    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
-    readme_text = text_of(os.path.join(str(SKILL), "README.md"))
+    """atelier artifact T140: the repair section of the sequence pairs the widening refusal with TICKET_OUTSIDE_GOAL and the repair-start row of the command table names resolvedFindings"""
+    sequence_text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    commands_text = text_of(os.path.join(str(SKILL), "references", "commands.md"))
+    problems = repair_refusal_problems(sequence_text, commands_text)
+    assert not problems, "\n".join("T140: " + problem for problem in problems)
 
-    assert REPAIR in skill_text, "T140: the runbook carries no " + REPAIR + " section"
-    section = repair_section(skill_text)
-    assert "widen" in section, "T140: the repair step states no widening refusal"
-    at = section.index("widen")
-    clause = section[at:section.index(".", at)]
-    assert "TICKET_OUTSIDE_GOAL" in clause, (
-        "T140: the widening clause names no TICKET_OUTSIDE_GOAL: " + clause
+    mutants = (
+        (
+            "the widening clause naming TICKET_INVALID",
+            (
+                sequence_text.replace(
+                    "refused with `TICKET_OUTSIDE_GOAL` and the paths that left it",
+                    "refused with `TICKET_INVALID` and the paths that left it",
+                ),
+                commands_text,
+            ),
+        ),
+        (
+            "the repair-start row without resolvedFindings",
+            (sequence_text, commands_text.replace("`resolvedFindings`", "the findings")),
+        ),
+        (
+            "a second repair-start row",
+            (
+                sequence_text,
+                commands_text
+                + "\n| `M repair-start --plan FILE` | writer | a second repair-start row |\n",
+            ),
+        ),
     )
-    assert "TICKET_INVALID" not in clause, "T140: the widening clause names TICKET_INVALID: " + clause
-    for name, text in (("SKILL.md", skill_text), ("README.md", readme_text)):
-        rows = command_rows(text)
-        assert len(rows) == 1, (
-            "T140: " + name + " carries " + str(len(rows)) + " repair-start command rows"
-        )
-        assert "resolvedFindings" in rows[0], (
-            "T140: the repair-start row of " + name + " names no resolvedFindings: " + rows[0]
-        )
+    for label, mutated in mutants:
+        assert mutated != (sequence_text, commands_text), "T140: the mutant " + label + " changes nothing"
+        assert repair_refusal_problems(*mutated), "T140: the check stays green with " + label
 
 
 def test_no_configured_provider_or_model_identity_enters_a_versioned_file(tmp_path):
@@ -1296,21 +1580,6 @@ def test_no_configured_provider_or_model_identity_enters_a_versioned_file(tmp_pa
     assert "not recorded" not in golden_body, (
         "T59: the versioned golden names a decision of the seat: " + repr(golden_body)
     )
-
-
-def test_the_documented_subcommands_are_exactly_the_parser_subcommands():
-    """atelier artifact T60: the documented subcommands are exactly the parser subcommands"""
-    documented = documented_commands(text_of(os.path.join(str(SKILL), "SKILL.md")))
-    accepted = parser_commands(script("atelier_machine"))
-    problems = compare(documented, accepted)
-    assert not problems, "\n".join("T60: " + problem for problem in problems)
-
-    mutants = (
-        ("one documented command removed", documented[1:], accepted),
-        ("one undocumented subcommand added", documented, accepted + [UNDOCUMENTED]),
-    )
-    for label, left, right in mutants:
-        assert compare(left, right), "T60: the comparison stays green with " + label
 
 
 def test_init_freezes_the_default_configuration_when_only_the_account_variables_are_set(
@@ -1863,18 +2132,14 @@ HARNESS_GENERAL_RULES = {
 }
 RUN_AUTHORITY_LABELS = (
     "**Approved run:**",
-    "**Corrida aprobada:**",
     "**Irreversible operations in a run:**",
-    "**Operaciones irreversibles en corrida:**",
     "**Run staging writes:**",
-    "**Escrituras de staging en corrida:**",
 )
 RUNBOOK_REFERENCES = (
     "references/commands.md",
     "references/configuration.md",
     "references/decision-seat.md",
     "references/operations.md",
-    "references/pr-body.md",
     "references/refusals.md",
     "references/sequence.md",
 )
@@ -1946,7 +2211,7 @@ def test_every_runbook_document_that_names_the_coordinator_names_the_atelier_mas
     documents = runbook_documents()
     for name in RUNBOOK_REFERENCES:
         documents[name] = flat(text_of(os.path.join(str(SKILL), name)))
-    assert len(documents) == 9, "T6: the runbook holds " + repr(sorted(documents))
+    assert len(documents) == 8, "T6: the runbook holds " + repr(sorted(documents))
 
     problems = coordinator_problems(documents)
     assert not problems, "\n".join("T6: " + problem for problem in problems)

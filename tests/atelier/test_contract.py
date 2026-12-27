@@ -1,17 +1,49 @@
-"""Cases for the closed key set of every artifact the coordinator writes."""
+"""Cases for the closed key set of every artifact the coordinator writes and the tables the skill publishes."""
 
+import argparse
+import glob
 import json
+import os
 import re
 
 from atelier.helpers import script
 from support.paths import ROOT
 
-COMMANDS = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "commands.md"
+SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
+COMMANDS = SKILL / "references" / "commands.md"
 SECTION = "## The artifacts the coordinator writes"
 HEADING = re.compile(r"^### `([^`]+)`$")
 FENCE = "```json"
 CLOSING = "```"
 EXTRA_KEY = "syntheticExtraKey"
+CODE_TOKEN = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
+# The live names of the decision environment and the artifact table, kept apart from the refusal codes:
+# the bare stem of a family is not a name the documents may spell.
+ENVIRONMENT_NAMES = (
+    "SYSTEMONE_BASE_URL",
+    "SYSTEMONE_API_KEY",
+    "SYSTEMONE_MODEL",
+    "ATELIER_DECISION_THRESHOLD_PLAN",
+    "ATELIER_DECISION_THRESHOLD_COMMIT",
+    "ATELIER_DECISION_THRESHOLD_DELETE",
+    "ATELIER_DECISION_THRESHOLD_PUSH",
+    "ATELIER_DECISION_THRESHOLD_REBASE",
+    "ATELIER_DECISION_THRESHOLD_GLOBAL_INSTALL",
+    "ATELIER_DECISION_THRESHOLD_OPEN_PR",
+    "ATELIER_DECISION_THRESHOLD_REFACTOR",
+    "ATELIER_DECISION_STATE_BYTES",
+    "ATELIER_DECISION_STATE_BYTES_SECOND",
+    "ATELIER_DECISION_TIMEOUT_SECONDS",
+)
+BARE_STEMS = ("ATELIER_DECISION", "SYSTEMONE")
+ARTIFACT_TABLE_NAME = "COORDINATOR_ARTIFACTS"
+INVENTED_TOKEN = "NOT_A_CODE"
+COMMANDS_HEADING = "## Commands"
+COMMAND_ENTRY = re.compile(r"^`([MG])\s+([a-z][a-z0-9-]*)")
+COMMANDS_HEADER = "| Command | Kind | What it does |"
+INVENTED_COMMAND = "t4-synthetic-command"
+MACHINE_ROWS = 22
+GOAL_ROWS = 1
 
 
 def text_of(path):
@@ -182,6 +214,112 @@ def without_block(text, artifact):
     return "\n".join(lines[:start] + lines[end:])
 
 
+def skill_documents():
+    """The text of every document the skill publishes, keyed by its path inside the skill."""
+    names = ["SKILL.md", "README.md"]
+    names += sorted(
+        os.path.relpath(path, str(SKILL)).replace(os.sep, "/")
+        for path in glob.glob(os.path.join(str(SKILL), "references", "*.md"))
+    )
+    return {name: text_of(os.path.join(str(SKILL), name)) for name in names}
+
+
+def refusal_codes():
+    """Every code the kernel publishes as a domain rejection or a protocol error."""
+    kernel = script("atelier_kernel")
+    return set(kernel.DOMAIN_REJECTION_CODES) | set(kernel.PROTOCOL_ERROR_CODES)
+
+
+def allowed_tokens():
+    """Every name the documents may spell beside a refusal code: the environment and the artifact table."""
+    artifacts = set(script("atelier_machine").COORDINATOR_ARTIFACTS)
+    return set(ENVIRONMENT_NAMES) | {ARTIFACT_TABLE_NAME} | artifacts
+
+
+def unknown_code_tokens(documents, codes, allowed):
+    """The code-shaped tokens of the documents that are neither a refusal code nor a live name."""
+    found = set()
+    for text in documents.values():
+        found.update(CODE_TOKEN.findall(text))
+    return sorted(found - set(allowed) - set(codes))
+
+
+def commands_lines(text):
+    """The lines under the Commands heading of `text`, or none without that heading."""
+    lines = text.split("\n")
+    if COMMANDS_HEADING not in lines:
+        return []
+    body = []
+    for line in lines[lines.index(COMMANDS_HEADING) + 1:]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    return body
+
+
+def command_rows(text):
+    """One (entry point, name) row per table row under the Commands heading, in document order."""
+    rows = []
+    for line in commands_lines(text):
+        columns = re.split(r"(?<!\\)\|", line)
+        if not line.startswith("|") or len(columns) <= 2:
+            continue
+        found = COMMAND_ENTRY.match(columns[1].strip())
+        if found:
+            rows.append((found.group(1), found.group(2)))
+    return rows
+
+
+def parser_commands(module):
+    """The subcommands the parser of `module` registers."""
+    for action in module.build_parser()._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return list(action.choices)
+    return []
+
+
+def accepted_commands():
+    """The subcommands the two parsers accept, keyed by the entry point that carries them."""
+    return {"M": parser_commands(script("atelier_machine")), "G": parser_commands(script("atelier_goal"))}
+
+
+def command_table_problems(text, accepted):
+    """One line per way the Commands table and the two parsers disagree."""
+    rows = command_rows(text)
+    problems = []
+    if not rows:
+        problems.append("the Commands table documents no command")
+    for entry in ("M", "G"):
+        names = [name for point, name in rows if point == entry]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            problems.append("the Commands table repeats the " + entry + " rows " + repr(repeated))
+        for name in sorted(set(names) - set(accepted[entry])):
+            problems.append(
+                "the Commands table documents the "
+                + entry
+                + " command "
+                + repr(name)
+                + " the parser refuses"
+            )
+        for name in sorted(set(accepted[entry]) - set(names)):
+            problems.append(
+                "the parser accepts "
+                + entry
+                + " "
+                + repr(name)
+                + " and the Commands table does not document it"
+            )
+    if len(rows) != MACHINE_ROWS + GOAL_ROWS:
+        problems.append(
+            "the Commands table holds "
+            + str(len(rows))
+            + " rows instead of "
+            + str(MACHINE_ROWS + GOAL_ROWS)
+        )
+    return problems
+
+
 def test_the_documented_artifact_blocks_name_every_closed_key_of_the_code():
     """atelier contract T1: the documented schema blocks equal COORDINATOR_ARTIFACTS"""
     text = text_of(COMMANDS)
@@ -228,3 +366,67 @@ def test_a_documented_key_the_code_refuses_fails_the_contract_test():
         if artifact in problem and EXTRA_KEY in problem
     ]
     assert named, "T2: the check does not name the artifact and the key: " + repr(problems)
+
+
+def test_documented_refusal_codes_exist_in_the_code_tables():
+    """atelier contract T3: every code-shaped token the skill documents is a code of the kernel or a live name"""
+    codes = refusal_codes()
+    allowed = allowed_tokens()
+    documents = skill_documents()
+    assert codes, "T3: the kernel publishes no refusal code"
+    for bare in BARE_STEMS:
+        assert bare not in allowed, "T3: the allowed names carry the bare stem " + repr(bare)
+
+    problems = unknown_code_tokens(documents, codes, allowed)
+    assert not problems, "\n".join(
+        "T3: the skill documents " + token + " and the code tables do not carry it"
+        for token in problems
+    )
+
+    known = unknown_code_tokens({"a-mutant": "the refusal is `TICKET_INVALID`."}, codes, allowed)
+    assert not known, "T3: the check reddens a code of the kernel tables: " + repr(known)
+    mutants = (INVENTED_TOKEN, BARE_STEMS[0], "ATELIER_DECISION_THRESHOLD")
+    for token in mutants:
+        mutated = {"a-mutant": "the run stops with `" + token + "`."}
+        found = unknown_code_tokens(mutated, codes, allowed)
+        assert token in found, (
+            "T3: the check stays green with the token " + repr(token) + ": " + repr(found)
+        )
+
+
+def test_command_rows_exist_in_the_parser():
+    """atelier contract T4: every row of the Commands table names a subcommand its parser accepts"""
+    text = text_of(COMMANDS)
+    accepted = accepted_commands()
+    assert len(accepted["M"]) == MACHINE_ROWS, (
+        "T4: atelier_machine accepts " + str(len(accepted["M"])) + " subcommands"
+    )
+    assert len(accepted["G"]) == GOAL_ROWS, (
+        "T4: atelier_goal accepts " + str(len(accepted["G"])) + " subcommands"
+    )
+    problems = command_table_problems(text, accepted)
+    assert not problems, "\n".join("T4: " + problem for problem in problems)
+
+    assert COMMANDS_HEADER in text, "T4: the Commands table carries no header row"
+    invented = text.replace(
+        COMMANDS_HEADER,
+        COMMANDS_HEADER
+        + "\n| `M "
+        + INVENTED_COMMAND
+        + "` | writer | a command the parser refuses |",
+        1,
+    )
+    mutants = (
+        ("an invented command row", invented, INVENTED_COMMAND),
+        (
+            "one documented command row removed",
+            text.replace("| `M verify` | writer |", "| `X verify` | writer |"),
+            "'verify'",
+        ),
+    )
+    for label, mutated, needle in mutants:
+        assert mutated != text, "T4: the mutant " + label + " changes nothing"
+        found = command_table_problems(mutated, accepted)
+        assert any(needle in problem for problem in found), (
+            "T4: the check stays green with " + label + ": " + repr(found)
+        )

@@ -2,6 +2,22 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-27
+
+### Added
+
+- `tests/atelier/test_contract.py`: T3 pins that every code-shaped token the skill documents is a domain rejection or a protocol error of `atelier_kernel` or a live name of the decision environment and the coordinator artifacts, and T4 pins that every row of the one commands table names a subcommand `atelier_machine` or `atelier_goal` accepts, with the subcommand case moved out of `tests/atelier/test_artifact.py`.
+
+### Changed
+
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/README.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/references/refusals.md`, `skills/coding/pablo-atelier/references/decision-seat.md`, `skills/coding/pablo-atelier/references/operations.md`, `skills/coding/pablo-atelier/references/configuration.md`: the skill keeps one home per rule, the one table of commands in the command reference, SKILL with the role, the three English run authority labels and the pointers, the sequence with the contract of each transition and the sealed staging paths, the refusal table with the action of every code, the vote and the guards in their own references, and the guide as a pointer with its diagram.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/references/decision-seat.md`, `skills/coding/pablo-atelier/references/configuration.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/refusals.md`: the notes of retired vocabulary and migration leave the skill documents.
+- `tests/atelier/test_artifact.py`, `tests/checks/test_atelier_parallel_contract.py`: the document contract cases read the single-home map of the skill documents, the three English run authority labels, the eight runbook documents and the pointer README, and the parallel contract cases read the sequence where the rules moved.
+
+### Removed
+
+- `skills/coding/pablo-atelier/references/pr-body.md`: its four rules move to the publication section of the sequence reference.
+
 ## 2026-12-26
 
 ### Added
