@@ -1,9 +1,12 @@
 """Cases for the parallel dispatch contract the pablo-atelier skill publishes."""
 
-from support.agent_docs import para
+from support.agent_docs import para, section
 from support.paths import ROOT
 
 README = ROOT / "skills" / "coding" / "pablo-atelier" / "README.md"
+REFACTOR_PLANNER = ROOT / "agents" / "coding" / "refactor-planner" / "AGENT.md"
+REFACTOR_SKILL = ROOT / "skills" / "coding" / "pablo-refactor" / "SKILL.md"
+REFACTOR_README = ROOT / "skills" / "coding" / "pablo-refactor" / "README.md"
 
 
 def flat(text):
@@ -92,3 +95,31 @@ def test_the_atelier_readme_publishes_the_refactor_batch_and_its_overlap_refusal
         if needle not in paragraph
     ]
     assert not missing, "T27: the refactor paragraph does not carry " + repr(missing)
+
+
+def test_refactor_planner_groups_the_selected_candidates_by_area_into_few_large_steps_with_disjoint_paths():
+    """T36 refactor-planner groups the selected candidates by area into few large steps with disjoint paths: the sequence rules carry the grouping rule and the disjoint paths rule."""
+    rules = flat(
+        section(REFACTOR_PLANNER.read_text(encoding="utf-8"), "## Phase 3 - Sequence")
+    )
+    sentence = "are grouped by area into few large steps with disjoint paths"
+    missing = [
+        needle
+        for needle in ("grouped by area", "few large steps", "disjoint paths", sentence)
+        if needle not in rules
+    ]
+    assert not missing, "T36: the sequence rules do not carry " + repr(missing)
+
+
+def test_pablo_refactor_publishes_the_grouping_in_its_skill_and_its_readme():
+    """T37 pablo-refactor publishes the same grouping in its skill and its README: both carry group, area and disjoint."""
+    skill = flat(section(REFACTOR_SKILL.read_text(encoding="utf-8"), "## plan"))
+    readme = flat(section(REFACTOR_README.read_text(encoding="utf-8"), "## What it produces"))
+    sentence = "group the selected candidates by area into few large steps with disjoint paths"
+    missing = [
+        f"{name}: {needle}"
+        for name, text in (("SKILL.md", skill), ("README.md", readme))
+        for needle in ("group", "area", "disjoint", sentence)
+        if needle not in text
+    ]
+    assert not missing, "T37: the plan rules do not carry " + repr(missing)

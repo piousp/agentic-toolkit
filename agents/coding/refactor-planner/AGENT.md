@@ -112,6 +112,7 @@ Needed to proceed: <the single field or fact the coordinator has to add>
 ## Phase 3 - Sequence
 
 - Steps are ordered by dependency, never by candidate number. A step that unblocks two candidates comes before both.
+- The dispatched candidates are grouped by area into few large steps with disjoint paths: one step carries every candidate whose root cause sits in the same area, and a step declares no path another step of the plan declares.
 - One step carries one unit of restructure, and its test lands with it: the plan dispatches no horizontal slicing, no "all the extractions first".
 - Every step belongs to one of two classes, fixed when the step is written:
   - **Step of shape.** The structure is decided by the candidate and the change is mechanical: an architecture assertion can state the structure before it exists. The executor is dispatched `mode: refactor`, the assertion fails first, and the step is verified by it plus the affected suite.

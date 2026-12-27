@@ -246,6 +246,10 @@ Steps are ordered by dependency, never by candidate number, and a step that unbl
 comes before both. One step carries one unit of restructure and its test lands with it, so the plan
 holds no "all the extractions first" pass.
 
+The dispatched candidates are grouped by area into few large steps with disjoint paths: one step
+carries every candidate whose root cause sits in the same area, and a step declares no path another
+step of the plan declares.
+
 Each step belongs to one of two classes, fixed when the step is written:
 
 - Step of shape. The candidate decides the structure and the change is mechanical, so an architecture

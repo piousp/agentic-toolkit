@@ -204,6 +204,10 @@ python3 scripts/refactor_machine.py <artifacts-dir> plan \
 The validated plan file is the plan the cycle closes: the machine records the dispositions its table
 spells, and the plan itself has one home, that file.
 
+The plan's ordered steps group the selected candidates by area into few large steps with disjoint
+paths: one step carries every candidate whose root cause sits in the same area, and a step declares
+no path another step of the plan declares.
+
 ## In the atelier
 
 `pablo-atelier` is a caller that opens this cycle once per run, in `<run-dir>/refactor/`. It opens
