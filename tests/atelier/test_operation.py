@@ -3483,6 +3483,115 @@ def test_a_global_install_runs_both_vectors_from_the_run_directory(run, tmp_path
     ) == 1, "T25: the install vectors were " + repr(calls)
 
 
+class VectorRunner:
+    """A command runner that answers one outcome for every vector and records what each one asked for."""
+
+    root = "."
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.requests = []
+
+    def run(self, request):
+        self.requests.append(request)
+        return kernel.CommandResult(self.outcome, "", "")
+
+
+def install_operation(arguments):
+    """The global install one case opens: its pinned argv and the probe of the same package."""
+    return machine.GlobalInstall(
+        "O-I",
+        tuple(arguments["argv"]),
+        tuple(arguments["verifyArgv"]),
+    )
+
+
+INSTALL_ARGUMENTS = {
+    "kind": "global-install",
+    "operationId": "O-I",
+    "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+    "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+}
+
+
+def initialized_install_run(run, base, timeout):
+    """An initialized run of two repositories whose goal seals a check with the given timeout."""
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        operations=(INSTALL_ARGUMENTS,),
+        check_timeout=timeout,
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "the install fixture is " + repr(document_of(ctx["run"])["state"])
+    )
+    return ctx
+
+
+def test_the_global_install_vectors_run_under_the_check_timeout_the_sealed_goal_declares(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T371: the global install vectors run under the timeout sealed in the goal check, never a hardcoded 30 s"""
+    operation_environment(monkeypatch)
+    base = os.path.join(str(tmp_path), "install")
+    ctx = initialized_install_run(run, base, 420000)
+    document = document_of(ctx["run"])
+    operation = install_operation(INSTALL_ARGUMENTS)
+    guarded = VectorRunner(kernel.Exit(1))
+    guard = machine.guard_global_install(ctx["run"], document, operation, guarded)
+    assert guard.ok, "T371: the guard of the install refused with " + repr(guard.detail)
+    assert [request.timeoutMs for request in guarded.requests] == [420000], (
+        "T371: the guard probe ran under " + repr([request.timeoutMs for request in guarded.requests])
+    )
+    probed = VectorRunner(kernel.Exit(0))
+    probe = machine.probe_global_install(ctx["run"], document, operation, guard.frozen, probed)
+    assert isinstance(probe, machine.Pass), "T371: the probe returned " + repr(probe)
+    executed = VectorRunner(kernel.Exit(0))
+    effect = machine.effect_global_install(ctx["run"], document, operation, guard.frozen, executed)
+    assert isinstance(effect, machine.Pass), "T371: the effect returned " + repr(effect)
+    assert [request.timeoutMs for request in probed.requests] == [420000], (
+        "T371: the probe vector ran under "
+        + repr([request.timeoutMs for request in probed.requests])
+    )
+    assert [request.timeoutMs for request in executed.requests] == [420000], (
+        "T371: the install vector ran under "
+        + repr([request.timeoutMs for request in executed.requests])
+    )
+
+
+def test_a_vector_the_runner_times_out_is_refused_with_check_timeout_not_tool_env_missing(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T372: a global install vector the runner times out is CHECK_TIMEOUT naming the vector and the timeout"""
+    operation_environment(monkeypatch)
+    base = os.path.join(str(tmp_path), "timeout")
+    ctx = initialized_install_run(run, base, 420000)
+    document = document_of(ctx["run"])
+    operation = install_operation(INSTALL_ARGUMENTS)
+    guard = machine.guard_global_install(ctx["run"], document, operation, VectorRunner(kernel.Timeout()))
+    assert not guard.ok and guard.code == "CHECK_TIMEOUT", (
+        "T372: the timed out probe of the install carries "
+        + repr(guard.code)
+        + " with "
+        + repr(guard.detail)
+    )
+    assert "npm ls" in guard.detail and "420000" in guard.detail, (
+        "T372: the timed out probe reasons " + repr(guard.detail)
+    )
+    effect = machine.effect_global_install(
+        ctx["run"], document, operation, guard.frozen, VectorRunner(kernel.Timeout())
+    )
+    assert isinstance(effect, machine.Failure) and effect.code == "CHECK_TIMEOUT", (
+        "T372: the timed out install returned " + repr(effect)
+    )
+    assert "npm install" in effect.detail and "420000" in effect.detail, (
+        "T372: the timed out install reasons " + repr(effect.detail)
+    )
+
+
 def test_the_publication_of_one_repository_needs_its_own_push_receipt(run, tmp_path, monkeypatch):
     """atelier operation T26: the publication of one repository needs its own push receipt"""
     operation_environment(monkeypatch)

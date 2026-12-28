@@ -95,6 +95,7 @@ from atelier_kernel import (
     SubprocessGitRunner,
     Ticket,
     TicketCheck,
+    Timeout,
     TreeIdentity,
     WorkspaceInput,
     WorkspaceRecord,
@@ -325,7 +326,7 @@ REVIEW_PASSES: int = 2
 
 PUBLISHING_KINDS: Tuple[str, ...] = ("push", "open-pr")
 
-PUBLISHED_STATUSES: Tuple[str, ...] = ("executed", "reconciled", "open")
+PUBLISHED_STATUSES: Tuple[str, ...] = ("executed", "reconciled")
 
 REVIEW_DIR = "review"
 
@@ -375,7 +376,7 @@ COMMIT_DESCRIPTOR_MAX_BYTES: int = 60
 
 FIX_KIND: str = "fix"
 
-FIX_MANIFEST_KEYS: Tuple[str, ...] = ("runId", "resolvedFindings", "step")
+FIX_MANIFEST_KEYS: Tuple[str, ...] = ("runId", "resolvedFindings", "steps")
 
 FIX_STEP_KEYS: Tuple[str, ...] = ("repo", "dispatch", "seam", "allowedPaths", "contextPaths")
 
@@ -5449,6 +5450,27 @@ def repair_start_direct_fix(document: Mapping[str, Any]) -> bool:
     return review.get("round") == REVIEW_PASSES and review.get("gate") == "blocked"
 
 
+def fix_manifest_finding_repositories(manifest: RepairStartManifest) -> Optional[str]:
+    """Return the refusal of a direct fix whose steps and findings name different repositories."""
+    resolved = {identity.repo for identity in manifest.resolved}
+    declared = {step.repo for step in manifest.steps}
+    missing = sorted(resolved - declared)
+    if missing:
+        return (
+            "the fix manifest names no step for the repository "
+            + missing[0]
+            + ", whose findings its resolvedFindings name"
+        )
+    unrelated = sorted(declared - resolved)
+    if unrelated:
+        return (
+            "the fix manifest names a step for the repository "
+            + unrelated[0]
+            + ", which resolves no finding of its resolvedFindings"
+        )
+    return None
+
+
 def fix_manifest_subject(
     text: str, checks: Mapping[str, TicketCheck]
 ) -> Union[Pass[RepairStartManifest], Failure]:
@@ -5457,30 +5479,34 @@ def fix_manifest_subject(
     if isinstance(parsed, Failure):
         return parsed
     fix = parsed.value
-    check = checks.get(fix["repo"])
-    if check is None:
-        return Failure(
-            "TICKET_INVALID",
-            "the fix manifest step names the repository "
-            + fix["repo"]
-            + ", which the run does not declare",
+    steps: List[RepairStartStep] = []
+    for number, row in enumerate(fix["steps"], start=1):
+        check = checks.get(row["repo"])
+        if check is None:
+            return Failure(
+                "TICKET_INVALID",
+                "the fix manifest step names the repository "
+                + row["repo"]
+                + ", which the run does not declare",
+            )
+        ticket = Ticket(row["allowedPaths"], row["contextPaths"], check)
+        steps.append(
+            RepairStartStep(
+                None,
+                row["repo"],
+                row["dispatch"],
+                row["seam"],
+                ticket,
+                {
+                    "number": number,
+                    "repo": row["repo"],
+                    "dispatch": row["dispatch"],
+                    "seam": row["seam"],
+                    "ticket": ticket_document(ticket),
+                },
+            )
         )
-    ticket = Ticket(fix["allowedPaths"], fix["contextPaths"], check)
-    step = RepairStartStep(
-        None,
-        fix["repo"],
-        fix["dispatch"],
-        fix["seam"],
-        ticket,
-        {
-            "number": 1,
-            "repo": fix["repo"],
-            "dispatch": fix["dispatch"],
-            "seam": fix["seam"],
-            "ticket": ticket_document(ticket),
-        },
-    )
-    return Pass(RepairStartManifest(fix["runId"], fix["resolved"], (step,), {}))
+    return Pass(RepairStartManifest(fix["runId"], fix["resolved"], tuple(steps), {}))
 
 
 def repair_manifest_subject(
@@ -5626,13 +5652,8 @@ def repair_cycle_subject(
     )
 
 
-def direct_fix_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
-    """Return the paths the direct fix of a blocked second pass names."""
-    return manifest.steps[0].ticket.allowedPaths
-
-
-def repair_cycle_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
-    """Return the paths every step of the sealed repair plan names."""
+def manifest_step_paths(manifest: RepairStartManifest) -> Tuple[str, ...]:
+    """Return the paths every sealed step of a repair manifest names."""
     return tuple(path for step in manifest.steps for path in step.ticket.allowedPaths)
 
 
@@ -5659,7 +5680,7 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
             reason="the direct fix of the blocked second pass was sealed before its step is dispatched",
             stagedPaths=direct_fix_staged_paths,
             manifestSubject=direct_fix_subject,
-            paths=direct_fix_paths,
+            paths=manifest_step_paths,
             reviewUpdate=direct_fix_review_update,
         )
     return RepairStartVariant(
@@ -5672,7 +5693,7 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
         reason="the contained repair plan was sealed before its step is dispatched",
         stagedPaths=repair_cycle_staged_paths,
         manifestSubject=repair_cycle_subject,
-        paths=repair_cycle_paths,
+        paths=manifest_step_paths,
         reviewUpdate=None,
     )
 
@@ -5875,6 +5896,19 @@ def repair_start_locked(
             unresolved,
             created_at,
         )
+    if variant.attemptKind == FIX_KIND:
+        unrelated = fix_manifest_finding_repositories(sealed_manifest)
+        if unrelated is not None:
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                requested,
+                "TICKET_INVALID",
+                unrelated,
+                created_at,
+            )
     measured = _measured_heads(repositories(document))
     if isinstance(measured, Refusal):
         return refuse("WORKSPACE_MISMATCH", measured.detail)
@@ -5980,6 +6014,69 @@ def fix_paths(value: Any) -> Union[Pass[Tuple[str, ...]], Failure]:
     return allowed
 
 
+def fix_step(value: Any) -> Union[Pass[Dict[str, Any]], Failure]:
+    """Return one closed step of a fix manifest, or the rejection that refuses its shape."""
+    if not _is_record(value):
+        return Failure("TICKET_INVALID", "the fix manifest step is not a JSON object")
+    unknown = _unknown_fields(value, FIX_STEP_KEYS)
+    if unknown:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step carries the unknown field: " + unknown[0]
+        )
+    for key in FIX_STEP_KEYS:
+        if key not in value:
+            return Failure("TICKET_INVALID", "the fix manifest step is missing the field: " + key)
+    dispatch = value["dispatch"]
+    if not isinstance(dispatch, str) or dispatch == "":
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.dispatch must be a non-empty string"
+        )
+    seam = value["seam"]
+    if not isinstance(seam, str) or seam == "":
+        return Failure("TICKET_INVALID", "the fix manifest step.seam must be a non-empty string")
+    repository = value["repo"]
+    if not isinstance(repository, str) or repository == "":
+        return Failure(
+            "TICKET_INVALID", "the fix manifest step.repo must be a non-empty string"
+        )
+    allowed = fix_paths(value)
+    if isinstance(allowed, Failure):
+        return allowed
+    context = declared_paths(value.get("contextPaths"), "the fix manifest step.contextPaths")
+    if isinstance(context, Failure):
+        return context
+    return Pass(
+        {
+            "repo": repository,
+            "dispatch": dispatch,
+            "seam": seam,
+            "allowedPaths": allowed.value,
+            "contextPaths": context.value,
+        }
+    )
+
+
+def fix_manifest_steps(value: Any) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the closed steps of a fix manifest, one per repository it repairs."""
+    if not isinstance(value, list) or not value:
+        return Failure(
+            "TICKET_INVALID", "the fix manifest steps must be a non-empty array of JSON objects"
+        )
+    steps: List[Mapping[str, Any]] = []
+    for row in value:
+        parsed = fix_step(row)
+        if isinstance(parsed, Failure):
+            return parsed
+        repeated = [str(step["repo"]) for step in steps if step["repo"] == parsed.value["repo"]]
+        if repeated:
+            return Failure(
+                "TICKET_INVALID",
+                "the fix manifest declares two steps for the repository " + repeated[0],
+            )
+        steps.append(parsed.value)
+    return Pass(tuple(steps))
+
+
 def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
     """Return the closed fix manifest a direct fix is sealed with, or the rejection that refuses it."""
     try:
@@ -6002,47 +6099,10 @@ def parse_fix_manifest(text: str) -> Union[Pass[Dict[str, Any]], Failure]:
     resolved = fix_resolved_findings(raw["resolvedFindings"])
     if isinstance(resolved, Failure):
         return resolved
-    step = raw["step"]
-    if not _is_record(step):
-        return Failure("TICKET_INVALID", "the fix manifest step is not a JSON object")
-    unknown = _unknown_fields(step, FIX_STEP_KEYS)
-    if unknown:
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step carries the unknown field: " + unknown[0]
-        )
-    for key in FIX_STEP_KEYS:
-        if key not in step:
-            return Failure("TICKET_INVALID", "the fix manifest step is missing the field: " + key)
-    dispatch = step["dispatch"]
-    if not isinstance(dispatch, str) or dispatch == "":
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step.dispatch must be a non-empty string"
-        )
-    seam = step["seam"]
-    if not isinstance(seam, str) or seam == "":
-        return Failure("TICKET_INVALID", "the fix manifest step.seam must be a non-empty string")
-    repository = step["repo"]
-    if not isinstance(repository, str) or repository == "":
-        return Failure(
-            "TICKET_INVALID", "the fix manifest step.repo must be a non-empty string"
-        )
-    allowed = fix_paths(step)
-    if isinstance(allowed, Failure):
-        return allowed
-    context = declared_paths(step.get("contextPaths"), "the fix manifest step.contextPaths")
-    if isinstance(context, Failure):
-        return context
-    return Pass(
-        {
-            "runId": run_id,
-            "resolved": resolved.value,
-            "repo": repository,
-            "dispatch": dispatch,
-            "seam": seam,
-            "allowedPaths": allowed.value,
-            "contextPaths": context.value,
-        }
-    )
+    steps = fix_manifest_steps(raw["steps"])
+    if isinstance(steps, Failure):
+        return steps
+    return Pass({"runId": run_id, "resolved": resolved.value, "steps": steps.value})
 
 
 def fix_scope(
@@ -7413,7 +7473,7 @@ PINNED_PACKAGE = re.compile(r"^(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-
 
 INSTALL_FORBIDDEN: Tuple[str, ...] = ("uninstall", "remove", "rm", "un", "link", "publish")
 
-VECTOR_TIMEOUT_MS: int = 30000
+INSTALL_VECTOR_TIMEOUT_MS: int = 30000
 
 
 def install_defect(argv: Tuple[str, ...]) -> Optional[str]:
@@ -7449,11 +7509,40 @@ def install_verified(argv: Tuple[str, ...], verify: Tuple[str, ...]) -> Optional
     return None
 
 
+def install_vector_timeout(document: Mapping[str, Any]) -> int:
+    """Return the timeout a global install vector runs under.
+
+    It is the timeout the universal check of the sealed goal declares, the effective check
+    of the first declared repository when the goal names no universal check, and the default
+    of this module when no check of the run resolves.
+    """
+    goal = goal_projection(document)
+    if isinstance(goal, Failure):
+        return INSTALL_VECTOR_TIMEOUT_MS
+    universal = goal.value.checks.universal
+    if universal is not None:
+        return universal.timeoutMs
+    declared = tuple(str(repo.get("name")) for repo in repositories(document))
+    effective = declared_checks(goal.value, declared)
+    if isinstance(effective, Failure) or not effective.value:
+        return INSTALL_VECTOR_TIMEOUT_MS
+    return effective.value[0][1].timeoutMs
+
+
 def run_argv(
-    run_dir: str, argv: Tuple[str, ...], runner: CommandRunner
+    run_dir: str, argv: Tuple[str, ...], runner: CommandRunner, timeout_ms: int
 ) -> Union[Pass[CommandResult], Failure]:
-    """Run one approved argument vector from the run directory."""
-    result = runner.run(CommandRequest(argv, run_dir, VECTOR_TIMEOUT_MS))
+    """Run one approved argument vector from the run directory, under the timeout its check allows."""
+    result = runner.run(CommandRequest(argv, run_dir, timeout_ms))
+    if isinstance(result.outcome, Timeout):
+        return Failure(
+            "CHECK_TIMEOUT",
+            "the approved vector "
+            + " ".join(argv)
+            + " ran past the "
+            + str(timeout_ms)
+            + " ms its check allows",
+        )
     if not isinstance(result.outcome, Exit):
         return Failure("TOOL_ENV_MISSING", "the approved tool could not be run: " + " ".join(argv))
     return Pass(result)
@@ -7488,7 +7577,9 @@ def guard_global_install(
         return operation_guard(
             (GuardCheckEntry("verify", "failed", "TOOL_REFUSED: " + probed),), {}
         )
-    absent = run_argv(run_dir, operation.verifyArgv, runner)
+    absent = run_argv(
+        run_dir, operation.verifyArgv, runner, install_vector_timeout(document)
+    )
     if isinstance(absent, Failure):
         return operation_guard(
             (GuardCheckEntry("verify", "failed", absent.code + ": " + absent.detail),), {}
@@ -7568,7 +7659,9 @@ def probe_global_install(
     runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Return what the post-state of an install says: its own probe, or nothing readable."""
-    probed = run_argv(run_dir, operation.verifyArgv, runner)
+    probed = run_argv(
+        run_dir, operation.verifyArgv, runner, install_vector_timeout(document)
+    )
     if isinstance(probed, Failure):
         return probed
     if isinstance(probed.value.outcome, Exit) and probed.value.outcome.code == 0:
@@ -7584,7 +7677,9 @@ def effect_global_install(
     runner: CommandRunner,
 ) -> Union[Pass[Mapping[str, Any]], Failure]:
     """Run the approved argument vector once, and nothing else."""
-    executed = run_argv(run_dir, operation.argv, runner)
+    executed = run_argv(
+        run_dir, operation.argv, runner, install_vector_timeout(document)
+    )
     if isinstance(executed, Failure):
         return executed
     if not isinstance(executed.value.outcome, Exit) or executed.value.outcome.code != 0:

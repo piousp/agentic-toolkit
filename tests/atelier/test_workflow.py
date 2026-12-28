@@ -97,21 +97,22 @@ def change(run, run_dir, command, *args, request_id):
     )
 
 
-def goal_bytes(area, check_argv, forbidden=(), checks=None, criteria=None):
+def goal_bytes(area, check_argv, forbidden=(), checks=None, criteria=None, timeout=30000):
     """The bytes of the goal document a workflow case admits its run against.
 
     A check vector of None declares no universal check, so the goal names one row per
-    repository in `checks`; `criteria` are the observations of the success criteria.
+    repository in `checks`; `criteria` are the observations of the success criteria and
+    `timeout` the limit every check row of the goal carries.
     """
     block = {
         "areaScope": list(area),
         "forbiddenPaths": list(forbidden),
     }
     if check_argv is not None:
-        block["check"] = {"argv": list(check_argv), "cwd": ".", "timeoutMs": 30000}
+        block["check"] = {"argv": list(check_argv), "cwd": ".", "timeoutMs": timeout}
     if checks is not None:
         block["checks"] = {
-            name: {"argv": list(argv), "cwd": ".", "timeoutMs": 30000}
+            name: {"argv": list(argv), "cwd": ".", "timeoutMs": timeout}
             for name, argv in checks.items()
         }
     block["successCriteria"] = [
@@ -432,6 +433,7 @@ def open_repository_plan(
     operations=(),
     covers=None,
     criteria=None,
+    check_timeout=30000,
 ):
     """Two repositories on their run branches, an approved step per declared repository and paths, the dependency of every step, the check of every repository, the operations the request approves and the coverage that opens the run."""
     repos = {}
@@ -451,7 +453,7 @@ def open_repository_plan(
             for number, (_, paths) in enumerate(steps, start=1)
         ]
     )
-    goal = goal_bytes(area, check_argv, checks=checks, criteria=criteria)
+    goal = goal_bytes(area, check_argv, checks=checks, criteria=criteria, timeout=check_timeout)
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
@@ -4575,13 +4577,15 @@ def fix_manifest(
         {
             "runId": document["runId"],
             "resolvedFindings": resolved,
-            "step": {
-                "repo": repo,
-                "dispatch": dispatch,
-                "seam": "S6 workflow-transitions",
-                "allowedPaths": list(allowed),
-                "contextPaths": list(context),
-            },
+            "steps": [
+                {
+                    "repo": repo,
+                    "dispatch": dispatch,
+                    "seam": "S6 workflow-transitions",
+                    "allowedPaths": list(allowed),
+                    "contextPaths": list(context),
+                }
+            ],
         },
         "fix",
         "manifest.json",
@@ -10594,12 +10598,14 @@ def test_the_fix_manifest_step_carries_repo_and_one_without_it_is_ticket_invalid
                 {"round": finding["round"], "repo": finding["repo"], "id": finding["id"]}
                 for finding in blocked["review"]["findings"]
             ],
-            "step": {
-                "dispatch": "mode: tdd",
-                "seam": "S6 workflow-transitions",
-                "allowedPaths": ["src"],
-                "contextPaths": [],
-            },
+            "steps": [
+                {
+                    "dispatch": "mode: tdd",
+                    "seam": "S6 workflow-transitions",
+                    "allowedPaths": ["src"],
+                    "contextPaths": [],
+                }
+            ],
         },
         "fix",
         "manifest.json",
@@ -10999,8 +11005,59 @@ def test_the_repair_manifest_declares_a_workspace_per_declared_repository_at_tha
     )
 
 
-def pair_fix_manifest(run, ctx, repo="repo-a", allowed=("src",)):
-    """A closed fix manifest of a run of several repositories: the findings of the second pass and one step."""
+def pair_blocked_second_pass(run, ctx, blocking=("repo-a", "repo-b")):
+    """Drive a pair run to a blocked second pass, naming which repository carries a blocking item."""
+    pair_blocked_round(run, ctx)
+    pair_repair_open(run, ctx)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, 2, paths=[("src",), ("lib",)]),
+        "--manifest",
+        pair_repair_manifest(run, ctx),
+        request_id="Q-1",
+    )
+    assert status == 0, (
+        "the repair cycle of the pair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    repair_reports(ctx, count=2)
+    for name, path in (("repo-a", "src/x.py"), ("repo-b", "lib/y.py")):
+        with open(os.path.join(ctx["repos"][name], path), "w", encoding="utf-8") as handle:
+            handle.write("def repaired():\n    return 7\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="CM-2")
+    assert status == 0, (
+        "the repair close of the pair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    reviewed = {row["repo"]: row["head"] for row in document_of(ctx["run"])["review"]["targets"]}
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-2")
+    assert status == 0, (
+        "the second pass of the pair exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    review = document_of(ctx["run"])["review"]
+    asked = {row["repo"]: row for row in review["confirms"]}
+    arguments = []
+    for name, identifier, path in (("repo-a", "A2", "src/x.py"), ("repo-b", "B2", "lib/y.py")):
+        if name in blocking:
+            items = review_items(
+                [review_item(identifier, "MEDIUM", path, "the second medium item of " + name)]
+            )
+            items["confirmations"] = [confirmation_row(asked[name])]
+        else:
+            items = confirming_rows([asked[name]])
+        arguments.extend(["--work", pair_review_work(ctx, name, 2, items, base=reviewed[name])])
+    status, output, error = change(
+        run, ctx["run"], "review-record", *arguments, request_id="W-2"
+    )
+    assert status == 0, (
+        "the blocked second pass exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return document_of(ctx["run"])
+
+
+def pair_fix_manifest(run, ctx, steps=(("repo-a", ("src",)), ("repo-b", ("lib",)))):
+    """A closed fix manifest of a run of several repositories: its findings and one step per repository."""
     document = document_of(ctx["run"])
     return staged_json(
         ctx,
@@ -11010,13 +11067,16 @@ def pair_fix_manifest(run, ctx, repo="repo-a", allowed=("src",)):
                 {"round": finding["round"], "repo": finding["repo"], "id": finding["id"]}
                 for finding in document["review"]["findings"]
             ],
-            "step": {
-                "repo": repo,
-                "dispatch": "mode: tdd",
-                "seam": "S6 workflow-transitions",
-                "allowedPaths": list(allowed),
-                "contextPaths": [],
-            },
+            "steps": [
+                {
+                    "repo": name,
+                    "dispatch": "mode: tdd",
+                    "seam": "S6 workflow-transitions",
+                    "allowedPaths": list(allowed),
+                    "contextPaths": [],
+                }
+                for name, allowed in steps
+            ],
         },
         "fix",
         "manifest.json",
@@ -11134,8 +11194,42 @@ def test_a_run_of_several_repositories_admits_the_repair_cycle_and_the_direct_fi
     assert document["attempt"]["baseHeads"] == heads, (
         "T44: the direct fix sealed the base heads " + repr(document["attempt"]["baseHeads"])
     )
-    assert document["attempt"]["steps"][0]["repo"] == "repo-a", (
-        "T44: the direct fix sealed the step " + repr(document["attempt"]["steps"][0])
+    assert [
+        (row["repo"], row["ticket"]["allowedPaths"]) for row in document["attempt"]["steps"]
+    ] == [("repo-a", ["src"]), ("repo-b", ["lib"])], (
+        "T44: the direct fix sealed the steps " + repr(document["attempt"]["steps"])
+    )
+    for name, path in (("repo-a", "src/x.py"), ("repo-b", "lib/y.py")):
+        with open(os.path.join(ctx["repos"][name], path), "w", encoding="utf-8") as handle:
+            handle.write("def directfix():\n    return 9\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="CM-4")
+    assert status == 0, (
+        "T44: the close of the direct fix exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "guarded", (
+        "T44: the close of the direct fix left the run in "
+        + repr(document_of(ctx["run"])["state"])
+    )
+    status, output, error = change(run, ctx["run"], "verify", request_id="Y-2")
+    assert status == 0, (
+        "T44: the verification of the direct fix exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "verified" and document["verdict"] == "verified", (
+        "T44: the verification of the direct fix left the run in "
+        + repr(document["state"])
+        + " with the verdict "
+        + repr(document["verdict"])
     )
 
 
@@ -11560,3 +11654,114 @@ def test_an_end_to_end_run_of_two_repositories_crosses_steps_checks_review_repai
         + os.path.abspath(os.path.join(ctx["run"], "pr-body-" + name[-1] + ".md"))
         for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b"))
     ], "T55: the tool was called " + repr(creates)
+
+
+def test_an_opened_but_unexecuted_pull_request_keeps_the_run_verified(
+    run, tmp_path, monkeypatch
+):
+    """atelier workflow T368: an open-pr operation opened but not executed keeps the run verified when the other one executes"""
+    base = str(tmp_path)
+    pair_gh_shim(base, monkeypatch)
+    ctx = pair_verified(run, base, operations=PAIR_PUBLICATION_OPERATIONS)
+    pair_remotes(ctx, base)
+    for operation in PAIR_PUBLICATION_OPERATIONS[:2]:
+        pair_operation(run, ctx, base, operation)
+    status, output, error = call(run, ctx["run"], "pr-body")
+    assert status == 0, (
+        "T368: pr-body exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    left = PAIR_PUBLICATION_OPERATIONS[2]
+    published = PAIR_PUBLICATION_OPERATIONS[3]
+    pair_open_operation(run, ctx, base, left)
+    opened = document_of(ctx["run"])
+    assert opened["state"] == "verified" and opened["pendingOperation"]["request"]["operationId"] == (
+        left["operationId"]
+    ), "T368: the open of " + left["operationId"] + " left " + repr(opened["state"])
+    pair_operation(run, ctx, base, published)
+    document = document_of(ctx["run"])
+    statuses = {
+        row["operation"]["operationId"]: row["operation"]["status"]
+        for row in document["receipts"]
+        if isinstance(row.get("operation"), dict)
+    }
+    assert statuses.get(left["operationId"]) == "open", (
+        "T368: the receipt of " + left["operationId"] + " carries " + repr(statuses.get(left["operationId"]))
+    )
+    assert statuses.get(published["operationId"]) == "executed", (
+        "T368: the receipt of " + published["operationId"] + " carries " + repr(statuses.get(published["operationId"]))
+    )
+    assert document["state"] == "verified", (
+        "T368: the run reached " + repr(document["state"]) + " while " + left["operationId"] + " is still unpublished"
+    )
+
+
+def test_a_fix_manifest_with_no_step_for_a_repository_its_findings_name_is_refused(run, tmp_path):
+    """atelier workflow T369: a fix manifest with no step for a repository its findings name is refused naming the repository"""
+    base = str(tmp_path)
+    ctx = pair_review_ready(run, base)
+    blocked = pair_blocked_second_pass(run, ctx)
+    assert blocked["state"] == "review-recorded" and blocked["review"]["gate"] == "blocked", (
+        "T369: the blocked second pass of the pair left " + repr(blocked["review"])
+    )
+    assert sorted(row["repo"] for row in blocked["review"]["findings"]) == ["repo-a", "repo-b"], (
+        "T369: the blocked second pass left the findings " + repr(blocked["review"]["findings"])
+    )
+    missing = pair_fix_manifest(run, ctx, steps=(("repo-a", ("src",)),))
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--manifest", missing, request_id="K-1"
+    )
+    assert status == 1, (
+        "T369: the fix manifest without a step for repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T369: the fix manifest without a step for repo-b carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"], (
+        "T369: the fix manifest without a step for repo-b reasons " + repr(receipt["reason"])
+    )
+    after = document_of(ctx["run"])
+    assert after["state"] == "review-recorded", (
+        "T369: the refused direct fix left the run in " + repr(after["state"])
+    )
+
+
+def test_a_fix_manifest_with_a_step_for_a_repository_with_no_finding_is_refused(run, tmp_path):
+    """atelier workflow T370: a fix manifest with a step for a repository that resolves no finding is refused naming the repository"""
+    base = str(tmp_path)
+    ctx = pair_review_ready(run, base)
+    blocked = pair_blocked_second_pass(run, ctx, blocking=("repo-a",))
+    assert blocked["state"] == "review-recorded" and blocked["review"]["gate"] == "blocked", (
+        "T370: the blocked second pass of the pair left " + repr(blocked["review"])
+    )
+    assert sorted(row["repo"] for row in blocked["review"]["findings"]) == ["repo-a"], (
+        "T370: the blocked second pass left the findings " + repr(blocked["review"]["findings"])
+    )
+    extra = pair_fix_manifest(run, ctx)
+    status, output, error = change(
+        run, ctx["run"], "repair-start", "--manifest", extra, request_id="K-1"
+    )
+    assert status == 1, (
+        "T370: the fix manifest with a step for repo-b exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T370: the fix manifest with a step for repo-b carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert "repo-b" in receipt["reason"], (
+        "T370: the fix manifest with a step for repo-b reasons " + repr(receipt["reason"])
+    )
+    after = document_of(ctx["run"])
+    assert after["state"] == "review-recorded", (
+        "T370: the refused direct fix left the run in " + repr(after["state"])
+    )

@@ -41,7 +41,9 @@ Which label settles an operation is the decision seat's: read [decision-seat.md]
   updates base and head, invalidates the review, returns the run to `guarded` and keeps the repair count.
 - **global-install**, from `initialized` and before the baseline, at the level of the run: it carries no `repo` and runs both vectors from the run directory, an
   exact argument vector with a pinned version, no shell, no version range, no lifecycle script and no removal, plus the verify vector, the package absent from
-  the global tree, and every declared repository on its registered branch and head. It runs that vector once and then the baseline.
+  the global tree, and every declared repository on its registered branch and head. Both vectors run under the timeout the sealed goal check carries, the
+  universal check when it declares one and otherwise the check of the first declared repository, and a vector the runner stops at that limit is `CHECK_TIMEOUT`
+  naming the vector and the limit. It runs that vector once and then the baseline.
 - **a global uninstall** is not an operation of this contract. An operation whose kind or whose argument vector names a removal is refused with `TOOL_REFUSED`
   by the closed parser, before any guard and before any model. It is the one place this contract requires a person, so it is handled outside the run.
 

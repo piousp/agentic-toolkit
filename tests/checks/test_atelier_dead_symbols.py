@@ -188,27 +188,26 @@ def test_the_four_cleaned_dead_symbols_restored_are_reported():
 
 
 def test_a_top_level_name_defined_twice_in_one_module_is_reported_with_both_lines():
-    """T2 a top level name defined twice in one module is reported with both lines: a synthetic module with INSTALL_FORBIDDEN twice yields one finding naming both lines."""
-    source = (
-        "INSTALL_FORBIDDEN = (\"uninstall\", \"remove\")\n"
-        "\n"
-        "\n"
-        "def install_defect(argv):\n"
-        "    return [entry for entry in argv if entry in INSTALL_FORBIDDEN]\n"
-        "\n"
-        "\n"
-        "INSTALL_FORBIDDEN = (\"uninstall\", \"remove\", \"link\", \"publish\")\n"
-    )
-    lines = [
+    """T2 a top level name defined twice in one module is reported with both lines: an atelier script carrying a second definition of INSTALL_FORBIDDEN yields one finding naming both lines."""
+    modules = atelier_modules()
+    source = modules["atelier_machine.py"]
+    defined = [
         index
         for index, line in enumerate(source.splitlines(), start=1)
         if line.startswith("INSTALL_FORBIDDEN")
     ]
-    assert lines == [1, 8], "T2: the synthetic module defines the name at " + repr(lines)
-    caller = "measured = install_defect([\"npm\", \"install\", \"left-pad@1.10.0\"])\n"
-    findings = dead_symbol_findings({"synthetic.py": source}, [source, caller])
+    assert len(defined) == 1, "T2: the atelier script defines INSTALL_FORBIDDEN at " + repr(defined)
+    injected = source + "\nINSTALL_FORBIDDEN = (\"uninstall\", \"remove\")\n"
+    repeated = len(injected.splitlines())
+    assert repeated > defined[0], "T2: the repeated definition reads line " + repr(repeated)
+    copies = dict(modules)
+    copies["atelier_machine.py"] = injected
+    findings = dead_symbol_findings(copies, corpus_sources())
     assert len(findings) == 1, "T2: the duplicate definition yields " + repr(findings)
+    assert findings[0].startswith("atelier_machine.py: "), (
+        "T2: the finding names its module: " + repr(findings[0])
+    )
     assert "INSTALL_FORBIDDEN" in findings[0], "T2: the finding is " + repr(findings[0])
-    assert str(lines[0]) in findings[0] and str(lines[1]) in findings[0], (
+    assert str(defined[0]) in findings[0] and str(repeated) in findings[0], (
         "T2: the finding names both lines: " + repr(findings[0])
     )

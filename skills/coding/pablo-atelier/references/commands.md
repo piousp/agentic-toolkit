@@ -26,7 +26,7 @@ Every writer command carries `--request-id ID --expected-revision N`, where `N` 
 | `M review-start` | writer | seal the round, head, objective and output directory of the next review per declared repository as `targets`, after all steps are committed and the refactor stage is closed, and print one compact dispatch block per target with `round`, `repo`, `objective` and `out-dir: review/<repo>` |
 | `M review-record --work DIR [--work DIR ...]` | writer | bind each work directory to the target whose sealed `outDir` holds it, validate freshness against that target and seal its gate, its verdict and its counts beside the aggregate of the run; one `--work` per target |
 | `M repair-open` | writer | open the single repair cycle after a blocked first pass, sealing `<run-dir>/staging/repair/plan.md` and `manifest.json` |
-| `M repair-start [--plan FILE] [--manifest FILE]` | writer | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left as `{round, repo, id}` rows, or the direct fix of a blocked second pass whose manifest names them and stages at `<run-dir>/staging/fix/manifest.json`; each step names its repository in `repo`, every repair step is bounded by the goal area and the union of the sealed plan and the refactor alone, two repair steps whose paths overlap in one repository are refused with `STEP_OVERLAP`, and the attempt seals in `baseHeads` the head of every declared repository; either round refuses a manifest that leaves the goal area, crosses a goal forbidden path or a sealed context path |
+| `M repair-start [--plan FILE] [--manifest FILE]` | writer | seal a contained repair plan whose manifest names in `resolvedFindings` every blocking finding the sealed round left as `{round, repo, id}` rows, or the direct fix of a blocked second pass whose manifest names them and stages at `<run-dir>/staging/fix/manifest.json`, with one step per repository its `resolvedFindings` name: a repository with a finding and no step, or a step for a repository that resolves no finding, is refused with `TICKET_INVALID` naming it; each step names its repository in `repo`, every repair step is bounded by the goal area and the union of the sealed plan and the refactor alone, two repair steps whose paths overlap in one repository are refused with `STEP_OVERLAP`, and the attempt seals in `baseHeads` the head of every declared repository; either round refuses a manifest that leaves the goal area, crosses a goal forbidden path or a sealed context path |
 | `M verify` | writer | repeat containment of the committed range of every declared repository against the paths its own steps declare there and objective verification, reusing each repository's green receipt of its committed tree when it covers it; produce `verified`; refuse `FRAGMENT_REMAINS` naming the surviving paths while a declared documentation fragment survives in the committed head tree of its repository |
 | `M complete` | writer | close the run from `verified` with every declared repository on its registered branch at its recorded head, a clean tree and no pending publication |
 | `M operation-open --kind KIND \| --operation FILE` | writer | validate one approved operation and freeze what the seat will see; `KIND` is one of `delete`, `push`, `rebase`, `global-install`, `open-pr` |
@@ -147,9 +147,9 @@ One candidate row of the block the first pass of `refactor-decide` seals from `<
 ```
 
 ### `repair.manifest`
-The manifest `repair-start` seals of a direct fix from `<run-dir>/staging/fix/manifest.json`.
+The manifest `repair-start` seals of a direct fix from `<run-dir>/staging/fix/manifest.json`: one step per repository its `resolvedFindings` name.
 ```json
-{"runId": "", "resolvedFindings": [], "step": {}}
+{"runId": "", "resolvedFindings": [], "steps": []}
 ```
 
 ### `repair.manifest.step`

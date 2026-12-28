@@ -7,13 +7,15 @@
       "id": "B1"
     }
   ],
-  "step": {
-    "repo": "repo",
-    "dispatch": "mode: tdd",
-    "seam": "S6 workflow-transitions",
-    "allowedPaths": [
-      "src"
-    ],
-    "contextPaths": []
-  }
+  "steps": [
+    {
+      "repo": "repo",
+      "dispatch": "mode: tdd",
+      "seam": "S6 workflow-transitions",
+      "allowedPaths": [
+        "src"
+      ],
+      "contextPaths": []
+    }
+  ]
 }
