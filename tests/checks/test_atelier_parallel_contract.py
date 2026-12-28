@@ -3,7 +3,7 @@
 from support.agent_docs import para, section
 from support.paths import ROOT
 
-README = ROOT / "skills" / "coding" / "pablo-atelier" / "README.md"
+SEQUENCE = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "sequence.md"
 REFACTOR_PLANNER = ROOT / "agents" / "coding" / "refactor-planner" / "AGENT.md"
 REFACTOR_SKILL = ROOT / "skills" / "coding" / "pablo-refactor" / "SKILL.md"
 REFACTOR_README = ROOT / "skills" / "coding" / "pablo-refactor" / "README.md"
@@ -15,9 +15,9 @@ def flat(text):
     return " ".join(text.split())
 
 
-def test_the_atelier_readme_publishes_the_declared_path_list_the_agent_slot_and_the_fragment_slot():
-    """T6 the atelier README publishes the declared path list, the agent slot and the fragment slot: the schema-4 paragraph carries them."""
-    paragraph = flat(para(README.read_text(encoding="utf-8"), "The run manifest is exactly"))
+def test_the_atelier_sequence_publishes_the_declared_path_list_the_agent_slot_and_the_fragment_slot():
+    """T6 the atelier sequence publishes the declared path list, the agent slot and the fragment slot: the schema-4 paragraph carries them."""
+    paragraph = flat(para(SEQUENCE.read_text(encoding="utf-8"), "The run manifest is exactly"))
     missing = [
         needle
         for needle in ("declared path", "`agent`", "`fragment`", "code-implementer")
@@ -26,9 +26,9 @@ def test_the_atelier_readme_publishes_the_declared_path_list_the_agent_slot_and_
     assert not missing, "T6: the schema-4 paragraph does not carry " + repr(missing)
 
 
-def test_the_atelier_readme_publishes_the_manifest_equality():
-    """T11 the atelier README publishes the manifest equality: the schema-4 paragraph carries the refusal of a manifest that differs from the plan line."""
-    paragraph = flat(para(README.read_text(encoding="utf-8"), "The run manifest is exactly"))
+def test_the_atelier_sequence_publishes_the_manifest_equality():
+    """T11 the atelier sequence publishes the manifest equality: the schema-4 paragraph carries the refusal of a manifest that differs from the plan line."""
+    paragraph = flat(para(SEQUENCE.read_text(encoding="utf-8"), "The run manifest is exactly"))
     sentence = (
         "refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ from the declared "
         "paths of the step's plan line"
@@ -41,10 +41,10 @@ def test_the_atelier_readme_publishes_the_manifest_equality():
     assert not missing, "T11: the schema-4 paragraph does not carry " + repr(missing)
 
 
-def test_the_atelier_readme_publishes_the_agent_row_and_the_worker_block():
-    """T16 the atelier README publishes the agent row and the worker block: the dispatch paragraph carries the implementer block, the worker block and its missing mode row."""
+def test_the_atelier_sequence_publishes_the_agent_row_and_the_worker_block():
+    """T16 the atelier sequence publishes the agent row and the worker block: the dispatch paragraph carries the implementer block, the worker block and its missing mode row."""
     paragraph = flat(
-        para(README.read_text(encoding="utf-8"), "A step opens only once every step its")
+        para(SEQUENCE.read_text(encoding="utf-8"), "A step opens only once every step its")
     )
     sentence = (
         "the block prints `agent: code-implementer` beside `mode: tdd` and `seam confirmed:`, and a "
@@ -65,9 +65,9 @@ def test_the_atelier_readme_publishes_the_agent_row_and_the_worker_block():
     assert not missing, "T16: the dispatch paragraph does not carry " + repr(missing)
 
 
-def test_the_atelier_readme_publishes_the_repair_bound_and_its_overlap_refusal():
-    """T24 the atelier README publishes the repair bound and its overlap refusal: the repair paragraph carries the union bound and the STEP_OVERLAP refusal."""
-    paragraph = flat(para(README.read_text(encoding="utf-8"), "A gate with a `BLOCK`"))
+def test_the_atelier_sequence_publishes_the_repair_bound_and_its_overlap_refusal():
+    """T24 the atelier sequence publishes the repair bound and its overlap refusal: the repair paragraph carries the union bound and the STEP_OVERLAP refusal."""
+    paragraph = flat(para(SEQUENCE.read_text(encoding="utf-8"), "A gate with a `BLOCK`"))
     sentence = (
         "Every repair step is bounded by the goal area and the union of the sealed plan and the "
         "refactor alone, and two repair steps of one manifest whose paths overlap are refused "
@@ -81,10 +81,10 @@ def test_the_atelier_readme_publishes_the_repair_bound_and_its_overlap_refusal()
     assert not missing, "T24: the repair paragraph does not carry " + repr(missing)
 
 
-def test_the_atelier_readme_publishes_the_refactor_batch_and_its_overlap_refusal():
-    """T27 the atelier README publishes the refactor batch and its overlap refusal: the refactor paragraph carries one batch and the STEP_OVERLAP refusal."""
+def test_the_atelier_sequence_publishes_the_refactor_batch_and_its_overlap_refusal():
+    """T27 the atelier sequence publishes the refactor batch and its overlap refusal: the refactor paragraph carries one batch and the STEP_OVERLAP refusal."""
     paragraph = flat(
-        para(README.read_text(encoding="utf-8"), "Between the last commit and the review")
+        para(SEQUENCE.read_text(encoding="utf-8"), "Between the last commit and the review")
     )
     sentence = (
         "the steps of a refactor plan are sealed as one batch and overlapping steps are refused with "
@@ -142,24 +142,21 @@ def test_the_parallelism_roadmap_records_the_parallel_dispatch_the_fragment_join
 
 
 REFUSALS = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "refusals.md"
-SEQUENCE = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "sequence.md"
 
 
 def test_the_atelier_documents_publish_the_fragment_residue_refusal():
-    """T340 the atelier README, its refusal table and the sequence publish the fragment residue refusal: each names the code and the surviving fragment rule."""
+    """T340 the atelier refusal table and the sequence publish the fragment residue refusal: each names the code and the surviving fragment rule."""
     sentence = (
         "verify refuses with `FRAGMENT_REMAINS` while a declared documentation fragment survives "
         "in the committed head tree"
     )
-    readme = flat(para(README.read_text(encoding="utf-8"), "`verify` repeats the containment"))
     refusals = flat(REFUSALS.read_text(encoding="utf-8"))
     sequence = flat(para(SEQUENCE.read_text(encoding="utf-8"), "`M verify` repeats the containment"))
     missing = [
         f"{name}: {needle}"
         for name, text, needles in (
-            ("README.md", readme, ("`FRAGMENT_REMAINS`", "fragment", "survives", sentence)),
-            ("references/refusals.md", refusals, ("`FRAGMENT_REMAINS`", "surviving")),
-            ("references/sequence.md", sequence, ("`FRAGMENT_REMAINS`", "survives")),
+            ("references/refusals.md", refusals, ("`FRAGMENT_REMAINS`", "fragment")),
+            ("references/sequence.md", sequence, ("`FRAGMENT_REMAINS`", "survives", sentence)),
         )
         for needle in needles
         if needle not in text
@@ -171,32 +168,22 @@ PLANNER_DISPATCH = "plan-dispatch --goal FILE --run-dir DIR"
 
 
 def test_the_atelier_documents_publish_the_planner_dispatch_task_lines():
-    """T345 the sequence and the README publish the planner dispatch task lines: both carry the declared path rule, the disjoint ready steps rule and the fragment join rule."""
+    """T345 the sequence publishes the planner dispatch task lines: it carries the declared path rule, the disjoint ready steps rule and the fragment join rule."""
     sentence = (
         "the declared paths of every step, for disjoint ready steps dispatched in one turn and for "
         "a final `agent: worker` step that joins and deletes the declared fragments"
     )
-    readme = flat(para(README.read_text(encoding="utf-8"), PLANNER_DISPATCH))
     sequence = flat(para(SEQUENCE.read_text(encoding="utf-8"), PLANNER_DISPATCH))
     missing = [
-        f"{name}: {needle}"
-        for name, text, needles in (
-            ("README.md", readme, ("declared path", "disjoint", "fragment", sentence)),
-            (
-                "references/sequence.md",
-                sequence,
-                ("declared path", "disjoint", "agent: worker", sentence),
-            ),
-        )
-        for needle in needles
-        if needle not in text
+        f"references/sequence.md: {needle}"
+        for needle in ("declared path", "disjoint", "agent: worker", sentence)
+        if needle not in sequence
     ]
     assert not missing, "T345: the planner dispatch paragraphs do not carry " + repr(missing)
 
 
 ATELIER_MASTER = ROOT / "agents" / "general" / "atelier-master" / "AGENT.md"
 WORKER = ROOT / "agents" / "general" / "worker" / "AGENT.md"
-SKILL = ROOT / "skills" / "coding" / "pablo-atelier" / "SKILL.md"
 
 
 def test_atelier_master_dispatches_every_ready_disjoint_step_of_one_attempt_in_one_turn():
@@ -270,27 +257,27 @@ def test_the_sequence_dispatches_the_repair_and_the_refactor_steps_in_one_turn()
     assert not missing, "T349: the sequence does not dispatch the steps in one turn: " + repr(missing)
 
 
-def test_the_skill_repair_paragraph_bounds_a_repair_step_by_the_goal_area_and_the_union():
-    """T350 the skill's repair paragraph bounds a repair step by the goal area and the union of the sealed plan and the refactor: the repair paragraph carries the union bound and the overlap refusal and drops the widening of the approved step."""
+def test_the_sequence_repair_paragraph_bounds_a_repair_step_by_the_goal_area_and_the_union():
+    """T350 the sequence repair paragraph bounds a repair step by the goal area and the union of the sealed plan and the refactor: the repair paragraph carries the union bound and the overlap refusal and drops the widening of the approved step."""
     paragraph = flat(
         para(
-            SKILL.read_text(encoding="utf-8"),
-            "A blocking item or a verdict other than `PASS` blocks",
+            SEQUENCE.read_text(encoding="utf-8"),
+            "A gate with a `BLOCK`",
         )
     )
     sentence = (
-        "every repair step is bounded by the goal area and the union of the sealed plan and the "
-        "refactor alone, whatever number it carries, and two repair steps whose paths overlap are "
-        "refused with `STEP_OVERLAP`"
+        "Every repair step is bounded by the goal area and the union of the sealed plan and the "
+        "refactor alone, and two repair steps of one manifest whose paths overlap are refused "
+        "with `STEP_OVERLAP`"
     )
     missing = [
         needle
         for needle in ("the union of the sealed plan and the refactor", "`STEP_OVERLAP`", sentence)
         if needle not in paragraph
     ]
-    assert not missing, "T350: the skill repair paragraph does not carry " + repr(missing)
+    assert not missing, "T350: the sequence repair paragraph does not carry " + repr(missing)
     assert "widens the approved step" not in paragraph, (
-        "T350: the skill repair paragraph still widens the approved step"
+        "T350: the sequence repair paragraph still widens the approved step"
     )
 
 
