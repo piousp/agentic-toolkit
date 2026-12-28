@@ -17,9 +17,10 @@ with `SCHEMA_UNSUPPORTED`.
   deferred: the tests exercise it over temporary repositories only.
 - A test-only step of characterization has no `DONE` path under `mode: tdd`: `code-implementer`
   stops at `STOP-3` on an accidental green and `implement-record` refuses the stop report with
-  `TICKET_INVALID`. Either the skill gains a per-step mode rule (characterization steps in
-  `mode: refactor`, class judgment, with a `structure_check`), or `code-planner` stops emitting
-  test-only steps and folds the case into a step that changes something.
+  `TICKET_INVALID`. `code-planner` already sends a step that cannot run red then green to
+  `Out of scope` with that reason, so the planner half is closed in prose; what remains is a
+  per-step mode rule in `code-implementer` (characterization steps in `mode: refactor`, class
+  judgment, with a `structure_check`).
 - The `code-planner` output contract is not enforced when the plan is approved: a plan must carry
   `## PLAN`, `## TECHNICAL`, the `Contracts` block and numbered test lines
   `T<n> | <seam> | <test name> | <input> -> <expected> | <boundary> | <class>`. A plan missing them
@@ -42,19 +43,17 @@ with `SCHEMA_UNSUPPORTED`.
 
 ## Test hygiene
 
-- Several tests under `tests/atelier` create temporary directories with `tempfile.mkdtemp` outside
-  the test's `tmp_path`, so a full run leaves directories in `TMPDIR` and can exhaust inodes on a
-  small tmpfs. The run's goal check redirected `TMPDIR` to a fresh directory under the user's cache
-  and removed it afterwards; the tests should use `tmp_path` instead.
+- Tests under `tests/atelier` create temporary directories with `tempfile.mkdtemp` outside the
+  test's `tmp_path`, so a full run leaves directories in `TMPDIR` and can exhaust inodes on a small
+  tmpfs: 15 occurrences in `tests/atelier/test_operation.py` and 1 in
+  `tests/atelier/pr_body_helpers.py`. The run's goal check redirected `TMPDIR` to a fresh directory
+  under the user's cache and removed it afterwards; the tests should use `tmp_path` instead.
 
-## Harness note
+## Notes from the runs
 
 - A subagent whose frontmatter declares no `model:` resolved a model other than the one the launch
   acknowledgment recorded as inherited, and the provider ran out of credit mid-run. The run
   continued by passing the inherited model explicitly on the dispatch. The anomaly belongs to the
-  harness; the repository keeps forbidding `model:` in committed frontmatter.
-
-## Checks outside the offline suite
-
+  harness; this repository keeps forbidding `model:` in committed frontmatter.
 - `scripts/check_overlap.py` needs an account-configured decision model and is not one of the eight
-  offline checks; CI runs it. It did not run on this change.
+  offline checks; CI runs it. It did not run on the multi-repository change.

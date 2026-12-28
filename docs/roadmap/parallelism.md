@@ -11,28 +11,26 @@
 - `guard --scope attempt` measures the union of the paths the attempt's sealed steps declare, and
   `commit --step N [--repo NAME]` commits each step separately.
 
-## What limits it today
+## Open next steps
 
-- `code-planner` tends to produce linear chains: the plan that implemented multi-repository support
-  numbered its steps 1..12, each depending on the previous one, so no ready batch ever had more
-  than one step.
-- `atelier-master` dispatches one `code-implementer` per step, one after another, even when the
-  contract allows a batch in one turn.
-- Steps run without worktrees, and the guard and the commit stay serialized by the run lock.
-- `baseline` and `verify` run the approved check in each declared repository sequentially.
-
-## Next steps
-
-- Encourage `code-planner` to emit independent branches in the DAG, typically one per repository,
-  whenever the work allows them.
-- Have `atelier-master` open every ready disjoint step with `implement-start` and dispatch all
-  their dispatches in one turn.
-- Decide whether the per-repository guard and commit can leave the single run lock, or stay
-  serialized by design.
-- If steps inside one repository are to run concurrently, add worktrees per step; without them the
-  tree is shared.
+- A per-repository lock as future design: the tree of a repository is only guarded and committed by
+  the run that owns it, so a lock per repository would let a batch of steps of different
+  repositories close at the same time. The obstacle is that guard and commit write their receipts
+  into the single run document under `run.lock`, so the lock guards that document as much as the
+  tree. Leaving the single lock needs a design for the state store (one document per repository or
+  transactions per record) or a lock released while a check subprocess runs; `sequence.md` states
+  the current behaviour, the per-repository guard and commit serialized by the run lock, and that
+  statement stays until the design replaces it.
+- Worktrees per step, if steps inside one repository are to run concurrently; without them the
+  tree is shared and only disjoint steps of one tree may open in the same attempt.
 - Consider running the approved check of each repository in parallel in `baseline` and `verify`,
-  if the receipt model admits it.
+  if the receipt model admits it: `baseline_check` and `verify_locked` run the approved check of
+  each declared repository in a sequential loop and no script of the atelier uses threads or
+  process pools.
+- The measurement of a real run that observes the parallel batch and the merged fragment (D7): the
+  runs `parallelism-1` and `parallelism-2` of 2026-12-27 produced the change in contract and code,
+  and both blocked before a clean close, `parallelism-1` on `FRAGMENT_REMAINS` and
+  `parallelism-2` on a `WORKSPACE_MISMATCH` at its first publication.
 
 ## Measured in cheaper-run-1 (2026-12-26)
 

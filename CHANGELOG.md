@@ -2,6 +2,18 @@
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-28
+
+### Changed
+
+- `docs/roadmap/parallelism.md`: the roadmap replaces the superseded limits and next steps with the open next steps of a per-repository lock over the single run document, worktrees per step, parallel per-repository checks and the deferred measurement of the runs `parallelism-1` and `parallelism-2`.
+- `docs/roadmap/atelier-multi-repo.md`: the roadmap narrows the characterization step to the `code-implementer` mode rule, counts the pending `tempfile.mkdtemp` call sites per file and gathers the harness anomaly and the overlap check note under notes from the runs.
+- `CHANGELOG.md`: the block of 2026-12-28 records the roadmap update and the removal of T66.
+
+### Removed
+
+- `tests/atelier/test_artifact.py`: T66, `MULTI_REPO_CHANGE_PATHS` and `dated_entry_problems` leave the suite, since `scripts/check_changelog.py --base` in CI and T299 already require that every changed path is named by a dated changelog entry.
+
 ## 2026-12-27
 
 ### Added
