@@ -908,3 +908,146 @@ def test_the_approved_check_runs_once_in_each_repository_the_attempt_touches(run
             + " time(s) in "
             + name
         )
+
+
+def test_the_guard_of_an_attempt_runs_the_check_of_the_repository_each_step_names(run, tmp_path):
+    """atelier guards T14: the guard of an attempt runs the check of the repository each step names"""
+    base = str(tmp_path)
+
+    def marker_vector(marker, tag):
+        """One check that records the root it ran from and passes."""
+        return (
+            "python3",
+            "-c",
+            "import os; open("
+            + repr(marker)
+            + ", 'a', encoding='utf-8').write('"
+            + tag
+            + " ' + os.path.realpath(os.getcwd()) + '\\n')",
+        )
+
+    marker = os.path.join(base, "guard-cwds.txt")
+    argv_a = marker_vector(marker, "a")
+    argv_b = marker_vector(marker, "b")
+    ctx = open_repository_plan(
+        run,
+        os.path.join(base, "green"),
+        None,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": argv_a, "repo-b": argv_b},
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T14: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T14: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        staged_report(ctx, number)
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    write(os.path.join(ctx["repos"]["repo-b"], "lib"), "y.py", "def y():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
+    assert status == 0, (
+        "T14: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "guarded", "T14: the guard left " + repr(document["state"])
+    measured = [
+        receipt for receipt in document["receipts"] if receipt.get("requested") == "guard"
+    ][-1]
+    details = {
+        "repo-a": [
+            entry["detail"]
+            for entry in measured["guard"]["checks"]
+            if entry["detail"].startswith("repo-a: ")
+        ],
+        "repo-b": [
+            entry["detail"]
+            for entry in measured["guard"]["checks"]
+            if entry["detail"].startswith("repo-b: ")
+        ],
+    }
+    assert any(" ".join(argv_a) in detail for detail in details["repo-a"]), (
+        "T14: the guard of repo-a ran " + repr(details["repo-a"])
+    )
+    assert any(" ".join(argv_b) in detail for detail in details["repo-b"]), (
+        "T14: the guard of repo-b ran " + repr(details["repo-b"])
+    )
+    assert all(" ".join(argv_b) not in detail for detail in details["repo-a"]), (
+        "T14: the guard of repo-a ran the check of repo-b: " + repr(details["repo-a"])
+    )
+    assert all(" ".join(argv_a) not in detail for detail in details["repo-b"]), (
+        "T14: the guard of repo-b ran the check of repo-a: " + repr(details["repo-b"])
+    )
+    with open(marker, encoding="utf-8") as handle:
+        ran = handle.read().splitlines()
+    roots = {
+        tag: tag_value
+        for tag, tag_value in (
+            line.split(" ", 1) for line in ran
+        )
+    }
+    for name, tag in (("repo-a", "a"), ("repo-b", "b")):
+        assert roots[tag] == os.path.realpath(ctx["repos"][name]), (
+            "T14: the check of " + name + " ran in " + repr(roots[tag])
+        )
+    assert len(ran) == 4, "T14: the checks ran " + repr(ran)
+
+    # A check that turns red after the change turns the guard of its repository red.
+    red_base = os.path.join(base, "red")
+    red_argv_b = (
+        "python3",
+        "-c",
+        "import pathlib, sys; sys.exit(1 if pathlib.Path('lib/y.py').exists() else 0)",
+    )
+    red = open_repository_plan(
+        run,
+        red_base,
+        None,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": argv_a, "repo-b": red_argv_b},
+    )
+    status, output, error = baseline_of(run, red)
+    assert status == 0, (
+        "T14: the baseline of the red run exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, red["run"], "implement-start", "--step", str(number), request_id="I-2-" + str(number)
+        )
+        assert status == 0, (
+            "T14: step " + str(number) + " of the red run exited " + str(status) + ": " + repr(output)
+        )
+        staged_report(red, number)
+    os.makedirs(os.path.join(red["repos"]["repo-a"], "src"), exist_ok=True)
+    write(os.path.join(red["repos"]["repo-a"], "src"), "x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(red["repos"]["repo-b"], "lib"), exist_ok=True)
+    write(os.path.join(red["repos"]["repo-b"], "lib"), "y.py", "def y():\n    return 1\n")
+    status, output, error = change(run, red["run"], "step-close", request_id="G-2")
+    assert status == 1, (
+        "T14: the red guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    receipt = json.loads(output)["receipts"][-1]
+    assert receipt["code"] == "CHECK_FAILED", "T14: the red guard carries " + repr(receipt["code"])
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T14: the red guard reasons " + repr(receipt["reason"])
+    )
+    assert " ".join(red_argv_b) in receipt["reason"], (
+        "T14: the red guard reasons " + repr(receipt["reason"])
+    )
+    assert document_of(red["run"])["state"] == "implementation-recorded", (
+        "T14: the red guard left " + repr(document_of(red["run"])["state"])
+    )

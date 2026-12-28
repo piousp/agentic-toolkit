@@ -11,9 +11,10 @@ with `SCHEMA_UNSUPPORTED`.
 
 ## Limits left open
 
-- `repair-start`, `fix-start`, `M pr-body` and every operation resolve through `sole_repository`
-  and are refused with `STORE_INCONSISTENT` on a run of several repositories. A multi-repository run
-  whose review blocks cannot repair inside the run, and it cannot publish through the atelier.
+- The repair cycle, the direct fix, `M pr-body` and every operation act on the repository each one
+  names, so a run of several repositories repairs inside the run and publishes through the atelier.
+  A real run that observes the repair and the publication of two repositories together is still
+  deferred: the tests exercise it over temporary repositories only.
 - A test-only step of characterization has no `DONE` path under `mode: tdd`: `code-implementer`
   stops at `STOP-3` on an accidental green and `implement-record` refuses the stop report with
   `TICKET_INVALID`. Either the skill gains a per-step mode rule (characterization steps in
@@ -30,12 +31,14 @@ with `SCHEMA_UNSUPPORTED`.
 
 ## Publication and pull requests
 
-- A run of several repositories must be able to publish one pull request per repository, each from
-  that repository's registered branch against the branch that carries its registered base commit,
-  instead of refusing every operation with `STORE_INCONSISTENT`.
-- The run ledger and the projection behind `pr-body` need one body per repository, each naming the
-  steps, findings and verification rows of its own repository, keeping the publication order `push`
-  then `pr-body` then `open-pr` for each repository.
+- A run of several repositories publishes one pull request per repository, each from that
+  repository's registered branch against the branch that carries its registered base commit: every
+  operation names the repository it acts on and the push of one repository gates the pull request
+  of that repository alone.
+- `M pr-body` writes one body per approved `open-pr` operation into that operation's `bodyFile` and
+  prints `{"bodies": [...]}`, each body naming the steps, criteria, findings and verification rows
+  of its own repository, keeping the publication order `push` then `pr-body` then `open-pr` for
+  each repository.
 
 ## Test hygiene
 

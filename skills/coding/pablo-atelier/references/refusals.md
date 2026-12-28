@@ -33,10 +33,11 @@ model or agent overturns a failed measurement. Every code names the one action t
 | `STORE_INCONSISTENT` | report it and stop: the script never resets, repairs or archives a document |
 | `TOOL_REFUSED` | never retry: a global uninstall and a body that keeps its residue stay refused, as [operations.md](operations.md) states |
 
-Every operation of a run of several repositories, `M pr-body`, `review-record` and the repair commands
-resolve through `sole_repository` and are refused with `STORE_INCONSISTENT`. A run of one repository
-resolves that repository and keeps its shape, and the per-repository guard, commit and verify rules live
-in [sequence.md](sequence.md).
+An operation, `M pr-body`, `review-record` and the repair commands act on the repository each one names,
+so a run of several repositories keeps one guard, one gate and one publication per repository. The run
+refuses no operation for the number of repositories it declares, and a run of one repository keeps its
+shape. The guards each kind applies live in [operations.md](operations.md), and the per-repository guard,
+commit and verify rules live in [sequence.md](sequence.md).
 
 Exit `2` covers the protocol codes and the over-budget projection, with nothing mutated;
 [commands.md](commands.md) holds the exit-code contract.

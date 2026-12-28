@@ -27,6 +27,7 @@ from atelier.test_workflow import (
     confirmation_row,
     document_of,
     implementation,
+    open_repository_plan,
     open_run as open_workflow_run,
     refactor_closed,
     refactor_manifest,
@@ -36,6 +37,7 @@ from atelier.test_workflow import (
     staged_fix_manifest,
     staged_refactor_plan,
     staged_repair_plan,
+    staged_report,
 )
 
 pytestmark = pytest.mark.in_process
@@ -543,7 +545,7 @@ def test_an_id_conflict_a_stale_revision_and_a_repair_declaration_mutate_nothing
     ), "T27: the refused requests moved the revision"
     declaring_request = os.path.join(base, "request-declaring.json")
     declaring = manifest_for(approved_bytes, head, goal_bytes=goal_bytes)
-    declaring["resolvedFindings"] = [{"round": 1, "id": "H1"}]
+    declaring["resolvedFindings"] = [{"round": 1, "repo": "repo", "id": "H1"}]
     write_json(declaring_request, declaring)
     declaring_status, declaring_output, declaring_error = machine_run(
         run,
@@ -2374,3 +2376,94 @@ def test_a_receipt_whose_state_is_present_and_not_an_object_is_still_a_corrupt_s
     with open(document_path, "rb") as handle:
         unchanged = handle.read().decode("utf-8")
     assert unchanged == text, "T213: the refusal rewrote the document it refused"
+
+
+def test_verify_runs_and_reuses_the_check_of_each_repository(run, tmp_path):
+    """atelier state T15: verify runs and reuses the check of each repository"""
+    base = str(tmp_path)
+    markers = {"repo-a": os.path.join(base, "runs-a.txt"), "repo-b": os.path.join(base, "runs-b.txt")}
+
+    def marker_vector(name, tag):
+        """One check that records that it ran and passes."""
+        return (
+            "python3",
+            "-c",
+            "open(" + repr(markers[name]) + ", 'a', encoding='utf-8').write('" + tag + "\\n')",
+        )
+
+    argv_a = marker_vector("repo-a", "a")
+    argv_b = marker_vector("repo-b", "b")
+    ctx = open_repository_plan(
+        run,
+        base,
+        None,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": argv_a, "repo-b": argv_b},
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T15: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, (
+            "T15: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        )
+        staged_report(ctx, number)
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-a"], "src", "x.py"), "w", encoding="utf-8") as handle:
+        handle.write("def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    with open(os.path.join(ctx["repos"]["repo-b"], "lib", "y.py"), "w", encoding="utf-8") as handle:
+        handle.write("def y():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
+    assert status == 0, (
+        "T15: the guard exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    document = document_of(ctx["run"])
+    assert [
+        [entry["status"] for entry in receipt["guard"]["checks"]]
+        for receipt in document["receipts"]
+        if receipt.get("requested") == "guard"
+    ] == [["passed"] * 6], "T15: the guard of the attempt is " + repr(document["receipts"][-1])
+
+    # Every repository reuses the green receipt of its own committed tree, with its own check.
+    for name, argv in (("repo-a", argv_a), ("repo-b", argv_b)):
+        entry = machine.reused_check_entry(document, name)
+        assert entry is not None, "T15: the committed tree of " + name + " reuses no receipt"
+        assert entry.status == "passed", "T15: the reused entry of " + name + " is " + repr(entry)
+        assert " ".join(argv) in entry.detail, (
+            "T15: the reused entry of " + name + " names " + repr(entry.detail)
+        )
+    assert [marker_runs(path) for path in markers.values()] == [2, 2], (
+        "T15: the checks ran "
+        + repr([marker_runs(path) for path in markers.values()])
+        + " time(s) before the reuse"
+    )
+
+    # The tree of one repository moves: only the check of that repository runs again.
+    for record in (document["attempt"], document["sealedAttempts"]["implementation"]):
+        record["trees"]["repo-b"]["head"] = record["trees"]["repo-b"]["base"]
+        record["trees"]["repo-b"]["clean"] = False
+    assert machine.reused_check_entry(document, "repo-b") is None, (
+        "T15: the moved tree of repo-b reused a receipt"
+    )
+    assert machine.reused_check_entry(document, "repo-a") is not None, (
+        "T15: the unmoved tree of repo-a stopped reusing its receipt"
+    )
+    fresh = machine.fresh_objective_check(
+        document, "repo-b", machine.SubprocessCommandRunner(ctx["repos"]["repo-b"])
+    )
+    assert isinstance(fresh, machine.Pass), (
+        "T15: the fresh check of repo-b returned " + repr(fresh)
+    )
+    assert " ".join(argv_b) in fresh.value.detail, (
+        "T15: the fresh check of repo-b ran " + repr(fresh.value.detail)
+    )
+    assert marker_runs(markers["repo-b"]) == 3 and marker_runs(markers["repo-a"]) == 2, (
+        "T15: the fresh check recorded "
+        + repr([marker_runs(path) for path in markers.values()])
+    )

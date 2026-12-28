@@ -1296,3 +1296,60 @@ def test_the_coverage_the_analyst_left_open_is_resolved_by_the_coordinator(
         "T241: the coordinator who resolves the coverage left it "
         + repr(run_document(run_dir)["coverageDecision"]["status"])
     )
+
+
+def test_the_planner_dispatch_names_the_universal_check_and_one_line_per_repository_check(
+    run, tmp_path
+):
+    """atelier goal T367: the planner dispatch names the universal check and one line per repository check"""
+    base = str(tmp_path)
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "checks": {
+            "repo-a": {
+                "argv": ["python3", "-m", "pytest", "tests/a", "-q"],
+                "cwd": ".",
+                "timeoutMs": 2000,
+            }
+        },
+        "successCriteria": [{"id": "SC-1", "observation": "one check per repository"}],
+    }
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "# Goal: one check per repository\n"
+            "\n"
+            "The dispatch of a goal names the check of every repository the goal declares.\n"
+            "\n"
+            "```atelier-goal\n" + json.dumps(block, indent=2) + "\n```\n"
+        )
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            goal_path,
+            "--run-dir",
+            os.path.join(base, "run"),
+        ],
+        cwd=base,
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T367: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    lines = json.loads(result.out)["task"].split("\n")
+    assert "check: python3 -V (cwd ., timeoutMs 1000)" in lines, (
+        "T367: the task drops the universal check: " + repr(lines)
+    )
+    assert "checks: repo-a python3 -m pytest tests/a -q (cwd ., timeoutMs 2000)" in lines, (
+        "T367: the task drops the check of repo-a: " + repr(lines)
+    )
+    single = planner_task(run, tmp_path).split("\n")
+    assert "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)" in single, (
+        "T367: the task of one repository drops its check: " + repr(single)
+    )
+    assert [line for line in single if line.startswith("checks:")] == [], (
+        "T367: the task of one repository names repository checks: " + repr(single)
+    )

@@ -33,11 +33,13 @@
       {
         "kind": "push",
         "operationId": "P-1",
+        "repo": "agentic-toolkit",
         "remote": "origin"
       },
       {
         "kind": "open-pr",
         "operationId": "O-1",
+        "repo": "agentic-toolkit",
         "title": "the bounded pull request body",
         "bodyFile": "pr-body.md"
       }
@@ -50,7 +52,7 @@
       }
     ]
   },
-  "requestSha256": "1638e0265342d00563b8cc58e416022927d527c12538b3a984a88f0baa065fb8",
+  "requestSha256": "bc4fa8d6fb3fc49788e407e6e4e7a895cb1d9d69937281923f1b2f78da3317e9",
   "approvedPlanText": "# Approved plan\n\nOne step projects the verified ledger into the body of its pull request, and\none review round covers the whole plan.\n\n```atelier-steps\n1. project the verified ledger into a bounded body — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R10 — depends on: none — seam: S1 — tests: T61,T62 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n2. review the whole plan once and repair it inside the same round — where: skills/coding/pablo-atelier/scripts/atelier_pr_body.py — covers: R11 — depends on: 1 — seam: S2 — tests: T66,T67 → verify: python3 -m pytest tests/atelier/test_pr_body.py -q\n```\n",
   "approvedPlanSha256": "540de963333291787798e0e5ab9f1fb64bb4f37edd0152ac58db819a402ea837",
   "goalText": "# Goal: a verified ledger becomes the body of its pull request\n\nThe atelier reads this document before any run exists. It declares the area the\nplan may touch and the check that proves the work of every step.\n\n```atelier-goal\n{\n  \"areaScope\": [\n    \"skills/coding/pablo-atelier\",\n    \"tests/fixtures/pablo-atelier/pr-body\"\n  ],\n  \"forbiddenPaths\": [],\n  \"check\": {\n    \"argv\": [\n      \"python3\",\n      \"-m\",\n      \"pytest\",\n      \"tests/atelier/test_pr_body.py\",\n      \"-q\"\n    ],\n    \"cwd\": \".\",\n    \"timeoutMs\": 420000\n  },\n  \"successCriteria\": [\n    {\n      \"id\": \"SC-1\",\n      \"observation\": \"the verified ledger projects into a bounded pull request body\"\n    },\n    {\n      \"id\": \"SC-2\",\n      \"observation\": \"every section of the body stays inside its byte budget\"\n    }\n  ]\n}\n```\n",
@@ -1296,6 +1298,7 @@
     "confirms": [
       {
         "round": 1,
+        "repo": "agentic-toolkit",
         "id": "H1",
         "severity": "HIGH",
         "location": "skills/coding/pablo-atelier/scripts/atelier_pr_body.py:702",

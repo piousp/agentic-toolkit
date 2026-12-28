@@ -26,10 +26,15 @@ from atelier_kernel import (
     GoalSuccessCriterion,
     Pass,
     byte_size,
+    declared_checks,
     derive_steps,
+    one_declared_repository,
     parse_goal,
+    repositories,
+    repository_named,
+    review_targets,
     sha256_hex,
-    sole_workspace,
+    workspace_of,
 )
 
 PR_BODY_MAX_BYTES = 49152
@@ -122,11 +127,17 @@ RESIDUE_TOKENS: Tuple[re.Pattern, ...] = (
 
 @dataclass(frozen=True)
 class EvidenceBundle:
-    """The run document of a verified run, next to the bytes of the artifacts it links."""
+    """The run document of a verified run, next to the bytes of the artifacts it links.
+
+    The repository names the one the body projects; a bundle that names none reads the
+    only repository the run declares.
+    """
 
     document: Mapping[str, Any]
 
     artifactsBySha256: Mapping[str, bytes]
+
+    repository: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -325,15 +336,20 @@ def _goal_of(document: Mapping[str, Any]) -> Optional[GoalProjection]:
 
 
 def _derived_steps(
-    document: Mapping[str, Any], goal: Optional[GoalProjection]
+    document: Mapping[str, Any], goal: Optional[GoalProjection], repository: str
 ) -> Tuple[Mapping[str, Any], ...]:
-    """Return the steps the sealed plan derives from its own bytes, in the order it declares them."""
+    """Return the steps the sealed plan derives of one repository, in the order it declares them."""
     plan_text = document.get("approvedPlanText")
     declared = document["request"].get("steps")
     if not isinstance(plan_text, str) or not isinstance(declared, list) or goal is None:
         return ()
-    derived = derive_steps(plan_text, declared, goal.check)
-    return () if isinstance(derived, Failure) else tuple(derived.value)
+    checks = declared_checks(goal, tuple(str(repo.get("name")) for repo in repositories(document)))
+    if isinstance(checks, Failure):
+        return ()
+    derived = derive_steps(plan_text, declared, dict(checks.value))
+    if isinstance(derived, Failure):
+        return ()
+    return tuple(step for step in derived.value if step.get("repo") == repository)
 
 
 def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[str, Any]]:
@@ -382,13 +398,15 @@ def _criterion_row(
 def _criteria_section(
     goal: Optional[GoalProjection], steps: Sequence[Mapping[str, Any]]
 ) -> Section:
-    """Return the section of the success criteria of the goal, each with the steps that cover it."""
+    """Return the criteria the steps of one repository cover, and the word none when they cover none."""
     criteria = goal.successCriteria if goal is not None else ()
-    return Section(
-        "criteria",
-        "## Success criteria",
-        tuple(_criterion_row(criterion, steps) for criterion in criteria),
+    covered = tuple(
+        criterion
+        for criterion in criteria
+        if any(step.get("covers") == criterion.id for step in steps)
     )
+    rows = tuple(_criterion_row(criterion, steps) for criterion in covered)
+    return Section("criteria", "## Success criteria", rows if rows else ("none",))
 
 
 def _findings_of(review: Mapping[str, Any], key: str) -> Tuple[Mapping[str, Any], ...]:
@@ -397,15 +415,22 @@ def _findings_of(review: Mapping[str, Any], key: str) -> Tuple[Mapping[str, Any]
     return tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
 
 
-def _findings_section(document: Mapping[str, Any]) -> Optional[Section]:
-    """Return the section of the findings the review left by title, or None when it left none.
+def _findings_of_repository(
+    review: Mapping[str, Any], key: str, repository: str
+) -> Tuple[Mapping[str, Any], ...]:
+    """Return the finding rows one list of the sealed review carries of one repository."""
+    return tuple(row for row in _findings_of(review, key) if row.get("repo") == repository)
+
+
+def _findings_section(document: Mapping[str, Any], repository: str) -> Optional[Section]:
+    """Return the section of the findings one repository left by title, or None when it left none.
 
     A finding the review confirmed resolved, and one the committed direct fix
     answered, read resolved; a finding the blocked gate still holds reads pending.
     """
     review = document["review"]
-    confirmed = _findings_of(review, "confirms")
-    held = _findings_of(review, "findings")
+    confirmed = _findings_of_repository(review, "confirms", repository)
+    held = _findings_of_repository(review, "findings", repository)
     fix = _sealed_attempt(document, "fix")
     repaired = fix is not None and bool(fix.get("commitReceipt"))
     rows = tuple(
@@ -423,37 +448,143 @@ def _findings_section(document: Mapping[str, Any]) -> Optional[Section]:
     return Section("findings", "## Findings", rows)
 
 
-def _verdict_section(document: Mapping[str, Any]) -> Section:
-    """Return the section that states the verdict of the run in one prose sentence."""
-    review = document["review"]
+def _verdict_section(target: Mapping[str, Any]) -> Section:
+    """Return the section that states the verdict one target closed in one prose sentence."""
     return Section(
         "verdict",
         "## Verdict",
         (
             "The run verified the change: the sealed review closed "
-            + inline(review.get("verdict"))
+            + inline(target.get("verdict"))
             + " and its gate is "
-            + inline(review.get("gate"))
+            + inline(target.get("gate"))
             + ".",
         ),
     )
 
 
-def _sections(document: Mapping[str, Any]) -> Tuple[Section, ...]:
-    """Return the sections of the body, in their fixed order, the findings one when the review left any."""
+def _sections(document: Mapping[str, Any], target: Mapping[str, Any]) -> Tuple[Section, ...]:
+    """Return the sections of one repository, in their fixed order, the findings one when the review left any."""
+    repository = str(target.get("repo"))
     goal = _goal_of(document)
-    steps = _derived_steps(document, goal)
+    steps = _derived_steps(document, goal, repository)
     sections = (
         _change_section(steps),
         _criteria_section(goal, steps),
-        _findings_section(document),
-        _verdict_section(document),
+        _findings_section(document, repository),
+        _verdict_section(target),
     )
     return tuple(section for section in sections if section is not None)
 
 
-def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
-    """Return the refusal of a document that is not the ledger of a verified run."""
+def _fix_committed(
+    document: Mapping[str, Any], repository: str, target: Mapping[str, Any], repo: Mapping[str, Any]
+) -> bool:
+    """Return whether the sealed direct fix committed the registered head over the head the review read."""
+    fix = _sealed_attempt(document, "fix")
+    if fix is None or not fix.get("commitReceipt"):
+        return False
+    base_heads = fix.get("baseHeads")
+    base = base_heads.get(repository) if _is_record(base_heads) else None
+    if not isinstance(base, str) or base == "":
+        base = fix.get("baseHead")
+    receipts = fix.get("commitReceipts")
+    head = fix.get("commitHead")
+    if isinstance(receipts, list):
+        for row in receipts:
+            if _is_record(row) and row.get("repo") == repository:
+                head = row.get("head")
+    return base == target.get("head") and isinstance(head, str) and head == repo.get("head")
+
+
+def _target_defect(document: Mapping[str, Any], target: Mapping[str, Any]) -> Optional[Failure]:
+    """Return the refusal of one sealed target whose range, base or items do not match the run."""
+    name = str(target.get("repo"))
+    repo = repository_named(document, name)
+    if isinstance(repo, Failure):
+        return Failure("STORE_INCONSISTENT", repo.detail)
+    workspace = workspace_of(document, name)
+    if isinstance(workspace, Failure):
+        return Failure("STORE_INCONSISTENT", workspace.detail)
+    head = repo.value.get("head")
+    if not isinstance(target.get("head"), str) or target.get("head") == "":
+        return Failure("STORE_INCONSISTENT", "the run document carries no registered head of " + name)
+    if target.get("head") != head and not _fix_committed(document, name, target, repo.value):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review read the head "
+            + _text(target.get("head"))
+            + " of "
+            + name
+            + " and the run registered "
+            + str(head),
+        )
+    base = workspace.value.get("baseCommit")
+    if target.get("base") != base:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review read the base "
+            + _text(target.get("base"))
+            + " of "
+            + name
+            + " and the run was approved on "
+            + str(base),
+        )
+    objective = str(target.get("rangeBase") or target.get("base")) + ".." + str(target.get("head"))
+    if target.get("objective") != objective:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review names the objective " + _text(target.get("objective")),
+        )
+    if not isinstance(target.get("workDir"), str) or target.get("workDir") == "":
+        return Failure("STORE_INCONSISTENT", "the sealed review of " + name + " links no work dir")
+    if not isinstance(target.get("itemsSha256"), str) or target.get("itemsSha256") == "":
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed review of " + name + " links no items.json hash"
+        )
+    if target.get("verdict") not in ("PASS", "NEEDS WORK", "BLOCK"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review of " + name + " carries the verdict " + _text(target.get("verdict")),
+        )
+    if target.get("gate") not in ("clean", "blocked"):
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review of " + name + " carries the gate " + _text(target.get("gate")),
+        )
+    counts = target.get("counts")
+    if not _is_record(counts):
+        return Failure(
+            "STORE_INCONSISTENT", "the sealed review of " + name + " carries no severity counts"
+        )
+    missing = [severity for severity in SEVERITIES if not isinstance(counts.get(severity), int)]
+    if missing:
+        return Failure(
+            "STORE_INCONSISTENT",
+            "the sealed review of " + name + " counts no " + ", ".join(missing),
+        )
+    return None
+
+
+def _wanted_repository(
+    document: Mapping[str, Any], repository: Optional[str]
+) -> Union[Pass[str], Failure]:
+    """Return the repository a bundle projects: the one it names, or the only one the run declares."""
+    if repository is None:
+        sole = one_declared_repository(document)
+        if isinstance(sole, Failure):
+            return Failure("STORE_INCONSISTENT", sole.detail)
+        return Pass(str(sole.value.get("name")))
+    named = repository_named(document, repository)
+    if isinstance(named, Failure):
+        return Failure("STORE_INCONSISTENT", named.detail)
+    return Pass(str(named.value.get("name")))
+
+
+def _require_ledger(
+    document: Mapping[str, Any]
+) -> Union[Pass[Tuple[Mapping[str, Any], ...]], Failure]:
+    """Return the sealed target of every repository of a verified ledger, or the refusal of the document."""
     if not _is_record(document):
         return Failure("STORE_INCONSISTENT", "the run document is not a JSON object")
     if document.get("state") != "verified":
@@ -474,74 +605,38 @@ def _require_ledger(document: Mapping[str, Any]) -> Optional[Failure]:
             return Failure("STORE_INCONSISTENT", "the run document carries no " + key)
     if not isinstance(document.get("runId"), str) or document.get("runId") == "":
         return Failure("STORE_INCONSISTENT", "the run document carries no runId")
-    pair = sole_workspace(document)
-    if isinstance(pair, Failure):
-        return Failure("STORE_INCONSISTENT", pair.detail)
-    repo, workspace = pair.value
-    if not isinstance(repo.get("head"), str) or repo.get("head") == "":
-        return Failure("STORE_INCONSISTENT", "the run document carries no registered head")
-    if not isinstance(workspace.get("baseCommit"), str) or workspace.get("baseCommit") == "":
-        return Failure("STORE_INCONSISTENT", "the run document carries no base commit")
     if _effective_receipt(document, "baseline") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no baseline receipt")
     if _effective_receipt(document, "verify") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no final verification")
     if _effective_receipt(document, "guard") is None:
         return Failure("STORE_INCONSISTENT", "the run document carries no guard receipt")
-    review = document["review"]
-    if review.get("head") != repo.get("head"):
-        fix = _sealed_attempt(document, "fix")
-        committed = (
-            fix is not None
-            and bool(fix.get("commitReceipt"))
-            and fix.get("baseHead") == review.get("head")
-            and fix.get("commitHead") == repo.get("head")
-        )
-        if not committed:
-            return Failure(
-                "STORE_INCONSISTENT",
-                "the sealed review read the head "
-                + _text(review.get("head"))
-                + " and the run registered "
-                + str(repo.get("head")),
-            )
-    if review.get("base") != workspace.get("baseCommit"):
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the sealed review read the base "
-            + _text(review.get("base"))
-            + " and the run was approved on "
-            + str(workspace.get("baseCommit")),
-        )
-    if review.get("objective") != str(review.get("rangeBase") or review.get("base")) + ".." + str(review.get("head")):
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the sealed review names the objective " + _text(review.get("objective")),
-        )
-    if not isinstance(review.get("itemsSha256"), str) or review.get("itemsSha256") == "":
-        return Failure("STORE_INCONSISTENT", "the sealed review links no items.json hash")
-    if review.get("verdict") not in ("PASS", "NEEDS WORK", "BLOCK"):
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the sealed review carries the verdict " + _text(review.get("verdict")),
-        )
-    if review.get("gate") not in ("clean", "blocked"):
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the sealed review carries the gate " + _text(review.get("gate")),
-        )
-    counts = review.get("counts")
-    if not _is_record(counts):
-        return Failure("STORE_INCONSISTENT", "the sealed review carries no severity counts")
-    missing = [name for name in SEVERITIES if not isinstance(counts.get(name), int)]
-    if missing:
-        return Failure(
-            "STORE_INCONSISTENT", "the sealed review counts no " + ", ".join(missing)
-        )
-    return None
+    found = review_targets(document)
+    if isinstance(found, Failure):
+        return Failure("STORE_INCONSISTENT", found.detail)
+    for target in found.value:
+        refused = _target_defect(document, target)
+        if refused is not None:
+            return refused
+    return found
 
 
-def _require_artifacts(evidence: EvidenceBundle) -> Optional[Failure]:
+def _projected_target(
+    document: Mapping[str, Any], targets: Sequence[Mapping[str, Any]], repository: Optional[str]
+) -> Union[Pass[Mapping[str, Any]], Failure]:
+    """Return the sealed target of the repository one bundle projects, or the refusal of its absence."""
+    wanted = _wanted_repository(document, repository)
+    if isinstance(wanted, Failure):
+        return wanted
+    for target in targets:
+        if target.get("repo") == wanted.value:
+            return Pass(target)
+    return Failure("STORE_INCONSISTENT", "the sealed review names no target of " + wanted.value)
+
+
+def _require_artifacts(
+    evidence: EvidenceBundle, targets: Sequence[Mapping[str, Any]]
+) -> Optional[Failure]:
     """Return the refusal of a bundle whose linked artifact bytes are not the hashes it names."""
     for declared, raw in evidence.artifactsBySha256.items():
         if not isinstance(raw, (bytes, bytearray)):
@@ -553,12 +648,13 @@ def _require_artifacts(evidence: EvidenceBundle) -> Optional[Failure]:
                 "STORE_INCONSISTENT",
                 "the artifact " + str(declared) + " does not hash to the hash it is linked by",
             )
-    linked = str(evidence.document["review"].get("itemsSha256"))
-    if linked not in evidence.artifactsBySha256:
-        return Failure(
-            "STORE_INCONSISTENT",
-            "the bundle does not carry the items.json the review links at " + linked,
-        )
+    for target in targets:
+        linked = str(target.get("itemsSha256"))
+        if linked not in evidence.artifactsBySha256:
+            return Failure(
+                "STORE_INCONSISTENT",
+                "the bundle does not carry the items.json the review links at " + linked,
+            )
     return None
 
 
@@ -574,14 +670,17 @@ def build_pr_body(
     evidence: EvidenceBundle, budgets: Mapping[str, int] = SECTION_BUDGETS
 ) -> Union[Pass[PrBody], Failure]:
     """Return the body of a verified ledger, or the rejection that refuses to write one."""
-    refused = _require_ledger(evidence.document)
-    if refused is not None:
-        return refused
-    refused = _require_artifacts(evidence)
+    targets = _require_ledger(evidence.document)
+    if isinstance(targets, Failure):
+        return targets
+    target = _projected_target(evidence.document, targets.value, evidence.repository)
+    if isinstance(target, Failure):
+        return target
+    refused = _require_artifacts(evidence, targets.value)
     if refused is not None:
         return refused
     document = evidence.document
-    sections = _sections(document)
+    sections = _sections(document, target.value)
     complete = "\n\n".join(render_section(section) for section in sections)
     evidence_sha256 = sha256_hex(complete)
     forbidden = forbidden_of(complete)

@@ -1,6 +1,7 @@
 """Cases for the closed kernel of pablo-atelier."""
 
 import hashlib
+import inspect
 import json
 
 from atelier.helpers import fixture, script
@@ -10,12 +11,11 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary and its 32 codes"""
-    # The two families as they are specified apart from the module: the 32 domain
-    # codes, the four additions among them, and the 4 protocol codes.
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 28 codes"""
+    # The two families as they are specified apart from the module: the 28 domain
+    # codes the machine can emit, and the 4 protocol codes.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
-        "ATTEMPT_IN_FLIGHT",
         "BASELINE_FAILED",
         "CHECK_DISAGREEMENT",
         "CHECK_FAILED",
@@ -23,11 +23,9 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "CONFIRMATION_DENIED",
         "DECISION_INVALID",
         "DECISION_PENDING",
-        "DERIVATION_PENDING",
         "DIFF_INVALID",
         "DIFF_OUTSIDE_PATHS",
         "EMPTY_DIFF",
-        "ESCALATION_EXHAUSTED",
         "EVIDENCE_TOO_LARGE",
         "FRAGMENT_REMAINS",
         "GOAL_INVALID",
@@ -36,7 +34,6 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "MODEL_OUTPUT_INVALID",
         "MODEL_UNAVAILABLE",
         "OBJECTIVE_RECHECK_FAILED",
-        "RESTART_LIMIT_REACHED",
         "REVIEW_BLOCKED",
         "RUN_COMPLETED",
         "SCHEMA_UNSUPPORTED",
@@ -64,11 +61,10 @@ def test_rejection_vocabulary_is_closed_and_literal():
 
 def test_the_domain_vocabulary_carries_the_fragment_residue_code():
     """atelier kernel T335: the closed domain vocabulary carries the fragment residue code"""
-    # The 32 domain codes as they are specified apart from the module, with the
+    # The 28 domain codes as they are specified apart from the module, with the
     # fragment residue code between EVIDENCE_TOO_LARGE and GOAL_INVALID.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
-        "ATTEMPT_IN_FLIGHT",
         "BASELINE_FAILED",
         "CHECK_DISAGREEMENT",
         "CHECK_FAILED",
@@ -76,11 +72,9 @@ def test_the_domain_vocabulary_carries_the_fragment_residue_code():
         "CONFIRMATION_DENIED",
         "DECISION_INVALID",
         "DECISION_PENDING",
-        "DERIVATION_PENDING",
         "DIFF_INVALID",
         "DIFF_OUTSIDE_PATHS",
         "EMPTY_DIFF",
-        "ESCALATION_EXHAUSTED",
         "EVIDENCE_TOO_LARGE",
         "FRAGMENT_REMAINS",
         "GOAL_INVALID",
@@ -89,7 +83,6 @@ def test_the_domain_vocabulary_carries_the_fragment_residue_code():
         "MODEL_OUTPUT_INVALID",
         "MODEL_UNAVAILABLE",
         "OBJECTIVE_RECHECK_FAILED",
-        "RESTART_LIMIT_REACHED",
         "REVIEW_BLOCKED",
         "RUN_COMPLETED",
         "SCHEMA_UNSUPPORTED",
@@ -107,6 +100,21 @@ def test_the_domain_vocabulary_carries_the_fragment_residue_code():
     assert neighbours == ("EVIDENCE_TOO_LARGE", "FRAGMENT_REMAINS", "GOAL_INVALID"), (
         "T335: the fragment residue code sits at " + repr(neighbours)
     )
+
+
+def test_the_kernel_carries_the_twenty_eight_domain_codes_the_machine_can_emit():
+    """atelier kernel T336: the kernel carries the twenty eight domain codes the machine can emit"""
+    codes = tuple(kernel.DOMAIN_REJECTION_CODES)
+    retired = (
+        "ATTEMPT_IN_FLIGHT",
+        "DERIVATION_PENDING",
+        "ESCALATION_EXHAUSTED",
+        "RESTART_LIMIT_REACHED",
+    )
+    assert len(codes) == 28, "T336: the domain vocabulary has " + str(len(codes)) + " codes"
+    still = [code for code in retired if code in codes]
+    assert not still, "T336: the domain vocabulary still carries " + repr(still)
+    assert "TOOL_ENV_MISSING" in codes, "T336: the domain vocabulary lost TOOL_ENV_MISSING"
 
 
 def test_a_repository_path_stays_inside_the_repository():
@@ -269,28 +277,39 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
-    accepted = kernel.parse_run_request(request([{"round": 1, "id": "H1"}]), plan, goal, (identity,))
-    assert isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted)
-    assert accepted.value.resolvedFindings == (kernel.FindingIdentity(1, "H1"),), (
-        "T128: the declared findings are " + repr(accepted.value.resolvedFindings)
+    accepted = kernel.parse_run_request(
+        request([{"round": 1, "repo": "agentic-toolkit", "id": "H1"}]), plan, goal, (identity,)
     )
+    assert isinstance(accepted, kernel.Pass), "T128: the declared findings gave " + repr(accepted)
+    assert accepted.value.resolvedFindings == (
+        kernel.FindingIdentity(1, "agentic-toolkit", "H1"),
+    ), "T128: the declared findings are " + repr(accepted.value.resolvedFindings)
     absent = kernel.parse_run_request(fixture("request-valid.json"), plan, goal, (identity,))
     assert isinstance(absent, kernel.Pass), "T128: the absent declaration gave " + repr(absent)
     assert absent.value.resolvedFindings == (), (
         "T128: the absent declaration is " + repr(absent.value.resolvedFindings)
     )
     refused = (
-        ("a repeated identity", [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]),
-        ("a round of zero", [{"round": 0, "id": "H1"}]),
-        ("a round that is no integer", [{"round": "1", "id": "H1"}]),
-        ("an empty id", [{"round": 1, "id": ""}]),
-        ("an unknown row key", [{"round": 1, "id": "H1", "severity": "HIGH"}]),
-        ("a declaration that is no array", {"round": 1, "id": "H1"}),
+        (
+            "a repeated identity",
+            [
+                {"round": 1, "repo": "agentic-toolkit", "id": "H1"},
+                {"round": 1, "repo": "agentic-toolkit", "id": "H1"},
+            ],
+        ),
+        ("a round of zero", [{"round": 0, "repo": "agentic-toolkit", "id": "H1"}]),
+        ("a round that is no integer", [{"round": "1", "repo": "agentic-toolkit", "id": "H1"}]),
+        ("an empty id", [{"round": 1, "repo": "agentic-toolkit", "id": ""}]),
+        (
+            "an unknown row key",
+            [{"round": 1, "repo": "agentic-toolkit", "id": "H1", "severity": "HIGH"}],
+        ),
+        ("a declaration that is no array", {"round": 1, "repo": "agentic-toolkit", "id": "H1"}),
         ("a row that is no object", ["H1"]),
-        ("a boolean round", [{"round": True, "id": "H1"}]),
-        ("an id that is no string", [{"round": 1, "id": 1}]),
-        ("a round without an id", [{"round": 1}]),
-        ("an id without a round", [{"id": "H1"}]),
+        ("a boolean round", [{"round": True, "repo": "agentic-toolkit", "id": "H1"}]),
+        ("an id that is no string", [{"round": 1, "repo": "agentic-toolkit", "id": 1}]),
+        ("a round without an id", [{"round": 1, "repo": "agentic-toolkit"}]),
+        ("an id without a round", [{"repo": "agentic-toolkit", "id": "H1"}]),
     )
     for name, rows in refused:
         result = kernel.parse_run_request(request(rows), plan, goal, (identity,))
@@ -299,35 +318,94 @@ def test_a_run_request_names_the_findings_a_repair_resolves():
         )
 
 
-def test_the_finding_identity_is_spelled_by_one_helper():
-    """atelier kernel T133: the finding identity is spelled r<round>:<id> by one helper"""
+def test_the_finding_identity_is_spelled_r_round_repo_id():
+    """atelier kernel T37: the finding identity is spelled r<round>:<repo>:<id>"""
     helper = getattr(kernel, "finding_identity", None)
-    assert callable(helper), "T133: the kernel exposes no finding_identity helper: " + repr(helper)
-    assert helper(1, "H1") == "r1:H1", (
-        "T133: the identity of round 1 H1 is " + repr(helper(1, "H1"))
+    assert callable(helper), "T37: the kernel exposes no finding_identity helper: " + repr(helper)
+    parameters = list(inspect.signature(helper).parameters)
+    assert parameters == ["round_number", "repository", "identifier"], (
+        "T37: the identity helper takes " + repr(parameters)
     )
-    assert helper(12, "M9") == "r12:M9", (
-        "T133: the identity of round 12 M9 is " + repr(helper(12, "M9"))
+    assert helper(1, "repo-a", "H1") == "r1:repo-a:H1", (
+        "T37: the identity of round 1 repo-a H1 is " + repr(helper(1, "repo-a", "H1"))
     )
-    sealed_rows = ({"round": 2, "id": "M9"},)
-    assert machine.finding_identities(sealed_rows) == ("r2:M9",), (
-        "T133: the sealed identities are " + repr(machine.finding_identities(sealed_rows))
+    assert helper(12, "repo-b", "M9") == "r12:repo-b:M9", (
+        "T37: the identity of round 12 repo-b M9 is " + repr(helper(12, "repo-b", "M9"))
     )
-    declared = (kernel.FindingIdentity(1, "H1"),)
-    assert machine.declared_identities(declared) == ("r1:H1",), (
-        "T133: the declared identities are " + repr(machine.declared_identities(declared))
+    sealed_rows = ({"round": 2, "repo": "repo-a", "id": "M9"},)
+    assert machine.finding_identities(sealed_rows) == ("r2:repo-a:M9",), (
+        "T37: the sealed identities are " + repr(machine.finding_identities(sealed_rows))
     )
+    declared = (kernel.FindingIdentity(1, "repo-a", "H1"),)
+    assert machine.declared_identities(declared) == ("r1:repo-a:H1",), (
+        "T37: the declared identities are " + repr(machine.declared_identities(declared))
+    )
+
+
+def test_resolved_findings_names_round_repo_and_id_and_a_row_without_repo_is_ticket_invalid():
+    """atelier kernel T38: resolvedFindings names round, repo and id, and a row without repo is refused"""
+
+    def request(resolved):
+        manifest = json.loads(fixture("request-valid.json"))
+        manifest["resolvedFindings"] = resolved
+        return json.dumps(manifest)
+
     plan = fixture("plan.txt").encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    assert kernel.RESOLUTION_KEYS == ("round", "repo", "id"), (
+        "T38: the resolution keys are " + repr(kernel.RESOLUTION_KEYS)
+    )
+    accepted = kernel.parse_run_request(
+        request([{"round": 1, "repo": "repo-a", "id": "H1"}]), plan, goal, (identity,)
+    )
+    assert isinstance(accepted, kernel.Pass), "T38: the declared finding gave " + repr(accepted)
+    assert accepted.value.resolvedFindings == (
+        kernel.FindingIdentity(1, "repo-a", "H1"),
+    ), "T38: the declared finding is " + repr(accepted.value.resolvedFindings)
+    for name, row in (
+        ("a row without a repo", {"round": 1, "id": "H1"}),
+        ("a row whose repo is empty", {"round": 1, "repo": "", "id": "H1"}),
+        ("a row whose repo is no string", {"round": 1, "repo": 7, "id": "H1"}),
+    ):
+        refused = kernel.parse_run_request(request([row]), plan, goal, (identity,))
+        assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+            "T38: " + name + " gave " + repr(refused)
+        )
+        assert "repo" in refused.detail, (
+            "T38: " + name + " reasons " + repr(refused.detail)
+        )
+
+
+def test_two_findings_of_one_round_with_the_same_id_in_different_repositories_are_two_findings():
+    """atelier kernel T39: two findings of one round with the same id in different repositories are two findings"""
     manifest = json.loads(fixture("request-valid.json"))
-    manifest["resolvedFindings"] = [{"round": 1, "id": "H1"}, {"round": 1, "id": "H1"}]
-    repeated = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
-    assert (
-        isinstance(repeated, kernel.Failure)
-        and repeated.code == "TICKET_INVALID"
-        and repeated.detail == "resolvedFindings repeats the finding r1:H1"
-    ), "T133: the repeated declaration gave " + repr(repeated)
+    manifest["resolvedFindings"] = [
+        {"round": 1, "repo": "repo-a", "id": "B1"},
+        {"round": 1, "repo": "repo-b", "id": "B1"},
+    ]
+    plan = fixture("plan.txt").encode("utf-8")
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(json.dumps(manifest), plan, goal, (identity,))
+    assert isinstance(accepted, kernel.Pass), "T39: the two findings gave " + repr(accepted)
+    assert accepted.value.resolvedFindings == (
+        kernel.FindingIdentity(1, "repo-a", "B1"),
+        kernel.FindingIdentity(1, "repo-b", "B1"),
+    ), "T39: the two findings are " + repr(accepted.value.resolvedFindings)
+    sealed_rows = (
+        {"round": 1, "repo": "repo-a", "id": "B1"},
+        {"round": 1, "repo": "repo-b", "id": "B1"},
+    )
+    assert machine.finding_identities(sealed_rows) == ("r1:repo-a:B1", "r1:repo-b:B1"), (
+        "T39: the sealed identities are " + repr(machine.finding_identities(sealed_rows))
+    )
+    assert machine.declared_identities(accepted.value.resolvedFindings) == (
+        "r1:repo-a:B1",
+        "r1:repo-b:B1",
+    ), "T39: the declared identities are " + repr(
+        machine.declared_identities(accepted.value.resolvedFindings)
+    )
 
 
 def test_the_goal_projection_reads_the_declared_authority_exactly():
@@ -346,9 +424,10 @@ def test_the_goal_projection_reads_the_declared_authority_exactly():
     assert goal.forbiddenPaths == ("CHANGELOG.md", "skills/coding/pablo-atelier/SKILL.md"), (
         "T166: forbiddenPaths is " + repr(goal.forbiddenPaths)
     )
-    assert goal.check == kernel.TicketCheck(
+    assert goal.checks.universal == kernel.TicketCheck(
         argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
-    ), "T166: check is " + repr(goal.check)
+    ), "T166: the universal check is " + repr(goal.checks.universal)
+    assert goal.checks.rows == (), "T166: the checks rows are " + repr(goal.checks.rows)
     assert goal.successCriteria == (
         kernel.GoalSuccessCriterion(
             "SC-1", "a goal document projects into the closed types of the kernel"
@@ -935,8 +1014,8 @@ def test_the_same_plan_bytes_derive_the_same_dispatch_bytes():
         },
     )
     text = plan_with_steps(*lines)
-    first = derive_steps(text, declared, goal_check)
-    second = derive_steps(text, declared, goal_check)
+    first = derive_steps(text, declared, {"repo": goal_check})
+    second = derive_steps(text, declared, {"repo": goal_check})
     assert isinstance(first, kernel.Pass), "T34: the plan gave " + repr(first)
     assert first.value == second.value, (
         "T34: two derivations of the same plan bytes differ: " + repr((first.value, second.value))
@@ -1000,7 +1079,7 @@ def test_a_step_without_a_seam_or_without_tests_is_refused():
                 "contextPaths": [],
             },
         ),
-        goal_check,
+        {"repo": goal_check},
     )
     assert isinstance(derived, kernel.Failure) and derived.code == "TICKET_INVALID", (
         "T35: the derivation of the seamless plan gave " + repr(derived)
@@ -1297,3 +1376,228 @@ def test_the_goal_area_is_measured_in_the_repository_the_step_names():
     assert accepted.value.steps[1].ticket.allowedPaths == ("src/x",), (
         "T9: the second step allows " + repr(accepted.value.steps[1].ticket.allowedPaths)
     )
+
+
+def test_a_one_repository_goal_with_a_universal_check_is_accepted_unchanged():
+    """atelier kernel T361: a one repository goal with a universal check is accepted unchanged"""
+    parsed = kernel.parse_goal(fixture("goal-valid.md"))
+    assert isinstance(parsed, kernel.Pass), "T361: the valid goal gave " + repr(parsed)
+    goal = parsed.value
+    checks = getattr(goal, "checks", None)
+    assert checks is not None, "T361: the goal projects no checks: " + repr(goal)
+    assert tuple(checks.rows) == (), "T361: the goal declares the checks rows " + repr(checks.rows)
+    declared = kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/atelier", "-q"), cwd=".", timeoutMs=300000
+    )
+    assert checks.universal == declared, "T361: the universal check is " + repr(checks.universal)
+    plan = fixture("plan.txt").encode("utf-8")
+    goal_bytes = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    accepted = kernel.parse_run_request(fixture("request-valid.json"), plan, goal_bytes, (identity,))
+    assert isinstance(accepted, kernel.Pass), "T361: the valid request gave " + repr(accepted)
+    assert accepted.value.steps[0].ticket.check == declared, (
+        "T361: the check of the derived step is " + repr(accepted.value.steps[0].ticket.check)
+    )
+
+
+def goal_document(block):
+    """Return a goal document whose atelier-goal block is the object the case hands over."""
+    return (
+        "# Goal: one closed document\n"
+        "\n"
+        "A kernel case reads the authority the fenced block declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, indent=2) + "\n```\n"
+    )
+
+
+def test_a_goal_declares_one_check_per_repository_and_the_universal_check_is_the_fallback():
+    """atelier kernel T362: a goal declares one check per repository and the universal check is the fallback"""
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "checks": {"repo-a": {"argv": ["python3", "-m", "pytest", "tests/a", "-q"], "cwd": ".", "timeoutMs": 2000}},
+        "successCriteria": [{"id": "SC-1", "observation": "one check per repository"}],
+    }
+    parsed = kernel.parse_goal(goal_document(block))
+    assert isinstance(parsed, kernel.Pass), "T362: the goal gave " + repr(parsed)
+    checks = parsed.value.checks
+    of = getattr(checks, "of", None)
+    assert callable(of), "T362: the checks expose no of accessor: " + repr(checks)
+    assert of("repo-a") == kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/a", "-q"), cwd=".", timeoutMs=2000
+    ), "T362: the check of repo-a is " + repr(of("repo-a"))
+    assert of("repo-b") == kernel.TicketCheck(
+        argv=("python3", "-V"), cwd=".", timeoutMs=1000
+    ), "T362: the check of repo-b is " + repr(of("repo-b"))
+    assert tuple(name for name, _ in checks.rows) == ("repo-a",), (
+        "T362: the rows are " + repr(checks.rows)
+    )
+    two = kernel.parse_goal(fixture("goal-checks-two-repos.md"))
+    assert isinstance(two, kernel.Pass), "T362: the two-repository goal gave " + repr(two)
+    assert two.value.checks.universal is None, (
+        "T362: the two-repository goal declares the universal check "
+        + repr(two.value.checks.universal)
+    )
+    assert two.value.checks.of("repo-a") == kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/a", "-q"), cwd=".", timeoutMs=30000
+    ), "T362: the check of repo-a is " + repr(two.value.checks.of("repo-a"))
+    assert two.value.checks.of("repo-b") == kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/b", "-q"), cwd=".", timeoutMs=60000
+    ), "T362: the check of repo-b is " + repr(two.value.checks.of("repo-b"))
+    assert two.value.checks.of("repo-c") is None, (
+        "T362: the repository the map leaves out resolves to " + repr(two.value.checks.of("repo-c"))
+    )
+
+
+def test_a_goal_that_declares_neither_check_nor_checks_is_goal_invalid():
+    """atelier kernel T363: a goal that declares neither check nor checks is GOAL_INVALID"""
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "successCriteria": [{"id": "SC-1", "observation": "one check per repository"}],
+    }
+    for label, document in (
+        ("the block that declares no check", block),
+        ("the block whose checks map is empty", dict(block, checks={})),
+    ):
+        refused = kernel.parse_goal(goal_document(document))
+        assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+            "T363: " + label + " gave " + repr(refused)
+        )
+        assert "check" in refused.detail and "checks" in refused.detail, (
+            "T363: " + label + " reported " + repr(refused.detail)
+        )
+
+
+def test_the_checks_map_refuses_a_key_that_is_not_a_repository_name_and_a_row_that_is_not_a_check():
+    """atelier kernel T364: the checks map refuses a key that is not a repository name and a row that is not a check"""
+    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    refused = (
+        ("a key that escapes the repository", {"../x": check}, "../x"),
+        ("a key that is a path", {"src/repo-a": check}, "src/repo-a"),
+        ("a key that is empty", {"": check}, "the goal.checks key"),
+        ("a row that is no object", {"repo-a": []}, "the goal.checks[repo-a]"),
+        ("a row that is no check", {"repo-a": "python3 -V"}, "the goal.checks[repo-a]"),
+        ("a row that misses its timeout", {"repo-a": {"argv": ["python3", "-V"], "cwd": "."}}, "timeoutMs"),
+    )
+    for label, checks, named in refused:
+        block = {
+            "areaScope": ["src"],
+            "forbiddenPaths": [],
+            "check": check,
+            "checks": checks,
+            "successCriteria": [{"id": "SC-1", "observation": "one check per repository"}],
+        }
+        result = kernel.parse_goal(goal_document(block))
+        assert isinstance(result, kernel.Failure) and result.code == "GOAL_INVALID", (
+            "T364: " + label + " gave " + repr(result)
+        )
+        assert named in result.detail, "T364: " + label + " reported " + repr(result.detail)
+        assert "unknown field" not in result.detail, (
+            "T364: " + label + " refused the map as an unknown field: " + repr(result.detail)
+        )
+
+
+def test_each_derived_step_ticket_carries_the_check_of_its_repository():
+    """atelier kernel T365: each derived step ticket carries the check of its repository"""
+    first = kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/a", "-q"), cwd=".", timeoutMs=30000
+    )
+    second = kernel.TicketCheck(
+        argv=("python3", "-m", "pytest", "tests/b", "-q"), cwd=".", timeoutMs=60000
+    )
+    lines = (
+        plan_step_line(1, "Do the first step", where="src/a.py"),
+        plan_step_line(2, "Do the second step", depends="1", where="tests/b.py"),
+    )
+    declared = (
+        {"repo": "repo-a", "allowedPaths": ["src/a.py"], "contextPaths": []},
+        {"repo": "repo-b", "allowedPaths": ["tests/b.py"], "contextPaths": []},
+    )
+    plan = plan_with_steps(*lines).encode("utf-8")
+    goal = fixture("goal-checks-two-repos.md").encode("utf-8")
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["approvedPlan"] = {
+        "sha256": hashlib.sha256(plan).hexdigest(),
+        "goalSha256": hashlib.sha256(goal).hexdigest(),
+    }
+    manifest["steps"] = [dict(row) for row in declared]
+    manifest["workspaces"] = [
+        {"repo": "repo-a", "branch": "run-a", "baseCommit": "1" * 40},
+        {"repo": "repo-b", "branch": "run-b", "baseCommit": "2" * 40},
+    ]
+    identities = (
+        kernel.RepoIdentity(repo="repo-a", branch="run-a"),
+        kernel.RepoIdentity(repo="repo-b", branch="run-b"),
+    )
+    accepted = kernel.parse_run_request(json.dumps(manifest), plan, goal, identities)
+    assert isinstance(accepted, kernel.Pass), "T365: the two-repository request gave " + repr(accepted)
+    sealed = tuple(step.ticket.check for step in accepted.value.steps)
+    assert sealed == (first, second), "T365: the sealed checks are " + repr(sealed)
+    derived = kernel.derive_steps(
+        plan.decode("utf-8"), declared, {"repo-a": first, "repo-b": second}
+    )
+    assert isinstance(derived, kernel.Pass), "T365: the derivation gave " + repr(derived)
+    argv = tuple(document["ticket"]["check"]["argv"] for document in derived.value)
+    assert argv == (
+        ["python3", "-m", "pytest", "tests/a", "-q"],
+        ["python3", "-m", "pytest", "tests/b", "-q"],
+    ), "T365: the derived checks are " + repr(argv)
+    area = ("src", "tests")
+    own = kernel.contain_step(area, ("CHANGELOG.md",), ("src/a.py",), first, first)
+    assert own.ok is True, "T365: the step with its own check gave " + repr(own)
+    foreign = kernel.contain_step(area, ("CHANGELOG.md",), ("src/a.py",), second, first)
+    assert foreign.ok is False, "T365: the step with the foreign check gave " + repr(foreign)
+    assert foreign.code == "TICKET_OUTSIDE_GOAL", (
+        "T365: the foreign check carries " + repr(foreign.code)
+    )
+    assert foreign.reason == "checkMismatch", (
+        "T365: the foreign check carries " + repr(foreign.reason)
+    )
+
+
+def test_one_declared_repository_returns_the_repository_of_a_run_of_one_and_refuses_a_run_of_several():
+    """atelier kernel T366: one declared repository returns the row of a run of one and refuses a run of none or several"""
+    alone = {
+        "repos": [{"name": "repo-a", "dir": "/run/repo-a", "branch": "run-a", "head": "1" * 40}]
+    }
+    found = kernel.one_declared_repository(alone)
+    assert isinstance(found, kernel.Pass), "T366: the run of one gave " + repr(found)
+    assert found.value == alone["repos"][0], "T366: the run of one gave " + repr(found.value)
+
+    for count, repos in (
+        (0, []),
+        (
+            2,
+            [
+                {"name": "repo-a", "dir": "/run/repo-a", "branch": "run-a", "head": "1" * 40},
+                {"name": "repo-b", "dir": "/run/repo-b", "branch": "run-b", "head": "2" * 40},
+            ],
+        ),
+    ):
+        refused = kernel.one_declared_repository({"repos": repos})
+        assert isinstance(refused, kernel.Failure), (
+            "T366: the run of " + str(count) + " gave " + repr(refused)
+        )
+        assert refused.code == "STORE_INCONSISTENT", (
+            "T366: the run of " + str(count) + " carries " + repr(refused.code)
+        )
+        assert str(count) + " repositories" in refused.detail, (
+            "T366: the run of " + str(count) + " reasons " + repr(refused.detail)
+        )
+
+
+def test_the_kernel_exposes_one_declared_repository_and_no_sole_accessor():
+    """atelier kernel T56: the kernel exposes one declared repository and no sole accessor"""
+    assert callable(kernel.one_declared_repository), (
+        "T56: one_declared_repository is " + repr(kernel.one_declared_repository)
+    )
+    for name in ("sole_repository", "sole_workspace"):
+        assert not hasattr(kernel, name), (
+            "T56: the kernel still exposes " + name + " as " + repr(getattr(kernel, name))
+        )
+    source = inspect.getsource(kernel)
+    for name in ("sole_repository", "sole_workspace"):
+        assert name not in source, "T56: the kernel source still carries " + repr(name)

@@ -691,7 +691,7 @@ def test_a_terminal_run_refuses_every_later_mutation_with_run_completed(run, tmp
         )
 
     # A run that closed in failure refuses the same mutations, with its own verdict untouched.
-    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    removal = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     failed = operation_open_run(
         run,
         os.path.join(base, "failed"),
@@ -914,4 +914,89 @@ def test_a_manifest_that_drops_a_declared_path_is_refused(run, tmp_path):
     )
     assert not os.path.exists(os.path.join(run_dir, "run.json")), (
         "T9: the refused manifest sealed a run document"
+    )
+
+
+def test_a_run_whose_goal_names_no_check_for_a_declared_repository_is_goal_invalid_before_any_artifact(
+    run, tmp_path
+):
+    """atelier run T366: a goal that names no check for a declared repository is GOAL_INVALID before any artifact"""
+    base = str(tmp_path)
+    heads = {}
+    for name in ("repo-a", "repo-b"):
+        directory = os.path.join(base, name)
+        os.makedirs(directory)
+        git(directory, "init", "-q")
+        git(directory, "config", "user.name", "atelier")
+        git(directory, "config", "user.email", "atelier")
+        git(directory, "checkout", "-q", "-b", "run-branch")
+        write_text(os.path.join(directory, "notes.txt"), "the base of the run\n")
+        git(directory, "add", "notes.txt")
+        git(directory, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
+        heads[name] = git(directory, "rev-parse", "HEAD")
+    plan = schema_plan()
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "checks": {"repo-a": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000}},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "every declared repository names a check of its own"}
+        ],
+    }
+    goal = (
+        "# Goal: one check per repository\n"
+        "\n"
+        "A run case admits its run against the goal this document declares.\n"
+        "\n"
+        "```atelier-goal\n" + json.dumps(block, indent=2) + "\n```\n"
+    ).encode("utf-8")
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "wb") as handle:
+        handle.write(goal)
+    write_json(
+        os.path.join(base, "request.json"),
+        {
+            "schemaVersion": 4,
+            "runId": "run-two-repositories",
+            "approvedPlan": {
+                "sha256": hashlib.sha256(plan).hexdigest(),
+                "goalSha256": hashlib.sha256(goal).hexdigest(),
+            },
+            "steps": [{"repo": "repo-a", "allowedPaths": ["src"], "contextPaths": []}],
+            "workspaces": [
+                {"repo": "repo-a", "branch": "run-branch", "baseCommit": heads["repo-a"]},
+                {"repo": "repo-b", "branch": "run-branch", "baseCommit": heads["repo-b"]},
+            ],
+            "planQuestions": [],
+            "operations": [],
+        },
+    )
+    run_dir = os.path.join(base, "run")
+    os.makedirs(run_dir)
+    plan_path = staged_plan(run_dir, plan)
+    status, output, error = call(
+        run,
+        run_dir,
+        "init",
+        "--repo",
+        os.path.join(base, "repo-a"),
+        "--repo",
+        os.path.join(base, "repo-b"),
+        "--request",
+        os.path.join(base, "request.json"),
+        "--plan",
+        plan_path,
+        "--goal",
+        goal_path,
+        "--request-id",
+        "R-1",
+        "--expected-revision",
+        "0",
+    )
+    assert status == 2, "T366: the init exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    refusal = refusal_of(output)
+    assert refusal["code"] == "GOAL_INVALID", "T366: the init refused with " + repr(refusal)
+    assert "repo-b" in refusal["detail"], "T366: the refusal names " + repr(refusal["detail"])
+    assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+        "T366: the refused init sealed a run document"
     )

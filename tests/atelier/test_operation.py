@@ -13,6 +13,8 @@ import pytest
 from atelier.helpers import FIXTURES, SCRIPTS, git, plan_declaring, script, staged_plan
 from atelier import pr_body_helpers
 from atelier.test_workflow import (
+    committed_review_pair,
+    open_repository_plan,
     refactor_closed,
     refuse_commit,
     staged_json,
@@ -177,6 +179,7 @@ def request_document(
     operations=(),
     context=(),
     goal=None,
+    repository="repo",
 ):
     """The run request the operation cases seal: one approved plan bound to one goal, one step and one workspace."""
     if goal is None:
@@ -190,12 +193,12 @@ def request_document(
         },
         "steps": [
             {
-                "repo": "repo",
+                "repo": repository,
                 "allowedPaths": list(allowed),
                 "contextPaths": list(context),
             }
         ],
-        "workspaces": [{"repo": "repo", "branch": "run-branch", "baseCommit": head}],
+        "workspaces": [{"repo": repository, "branch": "run-branch", "baseCommit": head}],
         "planQuestions": [],
         "operations": [dict(operation) for operation in operations],
     }
@@ -210,9 +213,10 @@ def open_run(
     operations=(),
     context=(),
     files=None,
+    repository="repo",
 ):
     """A repository on its run branch, its approved request and revision 1."""
-    repo = os.path.join(base, "repo")
+    repo = os.path.join(base, repository)
     os.makedirs(repo)
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "atelier")
@@ -246,6 +250,7 @@ def open_run(
         operations,
         context,
         goal,
+        repository,
     )
     request_path = os.path.join(base, "request.json")
     write_json(request_path, manifest)
@@ -319,10 +324,24 @@ def allowing(base, name="allow.json", operation_id="O-1"):
     )
 
 
-def guarded_run(run, base, check_argv=("python3", "-V"), allowed=("src",), operations=(), context=()):
+def guarded_run(
+    run,
+    base,
+    check_argv=("python3", "-V"),
+    allowed=("src",),
+    operations=(),
+    context=(),
+    repository="repo",
+):
     """A run whose attempt passed its guards, ready for the mandatory commit."""
     ctx = open_run(
-        run, base, check_argv=check_argv, allowed=allowed, operations=operations, context=context
+        run,
+        base,
+        check_argv=check_argv,
+        allowed=allowed,
+        operations=operations,
+        context=context,
+        repository=repository,
     )
     status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
     assert status == 0, (
@@ -379,9 +398,17 @@ def bare_remote(base, name="remote.git"):
     return path
 
 
-def verified_run(run, base, name, operations, remote=None, check_argv=("python3", "-V")):
+def verified_run(
+    run, base, name, operations, remote=None, check_argv=("python3", "-V"), repository="repo"
+):
     """A run the machine walked to a sealed clean review and closed verified, ready to publish."""
-    ctx = guarded_run(run, os.path.join(base, name), operations=operations, check_argv=check_argv)
+    ctx = guarded_run(
+        run,
+        os.path.join(base, name),
+        operations=operations,
+        check_argv=check_argv,
+        repository=repository,
+    )
     if remote is not None:
         git(ctx["repo"], "remote", "add", "origin", remote)
     status, output, error = commit_now(run, ctx, request_id="C-1")
@@ -538,8 +565,14 @@ def published_run(run, base, name, operations, check_argv=("python3", "-V")):
 
 def published_operations(body_file="pr-body.md"):
     """The push and the open-pr operation of a published run, in the order the run executes them."""
-    push = {"kind": "push", "operationId": "O-P", "remote": "origin"}
-    pull = {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": body_file}
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo", "remote": "origin"}
+    pull = {
+        "kind": "open-pr",
+        "operationId": "O-1",
+        "repo": "repo",
+        "title": "the run",
+        "bodyFile": body_file,
+    }
     return push, pull
 
 
@@ -552,6 +585,17 @@ def code_of(output):
     if isinstance(printed, dict) and isinstance(printed.get("receipts"), list):
         printed = printed["receipts"][-1]
     return printed.get("code")
+
+
+def reason_of(output):
+    """The reason one machine receipt carries, or None for a receipt that has none."""
+    try:
+        printed = json.loads(output)
+    except ValueError:
+        return None
+    if isinstance(printed, dict) and isinstance(printed.get("receipts"), list):
+        printed = printed["receipts"][-1]
+    return printed.get("reason")
 
 
 def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path, monkeypatch):
@@ -723,7 +767,7 @@ def test_a_decisive_denial_stops_the_mandatory_operation_and_closes_in_failure(
     """atelier operation T40: a decisive denial stops the mandatory operation and closes in failure"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t40-")
-    operation = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    operation = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     ctx = open_run(
         run,
         base,
@@ -800,7 +844,7 @@ def test_the_delete_guard_runs_before_the_model_and_removes_exactly_those_files(
 
     def delete_fixture(name, paths, context=("ctx.txt",)):
         """A baselined run whose request approved one delete of exactly those paths."""
-        operation = {"kind": "delete", "operationId": "O-1", "paths": list(paths)}
+        operation = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": list(paths)}
         ctx = open_run(
             run,
             os.path.join(base, name),
@@ -911,7 +955,7 @@ def test_the_push_accepts_only_the_registered_run_branch_and_an_unforced_refspec
     """atelier operation T42: the push accepts only the registered run branch and an unforced refspec"""
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t42-")
-    push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
 
     # Another branch is not the branch the run registered.
     other = verified_run(run, base, "branch", (push,), remote=bare_remote(base, "branch.git"))
@@ -927,7 +971,7 @@ def test_the_push_accepts_only_the_registered_run_branch_and_an_unforced_refspec
     status, output, error = open_document_operation(
         run,
         forced,
-        {"kind": "push", "operationId": "O-1", "remote": "origin", "force": True},
+        {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin", "force": True},
         "force.json",
     )
     assert status == 1, "T42: the forced push exited " + str(status) + ": " + repr(output)
@@ -938,14 +982,14 @@ def test_the_push_accepts_only_the_registered_run_branch_and_an_unforced_refspec
     status, output, error = open_document_operation(
         run,
         refspec,
-        {"kind": "push", "operationId": "O-1", "remote": "origin", "refspec": "main:main"},
+        {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin", "refspec": "main:main"},
         "refspec.json",
     )
     assert status == 1, "T42: the refspec exited " + str(status) + ": " + repr(output)
     assert code_of(output) == "TOOL_REFUSED", "T42: the refspec carries " + repr(code_of(output))
 
     # Another remote is not the remote the run approved.
-    elsewhere = {"kind": "push", "operationId": "O-1", "remote": "backup"}
+    elsewhere = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "backup"}
     backup = verified_run(run, base, "remote", (elsewhere,), remote=bare_remote(base, "remote.git"))
     git(backup["repo"], "remote", "add", "backup", os.path.join(base, "remote.git"))
     status, output, error = open_document_operation(run, backup, elsewhere, "remote.json")
@@ -1007,20 +1051,20 @@ def test_the_rebase_invalidates_the_review_without_resetting_its_repair_budget(
         git(ctx["repo"], "checkout", "-q", "run-branch")
         return tip
 
-    rebase = {"kind": "rebase", "operationId": "O-1", "baseRef": "main"}
+    rebase = {"kind": "rebase", "operationId": "O-1", "repo": "repo", "baseRef": "main"}
 
     # Another base is not one the run approved.
     elsewhere = verified_run(run, base, "base", (rebase,))
     advance_base(elsewhere)
     status, output, error = open_document_operation(
-        run, elsewhere, {"kind": "rebase", "operationId": "O-1", "baseRef": "side"}, "base.json"
+        run, elsewhere, {"kind": "rebase", "operationId": "O-1", "repo": "repo", "baseRef": "side"}, "base.json"
     )
     assert status == 1, "T43: another base exited " + str(status) + ": " + repr(output)
     assert code_of(output) == "TOOL_REFUSED", "T43: another base carries " + repr(code_of(output))
 
     # An approved base the run branch does not come from is refused by the guard.
     unrelated = verified_run(
-        run, base, "unrelated", ({"kind": "rebase", "operationId": "O-1", "baseRef": "side"},)
+        run, base, "unrelated", ({"kind": "rebase", "operationId": "O-1", "repo": "repo", "baseRef": "side"},)
     )
     git(unrelated["repo"], "checkout", "-q", "--orphan", "side")
     with open(os.path.join(unrelated["repo"], "side.txt"), "w", encoding="utf-8") as handle:
@@ -1039,7 +1083,7 @@ def test_the_rebase_invalidates_the_review_without_resetting_its_repair_budget(
     )
     git(unrelated["repo"], "checkout", "-q", "run-branch")
     status, output, error = open_document_operation(
-        run, unrelated, {"kind": "rebase", "operationId": "O-1", "baseRef": "side"}, "unrelated.json"
+        run, unrelated, {"kind": "rebase", "operationId": "O-1", "repo": "repo", "baseRef": "side"}, "unrelated.json"
     )
     assert status == 1, "T43: the unrelated base exited " + str(status) + ": " + repr(output)
     assert code_of(output) == "WORKSPACE_MISMATCH", (
@@ -1158,6 +1202,7 @@ def test_the_pull_request_is_a_draft_of_the_registered_branch_against_the_regist
         {
             "kind": "open-pr",
             "operationId": "O-1",
+            "repo": "repo",
             "title": "the run",
             "bodyFile": "pr-body.md",
             "base": "develop",
@@ -1391,7 +1436,7 @@ def test_an_execution_intent_is_reconciled_without_repeating_its_effect(run, tmp
     operation_environment(monkeypatch)
     base = tempfile.mkdtemp(prefix="atelier-operation-t46-")
     # The push happened while the document still carried only the intent.
-    push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
     crashed_push = verified_run(
         run, os.path.join(base, "push"), "push", (push,), remote=bare_remote(base, "push.git")
     )
@@ -1415,7 +1460,7 @@ def test_an_execution_intent_is_reconciled_without_repeating_its_effect(run, tmp
     ), "T46: the remote branch moved"
 
     # The delete happened while the document still carried only the intent.
-    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    removal = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     crashed_delete = open_run(
         run, os.path.join(base, "delete"), allowed=("src", "notes.txt"), operations=(removal,)
     )
@@ -1443,7 +1488,7 @@ def test_an_execution_intent_is_reconciled_without_repeating_its_effect(run, tmp
     )
 
     # A rebase whose post-state cannot be established stops for a person instead of repeating.
-    rebase = {"kind": "rebase", "operationId": "O-1", "baseRef": "main"}
+    rebase = {"kind": "rebase", "operationId": "O-1", "repo": "repo", "baseRef": "main"}
     crashed_rebase = verified_run(run, os.path.join(base, "rebase"), "rebase", (rebase,))
     git(crashed_rebase["repo"], "branch", "main", crashed_rebase["head"])
     git(crashed_rebase["repo"], "checkout", "-q", "main")
@@ -1521,7 +1566,7 @@ def test_the_open_pr_contract_refuses_a_body_file_that_names_a_run_store_file(
         "review",
     ):
         refused = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(refused, machine.Failure), "T93: the contract parsed " + repr(name)
         assert refused.code == "TOOL_REFUSED", (
@@ -1539,7 +1584,7 @@ def test_the_open_pr_contract_refuses_a_body_file_that_names_a_run_store_file(
         "body/review/items.json",
     ):
         accepted = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(accepted, machine.Pass), (
             "T93: the contract refused " + repr(name) + ": " + repr(accepted)
@@ -1640,7 +1685,7 @@ def test_the_open_pr_contract_refuses_a_body_file_under_a_run_store_path_and_the
         "bodies/.",
     ):
         refused = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(refused, machine.Failure), (
             "T97: the contract parsed " + repr(name)
@@ -1651,7 +1696,7 @@ def test_the_open_pr_contract_refuses_a_body_file_under_a_run_store_path_and_the
         assert name in refused.detail, "T97: " + repr(name) + " detail is " + repr(refused.detail)
     for name in ("run.lock.md", "bodies/run.lock", "x/run.json"):
         accepted = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(accepted, machine.Pass), (
             "T97: the contract refused " + repr(name) + ": " + repr(accepted)
@@ -1786,6 +1831,9 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
             "mode: tdd",
             "S12 pr-body-contract",
             "run-operation",
+            operations=(
+                {"kind": "push", "operationId": "O-P", "repo": "repo", "remote": "origin"},
+            ),
             goal=goal,
         ),
     }
@@ -1801,7 +1849,7 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
     guard = machine.guard_open_pr(
         run_dir,
         document,
-        machine.OpenPr("O-1", "the run", "run.lock/x"),
+        machine.OpenPr("O-1", "repo", "the run", "run.lock/x"),
         StubGit(run_dir, answers),
         RecordingRunner(run_dir),
     )
@@ -1819,7 +1867,7 @@ def test_the_open_pr_guard_and_effect_refuse_a_body_file_under_a_run_store_path_
     refused = machine.effect_open_pr(
         run_dir,
         document,
-        machine.OpenPr("O-1", "the run", "run.lock/x"),
+        machine.OpenPr("O-1", "repo", "the run", "run.lock/x"),
         {"body": "the verified body\n", "baseRef": "main"},
         effect_runner,
     )
@@ -1930,7 +1978,7 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
         "T148: repair-open exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     manifest = staged_json(
-        ctx, repair_document(ctx, [{"round": 1, "id": "M1"}]), "repair", "manifest.json"
+        ctx, repair_document(ctx, [{"round": 1, "repo": "repo", "id": "M1"}]), "repair", "manifest.json"
     )
     status, output, error = change(
         run,
@@ -1987,7 +2035,17 @@ def test_a_repaired_run_verifies_and_writes_the_body_of_its_delta_review(run, tm
     )
     asked = sealed["confirms"][0]
     items = read_json(str(FIXTURES / "workflow-items-clean.json"))
-    items["confirmations"] = [dict(asked, status="resolved", reason="the repair changed it")]
+    items["confirmations"] = [
+        {
+            "round": asked["round"],
+            "id": asked["id"],
+            "severity": asked["severity"],
+            "location": asked["location"],
+            "title": asked["title"],
+            "status": "resolved",
+            "reason": "the repair changed it",
+        }
+    ]
     work = delta_work(ctx, 1, items, first)
     status, output, error = change(
         run, ctx["run"], "review-record", "--work", work, request_id="V-4"
@@ -2094,13 +2152,13 @@ def test_every_operation_question_carries_its_measured_facts_the_measured_guards
         "T156: a guard with no check reads " + repr(evidence_text(bare_guard))
     )
 
-    delete = machine.Delete("O-2", ("src/a.py",))
-    push = machine.Push("O-3", "origin")
-    rebase = machine.Rebase("O-4", "main")
+    delete = machine.Delete("O-2", "repo", ("src/a.py",))
+    push = machine.Push("O-3", "repo", "origin")
+    rebase = machine.Rebase("O-4", "repo", "main")
     install = machine.GlobalInstall(
         "O-5", ("npm", "install", "-g", "tool@1.2.3"), ("tool", "--version")
     )
-    open_pr = machine.OpenPr("O-6", "the run", "pr-body.md")
+    open_pr = machine.OpenPr("O-6", "repo", "the run", "pr-body.md")
 
     base_frozen = {
         "state": "guarded",
@@ -2200,7 +2258,7 @@ def test_the_pull_request_body_is_one_file_of_the_projection_diff_and_the_budget
     body = "".join("line " + str(index) + " of the pull request body\n" for index in range(1, 70))
     assert len(body.encode("utf-8")) >= 2048, "T157: the body is " + str(len(body)) + " bytes"
 
-    open_pr = machine.OpenPr("O-6", "the run", "pr-body.md")
+    open_pr = machine.OpenPr("O-6", "repo", "the run", "pr-body.md")
     document = {"runId": "run-t157", "state": "guarded"}
     frozen = {
         "state": "guarded",
@@ -2277,7 +2335,7 @@ def test_every_decision_receipt_records_the_family_and_the_number_it_applied_and
             return decision.Failure("MODEL_UNAVAILABLE", "the transport was called")
 
     base = str(tmp_path)
-    removal = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    removal = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     ctx = open_run(run, base, allowed=("src", "notes.txt"), operations=(removal,))
     status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
     assert status == 0, "T160: the baseline exited " + str(status) + ": " + repr(output)
@@ -2402,7 +2460,7 @@ def test_a_non_commit_operation_decides_at_its_own_family_threshold(run, tmp_pat
     # The run freezes its thresholds at init, so both families are set before it opens.
     monkeypatch.setenv("ATELIER_DECISION_THRESHOLD_DELETE", "0.93")
     monkeypatch.setenv("ATELIER_DECISION_THRESHOLD_COMMIT", "0.70")
-    operation = {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}
+    operation = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     ctx = open_run(
         run,
         base,
@@ -2629,7 +2687,7 @@ def test_an_open_pr_body_file_may_not_sit_under_the_refactor_directory(run, tmp_
         "refactor",
     ):
         refused = machine.parse_operation(
-            {"kind": "open-pr", "operationId": "O-1", "title": "the run", "bodyFile": name}
+            {"kind": "open-pr", "operationId": "O-1", "repo": "repo", "title": "the run", "bodyFile": name}
         )
         assert isinstance(refused, machine.Failure), "T277: the contract parsed " + repr(name)
         assert refused.code == "TOOL_REFUSED", (
@@ -2833,3 +2891,848 @@ def test_the_operation_contract_no_longer_commits(run, tmp_path, monkeypatch):
         code_of(output)
     )
     assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], "T21: the refused commit moved HEAD"
+
+
+def test_the_green_check_of_an_operation_runs_the_check_of_the_repository_it_names(run, tmp_path):
+    """atelier operation T16: the green check of an operation runs the check of the repository it names"""
+    base = str(tmp_path)
+    argv_a = ("python3", "-V")
+    argv_b = ("python3", "-c", "import sys; sys.exit(0)")
+    ctx = open_repository_plan(
+        run,
+        os.path.join(base, "two"),
+        None,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": argv_a, "repo-b": argv_b},
+    )
+    document = read_json(os.path.join(ctx["run"], "run.json"))
+    for name, argv in (("repo-b", argv_b), ("repo-a", argv_a)):
+        checked = machine.green_check(
+            document, name, machine.SubprocessCommandRunner(ctx["repos"][name])
+        )
+        assert isinstance(checked, machine.Pass), (
+            "T16: the green check of " + name + " returned " + repr(checked)
+        )
+        fingerprint, receipt = checked.value
+        assert list(receipt.argv) == list(argv), (
+            "T16: the green check of " + name + " ran " + repr(receipt.argv)
+        )
+        assert isinstance(fingerprint, str) and fingerprint != "", (
+            "T16: the green check of " + name + " fingerprinted " + repr(fingerprint)
+        )
+
+    # The row of a repository wins over the universal check, which governs the repositories it leaves out.
+    universal = ("python3", "-c", "import sys; sys.exit(0)")
+    pair = open_repository_plan(
+        run,
+        os.path.join(base, "row"),
+        universal,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": argv_a},
+    )
+    sealed = read_json(os.path.join(pair["run"], "run.json"))
+    for name, argv in (("repo-a", argv_a), ("repo-b", universal)):
+        checked = machine.green_check(
+            sealed, name, machine.SubprocessCommandRunner(pair["repos"][name])
+        )
+        assert isinstance(checked, machine.Pass), (
+            "T16: the green check of " + name + " over the universal check returned " + repr(checked)
+        )
+        assert list(checked.value[1].argv) == list(argv), (
+            "T16: the green check of " + name + " over the universal check ran "
+            + repr(checked.value[1].argv)
+        )
+
+
+def test_the_four_repository_kinds_refuse_a_document_without_repo_with_tool_refused_naming_the_field():
+    """atelier operation T17: the four repository kinds refuse a document without repo naming the field"""
+    documents = (
+        ("delete", {"kind": "delete", "operationId": "O-1", "paths": ["notes.txt"]}),
+        ("push", {"kind": "push", "operationId": "O-1", "remote": "origin"}),
+        ("rebase", {"kind": "rebase", "operationId": "O-1", "baseRef": "main"}),
+        (
+            "open-pr",
+            {
+                "kind": "open-pr",
+                "operationId": "O-1",
+                "title": "the run",
+                "bodyFile": "pr-body.md",
+            },
+        ),
+    )
+    for kind, document in documents:
+        refused = machine.parse_operation(document)
+        assert isinstance(refused, machine.Failure), (
+            "T17: the contract parsed " + kind + " without repo: " + repr(refused)
+        )
+        assert refused.code == "TOOL_REFUSED", (
+            "T17: " + kind + " without repo carries " + repr(refused.code)
+        )
+        assert refused.detail == (
+            "the " + kind + " operation is missing the field: repo"
+        ), "T17: " + kind + " refuses with " + repr(refused.detail)
+
+
+def test_a_global_install_that_carries_repo_is_refused_naming_the_unknown_field():
+    """atelier operation T18: a global install that carries repo is refused naming the unknown field"""
+    refused = machine.parse_operation(
+        {
+            "kind": "global-install",
+            "operationId": "O-1",
+            "repo": "repo",
+            "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+            "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+        }
+    )
+    assert isinstance(refused, machine.Failure), (
+        "T18: the contract parsed a global install that carries repo: " + repr(refused)
+    )
+    assert refused.code == "TOOL_REFUSED", (
+        "T18: the global install carries " + repr(refused.code)
+    )
+    assert refused.detail == "the global-install operation carries the unknown field: repo", (
+        "T18: the global install refuses with " + repr(refused.detail)
+    )
+
+
+def test_an_operation_the_sealed_request_approved_carries_repo_and_one_without_it_is_not_approved(
+    run, tmp_path
+):
+    """atelier operation T19: the sealed request approved the operation with its repo and approves none without it"""
+    base = str(tmp_path)
+    push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
+    ctx = open_run(run, base, operations=(push,))
+    document = document_of(ctx["run"])
+
+    approved = machine.approved_operation(document, push)
+    assert isinstance(approved, machine.Pass), (
+        "T19: the operation the sealed request approved returned " + repr(approved)
+    )
+    assert approved.value.repo == "repo", (
+        "T19: the approved operation names the repository " + repr(approved.value.repo)
+    )
+
+    missing = machine.approved_operation(
+        document, {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    )
+    assert isinstance(missing, machine.Failure), (
+        "T19: the operation without repo returned " + repr(missing)
+    )
+    assert missing.code == "TOOL_REFUSED", (
+        "T19: the operation without repo carries " + repr(missing.code)
+    )
+    assert missing.detail == "the push operation is missing the field: repo", (
+        "T19: the operation without repo refuses with " + repr(missing.detail)
+    )
+
+    legacy_push = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    legacy = open_run(run, os.path.join(base, "legacy"), operations=(legacy_push,))
+    sealed = document_of(legacy["run"])
+    unapproved = machine.approved_operation(sealed, push)
+    assert isinstance(unapproved, machine.Failure), (
+        "T19: a request that sealed the operation without repo approved " + repr(unapproved)
+    )
+    assert unapproved.code == "TOOL_REFUSED", (
+        "T19: the unapproved operation carries " + repr(unapproved.code)
+    )
+    assert unapproved.detail == (
+        "the operation O-1 is not one the sealed request approved"
+    ), "T19: the unapproved operation refuses with " + repr(unapproved.detail)
+
+
+def test_the_frozen_evidence_of_an_operation_names_its_repository(run, tmp_path, monkeypatch):
+    """atelier operation T20: the frozen evidence of an operation names its repository"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo-b", "remote": "origin"}
+    ctx = verified_run(
+        run, base, "push", (push,), remote=bare_remote(base, "push.git"), repository="repo-b"
+    )
+    status, output, error = open_document_operation(run, ctx, push, "push.json", request_id="O-P")
+    assert status == 0, (
+        "T20: the push could not open: " + str(status) + " " + repr(output) + " " + repr(error)
+    )
+    frozen = document_of(ctx["run"])["pendingOperation"]["frozen"]
+    assert frozen["repo"] == "repo-b", "T20: the push guard froze " + repr(frozen.get("repo"))
+
+    npm_shim(base, monkeypatch)
+    install = {
+        "kind": "global-install",
+        "operationId": "O-I",
+        "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+        "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+    }
+    install_ctx = open_run(
+        run, os.path.join(base, "install"), operations=(install,), repository="repo-b"
+    )
+    status, output, error = open_document_operation(
+        run, install_ctx, install, "install.json", request_id="O-I"
+    )
+    assert status == 0, (
+        "T20: the global install could not open: "
+        + str(status)
+        + " "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    frozen = document_of(install_ctx["run"])["pendingOperation"]["frozen"]
+    assert frozen["repo"] is None, (
+        "T20: the global install guard froze " + repr(frozen.get("repo"))
+    )
+
+
+def test_a_stored_operation_written_before_the_field_fails_explicitly_and_is_never_migrated(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T21: a stored operation written before the field fails explicitly and is never migrated"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    legacy = {"kind": "push", "operationId": "O-1", "remote": "origin"}
+    ctx = verified_run(run, base, "legacy", (legacy,), remote=bare_remote(base, "legacy.git"))
+    status, output, error = open_document_operation(run, ctx, legacy, "legacy.json")
+    assert status == 1, (
+        "T21: the stored operation without repo exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert code_of(output) == "TOOL_REFUSED", (
+        "T21: the stored operation without repo carries " + repr(code_of(output))
+    )
+    assert reason_of(output) == "the push operation is missing the field: repo", (
+        "T21: the stored operation without repo refuses with " + repr(reason_of(output))
+    )
+    document = document_of(ctx["run"])
+    assert document["request"]["operations"] == [legacy], (
+        "T21: the stored request was migrated: " + repr(document["request"]["operations"])
+    )
+    assert document["pendingOperation"] is None, (
+        "T21: the refused operation opened " + repr(document["pendingOperation"])
+    )
+
+
+def test_the_closed_key_set_of_each_kind_is_the_one_the_machine_publishes():
+    """atelier operation T22: the closed key set of each kind is the one the machine publishes"""
+    expected = {
+        "delete": ("kind", "operationId", "repo", "paths"),
+        "push": ("kind", "operationId", "repo", "remote"),
+        "rebase": ("kind", "operationId", "repo", "baseRef"),
+        "global-install": ("kind", "operationId", "argv", "verifyArgv"),
+        "open-pr": ("kind", "operationId", "repo", "title", "bodyFile"),
+    }
+    assert dict(machine.OPERATION_KEYS) == expected, (
+        "T22: the closed key set is " + repr(dict(machine.OPERATION_KEYS))
+    )
+    for kind, keys in expected.items():
+        assert keys.index("operationId") == 1, "T22: the key order of " + kind + " is " + repr(keys)
+        if kind == "global-install":
+            assert "repo" not in keys, "T22: " + kind + " carries repo: " + repr(keys)
+        else:
+            assert keys.index("repo") == keys.index("operationId") + 1, (
+                "T22: the key order of " + kind + " is " + repr(keys)
+            )
+    for kind, keys in expected.items():
+        document = operation_document_of(kind)
+        assert tuple(document.keys()) == keys, (
+            "T22: " + kind + " emits its keys in the order " + repr(tuple(document.keys()))
+        )
+
+
+def operation_document_of(kind):
+    """The document form one operation of `kind` is emitted as."""
+    values = {
+        "delete": machine.Delete("O-1", "repo", ("notes.txt",)),
+        "push": machine.Push("O-1", "repo", "origin"),
+        "rebase": machine.Rebase("O-1", "repo", "main"),
+        "global-install": machine.GlobalInstall(
+            "O-1", ("npm", "install", "-g", "tool@1.2.3"), ("tool", "--version")
+        ),
+        "open-pr": machine.OpenPr("O-1", "repo", "the run", "pr-body.md"),
+    }
+    return machine.operation_document(values[kind])
+
+
+def two_repository_baselined_run(run, base, operations=(), check_argv=("python3", "-V")):
+    """A baselined run of two repositories whose sealed request approved the operations of one case."""
+    ctx = open_repository_plan(
+        run,
+        base,
+        check_argv,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        operations=operations,
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "the two repository baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    return ctx
+
+
+def two_repository_verified_run(run, base, operations=(), check_argv=("python3", "-V")):
+    """A verified run of two repositories, each on its own branch at the head the run registered."""
+    ctx = committed_review_pair(run, base, check_argv, operations=operations)
+    for name, repo in ctx["repos"].items():
+        git(repo, "branch", "main", ctx["heads"][name])
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, (
+        "the two repository verification exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "the two repository fixture is " + repr(document_of(ctx["run"])["state"])
+    )
+    return ctx
+
+
+class GuardGit:
+    """A git runner that answers every read a guard makes from one table and records the calls."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def run(self, args):
+        self.calls.append(tuple(args))
+        return kernel.GitResult(status=0, stdout=self.answers.get(tuple(args), ""), stderr="")
+
+
+class ListingRunner:
+    """A command runner that reports no pull request and a green check, and records its requests."""
+
+    root = "."
+
+    def __init__(self):
+        self.requests = []
+
+    def run(self, request):
+        self.requests.append(request)
+        if tuple(request.argv[:2]) == ("gh", "pr"):
+            return kernel.CommandResult(kernel.Exit(0), "[]", "")
+        return kernel.CommandResult(kernel.Exit(0), "", "")
+
+
+def npm_cwd_shim(base, monkeypatch):
+    """An npm stand-in under the temporary directory that records the directory every vector runs from."""
+    directory = os.path.join(base, "npm-cwd-bin")
+    state = os.path.join(base, "npm-cwd-state")
+    os.makedirs(directory, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
+    body = "\n".join(
+        [
+            "#!/usr/bin/env bash",
+            "state=" + state,
+            "printf \"%s|%s\\n\" \"$(pwd -P)\" \"$*\" >> \"$state/calls.log\"",
+            "if [ \"$1\" = \"install\" ]; then",
+            "  : > \"$state/installed\"",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = \"ls\" ]; then",
+            "  if [ -e \"$state/installed\" ]; then exit 0; else exit 1; fi",
+            "fi",
+            "printf \"the npm stand-in does not support: %s\\n\" \"$*\" >&2",
+            "exit 2",
+            "",
+        ]
+    )
+    shim = os.path.join(directory, "npm")
+    write_text(shim, body)
+    os.chmod(shim, 0o755)
+    monkeypatch.setenv("PATH", directory + os.pathsep + os.environ.get("PATH", ""))
+    return state
+
+
+def test_the_guard_the_probe_and_the_effect_of_an_operation_run_in_the_repository_it_names(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T23: the guard, the probe and the effect of an operation run in the repository it names"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+
+    # The delete of one tracked file of repo-b runs its guard, its probe and its effect there.
+    delete = {"kind": "delete", "operationId": "O-D", "repo": "repo-b", "paths": ["lib/old.txt"]}
+    ctx = two_repository_baselined_run(run, os.path.join(base, "delete"), operations=(delete,))
+    repo_a, repo_b = ctx["repos"]["repo-a"], ctx["repos"]["repo-b"]
+    os.makedirs(os.path.join(repo_b, "lib"), exist_ok=True)
+    write_text(os.path.join(repo_b, "lib", "old.txt"), "the file the operation removes\n")
+    git(repo_b, "add", "lib/old.txt")
+    git(
+        repo_b,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "the file the delete removes",
+    )
+    status, output, error = open_document_operation(run, ctx, delete, "delete.json", request_id="O-D")
+    assert status == 0, (
+        "T23: the delete of repo-b could not open: "
+        + str(status)
+        + " "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    frozen = document_of(ctx["run"])["pendingOperation"]["frozen"]
+    assert frozen["repo"] == "repo-b", "T23: the delete guard froze " + repr(frozen.get("repo"))
+    assert frozen["branch"] == "run-b", "T23: the delete guard froze " + repr(frozen.get("branch"))
+    status, output, error = decide(
+        run, ctx, "O-D", allowing(base, "allow-delete.json", operation_id="O-D"), request_id="O-Q"
+    )
+    assert status == 0, "T23: the delete could not decide: " + str(status) + " " + repr(output)
+    status, output, error = execute(run, ctx, request_id="O-R")
+    assert status == 0, "T23: the delete could not execute: " + str(status) + " " + repr(output)
+    result = document_of(ctx["run"])["pendingOperation"]["result"]
+    assert result["status"] == "executed", "T23: the delete recorded " + repr(result)
+    assert result["command"] == ["git", "rm", "--", "lib/old.txt"], (
+        "T23: the delete ran " + repr(result["command"])
+    )
+    assert not os.path.exists(os.path.join(repo_b, "lib", "old.txt")), (
+        "T23: the delete left the file of repo-b in place"
+    )
+    assert git(repo_a, "status", "--porcelain", "--untracked-files=all") == "", (
+        "T23: the delete touched the tree of repo-a: "
+        + repr(git(repo_a, "status", "--porcelain", "--untracked-files=all"))
+    )
+    assert git(repo_a, "rev-parse", "HEAD") == ctx["heads"]["repo-a"], (
+        "T23: the delete moved the head of repo-a to " + repr(git(repo_a, "rev-parse", "HEAD"))
+    )
+
+    # The push and the rebase of repo-b run their guard, their probe and their effect there too.
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo-b", "remote": "origin"}
+    rebase = {"kind": "rebase", "operationId": "O-R", "repo": "repo-b", "baseRef": "main"}
+    published = two_repository_verified_run(
+        run, os.path.join(base, "publish"), operations=(push, rebase)
+    )
+    repo_a, repo_b = published["repos"]["repo-a"], published["repos"]["repo-b"]
+    sealed = document_of(published["run"])
+    head_a = sealed["repos"][0]["head"]
+    head_b = sealed["repos"][1]["head"]
+    git(repo_b, "remote", "add", "origin", bare_remote(base, "repo-b.git"))
+    status, output, error = open_document_operation(
+        run, published, push, "push.json", request_id="O-P"
+    )
+    assert status == 0, (
+        "T23: the push of repo-b could not open: " + str(status) + " " + repr(output)
+    )
+    frozen = document_of(published["run"])["pendingOperation"]["frozen"]
+    assert frozen["repo"] == "repo-b" and frozen["head"] == head_b, (
+        "T23: the push guard froze " + repr(frozen)
+    )
+    status, output, error = decide(
+        run, published, "O-P", allowing(base, "allow-push.json", operation_id="O-P"), request_id="O-Q"
+    )
+    assert status == 0, "T23: the push could not decide: " + str(status) + " " + repr(output)
+    status, output, error = execute(run, published, request_id="O-R2")
+    assert status == 0, "T23: the push could not execute: " + str(status) + " " + repr(output)
+    result = document_of(published["run"])["pendingOperation"]["result"]
+    assert result["command"] == ["git", "push", "origin", "run-b:run-b"], (
+        "T23: the push ran " + repr(result["command"])
+    )
+
+    # repo-b moves its base, so the rebase of repo-b rewrites its own head and leaves repo-a alone.
+    git(repo_b, "checkout", "-q", "main")
+    write_text(os.path.join(repo_b, "notes.txt"), "the base moved\n")
+    git(repo_b, "add", "notes.txt")
+    git(
+        repo_b,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "the base moved",
+    )
+    git(repo_b, "checkout", "-q", "run-b")
+    status, output, error = open_document_operation(
+        run, published, rebase, "rebase.json", request_id="O-R"
+    )
+    assert status == 0, (
+        "T23: the rebase of repo-b could not open: " + str(status) + " " + repr(output)
+    )
+    status, output, error = decide(
+        run,
+        published,
+        "O-R",
+        allowing(base, "allow-rebase.json", operation_id="O-R"),
+        request_id="O-S",
+    )
+    assert status == 0, "T23: the rebase could not decide: " + str(status) + " " + repr(output)
+    status, output, error = execute(run, published, request_id="O-T")
+    assert status == 0, "T23: the rebase could not execute: " + str(status) + " " + repr(output)
+    after = document_of(published["run"])
+    assert after["pendingOperation"]["result"]["status"] == "executed", (
+        "T23: the rebase recorded " + repr(after["pendingOperation"]["result"])
+    )
+    assert git(repo_b, "rev-parse", "HEAD") != head_b, (
+        "T23: the rebase left repo-b at " + repr(git(repo_b, "rev-parse", "HEAD"))
+    )
+    assert git(repo_a, "rev-parse", "HEAD") == head_a, (
+        "T23: the rebase moved the head of repo-a to " + repr(git(repo_a, "rev-parse", "HEAD"))
+    )
+    assert git(repo_a, "status", "--porcelain", "--untracked-files=all") == "", (
+        "T23: the rebase touched the tree of repo-a"
+    )
+
+    # The pull request of repo-b asks its tool from the directory of repo-b.
+    operation = machine.OpenPr("O-1", "repo-b", "the run", "pr-body-b.md")
+    runner = ListingRunner()
+    listed = machine.pull_request(after, operation, runner)
+    assert isinstance(listed, machine.Pass), "T23: the pull request read returned " + repr(listed)
+    assert runner.requests[0].cwd == repo_b, (
+        "T23: the pull request tool ran in " + repr(runner.requests[0].cwd)
+    )
+    assert "--head" in runner.requests[0].argv, (
+        "T23: the pull request tool ran " + repr(runner.requests[0].argv)
+    )
+    assert list(runner.requests[0].argv[runner.requests[0].argv.index("--head") + 1 :][:1]) == [
+        "run-b"
+    ], "T23: the pull request tool ran " + repr(runner.requests[0].argv)
+
+
+def test_an_operation_naming_a_repository_the_run_does_not_declare_is_store_inconsistent(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T24: an operation naming a repository the run does not declare is STORE_INCONSISTENT"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo-c", "remote": "origin"}
+    ctx = two_repository_baselined_run(run, os.path.join(base, "undeclared"), operations=(push,))
+    status, output, error = open_document_operation(run, ctx, push, "push.json", request_id="O-P")
+    assert status == 2, (
+        "T24: the push of an undeclared repository exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    refused = json.loads(output)["error"]
+    assert refused["code"] == "STORE_INCONSISTENT", (
+        "T24: the push of an undeclared repository carries " + repr(refused["code"])
+    )
+    assert "repo-c" in refused["detail"], (
+        "T24: the push of an undeclared repository reasons " + repr(refused["detail"])
+    )
+    document = document_of(ctx["run"])
+    assert document["pendingOperation"] is None, (
+        "T24: the refused operation opened " + repr(document["pendingOperation"])
+    )
+    assert document["state"] == "baselined", (
+        "T24: the refused operation left " + repr(document["state"])
+    )
+
+
+def test_a_global_install_runs_both_vectors_from_the_run_directory(run, tmp_path, monkeypatch):
+    """atelier operation T25: a global install runs both of its vectors from the run directory"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    install = {
+        "kind": "global-install",
+        "operationId": "O-I",
+        "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+        "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+    }
+    ctx = open_repository_plan(
+        run,
+        os.path.join(base, "install"),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        operations=(install,),
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "T25: the fixture is " + repr(document_of(ctx["run"])["state"])
+    )
+    state = npm_cwd_shim(base, monkeypatch)
+    status, output, error = open_document_operation(
+        run, ctx, install, "install.json", request_id="O-I"
+    )
+    assert status == 0, (
+        "T25: the global install could not open: " + str(status) + " " + repr(output)
+    )
+    frozen = document_of(ctx["run"])["pendingOperation"]["frozen"]
+    assert frozen["repo"] is None, "T25: the global install guard froze " + repr(frozen)
+    status, output, error = decide(
+        run, ctx, "O-I", allowing(base, "allow-install.json", operation_id="O-I"), request_id="O-Q"
+    )
+    assert status == 0, "T25: the install could not decide: " + str(status) + " " + repr(output)
+    status, output, error = execute(run, ctx, request_id="O-R")
+    assert status == 0, "T25: the install could not execute: " + str(status) + " " + repr(output)
+    calls = read_bytes(os.path.join(state, "calls.log")).decode("utf-8").splitlines()
+    directories = [line.split("|", 1)[0] for line in calls]
+    assert sorted(set(directories)) == [os.path.realpath(ctx["run"])], (
+        "T25: the install vectors ran in " + repr(directories)
+    )
+    assert [line.split("|", 1)[1] for line in calls].count(
+        "install --global example-tool@1.2.3 --ignore-scripts"
+    ) == 1, "T25: the install vectors were " + repr(calls)
+
+
+class VectorRunner:
+    """A command runner that answers one outcome for every vector and records what each one asked for."""
+
+    root = "."
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.requests = []
+
+    def run(self, request):
+        self.requests.append(request)
+        return kernel.CommandResult(self.outcome, "", "")
+
+
+def install_operation(arguments):
+    """The global install one case opens: its pinned argv and the probe of the same package."""
+    return machine.GlobalInstall(
+        "O-I",
+        tuple(arguments["argv"]),
+        tuple(arguments["verifyArgv"]),
+    )
+
+
+INSTALL_ARGUMENTS = {
+    "kind": "global-install",
+    "operationId": "O-I",
+    "argv": ["npm", "install", "--global", "example-tool@1.2.3", "--ignore-scripts"],
+    "verifyArgv": ["npm", "ls", "--global", "example-tool@1.2.3", "--depth=0"],
+}
+
+
+def initialized_install_run(run, base, timeout):
+    """An initialized run of two repositories whose goal seals a check with the given timeout."""
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        operations=(INSTALL_ARGUMENTS,),
+        check_timeout=timeout,
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "the install fixture is " + repr(document_of(ctx["run"])["state"])
+    )
+    return ctx
+
+
+def test_the_global_install_vectors_run_under_the_check_timeout_the_sealed_goal_declares(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T371: the global install vectors run under the timeout sealed in the goal check, never a hardcoded 30 s"""
+    operation_environment(monkeypatch)
+    base = os.path.join(str(tmp_path), "install")
+    ctx = initialized_install_run(run, base, 420000)
+    document = document_of(ctx["run"])
+    operation = install_operation(INSTALL_ARGUMENTS)
+    guarded = VectorRunner(kernel.Exit(1))
+    guard = machine.guard_global_install(ctx["run"], document, operation, guarded)
+    assert guard.ok, "T371: the guard of the install refused with " + repr(guard.detail)
+    assert [request.timeoutMs for request in guarded.requests] == [420000], (
+        "T371: the guard probe ran under " + repr([request.timeoutMs for request in guarded.requests])
+    )
+    probed = VectorRunner(kernel.Exit(0))
+    probe = machine.probe_global_install(ctx["run"], document, operation, guard.frozen, probed)
+    assert isinstance(probe, machine.Pass), "T371: the probe returned " + repr(probe)
+    executed = VectorRunner(kernel.Exit(0))
+    effect = machine.effect_global_install(ctx["run"], document, operation, guard.frozen, executed)
+    assert isinstance(effect, machine.Pass), "T371: the effect returned " + repr(effect)
+    assert [request.timeoutMs for request in probed.requests] == [420000], (
+        "T371: the probe vector ran under "
+        + repr([request.timeoutMs for request in probed.requests])
+    )
+    assert [request.timeoutMs for request in executed.requests] == [420000], (
+        "T371: the install vector ran under "
+        + repr([request.timeoutMs for request in executed.requests])
+    )
+
+
+def test_a_vector_the_runner_times_out_is_refused_with_check_timeout_not_tool_env_missing(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T372: a global install vector the runner times out is CHECK_TIMEOUT naming the vector and the timeout"""
+    operation_environment(monkeypatch)
+    base = os.path.join(str(tmp_path), "timeout")
+    ctx = initialized_install_run(run, base, 420000)
+    document = document_of(ctx["run"])
+    operation = install_operation(INSTALL_ARGUMENTS)
+    guard = machine.guard_global_install(ctx["run"], document, operation, VectorRunner(kernel.Timeout()))
+    assert not guard.ok and guard.code == "CHECK_TIMEOUT", (
+        "T372: the timed out probe of the install carries "
+        + repr(guard.code)
+        + " with "
+        + repr(guard.detail)
+    )
+    assert "npm ls" in guard.detail and "420000" in guard.detail, (
+        "T372: the timed out probe reasons " + repr(guard.detail)
+    )
+    effect = machine.effect_global_install(
+        ctx["run"], document, operation, guard.frozen, VectorRunner(kernel.Timeout())
+    )
+    assert isinstance(effect, machine.Failure) and effect.code == "CHECK_TIMEOUT", (
+        "T372: the timed out install returned " + repr(effect)
+    )
+    assert "npm install" in effect.detail and "420000" in effect.detail, (
+        "T372: the timed out install reasons " + repr(effect.detail)
+    )
+
+
+def test_the_publication_of_one_repository_needs_its_own_push_receipt(run, tmp_path, monkeypatch):
+    """atelier operation T26: the publication of one repository needs its own push receipt"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo-b", "remote": "origin"}
+    pull_b = {
+        "kind": "open-pr",
+        "operationId": "O-B",
+        "repo": "repo-b",
+        "title": "the run of repo-b",
+        "bodyFile": "pr-body-b.md",
+    }
+    pull_a = {
+        "kind": "open-pr",
+        "operationId": "O-A",
+        "repo": "repo-a",
+        "title": "the run of repo-a",
+        "bodyFile": "pr-body-a.md",
+    }
+    ctx = two_repository_verified_run(
+        run, os.path.join(base, "publication"), operations=(push, pull_b, pull_a)
+    )
+    repo_b = ctx["repos"]["repo-b"]
+    git(repo_b, "remote", "add", "origin", bare_remote(base, "repo-b.git"))
+    status, output, error = open_document_operation(run, ctx, push, "push.json", request_id="O-P")
+    assert status == 0, "T26: the push of repo-b could not open: " + str(status) + " " + repr(output)
+    status, output, error = decide(
+        run, ctx, "O-P", allowing(base, "allow-push.json", operation_id="O-P"), request_id="O-Q"
+    )
+    assert status == 0, "T26: the push could not decide: " + str(status) + " " + repr(output)
+    status, output, error = execute(run, ctx, request_id="O-R")
+    assert status == 0, "T26: the push could not execute: " + str(status) + " " + repr(output)
+
+    document = document_of(ctx["run"])
+    assert machine.push_registered(document, "repo-b") is True, (
+        "T26: the executed push of repo-b is not registered"
+    )
+    assert machine.push_registered(document, "repo-a") is False, (
+        "T26: the push of repo-a reads as registered without a receipt"
+    )
+
+    head_b = document["repos"][1]["head"]
+    git_b = GuardGit(
+        {
+            ("rev-parse", "--abbrev-ref", "HEAD"): "run-b",
+            ("rev-parse", "HEAD"): head_b,
+            (
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "--points-at",
+                document["workspaces"][1]["baseCommit"],
+                "refs/heads",
+            ): "main",
+            ("status", "--porcelain", "--untracked-files=all"): "",
+            ("ls-remote", "origin", "refs/heads/run-b"): head_b + "\trefs/heads/run-b",
+        }
+    )
+    published = machine.guard_open_pr(
+        ctx["run"],
+        document,
+        machine.OpenPr("O-B", "repo-b", "the run of repo-b", "pr-body-b.md"),
+        git_b,
+        ListingRunner(),
+    )
+    refused = machine.guard_open_pr(
+        ctx["run"],
+        document,
+        machine.OpenPr("O-A", "repo-a", "the run of repo-a", "pr-body-a.md"),
+        git_b,
+        ListingRunner(),
+    )
+    assert refused.code == "INVALID_TRANSITION", (
+        "T26: the open-pr of repo-a carries " + repr(refused.code)
+    )
+    assert [entry.name for entry in refused.checks] == ["push"], (
+        "T26: the open-pr of repo-a stopped at " + repr([entry.name for entry in refused.checks])
+    )
+    assert [
+        entry for entry in published.checks if entry.name == "push" and entry.status != "passed"
+    ] == [], "T26: the open-pr of repo-b refused its own push gate: " + repr(published.checks)
+    assert published.code != "INVALID_TRANSITION", (
+        "T26: the open-pr of repo-b carries " + repr(published.code)
+    )
+
+
+def test_a_rebase_of_one_repository_updates_only_that_repository_head(run, tmp_path):
+    """atelier operation T27: a rebase of one repository updates the head of that repository alone"""
+    base = str(tmp_path)
+    ctx = open_repository_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    document = document_of(ctx["run"])
+    moved = "f" * 40
+    rebase = machine.Rebase("O-R", "repo-b", "main")
+    state, updates = machine.operation_updates(document, rebase, {"head": moved}, "O-R")
+    assert state == "guarded", "T27: the rebase leaves the run " + repr(state)
+    sealed = {row["name"]: row for row in document["repos"]}
+    rows = {row["name"]: row for row in updates["repos"]}
+    assert sorted(rows) == ["repo-a", "repo-b"], "T27: the rebase rewrote " + repr(sorted(rows))
+    assert rows["repo-b"]["head"] == moved, (
+        "T27: the rebase left repo-b at " + repr(rows["repo-b"]["head"])
+    )
+    assert rows["repo-b"]["branch"] == "run-b", (
+        "T27: the rebase rewrote the branch of repo-b to " + repr(rows["repo-b"]["branch"])
+    )
+    assert rows["repo-a"] == sealed["repo-a"], (
+        "T27: the rebase rewrote the row of repo-a to " + repr(rows["repo-a"])
+    )
+    assert updates["review"] is None and updates["verdict"] is None, (
+        "T27: the rebase left " + repr((updates.get("review"), updates.get("verdict")))
+    )
+
+
+def test_the_question_of_an_operation_names_the_repository_branch_head_and_base_it_measured(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T28: the question of an operation names the repository, branch, head and base it measured"""
+    operation_environment(monkeypatch)
+    base = str(tmp_path)
+    push = {"kind": "push", "operationId": "O-P", "repo": "repo-b", "remote": "origin"}
+    ctx = two_repository_verified_run(run, os.path.join(base, "question"), operations=(push,))
+    git(ctx["repos"]["repo-b"], "remote", "add", "origin", bare_remote(base, "question.git"))
+    status, output, error = open_document_operation(run, ctx, push, "push.json", request_id="O-P")
+    assert status == 0, (
+        "T28: the push of repo-b could not open: " + str(status) + " " + repr(output)
+    )
+    document = document_of(ctx["run"])
+    frozen = document["pendingOperation"]["frozen"]
+    asked = document["pendingOperation"]["projection"]["questions"]["O-P"]["instructions"]
+    assert frozen["repo"] == "repo-b", "T28: the guard froze " + repr(frozen.get("repo"))
+    assert frozen["branch"] == "run-b", "T28: the guard froze " + repr(frozen.get("branch"))
+    assert frozen["head"] == document["repos"][1]["head"], (
+        "T28: the guard froze " + repr(frozen.get("head"))
+    )
+    assert "repo-b" in asked, "T28: the question does not name its repository: " + repr(asked)
+    assert "repo-a" not in asked, "T28: the question names another repository: " + repr(asked)
+    measured = (
+        "branch " + frozen["branch"] + ", head " + frozen["head"] + ", base " + frozen["base"]
+    )
+    assert measured in asked, "T28: the question reads " + repr(asked)
