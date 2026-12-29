@@ -2,10 +2,14 @@
 """Validate CHANGELOG.md against the changelog rules in AGENTS.md.
 
 Rules:
+  - The preamble of Keep a Changelog precedes the first date block: the line
+    `All notable changes to this project will be documented in this file.`
+    and then the line naming Keep a Changelog, each one on its own.
   - At least one `## YYYY-MM-DD` block. Dates are valid, strictly descending
     and appear once each.
   - Every date block holds at least one section.
-  - Sections are Added, Changed, Fixed and Removed, in that order, once each.
+  - Sections are Added, Changed, Deprecated, Removed, Fixed and Security, in
+    that order, once each.
   - Every section holds at least one entry.
   - An entry is one line and starts with its paths in backticks, then a colon:
     a dash, a backticked path, a colon and the description.
@@ -15,9 +19,9 @@ Rules:
     entry the same range adds to the changelog; the changelog itself is the
     record, so it is not a path it has to record.
 
-Prose before the first date block is not validated, and the `# Changelog`
-title is optional, so a file may open with a line of introduction. The date
-is not compared with today: the clock of a CI runner is not a rule.
+Other prose before the first date block is not validated, and the
+`# Changelog` title is optional, so a file may carry a line of introduction.
+The date is not compared with today: the clock of a CI runner is not a rule.
 
 Usage:
   scripts/check_changelog.py [--root PATH] [--base REF]
@@ -37,7 +41,24 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Path first: one or more backticked paths, separated by ", " or " and ",
 # then a colon and the description.
 ENTRY_RE = re.compile(r"^- (`[^`]+`(?:, `[^`]+`| and `[^`]+`)*):\s+\S")
-SECTIONS = ["Added", "Changed", "Fixed", "Removed"]
+SECTIONS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
+PREAMBLE_LINES = (
+    "All notable changes to this project will be documented in this file.",
+    "The format is based on [Keep a Changelog](http://keepachangelog.com/).",
+)
+
+
+def check_preamble(lines, end):
+    """Validate the preamble lines before line `end`. Return (line, message) pairs."""
+    problems = []
+    position = 0
+    for wanted in PREAMBLE_LINES:
+        found = next((index for index in range(position, end) if lines[index] == wanted), None)
+        if found is None:
+            problems.append((1, f"preamble line missing: {wanted!r}"))
+        else:
+            position = found + 1
+    return problems
 
 
 def check_dates(lines, marks):
@@ -115,7 +136,7 @@ def validate(text):
     if not marks:
         return [(1, "no date block, expected a heading like ## 2000-01-01")]
 
-    problems = check_dates(lines, marks)
+    problems = check_preamble(lines, marks[0]) + check_dates(lines, marks)
     bounds = marks[1:] + [len(lines)]
     for mark, end in zip(marks, bounds):
         problems += check_sections(lines[mark + 1:end], mark + 2)

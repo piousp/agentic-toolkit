@@ -1,11 +1,16 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](http://keepachangelog.com/).
+
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
 ## 2026-12-29
 
 ### Changed
 
+- `CHANGELOG.md`, `AGENTS.md`, `docs/conventions.md`, `scripts/check_changelog.py`, `tests/checks/test_check_changelog.py`, `tests/checks/test_check_changelog_range.py`, `tests/fixtures/changelog/`: the changelog opens with the Keep a Changelog preamble, orders its six sections Added, Changed, Deprecated, Removed, Fixed and Security, and `scripts/check_changelog.py` requires the preamble before the first date block with the fixture `no-preamble` and the two missing lines pinning the refusal.
 - `tests/atelier/test_artifact.py`: T299 reads the changelog entries the range adds between the merge base of `main` and the working tree instead of the entries of the newest dated block, so an entry of an earlier dated block of the same range names the paths it covers.
 
 ### Fixed
@@ -57,18 +62,18 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`: `M pr-body` walks the approved `open-pr` operations in the order of the sealed request and projects the body of each operation's repository into its own `bodyFile`, answering `{"bodies": [...]}` with one row per operation, a ledger is read as one target per repository so the steps, the criteria the steps cover, the findings and the verdict of a body are those of its own repository and a body carrying a row of another repository is `WORKSPACE_MISMATCH`, `linked_artifacts` reads one `items.json` per target, `verified_pr_body` reads the body of one repository, an `open-pr` completes the run only when no approved `open-pr` operation is left unpublished, and `sole_repository` and `sole_workspace` leave the kernel with `one_declared_repository` as the only access of a run of one.
 - `tests/atelier/test_pr_body.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_kernel.py`, `tests/atelier/pr_body_helpers.py`, `tests/fixtures/pablo-atelier/pr-body/body.md`: the golden body of the ledger of one repository reads `none` for the criteria none of its steps covers, the fixture helper builds the ledger of a verified run of two repositories with one approved step, one push and one `open-pr` each, and T46 to T56 pin one body per `open-pr` operation with the `bodies` output, the per-repository projection of steps, criteria, findings and verdict, the refusal of a body of another repository, the refusal of a repository of the `open-pr` operations without its executed push, the body the `open-pr` guard reads and the pull request publishes, the end-to-end run of two repositories and the one accessor of a run of one.
 - `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/references/refusals.md`, `skills/coding/pablo-atelier/references/operations.md`, `skills/coding/pablo-atelier/SKILL.md`, `agents/general/atelier-master/AGENT.md`, `docs/roadmap/atelier-multi-repo.md`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_contract.py`, `tests/atelier/test_artifact.py`: the skill publishes the closed `atelier-goal` block with its `checks` map and the effective check of every declared repository with `GOAL_INVALID` naming the repository without one, `COORDINATOR_ARTIFACTS` grows `goal` and `goal.check` beside one documented JSON block each, the command table and the guard list publish `repo` on `delete`, `push`, `rebase` and `open-pr` with `global-install` at the level of the run, the sequence publishes the gate, the verdict and the counts of every target, the `repo` of every finding row, the work dir bound by its `outDir`, one confirm file per target, the per-repository repair step with `baseHeads` of every declared repository and one body per `open-pr` operation with its `{"bodies": [...]}` output, and T57 and T60 to T66 pin them.
+### Removed
+
+- `skills/coding/pablo-atelier/references/refusals.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/SKILL.md`, `agents/general/atelier-master/AGENT.md`, `docs/roadmap/atelier-multi-repo.md`, `tests/atelier/test_artifact.py`: the retired `sole_repository` refusal sentence leaves every skill document, the coordinator agent and the roadmap, and T61 pins that no document keeps it and that every operation names the repository it acts on.
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: `PATH_PATTERN`, `implementation_evidence`, the shadowed `INSTALL_FORBIDDEN` of the machine and `VOTES` of the decision seat leave the atelier scripts, and `DOMAIN_REJECTION_CODES` keeps the 28 codes the machine can emit with `TOOL_ENV_MISSING` among them, which T4 pins.
+- `skills/coding/pablo-atelier/references/pr-body.md`: its four rules move to the publication section of the sequence reference.
+
 ### Fixed
 
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `PUBLISHED_STATUSES` narrows to `executed` and `reconciled`, so an `open-pr` operation opened but never executed keeps the run `verified` when another `open-pr` operation executes, and T368 pins it.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/references/sequence.md`, `tests/atelier/test_workflow.py`, `tests/fixtures/pablo-atelier/fix-manifest.json`: the fix manifest carries `steps`, one closed step per repository, `parse_fix_manifest` refuses a repeated repository and a repository whose findings carry no step or whose step resolves no finding as `TICKET_INVALID` naming it, the attempt of kind `fix` seals one step per repository with its `repo`, and T44, T45, T369 and T370 pin the two steps and both refusals.
 - `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/operations.md`, `tests/atelier/test_operation.py`, `tests/atelier/test_workflow.py`: the three vectors of a `global-install` run under the timeout `install_vector_timeout` reads from the sealed goal check, the universal check when the goal declares one and otherwise the check of the first declared repository, a `Timeout` of the runner is refused `CHECK_TIMEOUT` naming the vector and its limit while `TOOL_ENV_MISSING` stays for a tool that never started, and T371 and T372 pin both.
 - `tests/checks/test_atelier_dead_symbols.py`: T2 becomes a case over the atelier scripts, injecting a second top-level definition of `INSTALL_FORBIDDEN` into the real text of `atelier_machine.py` and asserting both lines of the duplicate finding.
-
-### Removed
-
-- `skills/coding/pablo-atelier/references/refusals.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/SKILL.md`, `agents/general/atelier-master/AGENT.md`, `docs/roadmap/atelier-multi-repo.md`, `tests/atelier/test_artifact.py`: the retired `sole_repository` refusal sentence leaves every skill document, the coordinator agent and the roadmap, and T61 pins that no document keeps it and that every operation names the repository it acts on.
-- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_decision.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: `PATH_PATTERN`, `implementation_evidence`, the shadowed `INSTALL_FORBIDDEN` of the machine and `VOTES` of the decision seat leave the atelier scripts, and `DOMAIN_REJECTION_CODES` keeps the 28 codes the machine can emit with `TOOL_ENV_MISSING` among them, which T4 pins.
-- `skills/coding/pablo-atelier/references/pr-body.md`: its four rules move to the publication section of the sequence reference.
 
 ## 2026-12-26
 
@@ -460,13 +465,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-qa/AGENT.md`, `agents/coding/code-qa/references/lenses.md`, `agents/coding/code-qa/references/findings-examples.md`: the refusal to judge a test suite names `tests-reviewer` as the lane that judges the tests a diff adds or modifies.
 - `agents/coding/README.md`, `agents/README.md`, `skills/coding/pablo-code-review/SKILL.md`, `skills/coding/pablo-code-review/README.md`: the round dispatches four agents, the loop draws three read-only passes and the flowchart numbers every box in the flow order.
 
-### Fixed
-
-- `tests/run_tests.sh`: the details pattern drops the stray backslash that made `grep` warn twice on every run.
-
 ### Removed
 
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-planner/AGENT.md`, `agents/coding/code-qa/AGENT.md`, `agents/coding/code-reviewer/AGENT.md`, `agents/coding/refactor-planner/AGENT.md`, `agents/general/analyst/AGENT.md`, `agents/general/builder/AGENT.md`, `agents/general/planner/AGENT.md`, `agents/general/worker/AGENT.md`, `agents/research/scout/AGENT.md`, `agents/research/web-scout/AGENT.md`: `maxTurns` leaves every frontmatter, because an exhausted turn limit fails the run instead of truncating it and `timeoutMs` is the wall a long job needs.
+
+### Fixed
+
+- `tests/run_tests.sh`: the details pattern drops the stray backslash that made `grep` warn twice on every run.
 
 ## 2026-12-05
 

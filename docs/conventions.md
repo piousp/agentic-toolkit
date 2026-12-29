@@ -104,7 +104,7 @@ Both installers, `scripts/install.sh` and `scripts/install.ps1`, perform that st
 | `scripts/check_portability.sh` | a forbidden value appears in a tracked file |
 | `scripts/check_repo.py` | frontmatter is missing or inconsistent, names collide, a category directory is not kebab-case, or a declared skill does not exist |
 | `scripts/gen_index.py --check` | the generated tables disagree with the tree |
-| `scripts/check_changelog.py` | a date block is missing, out of order or empty, a section is not one of the four, or an entry is split over two lines or does not start with its paths |
+| `scripts/check_changelog.py` | the Keep a Changelog preamble is missing, a date block is missing, out of order or empty, a section is not one of the six, or an entry is split over two lines or does not start with its paths |
 | `scripts/check_changelog.py --base REF` | a path the range REF...HEAD changes is named by no entry the range adds to the changelog |
 | `scripts/check_links.py` | a relative link or image in a Markdown file does not resolve |
 | `scripts/check_mirror.py` | the two prompt files disagree on a section, a rule count or an `[ALWAYS]`/`[NEVER]` count |

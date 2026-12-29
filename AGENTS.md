@@ -37,10 +37,11 @@ The tables at the end of the index files are produced by `scripts/gen_index.py`.
 
 ## Changelog rules
 
-`CHANGELOG.md` records what changed, not what was versioned. The repository publishes no releases, so there are no version headings and no `[Unreleased]` block.
+`CHANGELOG.md` follows [Keep a Changelog](http://keepachangelog.com/) with one deviation: it records what changed, not what was versioned. The repository publishes no releases, so there are no version headings, no `[Unreleased]` block and no Semantic Versioning line.
 
 - One block per date, headed `## YYYY-MM-DD`, newest first. A change joins that date's block; do not open an empty block.
-- Allowed sections, in this order: `### Added`, `### Changed`, `### Fixed`, `### Removed`. Keep a section only when it has an entry.
+- The preamble precedes the first date block: `All notable changes to this project will be documented in this file.`, then `The format is based on [Keep a Changelog](http://keepachangelog.com/).`, each one on its own line.
+- Allowed sections, in this order: `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`. Keep a section only when it has an entry.
 - One line per change, path first: the paths in backticks, a colon, then the description. `scripts/check_changelog.py` enforces the shape; a second sentence means a second entry.
 - The entry lands in the same commit as the change it describes.
 

@@ -32,6 +32,16 @@ def test_a_changelog_that_breaks_the_rules_is_rejected(run, case):
     assert result.code == 1, str(result)
 
 
+def test_a_changelog_without_the_preamble_is_rejected(run):
+    """check_changelog rejects a changelog whose preamble misses both lines"""
+    root = FIX / "changelog" / "invalid" / "no-preamble"
+    result = run([sys.executable, SCRIPT, "--root", str(root)])
+
+    assert result.code == 1, str(result)
+    assert "preamble line missing" in result.out, str(result)
+    assert result.out.count("preamble line missing") == 2, str(result)
+
+
 def test_the_repository_is_accepted(run):
     """check_changelog accepts this repository"""
     result = run([sys.executable, SCRIPT])
