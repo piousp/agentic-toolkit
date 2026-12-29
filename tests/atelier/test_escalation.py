@@ -2231,13 +2231,16 @@ def refactor_stage(run, ctx, rows, request_id="F"):
 
 
 def refactor_decide(run, ctx, name, pass_number, request_id):
-    """Decide one pass over the selection of the sealed refactor candidates."""
+    """Decide one pass over the selection of the candidates the refactor stage sealed."""
+    block = os.path.join(ctx["run"], "staging", "refactor", "candidates.json")
+    candidates = ("--candidates", block) if pass_number == "1" else ()
     return change(
         run,
         ctx["run"],
         "refactor-decide",
         "--pass",
         pass_number,
+        *candidates,
         "--response-file",
         name if os.path.isabs(name) else fixture(name),
         request_id=request_id,
@@ -3121,8 +3124,8 @@ def test_pass_two_reformulates_the_question_with_the_first_votes(run, tmp_path, 
     )
 
 
-def test_the_analyst_recommendation_path_is_derived_from_the_scope(run, tmp_path, monkeypatch):
-    """atelier escalation T30: the analyst recommendation path is derived from the scope"""
+def test_the_analyst_recommendation_flag_is_required(run, tmp_path, monkeypatch):
+    """atelier escalation T30: the analyst recommendation flag is required"""
     escalation_environment(monkeypatch)
     base = str(tmp_path)
     capped = {
@@ -3167,10 +3170,73 @@ def test_the_analyst_recommendation_path_is_derived_from_the_scope(run, tmp_path
     staged = os.path.join(ctx["run"], "staging", "analyst", "plan.json")
     os.makedirs(os.path.dirname(staged), exist_ok=True)
     write_json(staged, rows)
-    elsewhere = os.path.join(base, "elsewhere", "plan.json")
-    os.makedirs(os.path.dirname(elsewhere), exist_ok=True)
-    write_json(elsewhere, rows)
     before = revision_of(ctx["run"])
+    status, output, error = change(
+        run, ctx["run"], "decision-analyst", "--scope", "plan", request_id="A-1"
+    )
+    assert status == 2, (
+        "T30: the analyst without --recommendation exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert "--recommendation" in json.loads(output)["error"]["detail"], (
+        "T30: the refusal names " + repr(output)
+    )
+    assert revision_of(ctx["run"]) == before, (
+        "T30: the refused recommendation moved the revision to " + repr(revision_of(ctx["run"]))
+    )
+
+
+def test_the_analyst_records_the_rows_the_recommendation_flag_names(run, tmp_path, monkeypatch):
+    """atelier escalation T12: decision-analyst records the rows at the path --recommendation names"""
+    escalation_environment(monkeypatch)
+    base = str(tmp_path)
+    capped = {
+        "src/alpha.py": "def alpha():\n    return 1\n",
+        "src/beta.py": "def beta():\n    return 2\n",
+    }
+    ctx = open_run(
+        run, monkeypatch, base, "analyst-reports", 4096, 200000, files=capped, questions=("Q-1", "Q-2")
+    )
+    status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
+    assert status == 0, (
+        "T12: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "1",
+        "--response-file",
+        fixture("escalation-plan-unresolved.json"),
+        request_id="P-1",
+    )
+    assert code_of(output) == "DECISION_PENDING", (
+        "T12: the unresolved batch carries " + repr(code_of(output))
+    )
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "plan-decide",
+        "--pass",
+        "2",
+        "--response-file",
+        os.path.join(base, "no-such-answer.json"),
+        request_id="P-2",
+    )
+    assert document_of(ctx["run"])["planDecision"]["escalation"]["stage"] == "analyst", (
+        "T12: the refused second pass leaves the escalation at "
+        + repr(document_of(ctx["run"])["planDecision"]["escalation"]["stage"])
+    )
+    rows = {"rows": [analyst_row("Q-1", "src/example.py:1", "allow", "Verified")]}
+    reports = os.path.join(base, "reports")
+    os.makedirs(reports, exist_ok=True)
+    named = os.path.join(reports, "analyst-1.json")
+    write_json(named, rows)
     status, output, error = change(
         run,
         ctx["run"],
@@ -3178,28 +3244,11 @@ def test_the_analyst_recommendation_path_is_derived_from_the_scope(run, tmp_path
         "--scope",
         "plan",
         "--recommendation",
-        elsewhere,
+        named,
         request_id="A-1",
     )
-    assert status == 2, (
-        "T30: the recommendation outside the derived path exited "
-        + str(status)
-        + ": "
-        + repr(output)
-        + " "
-        + repr(error)
-    )
-    assert json.loads(output)["error"]["code"] == "STAGING_PATH_MISMATCH", (
-        "T30: the recommendation outside the derived path carries " + repr(output)
-    )
-    assert revision_of(ctx["run"]) == before, (
-        "T30: the refused recommendation moved the revision to " + repr(revision_of(ctx["run"]))
-    )
-    status, output, error = change(
-        run, ctx["run"], "decision-analyst", "--scope", "plan", request_id="A-2"
-    )
     assert status == 0, (
-        "T30: the derived recommendation path exited "
+        "T12: the recommendation outside the run directory exited "
         + str(status)
         + ": "
         + repr(output)
@@ -3208,5 +3257,5 @@ def test_the_analyst_recommendation_path_is_derived_from_the_scope(run, tmp_path
     )
     labels = document_of(ctx["run"])["planDecision"]["labels"]
     assert labels == {"Q-1": "allow", "Q-2": "allow"}, (
-        "T30: the derived recommendation sealed " + repr(labels)
+        "T12: the recommendation outside the run directory sealed " + repr(labels)
     )

@@ -45,7 +45,7 @@ class RepoError(Exception):
 
 
 def cache_root() -> Path:
-    """The directory the clones and the scratch dirs of the skill live under."""
+    """The directory the clones of the skill live under."""
     return Path(tempfile.gettempdir()) / CACHE_DIRECTORY
 
 
@@ -59,11 +59,6 @@ def as_segment(name: str) -> str:
 def repo_dir(host: str, org: str, repo: str, root: Path) -> Path:
     """Where the clone of one repository lives under the cache root."""
     return root / "repos" / as_segment(host) / as_segment(org) / as_segment(repo)
-
-
-def scratch_dir(work_name: str, root: Path) -> Path:
-    """Where the work dir of one review lives under the cache root."""
-    return root / "scratch" / as_segment(work_name)
 
 
 def classify(stderr: str) -> str:

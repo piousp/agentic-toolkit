@@ -32,7 +32,7 @@ def dispatch_want(round_, agent):
     return (
         f"diff: {round_.work / 'diff.patch'}\n"
         f"repo: {round_.repo}\n"
-        f"validate: python3 {realpath(CODE_REVIEW)} parse --agent {agent} {round_.scratch / f'{agent}.md'}\n"
+        f"validate: python3 {realpath(CODE_REVIEW)} parse --agent {agent}\n"
     )
 
 
@@ -90,6 +90,38 @@ def test_the_tests_reviewer_dispatch_carries_the_diff_the_tree_and_its_validate_
     want = dispatch_want(prepared_round, "tests-reviewer")
 
     assert got == want, f"got {got!r}, want {want!r}"
+
+
+def test_the_dispatch_validate_line_names_the_parse_command_and_no_path(run, repo_copy, tmp_path):
+    """pablo-code-review prepare: the dispatch validate line names the parse command and no path"""
+    repo = repo_copy()
+    out = tmp_path / "validate-line-out"
+    out.mkdir()
+    result = code_review(run, "prepare", "main..feature", "--out-dir", out, cwd=repo)
+    work = out / "widget-main..feature-r1.work"
+    got = {
+        agent: line
+        for agent in AGENTS
+        for line in dispatch_text(work, agent).splitlines()
+        if line.startswith("validate: ")
+    }
+    want = {agent: f"validate: python3 {realpath(CODE_REVIEW)} parse --agent {agent}" for agent in AGENTS}
+
+    assert result.code == 0, str(result)
+    assert got == want, f"validate lines {got!r}, want {want!r}\n{result}"
+
+
+def test_prepare_creates_no_scratch_directory_for_the_round(run, repo_copy, tmp_path):
+    """pablo-code-review prepare: prepare creates no scratch directory for the round"""
+    repo = repo_copy()
+    out = tmp_path / "no-scratch-out"
+    out.mkdir()
+    result = code_review(run, "prepare", "main..feature", "--out-dir", out, cwd=repo)
+    work = out / "widget-main..feature-r1.work"
+    scratch = tmp_path / "pablo-code-review" / "scratch" / work.name
+
+    assert result.code == 0, str(result)
+    assert not scratch.exists(), f"prepare created {scratch}"
 
 
 def test_the_manifest_names_the_three_agents_the_round_dispatched(prepared_round):

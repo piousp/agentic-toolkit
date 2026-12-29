@@ -1799,8 +1799,11 @@ def test_the_atelier_master_names_each_declared_dependency_in_its_description():
 def test_the_atelier_master_asks_its_launcher_by_callback():
     """atelier master T4: the atelier-master asks its launcher by callback"""
     body = flat(atelier_master_text())
-    for needle in ("subagent_callback", "timeoutMs: 600000"):
+    for needle in ("subagent_callback", "One question per call"):
         assert needle in body, "T4: the agent does not carry " + repr(needle)
+    assert "timeoutMs: 600000" not in body, (
+        "T4: the agent still overrides the callback timeout"
+    )
 
 
 def thinking_rows(text):
@@ -2797,8 +2800,7 @@ def test_the_sequence_and_the_command_table_publish_one_body_per_open_pr_filtere
 
 PLAN_VALIDATE_ROW = "| `G plan-validate --plan FILE` |"
 PLAN_VALIDATE_LINE_RULE = (
-    "the line `validate: python3 <abs path of atelier_goal.py> plan-validate --plan "
-    "<run-dir>/staging/plan/plan.md`"
+    "the line `validate: python3 <abs path of atelier_goal.py> plan-validate --plan`"
 )
 PLAN_CONTRACT_RULE = (
     "An approved plan carries the output contract every seal reads: the literal headings "
@@ -2815,8 +2817,10 @@ BINARY_CEILING_RULE = (
     "across the diff, and a file over its per-file ceiling or a sum over the aggregate ceiling is "
     "`EVIDENCE_TOO_LARGE` naming the file or every binary path of the diff"
 )
-SKILL_VALIDATE_RULE = "the line `validate: <command>` of `G plan-validate` over that path"
-SKILL_PLAN_VALIDATE_RULE = "the `G plan-validate` check of the plan it names"
+SKILL_VALIDATE_RULE = (
+    "the line `validate: <command>` of `G plan-validate` over the plan path the agent appends"
+)
+SKILL_PLAN_VALIDATE_RULE = "the `G plan-validate` check of the plan path the planner returned"
 PLAN_PUBLICATION_NEEDLES = (
     ("references/commands.md", PLAN_VALIDATE_ROW),
     ("SKILL.md", SKILL_VALIDATE_RULE),
@@ -2888,3 +2892,190 @@ def test_the_skill_publishes_the_plan_contract_the_binary_ceiling_and_the_plan_v
     for label, mutated in mutants:
         assert mutated != documents, "T394: the mutant " + label + " changes nothing"
         assert plan_publication_problems(mutated), "T394: the check stays green with " + label
+
+
+PLAN_DISPATCH_RETIRED = (
+    "plan: <run-dir>/staging/plan/plan.md",
+    "staging/plan/plan.md",
+    "the only path the plan may be written to",
+    "plan-dispatch --goal FILE --run-dir DIR",
+    "takes the run directory as `--run-dir`",
+    "<run-dir>/staging/analyst/<scope>.json",
+)
+PLAN_DISPATCH_PUBLISHED = (
+    ("SKILL.md", "G plan-dispatch --goal FILE"),
+    (
+        "SKILL.md",
+        "the line `validate: <command>` of `G plan-validate` over the plan path the agent appends",
+    ),
+    ("SKILL.md", "`init --plan <the returned path>`"),
+    ("SKILL.md", "approvedPlanText"),
+    ("SKILL.md", "its own session's `reports/` directory"),
+    ("references/commands.md", "G plan-dispatch --goal FILE"),
+    ("references/commands.md", "--candidates FILE"),
+    ("references/commands.md", "--recommendation FILE"),
+    ("references/sequence.md", "the path the agent returned"),
+    ("references/sequence.md", "executor report and the fix manifest"),
+    ("references/sequence.md", "staging/step-<N>/report.md"),
+    ("references/sequence.md", "staging/fix/manifest.json"),
+    ("references/decision-seat.md", "`reports/analyst-<n>.json`"),
+    ("references/decision-seat.md", "path alone"),
+    ("references/refusals.md", "`STAGING_PATH_MISMATCH`"),
+)
+PLAN_DISPATCH_DOCUMENTS = (
+    "SKILL.md",
+    "references/commands.md",
+    "references/sequence.md",
+    "references/decision-seat.md",
+    "references/refusals.md",
+)
+
+
+def plan_dispatch_document_problems(documents):
+    """One line per way the skill documents keep the retired plan dispatch or lose the returned-path hand-off."""
+    problems = []
+    for name, text in sorted(documents.items()):
+        body = flat(text)
+        for retired in PLAN_DISPATCH_RETIRED:
+            if flat(retired) in body:
+                problems.append(name + " still states " + repr(retired))
+    for name, needle in PLAN_DISPATCH_PUBLISHED:
+        if flat(needle) not in flat(documents[name]):
+            problems.append(name + " does not publish " + repr(needle))
+    return problems
+
+
+def test_the_atelier_publishes_the_plan_dispatch_without_a_plan_line_and_the_run_without_a_staged_plan_file():
+    """atelier artifact T16: the atelier publishes the plan dispatch without a plan line and the run without a staged plan file"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in PLAN_DISPATCH_DOCUMENTS
+    }
+    problems = plan_dispatch_document_problems(documents)
+    assert not problems, "\n".join("T16: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the plan line restored in the runbook",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"]
+                + "\n`plan: <run-dir>/staging/plan/plan.md`\n",
+            },
+        ),
+        (
+            "the run dir restored on the planner dispatch",
+            {
+                **documents,
+                "references/commands.md": documents["references/commands.md"].replace(
+                    "G plan-dispatch --goal FILE", "G plan-dispatch --goal FILE --run-dir DIR"
+                ),
+            },
+        ),
+        (
+            "the returned path hand-off removed from the runbook",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"].replace("`init --plan <the returned path>`", "`init`"),
+            },
+        ),
+        (
+            "the analyst report path removed from the decision seat",
+            {
+                **documents,
+                "references/decision-seat.md": documents["references/decision-seat.md"].replace(
+                    "`reports/analyst-<n>.json`", "`staging/analyst/<scope>.json`"
+                ),
+            },
+        ),
+        (
+            "the sealed staging path of the plan restored in the sequence",
+            {
+                **documents,
+                "references/sequence.md": documents["references/sequence.md"]
+                + "\nThe plan is staged at `<run-dir>/staging/plan/plan.md`.\n",
+            },
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T16: the mutant " + label + " changes nothing"
+        assert plan_dispatch_document_problems(mutated), "T16: the check stays green with " + label
+
+
+MASTER_HANDOFF_RETIRED = (
+    "--run-dir DIR",
+    "staging/plan/plan.md",
+    "timeoutMs: 600000",
+    "<run-dir>/staging/analyst/<scope>.json",
+    "<run-dir>/staging/refactor/candidates.json",
+)
+MASTER_HANDOFF_PUBLISHED = (
+    "G plan-dispatch --goal FILE",
+    "the path it returned",
+    "init --repo DIR [--repo DIR ...] --request FILE --plan <the returned path> --goal FILE",
+    "refactor-decide --pass 1 --candidates <the returned path>",
+    "refactor-plan --plan <the returned path>",
+    "--manifest <the returned path>",
+    "decision-analyst --scope <scope> --recommendation <the returned path>",
+    "reports/` directory of their own session's artifact directory",
+)
+
+
+def atelier_master_handoff_problems(text):
+    """One line per way the atelier-master prompt keeps a retired staging path or loses the returned-path hand-off."""
+    body = flat(agent_body(text))
+    problems = [
+        ATELIER_MASTER_NAME + " still states " + repr(retired)
+        for retired in MASTER_HANDOFF_RETIRED
+        if flat(retired) in body
+    ]
+    problems += [
+        ATELIER_MASTER_NAME + " does not publish " + repr(needle)
+        for needle in MASTER_HANDOFF_PUBLISHED
+        if flat(needle) not in body
+    ]
+    return problems
+
+
+def test_atelier_masters_prompt_hands_the_returned_path_to_the_command_that_seals_it():
+    """atelier artifact T19: atelier-master's prompt hands the returned path to the command that seals it"""
+    text = atelier_master_text()
+    problems = atelier_master_handoff_problems(text)
+    assert not problems, "\n".join("T19: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the run dir restored on the planner dispatch",
+            text.replace(
+                "G plan-dispatch --goal FILE", "G plan-dispatch --goal FILE --run-dir DIR"
+            ),
+        ),
+        (
+            "the staged plan path restored",
+            text + "\nThe plan is staged at `<run-dir>/staging/plan/plan.md`.\n",
+        ),
+        (
+            "the callback timeout restored",
+            text.replace(
+                "Ask with `subagent_callback`",
+                "Ask with `subagent_callback` and `timeoutMs: 600000`",
+            ),
+        ),
+        (
+            "the returned path of the plan removed",
+            text.replace("the path it returned", "the plan it returns"),
+        ),
+        (
+            "the candidates hand-off removed",
+            text.replace(
+                "refactor-decide --pass 1 --candidates <the returned path>",
+                "refactor-decide",
+            ),
+        ),
+        (
+            "the analyst hand-off removed",
+            text.replace("--recommendation <the returned path>", "--recommendation"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T19: the mutant " + label + " changes nothing"
+        assert atelier_master_handoff_problems(mutated), "T19: the check stays green with " + label

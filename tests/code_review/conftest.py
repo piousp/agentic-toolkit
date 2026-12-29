@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from code_review.helpers import CODE_REVIEW, GH_BIN, SCRIPTS, Round, argv, range_repo, scratch_dir
+from code_review.helpers import CODE_REVIEW, GH_BIN, SCRIPTS, Round, argv, range_repo
 from support.cli import run_script, script
 from support.trees import copy_tree
 
@@ -46,7 +46,6 @@ def prepared_round(prepared_repo, tmp_path_factory):
         repo=prepared_repo,
         out=out,
         work=out / ROUND_NAME,
-        scratch=scratch_dir(ROUND_NAME, root),
     )
 
 

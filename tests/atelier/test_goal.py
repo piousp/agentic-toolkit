@@ -182,8 +182,6 @@ def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tm
         "plan-dispatch",
         "--goal",
         str(FIXTURES / "goal-valid.md"),
-        "--run-dir",
-        str(tmp_path / "run"),
     ]
     first = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
     assert first.code == 0, "T174: plan-dispatch exited " + str(first.code) + ": " + str(first)
@@ -219,20 +217,18 @@ def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tm
         "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)",
     ):
         assert line in task, "T174: the task drops the line " + repr(line)
-    assert sorted(os.listdir(str(tmp_path))) == ["run"], (
+    assert sorted(os.listdir(str(tmp_path))) == [], (
         "T174: the dispatch created " + repr(sorted(os.listdir(str(tmp_path))))
     )
 
 
-def plan_validate_line(sealed):
-    """The validate line the planner dispatch carries for the sealed plan path."""
-    return "validate: python3 " + str(GOAL.resolve()) + " plan-validate --plan " + sealed
+def plan_validate_line():
+    """The validate line the planner dispatch carries for the plan validator."""
+    return "validate: python3 " + str(GOAL.resolve()) + " plan-validate --plan"
 
 
-def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path):
-    """atelier goal T3: the plan dispatch names the sealed plan path and no other"""
-    run_dir = os.path.join(str(tmp_path), "run")
-    os.makedirs(run_dir)
+def test_the_plan_dispatch_names_the_validate_command_and_no_staging_path(run, tmp_path):
+    """atelier goal T3: the plan dispatch names the validate command and no staging path"""
     result = run(
         [
             sys.executable,
@@ -240,34 +236,26 @@ def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path
             "plan-dispatch",
             "--goal",
             str(FIXTURES / "goal-valid.md"),
-            "--run-dir",
-            run_dir,
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
     )
     assert result.code == 0, "T3: plan-dispatch exited " + str(result.code) + ": " + str(result)
-    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
     task = json.loads(result.out)["task"]
     lines = task.split("\n")
-    assert "plan: " + sealed in lines, (
-        "T3: the task carries no 'plan: <sealed path>' line: " + repr(lines)
-    )
-    validate = plan_validate_line(sealed)
+    validate = plan_validate_line()
     assert validate in lines, (
-        "T3: the task carries no validate line of the sealed plan: " + repr(lines)
+        "T3: the task carries no validate line of the plan validator: " + repr(lines)
     )
     staging = [line for line in lines if "staging/" in line]
-    assert staging == ["plan: " + sealed, validate], (
-        "T3: the task names another staging path: " + repr(staging)
-    )
-    assert os.listdir(run_dir) == ["staging"], (
-        "T3: the dispatch wrote into the run directory: " + repr(os.listdir(run_dir))
+    assert staging == [], "T3: the task names a staging path: " + repr(staging)
+    assert os.listdir(str(tmp_path)) == [], (
+        "T3: the dispatch created " + repr(os.listdir(str(tmp_path)))
     )
 
 
 def planner_task(run, tmp_path):
-    """The task `G plan-dispatch` prints for the valid goal fixture, under the run dir of the case."""
+    """The task `G plan-dispatch` prints for the valid goal fixture."""
     result = run(
         [
             sys.executable,
@@ -275,8 +263,6 @@ def planner_task(run, tmp_path):
             "plan-dispatch",
             "--goal",
             str(FIXTURES / "goal-valid.md"),
-            "--run-dir",
-            str(tmp_path / "run"),
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
@@ -285,6 +271,87 @@ def planner_task(run, tmp_path):
         "plan-dispatch exited " + str(result.code) + ": " + str(result)
     )
     return json.loads(result.out)["task"]
+
+
+def test_the_validate_line_the_dispatch_names_accepts_the_report_path_appended_last(
+    run, tmp_path
+):
+    """atelier goal T9: the validate line the dispatch names accepts the report path appended last"""
+    task = planner_task(run, tmp_path)
+    lines = [line for line in task.split("\n") if line.startswith("validate: ")]
+    assert len(lines) == 1, "T9: the task carries validate lines " + repr(lines)
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(contract_plan(), encoding="utf-8")
+    argv = shlex.split(lines[0][len("validate: ") :]) + [str(plan_path)]
+    result = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
+    assert result.code == 0, "T9: the validate command exited " + str(result.code) + ": " + str(
+        result
+    )
+    document = json.loads(result.out)
+    assert document == {"plan": str(plan_path), "steps": 1, "testIds": ["T1"]}, (
+        "T9: the validate command printed " + repr(document)
+    )
+
+
+def test_the_planner_dispatch_names_the_validate_command_and_no_plan_path(run, tmp_path):
+    """atelier goal T7: the planner dispatch names the validate command and no plan path"""
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T7: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    lines = json.loads(result.out)["task"].split("\n")
+    expected = "validate: python3 " + str(GOAL.resolve()) + " plan-validate --plan"
+    assert expected in lines, (
+        "T7: the task carries no validate line of the plan validator: " + repr(lines)
+    )
+    plans = [line for line in lines if line.startswith("plan: ")]
+    assert plans == [], "T7: the task carries a plan line: " + repr(plans)
+
+
+def test_plan_dispatch_takes_no_run_dir_and_creates_no_directory(run, tmp_path):
+    """atelier goal T8: plan-dispatch takes no run dir and creates no directory"""
+    base = str(tmp_path)
+    refused = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+            "--run-dir",
+            os.path.join(base, "run"),
+        ],
+        cwd=base,
+        env=GOAL_ENVIRONMENT,
+    )
+    assert refused.code == 2, (
+        "T8: plan-dispatch with --run-dir exited " + str(refused.code) + ": " + str(refused)
+    )
+    accepted = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+        ],
+        cwd=base,
+        env=GOAL_ENVIRONMENT,
+    )
+    assert accepted.code == 0, (
+        "T8: plan-dispatch exited " + str(accepted.code) + ": " + str(accepted)
+    )
+    assert sorted(os.listdir(base)) == [], (
+        "T8: the dispatch created " + repr(sorted(os.listdir(base)))
+    )
 
 
 def test_the_planner_dispatch_asks_for_the_declared_paths_of_every_step(run, tmp_path):
@@ -334,10 +401,10 @@ def test_the_planner_dispatch_asks_for_a_final_worker_step_that_joins_the_declar
     assert not missing, "T343: the task drops the fragment join rule: " + repr(missing)
 
 
-def test_the_planner_dispatch_keeps_the_goal_the_criteria_the_check_and_the_single_staged_path(
+def test_the_planner_dispatch_keeps_the_goal_the_criteria_and_the_check(
     run, tmp_path
 ):
-    """atelier goal T344: the planner dispatch keeps the goal, the criteria, the check and the single staged plan path"""
+    """atelier goal T344: the planner dispatch keeps the goal, the criteria and the check"""
     task = planner_task(run, tmp_path)
     flat_task = " ".join(task.split())
     criteria = (
@@ -353,15 +420,15 @@ def test_the_planner_dispatch_keeps_the_goal_the_criteria_the_check_and_the_sing
     check = "check: python3 -m pytest tests/atelier -q (cwd ., timeoutMs 300000)"
     if check not in flat_task:
         missing.append(check)
-    sealed = os.path.join(str(tmp_path), "run", "staging", "plan", "plan.md")
-    staging = [line for line in task.split("\n") if "staging/" in line]
-    if staging != ["plan: " + sealed, plan_validate_line(sealed)]:
-        missing.append("staging lines " + repr(staging))
-    assert not missing, "T344: the task loses the criteria, the check or the single staged path: " + repr(missing)
+    if plan_validate_line() not in task.split("\n"):
+        missing.append("validate line " + repr(plan_validate_line()))
+    assert not missing, "T344: the task loses the criteria, the check or the validator: " + repr(missing)
 
 
-def test_the_planner_dispatch_creates_the_sealed_plan_directory_and_writes_no_artifact(run, tmp_path):
-    """atelier goal T242: the planner dispatch creates the sealed plan directory and writes no artifact"""
+def test_the_planner_dispatch_writes_no_artifact_and_the_run_opens_over_a_staged_plan(
+    run, tmp_path
+):
+    """atelier goal T242: the planner dispatch writes no artifact and the run opens over a plan the caller stages"""
     base = str(tmp_path)
     repo, head = base_repo(base)
     goal_path, goal_bytes = approved_goal(base)
@@ -376,20 +443,15 @@ def test_the_planner_dispatch_creates_the_sealed_plan_directory_and_writes_no_ar
             "plan-dispatch",
             "--goal",
             goal_path,
-            "--run-dir",
-            run_dir,
         ],
         cwd=base,
         env=GOAL_ENVIRONMENT,
     )
     assert result.code == 0, "T242: plan-dispatch exited " + str(result.code) + ": " + str(result)
-    sealed_dir = os.path.join(run_dir, "staging", "plan")
-    assert os.path.isdir(sealed_dir), (
-        "T242: the dispatch left no sealed plan directory at " + sealed_dir
+    assert not os.path.exists(run_dir), (
+        "T242: the dispatch created the run directory " + run_dir
     )
-    assert os.listdir(sealed_dir) == [], (
-        "T242: the dispatch wrote into the sealed plan directory: " + repr(os.listdir(sealed_dir))
-    )
+    os.makedirs(run_dir)
     plan_path = staged_plan(run_dir, plan_bytes)
     status, output, error = machine_run(
         run,
@@ -421,8 +483,8 @@ def test_the_planner_dispatch_creates_the_sealed_plan_directory_and_writes_no_ar
     )
 
 
-def test_the_dispatch_creates_nothing_but_the_sealed_plan_directory(run, tmp_path):
-    """atelier goal T243: the dispatch creates nothing but the sealed plan directory"""
+def test_the_dispatch_creates_no_directory(run, tmp_path):
+    """atelier goal T243: the dispatch creates no directory"""
     run_dir = os.path.join(str(tmp_path), "run")
     os.makedirs(run_dir)
     argv = [
@@ -431,26 +493,16 @@ def test_the_dispatch_creates_nothing_but_the_sealed_plan_directory(run, tmp_pat
         "plan-dispatch",
         "--goal",
         str(FIXTURES / "goal-valid.md"),
-        "--run-dir",
-        run_dir,
     ]
     first = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
     assert first.code == 0, "T243: plan-dispatch exited " + str(first.code) + ": " + str(first)
     second = run(argv, cwd=str(tmp_path), env=GOAL_ENVIRONMENT)
     assert second.code == 0, "T243: the repeat exited " + str(second.code) + ": " + str(second)
-    assert os.listdir(run_dir) == ["staging"], (
+    assert os.listdir(run_dir) == [], (
         "T243: the dispatch created " + repr(os.listdir(run_dir))
     )
-    assert os.listdir(os.path.join(run_dir, "staging")) == ["plan"], (
-        "T243: the staging directory holds " + repr(os.listdir(os.path.join(run_dir, "staging")))
-    )
-    sealed_dir = os.path.join(run_dir, "staging", "plan")
-    assert os.listdir(sealed_dir) == [], (
-        "T243: the dispatch wrote into the sealed plan directory: " + repr(os.listdir(sealed_dir))
-    )
-    sealed = os.path.join(sealed_dir, "plan.md")
-    assert "plan: " + sealed in json.loads(first.out)["task"].split("\n"), (
-        "T243: the task names no sealed plan path: " + first.out.strip()
+    assert sorted(os.listdir(str(tmp_path))) == ["run"], (
+        "T243: the dispatch created " + repr(sorted(os.listdir(str(tmp_path))))
     )
     assert first.out == second.out, (
         "T243: the two dispatches differ: " + first.out.strip() + " and " + second.out.strip()
@@ -466,8 +518,6 @@ def test_the_dispatch_refuses_a_goal_that_is_not_projected(run):
             "plan-dispatch",
             "--goal",
             str(FIXTURES / "goal-no-prose.md"),
-            "--run-dir",
-            "run",
         ],
         env=GOAL_ENVIRONMENT,
     )
@@ -495,8 +545,6 @@ def test_the_dispatch_of_a_missing_goal_path_prints_the_error_document(run, tmp_
             "plan-dispatch",
             "--goal",
             str(tmp_path / "missing.md"),
-            "--run-dir",
-            str(tmp_path / "run"),
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
@@ -529,8 +577,6 @@ def test_the_dispatch_of_a_goal_that_is_not_utf8_prints_the_error_document(run, 
             "plan-dispatch",
             "--goal",
             str(goal_path),
-            "--run-dir",
-            str(tmp_path / "run"),
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
@@ -1343,8 +1389,6 @@ def test_the_planner_dispatch_names_the_universal_check_and_one_line_per_reposit
             "plan-dispatch",
             "--goal",
             goal_path,
-            "--run-dir",
-            os.path.join(base, "run"),
         ],
         cwd=base,
         env=GOAL_ENVIRONMENT,
@@ -1470,10 +1514,8 @@ def test_plan_validate_of_a_missing_plan_prints_the_error_document(run, tmp_path
     )
 
 
-def test_the_planner_dispatch_carries_the_validate_line_of_the_sealed_plan_path(run, tmp_path):
-    """atelier goal T385: the planner dispatch carries the validate line of the sealed plan path"""
-    run_dir = os.path.join(str(tmp_path), "run")
-    os.makedirs(run_dir)
+def test_the_planner_dispatch_carries_the_validate_line_of_the_plan_validator(run, tmp_path):
+    """atelier goal T385: the planner dispatch carries the validate line of the plan validator"""
     result = run(
         [
             sys.executable,
@@ -1481,52 +1523,16 @@ def test_the_planner_dispatch_carries_the_validate_line_of_the_sealed_plan_path(
             "plan-dispatch",
             "--goal",
             str(FIXTURES / "goal-valid.md"),
-            "--run-dir",
-            run_dir,
         ],
         cwd=str(tmp_path),
         env=GOAL_ENVIRONMENT,
     )
     assert result.code == 0, "T385: plan-dispatch exited " + str(result.code) + ": " + str(result)
-    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
-    task = json.loads(result.out)["task"]
-    lines = task.split("\n")
-    validate = plan_validate_line(sealed)
+    lines = json.loads(result.out)["task"].split("\n")
+    validate = plan_validate_line()
     assert validate in lines, "T385: the task carries no validate line: " + repr(lines)
     staging = [line for line in lines if "staging/" in line]
-    assert staging == ["plan: " + sealed, validate], (
-        "T385: the task names another staging path: " + repr(staging)
-    )
-
-
-def test_the_planner_dispatch_quotes_the_sealed_plan_path_of_a_run_directory_with_a_space(
-    run, tmp_path
-):
-    """atelier goal T398: the dispatch quotes the sealed plan path of a run directory with a space"""
-    run_dir = os.path.join(str(tmp_path), "run dir")
-    os.makedirs(run_dir)
-    result = run(
-        [
-            sys.executable,
-            str(GOAL),
-            "plan-dispatch",
-            "--goal",
-            str(FIXTURES / "goal-valid.md"),
-            "--run-dir",
-            run_dir,
-        ],
-        cwd=str(tmp_path),
-        env=GOAL_ENVIRONMENT,
-    )
-    assert result.code == 0, "T398: plan-dispatch exited " + str(result.code) + ": " + str(result)
-    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
-    lines = json.loads(result.out)["task"].split("\n")
-    validate = [line for line in lines if line.startswith("validate: ")]
-    assert len(validate) == 1, "T398: the task carries validate lines " + repr(validate)
-    argv = shlex.split(validate[0][len("validate: ") :])
-    assert "--plan" in argv, "T398: the validate line drops --plan: " + repr(argv)
-    plan = argv[argv.index("--plan") + 1]
-    assert plan == sealed, "T398: the validate line reads its plan as " + repr(plan)
+    assert staging == [], ("T385: the task names a staging path: " + repr(staging))
 
 
 def test_plan_validate_of_a_plan_that_is_not_utf8_is_refused_naming_the_plan_path(run, tmp_path):

@@ -6,6 +6,18 @@ from support.paths import ROOT
 
 CYCLE = ROOT / "skills" / "coding" / "pablo-refactor"
 PLANNER = ROOT / "agents" / "coding" / "refactor-planner"
+RETIRED_DELIVERY = (
+    "its last argument the draft path",
+    "candidates: <path>; validate: ok",
+    "plan: <path>; validate: ok",
+    "<artifacts-dir>/refactor-candidates.md",
+    "<artifacts-dir>/refactor-plan.md",
+)
+RETURNED_PATH = (
+    "the report path alone",
+    "--candidates <returned path>",
+    "--plan <returned path>",
+)
 RETIRED_HUMAN = (
     "human-selection",
     "human partition",
@@ -69,6 +81,21 @@ def select_problems():
     return found
 
 
+def validate_line_problems():
+    """One line per claim about the validate line the cycle's documents break, nothing when they hold."""
+    found = []
+    for path in (CYCLE / "SKILL.md", CYCLE / "README.md"):
+        text = text_of(path)
+        name = f"{path.parent.name}/{path.name}"
+        for retired in RETIRED_DELIVERY:
+            if retired in text:
+                found.append(f"{name}: still names {retired!r}")
+        for needle in RETURNED_PATH:
+            if needle not in text:
+                found.append(f"{name}: does not name {needle}")
+    return found
+
+
 def atelier_problems():
     """One line per claim about the atelier stage the cycle's documents break, nothing when they hold."""
     found = []
@@ -110,6 +137,13 @@ def planner_problems():
 def test_pablo_refactor_selects_by_the_seat_and_names_no_human_step_in_its_cycle():
     """pablo-refactor selects by the seat and names no human step in its cycle"""
     found = select_problems()
+
+    assert not found, " | ".join(found)
+
+
+def test_pablo_refactor_publishes_the_validate_line_without_the_draft_path():
+    """pablo-refactor publishes the validate line without the draft path"""
+    found = validate_line_problems()
 
     assert not found, " | ".join(found)
 

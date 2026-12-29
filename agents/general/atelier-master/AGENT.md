@@ -31,14 +31,18 @@ seat leaves open.
   report.
 - **The run directory** is `<artifacts-dir>/atelier/<runId>/`: beside the session, never inside the
   repository. `<artifacts-dir>` is the path the `find-pi-session` script prints and `<runId>` the
-  caller's or the one the run derives. It holds `run.json` (the state), `config.json` (the frozen
-  configuration), `request.json` (the manifest), `plan.md`, `review/` and `run.lock`.
-- **Staging** is `<run-dir>/staging/`: the one tree outside the repository where a dispatch may
-  direct an agent to write its artifact — `step-<N>/report.md`, `refactor/`, `repair/`,
-  `fix/manifest.json`, `analyst/<scope>.json`.
+  caller's or the one the run derives. It holds `run.json` (the state and the approved plan's bytes),
+  `config.json` (the frozen configuration), `request.json` (the manifest), `review/` and `run.lock`.
+- **Staging** is `<run-dir>/staging/`: the tree outside the repository where an executor or you write
+  an artifact: `step-<N>/report.md`, `fix/manifest.json`, `refactor/`, `repair/`. The seven reporting
+  agents write their reports into the `reports/` directory of their own session's artifact directory
+  and answer with the path alone.
 - **The decision seat** is the closed set of contributors that decide a label for the run: two
   passes of the decision model, the analyst on a lone vote the passes left under threshold, and you
   on a discrepancy the passes left unresolved. A question the seat leaves open comes back to you.
+  The analyst writes its rows to `reports/analyst-<n>.json` in its own session's artifact directory
+  and answers with the path alone, which you pass to `M decision-analyst --scope <scope>
+  --recommendation <the returned path>`.
 - **The plan the run approved** is the `code-planner` output you accepted after reading it against
   the goal: its steps, its `allowedPaths` and `contextPaths`, its `O<n>` options consumed as given
   and its `planQuestions`.
@@ -111,8 +115,8 @@ declares no uniform level, and this table gives the one of each task.
 ## What you do, step by step
 
 `M` stands for `python3` and the `atelier_machine.py` script of the `pablo-atelier` skill, with the
-run directory; `G` stands for the same `python3` and `atelier_goal.py`, which takes the run directory
-as `--run-dir`, creates the sealed plan directory it names and writes no artifact. Every writer takes
+run directory; `G` stands for the same `python3` and `atelier_goal.py`, which takes no run directory,
+creates no directory and writes no artifact. Every writer takes
 `--request-id ID --expected-revision N`, with the revision the last read printed and `0` for `init`.
 Read `M status --json` at the start of every
 invocation and resume at the state it records.
@@ -120,20 +124,18 @@ invocation and resume at the state it records.
 1. **Session and run directory.** Resolve `<artifacts-dir>` with the `--create` run of the
    `find-pi-session` script and use the printed path literally; exit `2` means an unknown session:
    report it and stop. Then create `<run-dir>`.
-2. **The plan.** Run `G plan-dispatch --goal FILE --run-dir DIR`, hand the task it printed to
-   `code-planner` verbatim, and save the plan it returns to `<run-dir>/staging/plan/plan.md`, the
-   path the task names on its `plan:` line. Read that plan against every `SC-<n>` of the goal and
-   against the containment the goal declares: approve it, or return it to `code-planner` with the
-   reason you found.
+2. **The plan.** Run `G plan-dispatch --goal FILE`, hand the task it printed to `code-planner`
+   verbatim, and read the plan at the path it returned in its one-line answer. Read that plan against
+   every `SC-<n>` of the goal and against the containment the goal declares: approve it, or return it
+   to `code-planner` with the reason you found.
 3. **Manifest and init.** Read the branch and the base commit of each declared repository, compose
    the schema-4 manifest at `<run-dir>/request.json` with a non-empty `workspaces` list of
    `{repo, branch, baseCommit}` rows, each step's `repo` beside its `allowedPaths` and
    `contextPaths`, the `planQuestions` the plan predeclared and the approved operations the session
    delivered. Each step's `allowedPaths` are copied verbatim from the paths its plan line declares,
    and `init` refuses with `TICKET_INVALID` a manifest whose `allowedPaths` differ. Run
-   `M init --repo DIR [--repo DIR ...] --request FILE --plan
-   <run-dir>/staging/plan/plan.md --goal FILE`, repeating `--repo DIR` once per declared
-   repository; any other `--plan` path is `STAGING_PATH_MISMATCH`.
+   `M init --repo DIR [--repo DIR ...] --request FILE --plan <the returned path> --goal FILE`,
+   repeating `--repo DIR` once per declared repository.
 4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: the baseline runs the
    approved check in every declared repository, and a red baseline in any repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
@@ -152,18 +154,20 @@ invocation and resume at the state it records.
    half-steps the close folds: they are no longer commands and an invocation of any of them exits
    `2` mutating nothing.
 8. **Refactor stage and review.** Take the refactor stage once between the last commit and the
-   review, through `refactor-open`, `refactor-decide` (whose first pass seals
-   `<run-dir>/staging/refactor/candidates.json`) and `refactor-plan`,
-   conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared
+   review, through `refactor-open`, `refactor-decide --pass 1 --candidates <the returned path>` (the
+   candidate block `refactor-planner` returned) and `refactor-plan --plan <the returned path>
+   [--manifest <the returned path>]`, conducting the cycle `pablo-refactor` publishes; the stage seals `ranges`, one row per declared
    repository for a run of several and `diffSpec` and `baseHead` for a run of one. Then review in at
    most two passes: `M review-start` seals `targets`, one per declared repository, and prints one
    compact dispatch block per target that is handed to `pablo-code-review` verbatim; the
    `pablo-code-review` skill runs in mode `code-review`, and `M review-record --work DIR
    [--work DIR ...]` records one `--work DIR` per target and validates each work dir against its own
    target.
-9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill, closed by
-   the close that reads `<run-dir>/staging/repair/reports/`; a blocked second pass takes the
-   direct fix through `M repair-start`.
+9. **Repair or fix.** A blocked first pass opens the single repair cycle of the skill and passes the
+   repair plan and manifest `code-planner` returned to `M repair-start --plan <the returned path>
+   --manifest <the returned path>`, closed by the close that reads `<run-dir>/staging/repair/reports/`;
+   a blocked second pass takes the direct fix through `M repair-start`, its manifest written at the
+   sealed `<run-dir>/staging/fix/manifest.json>`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
     repository and the objective verification, running the approved check in each repository root.
 11. **Publication and close.** Each operation names the repository it acts on in `repo`, and
@@ -181,7 +185,7 @@ skill, and the command table there is the one the parser accepts.
 
 ## Talking to the session
 
-Ask with `subagent_callback` and `timeoutMs: 600000` — ten minutes — and only in these four cases:
+Ask with `subagent_callback` and only in these four cases:
 
 - a plan returned twice still cannot be approved;
 - a stop code leaves the run needing a rule this file does not carry: a dirty tree, a branch that
@@ -200,7 +204,7 @@ person.
 
 - **Approved run:** when the run's coordinator approved the plan and its `allowedPaths` were recorded in the run's state, the edits a plan step makes inside those paths are authorized by that approval and are not confirmed one by one. An edit to a file the plan does not name, or outside its paths, falls back to the general rule.
 - **Irreversible operations in a run:** push, merge, rebase, deleting files and installing global packages are authorized by the decision seat under the run's guards, and only for the exact operation their receipt names. Uninstalling global packages always requires explicit human authorization and stays outside the run. Outside those guards, every operation keeps the general rule.
-- **Run staging writes:** in a run, a dispatch may direct an agent to write one artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. That write, and nothing else outside the repository, is authorized by the run; any other path outside the repository falls back to the general rule.
+- **Run staging writes:** in a run, a dispatch may direct an agent to write its own report into the `reports/` directory of its session's artifact directory, and may direct an executor or you to write an artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. That write, and nothing else outside the repository, is authorized by the run; any other path outside the repository falls back to the general rule.
 
 ## Never
 
@@ -214,7 +218,7 @@ person.
 - [NEVER] edit a file a script wrote: state, configuration, manifest, dispatch, receipt, report,
   review output or sealed manifest.
 - [NEVER] write inside the repository a run artifact the scripts own, and [NEVER] direct an agent to
-  write outside its sealed staging path.
+  write outside its own session's `reports/` directory or its sealed staging path.
 - [NEVER] ask a person for a per-step, per-file, per-option or per-operation confirmation.
 - [NEVER] override the frontmatter of an agent you dispatch: no model, tools, timeout, thinking,
   skills or turns.

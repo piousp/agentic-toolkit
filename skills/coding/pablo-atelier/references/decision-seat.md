@@ -52,10 +52,11 @@ of what the seat and the evidence say. The task carries:
   threshold that applied.
 
 The analyst answers one row per open question with the six fields `questionId`, `recommendation`, `verification`, `evidence`, `rationale` and `notCovered`, and
-writes them to the sealed path `<run-dir>/staging/analyst/<scope>.json` as `{"rows": [...]}`. It authorizes or denies and writes nothing else: the repository
-and every file a script owns stay as they were. `M decision-analyst --scope <scope> [--recommendation FILE]` records the rows in one call, reading the sealed
-path when `--recommendation` is absent; it is admitted only while the escalation holds a question open for the analyst, and any other stage is refused with
-`INVALID_TRANSITION`.
+writes them to `reports/analyst-<n>.json` as `{"rows": [...]}` in its own session's artifact directory, the sibling `.files` directory of the session file or the
+ephemeral `/tmp/pi/session/<id>` directory, resolved the way `skill:find-pi-session` resolves it. It answers with that path alone, one line. It authorizes or
+denies and writes nothing else: the repository and every file a script owns stay as they were. `M decision-analyst --scope <scope> --recommendation FILE` records
+the rows in one call from the path the flag names, required and read in place; it is admitted only while the escalation holds a question open for the analyst, and
+any other stage is refused with `INVALID_TRANSITION`.
 
 `recommendation` is `allow` or `deny`; any other value refuses the whole file with `MODEL_OUTPUT_INVALID`, and so do a missing row, a row for a question that
 was not asked, a second row for one question and an unknown field. `verification` is `Verified`, `Inferred` or `Unverified`: `Verified` and `Inferred` seal the

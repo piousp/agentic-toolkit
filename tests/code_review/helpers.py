@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -21,7 +20,6 @@ QA_REPORTS = REPORTS / "code-qa"
 HISTORY = FIXTURES / "pipeline" / "history-records.json"
 GH_BIN = FIXTURES / "gh" / "bin"
 AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
-CACHE_DIRECTORY = "pablo-code-review"
 
 # One identity and one date for every commit of these cases.
 GIT_OPTIONS = ("-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false")
@@ -110,11 +108,6 @@ def realpath(path):
     return os.path.realpath(path)
 
 
-def scratch_dir(name, tmp=None):
-    """The scratch dir of one round, under the cache root of the temp dir the case runs in."""
-    return Path(tempfile.gettempdir() if tmp is None else tmp) / CACHE_DIRECTORY / "scratch" / name
-
-
 def edited(source, edit):
     """The text of `source` after `edit` transforms it."""
     return edit(Path(source).read_text(encoding="utf-8"))
@@ -168,10 +161,9 @@ def range_repo(path, before, after):
 
 @dataclass(frozen=True)
 class Round:
-    """One prepared round: the result that built it, its repository, its out dir, its work dir and its scratch dir."""
+    """One prepared round: the result that built it, its repository, its out dir and its work dir."""
 
     result: Result
     repo: Path
     out: Path
     work: Path
-    scratch: Path

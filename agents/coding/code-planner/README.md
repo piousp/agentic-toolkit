@@ -24,8 +24,8 @@ Do not dispatch it for:
 Hand it the objective, the repository the reads run against, and what the change is for. It derives
 the rest: the files to read, the reuse to check and the test seams to propose. It plans against the
 tree it is given and never changes directory into it. A dispatch may add a `validate:` line with the
-command that parses the plan and the draft path as its last argument; the plan then goes to that
-path and not into the message.
+command that parses the plan; the line names no path, and the agent appends the report path as the
+last argument of that command.
 
 ## What it produces
 
@@ -69,13 +69,13 @@ proposal.
 
 ## What the caller keeps
 
-- The plan. A dispatch that carries a `validate:` line names the draft path as the last argument of
-  that command: the agent writes the complete plan there, one redirect into that exact path, runs the
-  command, corrects the lines an exit `1` names and answers with the single line
-  `plan: <path>; validate: ok`. The draft on disk is then the deliverable, and the caller seals it.
-  With no `validate:` line the plan travels in the agent's last message and the caller writes it into
-  the session's artifact directory before dispatching the first step, because the transcript is the
-  only other copy.
+- The plan. The agent writes the complete plan with the `write` tool to
+  `<artifacts-dir>/reports/code-planner-<n>.md` in its own session, the directory resolved from
+  `PI_SESSION_FILE`, or from `PI_SESSION_ID` with no session file, and its last message is the report
+  path alone, one line. A dispatch's `validate:` line names no path: the agent runs that command over
+  the report, corrects the lines an exit `1` names and answers with the same single line. The report
+  on disk is the deliverable, and the caller seals it. A run that ends `BLOCKED` writes no report and
+  returns that text verdict as its message.
 - The seams. The plan proposes them and never confirms them. The caller writes one literal line per
   seam, `seam confirmed: <seam>`, copying the identifier the step's `seam:` slot holds, and puts it
   in the dispatch of the step that observes it. `seam: none` and `tests: none` are admitted only for
@@ -85,9 +85,9 @@ proposal.
 
 ## What it never does
 
-- Write, edit or apply anything in the tree it plans, and write a file outside the draft path a
-  `validate:` line names: with no such line the plan is never written to a file, and a request to
-  persist it is answered with the `Persistence:` line instead.
+- Write, edit or apply anything in the tree it plans, and write a file outside the report path of its
+  own session: a request to persist the plan is answered with the report path already delivered, and
+  the caller seals that file.
 - Confirm its own seams, drop the recommendation of an `O<n>` or reopen a decision the caller
   recorded.
 - Plan outside the objective it was handed, or name a path the change does not need.
@@ -96,8 +96,8 @@ proposal.
 ## Mistakes worth avoiding
 
 - Reading a proposed seam as confirmed. The executor returns `STOP-1` until the caller states it.
-- Reading the plan out of the final message of a dispatch that carried `validate:`. That message is
-  the single line `plan: <path>; validate: ok`, and the plan is the draft at that path.
+- Reading the plan out of the final message. That message is the report path alone, one line, and the
+  plan is the report file at that path.
 - Dispatching two steps at once. One dispatch carries one step; a second step is a second dispatch.
 - Sending the plan and the code in the same request. The planner is read-only by contract.
 - Treating an `O<n>` as settled for every caller because the plan completed on its recommendation.

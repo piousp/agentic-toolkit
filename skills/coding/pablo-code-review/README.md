@@ -214,7 +214,7 @@ flowchart TD
     prep -->|"new round r&lt;k&gt;"| dispatch["round 1: three dispatches in one turn<br/>code-reviewer, code-qa,<br/>tests-reviewer<br/>a later round: code-reviewer alone"]
     prep -->|"continue: this head already reached finalize"| mode
     prep -->|"empty diff, or unchanged head with no round"| stop(["exit 3, nothing written"])
-    dispatch --> collect["collect<br/>parse the validated drafts from disk"]
+    dispatch --> collect["collect<br/>parse the reports it is handed"]
     collect -->|"report malformed: dispatch that agent again"| dispatch
     collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
     collect --> finalize
@@ -244,12 +244,13 @@ handed over byte for byte from `<work>/dispatch/<agent>.txt`. A head that alread
 at the file the mode writes instead of paying for the dispatches again. Exit 3, with no round to
 continue, means there is nothing to review.
 
-A reviewer writes its report as a draft at the path its dispatch names in `validate:`, runs that
-command over it, corrects the lines an exit 1 names and answers with one line instead of the report:
-`report: <draft path>; validate: ok`, or `report: <draft path>; validate: declined` for a declined
-diff. The validated draft on disk is the deliverable: `collect` reads it from the scratch directory of
-the round while it is there and from `<work>/<agent>.md` otherwise, so the text the parser accepted
-is the text the next step reads, and no report travels in a message.
+A reviewer writes its report with the `write` tool into its own session's artifact directory, runs
+the `validate:` command of its dispatch over it, corrects the lines an exit 1 names and answers with
+one line instead of the report: the report path alone. The coordinator copies that line verbatim
+into the `--report` flag of `collect`, one per agent, and copies nothing into `<work>`: `collect`
+reads the returned path and `<work>/<agent>.md` for an agent whose flag is absent, so the text the
+parser accepted is the text the next step reads, and no report travels in a message. A declined
+review returns the report path alone too, and `collect` stops the round at exit 4.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
 else in the work directory is script-written, and editing it breaks the next step. The dotted
@@ -285,14 +286,14 @@ prints a plan and writes nothing.
   earlier rounds only with the same `--out-dir`.
 - One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
   file beside each when that round was read in `code-review` too.
-- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the saved
-  copy of each validated draft, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
+- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
   the existing comments and the interpretation template, which `comments` fills with the candidate comments of each item. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
 - Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
-  one clone per reviewed repository that the next round of the same PR reuses, and the scratch
-  directory of each round, where an agent keeps the draft its `validate:` line parses. Nothing
-  removes either of them automatically, so they are deleted by hand when the space matters.
+  one clone per reviewed repository that the next round of the same PR reuses. Nothing removes it
+  automatically, so a stale clone is deleted by hand when the space matters. An agent writes its
+  report in the reports directory of its own session's artifact directory, which belongs to that
+  session and not to the round: nothing is copied into `<work>`.
 - `<slug>-r<k>.work/posted-<n>.json` for each `serve` session: the target, the round, the head, the
   schema (`pablo-code-review/posted/v2`), the status (`serving`, `posted`, `expired` or `failed`), the
   `review` that was posted (its action, id, link and the id and location of each comment) and the
@@ -306,7 +307,7 @@ prints a plan and writes nothing.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
-the diff, the dispatches, the saved drafts, `records.json` and `groups.json` are the evidence behind
+the diff, the dispatches, `records.json` and `groups.json` are the evidence behind
 the report. Nothing else is read once the round closes.
 
 ## What a person decides

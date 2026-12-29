@@ -25,13 +25,16 @@ model or agent overturns a failed measurement. Every code names the one action t
 | `RUN_COMPLETED` | no later mutation; the state and the verdict stay |
 | `HUMAN_APPROVAL_REQUIRED` | a person reconciles the effect outside the run, and the effect is not repeated |
 | `TICKET_INVALID`, `TICKET_OUTSIDE_GOAL`, `GOAL_INVALID`, `SCHEMA_UNSUPPORTED` | correct the goal, the plan or the manifest and repeat the command before any run artifact exists |
-| `STAGING_PATH_MISMATCH` | drop the file flag or name the sealed path and repeat the command |
+| `STAGING_PATH_MISMATCH` | the executor report or the fix manifest names another path: name the sealed path and repeat the command |
 | `EVIDENCE_TOO_LARGE` | cut the evidence and repeat the same pass, never pass 2; an `open-pr` body over 48 KiB fails its guard |
 | `RUN_BUSY` | repeat the command once the lock is released |
 | `REQUEST_ID_CONFLICT` | use a new request id |
 | `REVISION_CONFLICT` | reread the revision of the last receipt and repeat the command |
 | `STORE_INCONSISTENT` | report it and stop: the script never resets, repairs or archives a document |
 | `TOOL_REFUSED` | never retry: a global uninstall and a body that keeps its residue stay refused, as [operations.md](operations.md) states |
+
+A missing required file flag (`init --plan`, `refactor-decide --pass 1 --candidates`, `refactor-plan --plan`, `--manifest` of the repair cycle beside its
+`--plan`, `decision-analyst --recommendation`) is exit `2`, naming the flag, and nothing is mutated.
 
 An operation, `M pr-body`, `review-record` and the repair commands act on the repository each one names,
 so a run of several repositories keeps one guard, one gate and one publication per repository. The run

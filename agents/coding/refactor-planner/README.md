@@ -38,7 +38,7 @@ candidates: [...]      # mode: plan only
 conventions: ...       # mode: plan only, optional
 references: <dir>      # mode: detect only: where the agent's own reference files live
 repo: <path>           # the tree every read of context runs against; absent: the working directory
-validate: <command>    # the command the finished draft must pass before this run delivers it
+validate: <command>    # the command the finished report must pass before this run delivers it
 ```
 
 `references:` exists because a path relative to the prompt resolves against the target repository,
@@ -53,14 +53,14 @@ radius, the tests of a candidate and the greps a count needs among them. Every r
 path, and the run never changes directory into it; with no `repo:` line the reads are the ones this
 file already describes.
 
-`validate:` names the command the finished draft must pass before the run delivers it, and both
-modes take it: the draft is the candidate block in `mode: detect` and the complete plan in
-`mode: plan`. The draft goes to the draft path the line carries, that path outside the repository
-the run reads, the command runs over it, and the validated draft is what leaves the run. The run
-corrects the lines an exit `1` names and answers with one line naming that path and the validator's
-result: `candidates: <path>; validate: ok` in `mode: detect`, `plan: <path>; validate: ok` in
-`mode: plan`. With no such line the draft travels in the message, unvalidated, and the caller
-persists and seals it.
+`validate:` names the command the finished report must pass before the run delivers it, and both
+modes take it: the report is the candidate block in `mode: detect` and the complete plan in
+`mode: plan`. The line names no path: the agent appends the report path as the last argument of the
+command. The report is `<artifacts-dir>/reports/refactor-planner-<n>.md` in the run's own session,
+the directory resolved from `PI_SESSION_FILE`, or from `PI_SESSION_ID` with no session file, and the
+agent writes it with the `write` tool. The run corrects the lines an exit `1` names, and its last
+message is the report path alone, one line. A `## BLOCKED` run writes no report and returns that text
+verdict as its message.
 
 A dispatch with no `mode:` line, with a mode this agent does not have, or with both at once is
 `## BLOCKED`, and the `Missing:` line names which of the three it is.
@@ -238,8 +238,7 @@ PLAN holds what runs, in which order, and how each step is verified:
 - The candidate disposition table, one row per received candidate, with its category, its priority
   and its disposition, closed by a `Disposition check:` line carrying the received, dispatched and
   deferred counts and showing that dispatched plus deferred equals received.
-- Out of scope, and the persistence note when the dispatch carried no `validate:` line and the caller
-  asked for the plan in a file.
+- Out of scope. A request to persist the plan is answered with the report path already delivered.
 - The steps, in execution order.
 
 Steps are ordered by dependency, never by candidate number, and a step that unblocks two candidates
@@ -333,10 +332,9 @@ row does not carry is marked `[UNVERIFIED]` instead of being filled in.
   number no row carries stays `[UNVERIFIED]`. Under `mode: detect` it counts only what a threshold
   needs, with the command recorded beside the count.
 - Apply a change. No implementation, no patch, no diff, and no call to an implementing agent.
-- Write a plan or a candidate block anywhere but the draft path a `validate:` line names. The caller
-  seals that file, and it is the deliverable of the mode. With no such line the draft is never
-  written to a file, and a request for one comes back with the persistence note in place of a
-  written path.
+- Write a plan or a candidate block anywhere but the report path of its own session. The caller seals
+  that file, and it is the deliverable of the mode; a request to persist it comes back with the report
+  path already delivered.
 - Reopen a decision the plan already fixed. A contradiction is stated as a `Q<n>` and the
   conservative answer carries the plan.
 - Re-detect under `mode: plan`. No new `RF-n`, no pass over the category rows, no recomputed
@@ -365,9 +363,8 @@ row does not carry is marked `[UNVERIFIED]` instead of being filled in.
   re-planned.
 - Reading a seam in the plan as confirmed. It becomes confirmed when the caller writes the
   `seam confirmed:` line, and the executor still returns `STOP-1` on a dispatch that lacks it.
-- Reading the draft out of the final message of a dispatch that carried `validate:`. That message is
-  the single line `candidates: <path>; validate: ok` or `plan: <path>; validate: ok`, and the draft
-  is the file at that path.
+- Reading the draft out of the final message. That message is the report path alone, one line, and the
+  draft is the report file at that path.
 - Asking for the refactor applied in the same run. The read-only limit governs it: the plan is a
   draft the caller seals, and the part that asks for a change is out of scope.
 - Asking a `mode: plan` run for a fresh occurrence count to justify a step. Counting is outside its

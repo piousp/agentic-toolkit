@@ -33,6 +33,21 @@ RETIRED = (
     r"No tests in the diff\.",
 )
 ANNEX = "carries the `collect` stderr lines that name the report of that agent, verbatim"
+SESSION_PATH = "/tmp/pi/session"
+PLANNERS = tuple(ROOT / "agents" / "coding" / agent / "README.md" for agent in ("code-planner", "refactor-planner"))
+PLANNER_NEEDLES = (
+    "`<artifacts-dir>/reports/{agent}-<n>.md`",
+    "the report path alone, one line",
+    "appends the report path as the last argument",
+    "`PI_SESSION_FILE`",
+    "`PI_SESSION_ID`",
+)
+PLANNER_RETIRED = (
+    "plan: <path>; validate: ok",
+    "candidates: <path>; validate: ok",
+    "Persistence: <path>",
+    "never written to a file",
+)
 
 
 def text_of(path):
@@ -72,12 +87,16 @@ def prompt_problems(check):
             if body is None:
                 found.append(f"{agent}: no ## Report validation section")
             elif (
-                "parse --agent" not in body
-                or "report: <draft path>; validate: ok" not in body
-                or "validate: declined" not in body
+                "The report is the file of Where the report goes" not in body
+                or f"parse --agent {agent} <report>" not in body
+                or "- `0`: the report is final." not in body
+                or "- `4`: the report is a declined review" not in body
+                or "no heading, no summary, no copy of the report" not in body
+                or "validate: ok" in body
+                or "validate: declined" in body
             ):
                 found.append(
-                    f"{agent}: the section names neither the validation command nor the one-line report delivery"
+                    f"{agent}: the section names neither the validation command nor the report path it returns"
                 )
         elif check == "validation-order":
             if body is None:
@@ -106,14 +125,17 @@ def prompt_problems(check):
     return found
 
 
-def unportable(paths, patterns):
-    """One line per line of `paths` that matches any of the regexes in `patterns`."""
+def unportable(paths, patterns, allowed=()):
+    """One line per line of `paths` that matches any of the regexes in `patterns`, with `allowed` cut out."""
     found = []
     for path in paths:
         relative = path.relative_to(ROOT)
-        for number, line in enumerate(text_of(path).splitlines(), start=1):
+        for number, raw in enumerate(text_of(path).splitlines(), start=1):
+            line = raw
+            for token in allowed:
+                line = line.replace(token, "")
             if any(re.search(pattern, line) for pattern in patterns):
-                found.append(f"{relative}:{number}:{line}")
+                found.append(f"{relative}:{number}:{raw}")
     return found
 
 
@@ -164,22 +186,28 @@ def document_problems(check):
             for line in skill.splitlines()
         ):
             found.append("SKILL.md: no line names a range with no repository as an exit 2 asking for `--repo`")
-    elif check == "saved-report":
-        if "Save each agent's final message verbatim" in skill:
-            found.append("SKILL.md: step 3 still saves each agent's final message verbatim")
-        if "overwrite its report with the new final message" in skill:
-            found.append("SKILL.md: a re-dispatch still overwrites the report with the new final message")
-        for needle in (
+    elif check == "returned-report":
+        for stale in (
             "Save each agent's validated draft as",
+            "scratch directory of the round",
+            "overwrite its report with the new validated draft",
             "the file the agent wrote at the path its dispatch names in `validate:`",
-            "say so in one line to the user and keep the validated draft",
             "A dispatch with no `validate:` line has no draft",
-            "one line naming that path and the validator's result, never a copy of the draft",
+        ):
+            if stale in skill:
+                found.append(f"SKILL.md: still holds '{stale}'")
+        for needle in (
+            "`--report code-reviewer=<p1>`",
+            "returned path",
+            "verbatim",
+            "say so in one line to the user and keep the report",
+            "A dispatch with no `validate:` line leaves the report as written",
+            "the report path alone",
         ):
             if needle not in skill:
                 found.append(f"SKILL.md: does not name '{needle}'")
         terms = skill.split("\n## Terms\n", 1)[-1].split("\n## ", 1)[0]
-        for needle in ("scratch directory of the round", "`validate:`"):
+        for needle in ("`validate:`", "`--report`"):
             if needle not in terms:
                 found.append(f"SKILL.md: Terms does not name {needle}")
     elif check == "three-agents":
@@ -188,8 +216,8 @@ def document_problems(check):
                 found.append(f"SKILL.md: does not name {agent}")
             if f"`{agent}` from `<work>/dispatch/{agent}.txt`" not in skill:
                 found.append(f"SKILL.md: step 2 does not name the dispatch file of {agent}")
-            if f"`<work>/{agent}.md`" not in skill:
-                found.append(f"SKILL.md: step 3 does not save the draft of {agent}")
+            if f"--report {agent}=" not in skill:
+                found.append(f"SKILL.md: step 4 does not pass the returned path of {agent}")
         if "In one turn, three dispatches" not in skill:
             found.append("SKILL.md: step 2 does not dispatch the three agents in one turn")
         if "Issue all three in one turn" not in skill:
@@ -503,7 +531,7 @@ def ui_doc_problems(check):
 
 
 def test_the_three_prompts_validate_their_report_before_delivering_it():
-    """pablo-code-review contract: the three prompts validate their report before delivering it"""
+    """pablo-code-review contract: the three prompts validate their report and return its path alone"""
     found = prompt_problems("validation-section")
 
     assert not found, " | ".join(found)
@@ -524,8 +552,8 @@ def test_the_three_prompts_read_only_the_tree_the_repo_line_names():
 
 
 def test_no_prompt_carries_an_absolute_path_or_a_file_host():
-    """pablo-code-review contract: no prompt carries an absolute path or a file host"""
-    found = unportable(PROMPTS, (r"/tmp/", r"file://"))
+    """pablo-code-review contract: no prompt carries an absolute path or a file host beyond the published session path"""
+    found = unportable(PROMPTS, (r"/tmp/", r"file://"), (SESSION_PATH,))
 
     assert not found, " | ".join(found)
 
@@ -558,16 +586,45 @@ def test_skill_md_names_repo_and_the_exit_2_of_a_range_with_no_repository():
     assert not found, " | ".join(found)
 
 
-def test_skill_md_saves_the_validated_draft_and_the_final_message_only_without_a_validate_line():
-    """pablo-code-review contract: SKILL.md saves the validated draft and the final message only without a validate: line"""
-    found = document_problems("saved-report")
+def test_skill_md_hands_collect_the_returned_path_and_saves_no_draft():
+    """pablo-code-review contract: SKILL.md hands collect the returned path and saves no draft"""
+    found = document_problems("returned-report")
 
     assert not found, " | ".join(found)
 
 
-def test_skill_md_names_the_three_agents_and_the_three_dispatches():
-    """pablo-code-review contract: SKILL.md names the three agents and the three dispatches"""
+def test_skill_md_names_the_three_agents_the_three_dispatches_and_their_report_flags():
+    """pablo-code-review contract: SKILL.md names the three agents, the three dispatches and their --report flags"""
     found = document_problems("three-agents")
+
+    assert not found, " | ".join(found)
+
+
+def returned_path_problems():
+    """One line per document that still describes a saved draft or keeps no room for the returned path."""
+    found = []
+    for name, path in (("SKILL.md", SKILL / "SKILL.md"), ("README.md", SKILL / "README.md")):
+        text = text_of(path)
+        for stale in (
+            "scratch directory of the round",
+            "scratch directories of the rounds",
+            "scratch directory of each round",
+            "; validate: ok",
+            "validate: declined",
+            "Save each agent's validated draft as",
+            "the saved copy of each validated draft",
+        ):
+            if stale in text:
+                found.append(f"{name}: still holds '{stale}'")
+        for needle in ("--report", "returned path", "verbatim", "<work>/<agent>.md"):
+            if needle not in text:
+                found.append(f"{name}: does not hold '{needle}'")
+    return found
+
+
+def test_the_code_review_skill_and_readme_publish_the_returned_path_and_no_scratch_dir():
+    """pablo-code-review contract: the code-review skill and README publish the returned path and no scratch dir"""
+    found = returned_path_problems()
 
     assert not found, " | ".join(found)
 
@@ -677,6 +734,29 @@ def test_check_portability_accepts_the_committed_files(run):
     result = run(["bash", "scripts/check_portability.sh"])
 
     assert result.code == 0, str(result)
+
+
+def planner_readme_problems():
+    """One line per planner README that lacks the one-line path answer or keeps a retired string."""
+    found = []
+    for path in PLANNERS:
+        agent = path.parent.name
+        flat = " ".join(text_of(path).split())
+        for needle in PLANNER_NEEDLES:
+            wanted = needle.format(agent=agent)
+            if wanted not in flat:
+                found.append(f"{agent} README: does not hold '{wanted}'")
+        for retired in PLANNER_RETIRED:
+            if retired in flat:
+                found.append(f"{agent} README: still holds '{retired}'")
+    return found
+
+
+def test_the_planner_agents_readmes_publish_the_one_line_path_answer():
+    """planner READMEs contract: the planner agents' READMEs publish the one-line path answer"""
+    found = planner_readme_problems()
+
+    assert not found, " | ".join(found)
 
 
 def test_the_skill_readme_sends_coverage_to_tests_reviewer():

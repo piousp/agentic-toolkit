@@ -4,7 +4,8 @@
 Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
-  code_review.py collect|finalize|comments|render|findings <work>
+  code_review.py collect <work> [--report AGENT=PATH]
+  code_review.py finalize|comments|render|findings <work>
   code_review.py severity <work> [--change-floor P] [--block-floor P] [--state-bytes N]
   code_review.py postit <work> --selection FILE
   code_review.py serve <work> [--timeout SECONDS]
@@ -27,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -160,8 +162,8 @@ def resolve_out_dir(arg: str | None, environ: dict[str, str], cwd: Path) -> Path
     return cwd / DEFAULT_OUT_DIR
 
 
-def recreate_work_dir(work: Path, slug: str, scratch: Path) -> None:
-    """Empty the round's work dir and its scratch, unless a manifest in it belongs to another target."""
+def recreate_work_dir(work: Path, slug: str) -> None:
+    """Empty the round's work dir, unless a manifest in it belongs to another target."""
     manifest = work / "manifest.json"
     if manifest.exists():
         try:
@@ -172,7 +174,6 @@ def recreate_work_dir(work: Path, slug: str, scratch: Path) -> None:
         if owner != slug:
             raise Guard(f"{work} holds the work of another target", 2)
     shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(scratch, ignore_errors=True)
 
 
 def slugify(text: str) -> str:
@@ -239,7 +240,15 @@ def build_parser() -> argparse.ArgumentParser:
     parse.add_argument("--agent", choices=tuple(report_parsers.PARSERS), required=True)
     parse.add_argument("report")
 
-    for name in ("collect", "finalize", "comments", "findings"):
+    collected = commands.add_parser("collect", help="merge the agent reports into records.json")
+    collected.add_argument("work")
+    collected.add_argument(
+        "--report",
+        action="append",
+        metavar="AGENT=PATH",
+        help="a report read from PATH instead of the work dir: repeat it, one per demanded agent",
+    )
+    for name in ("finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
     rating = commands.add_parser("severity", help="write the request the decision model rates")
     rating.add_argument("work")
@@ -352,22 +361,14 @@ def heads_line(head_sha: str, checkout: str | None) -> str:
     return f"reviewed head {head_sha[:7]}, tree {checkout[:7]}\n" if checkout and checkout != head_sha else ""
 
 
-def validate_line(agent: str, scratch: Path) -> str:
-    """The line that parses the draft an agent keeps in the scratch dir of the round."""
-    return f"validate: python3 {SCRIPT} parse --agent {agent} {scratch / f'{agent}.md'}"
+def validate_line(agent: str) -> str:
+    """The command that parses the report an agent wrote; the agent appends its report path."""
+    return f"validate: python3 {SCRIPT} parse --agent {agent}"
 
 
-def report_dispatch(agent: str, work: Path, tree: Path, heads: str, scratch: Path) -> str:
+def report_dispatch(agent: str, work: Path, tree: Path, heads: str) -> str:
     """The task of one reporting agent: the diff it reviews, the tree it reads and its validate line."""
-    return f"{DIFF_LINE}{work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent, scratch)}\n"
-
-
-def scratch_path(work: Path) -> Path:
-    """The scratch dir of one round, under the cache root; a name the cache refuses is an environment error."""
-    try:
-        return repo_cache.scratch_dir(work.name, repo_cache.cache_root())
-    except repo_cache.RepoError as error:
-        raise Guard(str(error), 2) from error
+    return f"{DIFF_LINE}{work / 'diff.patch'}\nrepo: {tree}\n{heads}{validate_line(agent)}\n"
 
 
 def prepare(args: argparse.Namespace) -> int:
@@ -398,21 +399,19 @@ def prepare(args: argparse.Namespace) -> int:
     else:
         tree, checkout = repo, worktree_head(repo)
     work = out_dir / f"{slug}-r{round_number}.work"
-    scratch = scratch_path(work)
     if args.out_dir is None:
         print(f"{PREFIX}default out-dir {out_dir}", file=sys.stderr)
     if out_dir == cwd / DEFAULT_OUT_DIR and not out_dir.exists():
         write_atomic(out_dir / ".gitignore", "*\n")
     if work.exists():
-        recreate_work_dir(work, slug, scratch)
-    scratch.mkdir(parents=True, exist_ok=True)
+        recreate_work_dir(work, slug)
     write_atomic(work / "diff.patch", diff)
     if confirm is not None:
         write_atomic(work / "confirms.json", confirm[0])
     heads = heads_line(head_sha, checkout)
     agents = DEFAULT_AGENTS if round_number == 1 else ("code-reviewer",)
     for agent in agents:
-        write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads, scratch))
+        write_atomic(work / "dispatch" / f"{agent}.txt", report_dispatch(agent, work, tree, heads))
     files = read_diff_files(diff)
     if checkout and checkout != head_sha:
         print(f"{PREFIX}warning: working tree is at {checkout[:7]}, not the reviewed head {head_sha[:7]}", file=sys.stderr)
@@ -687,8 +686,9 @@ def off_diff_problems(label: str, doc: dict, patch: str) -> list[str]:
     ]
 
 
-def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> list[str]:
+def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed, report: Path | None = None) -> list[str]:
     """One warning per code-reviewer finding whose cited line sits outside every hunk of its file."""
+    label = work / "code-reviewer.md" if report is None else report
     ranges = changed_lines(patch)
     warnings = []
     for record in review.records:
@@ -697,7 +697,7 @@ def outside_the_diff(work: Path, patch: str, review: report_parsers.Parsed) -> l
                 continue
             if not any(start <= location.start <= end for start, end in ranges[location.path]):
                 warnings.append(
-                    f"{PREFIX}{work / 'code-reviewer.md'}: {record.key} cites {location.path}:{location.start}, "
+                    f"{PREFIX}{label}: {record.key} cites {location.path}:{location.start}, "
                     "outside every hunk of the diff (G3)"
                 )
     return warnings
@@ -709,28 +709,53 @@ def demanded_agents(manifest: dict[str, object]) -> tuple[str, ...]:
     return tuple(named) if isinstance(named, list) and named else DEFAULT_AGENTS
 
 
+ReportChoice = tuple[str, Path]
+
+
+def report_source(work: Path, choices: Mapping[str, Path], agent: str) -> Path:
+    """The report of one agent: the path its --report flag names, else the one inside the work dir."""
+    return choices.get(agent, work / f"{agent}.md")
+
+
+def report_choices(values: list[str], demanded: tuple[str, ...]) -> tuple[tuple[ReportChoice, ...], list[str]]:
+    """The `--report AGENT=PATH` pairs a round accepts and one violation per value it refuses."""
+    accepted: list[ReportChoice] = []
+    problems: list[str] = []
+    given: set[str] = set()
+    for value in values:
+        agent, equals, path = value.partition("=")
+        if not equals:
+            problems.append(f"--report {value}: must be AGENT=PATH")
+        elif agent not in report_parsers.PARSERS:
+            problems.append(f"--report {value}: no agent {agent}")
+        elif agent not in demanded:
+            problems.append(f"--report {value}: the round demands {', '.join(demanded)}, not {agent}")
+        elif agent in given:
+            problems.append(f"--report {value}: {agent} is given twice")
+        else:
+            given.add(agent)
+            accepted.append((agent, Path(path)))
+    return tuple(accepted), problems
+
+
 def collect(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
     diff = manifest_diff(work, manifest)
-    scratch = scratch_path(work)
     demanded = demanded_agents(manifest)
-
-    def report_of(agent: str) -> str:
-        """The agent's validated draft from the round's scratch, or the saved copy when it is not there."""
-        draft = scratch / f"{agent}.md"
-        if draft.is_file() and draft.stat().st_size:
-            return read_text(draft)
-        return read_text(work / f"{agent}.md")
-
-    reports = {agent: report_of(agent) for agent in demanded}
+    choices, problems = report_choices(args.report or [], demanded)
+    if problems:
+        raise refuse(problems, 2)
+    chosen = dict(choices)
+    sources = {agent: report_source(work, chosen, agent) for agent in demanded}
+    reports = {agent: read_text(sources[agent]) for agent in demanded}
     expected = {agent: (DIFF_LINE, f"handed-in: {diff}") for agent in demanded}
     parsed, problems = {}, []
     for agent, text in reports.items():
         try:
             parsed[agent] = report_parsers.parse_report(agent, text)
         except report_parsers.ReportError as error:
-            problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
+            problems.append(f"{sources[agent]}:{error.line}: {error.message}")
     if problems:
         raise refuse(problems, 1)
     declined = [f"{agent} did not review: {parsed[agent].detail}" for agent in demanded if parsed[agent].status != "reviewed"]
@@ -741,12 +766,12 @@ def collect(args: argparse.Namespace) -> int:
         try:
             report_parsers.parse_report(agent, text, expected[agent])
         except report_parsers.ReportError as error:
-            problems.append(f"{work / f'{agent}.md'}:{error.line}: {error.message}")
+            problems.append(f"{sources[agent]}:{error.line}: {error.message}")
     if problems:
         raise refuse(problems, 1)
     patch = read_patch(diff)
     files = read_diff_files(patch)
-    for warning in outside_the_diff(work, patch, parsed["code-reviewer"]):
+    for warning in outside_the_diff(work, patch, parsed["code-reviewer"], sources["code-reviewer"]):
         print(warning, file=sys.stderr)
     agents = {agent: {"status": one.status, "verdict": one.verdict} for agent, one in parsed.items()}
     normalized = review_model.ordered(

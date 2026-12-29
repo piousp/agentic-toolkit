@@ -2129,13 +2129,15 @@ def test_the_folded_states_name_the_close_and_the_refactor_stage_names_its_decis
         + repr(error)
     )
     assert_folded_next(run, ctx["run"], "refactor-open", seen)
-    candidates_file(ctx, candidate_rows())
+    block = candidates_file(ctx, candidate_rows())
     status, output, error = change(
         run,
         ctx["run"],
         "refactor-decide",
         "--pass",
         "1",
+        "--candidates",
+        block,
         "--response-file",
         str(FIXTURES / "refactor-response-one-allow-one-deny.json"),
         request_id="F-detect",

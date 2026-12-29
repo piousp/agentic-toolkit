@@ -1431,7 +1431,7 @@ def _dispatch_check_line(check: TicketCheck) -> str:
 
 
 def build_planner_dispatch(
-    goal_text: str, goal: GoalProjection, plan_path: str, validate_command: str
+    goal_text: str, goal: GoalProjection, validate_command: str
 ) -> PlannerDispatch:
     """Return the offline dispatch that asks code-planner to plan one projected goal."""
     goal_sha256 = sha256_hex(goal_text)
@@ -1443,7 +1443,6 @@ def build_planner_dispatch(
         "Plan the goal this dispatch declares, and answer with a code-planner plan.",
         "",
         "goalSha256: " + goal_sha256,
-        "plan: " + plan_path,
         "validate: " + validate_command,
         "areaScope: " + ", ".join(goal.areaScope),
         "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),

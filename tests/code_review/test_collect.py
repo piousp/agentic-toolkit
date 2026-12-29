@@ -484,3 +484,90 @@ def test_the_round_carries_the_residual_risk_the_tests_reviewer_reported(run, tm
     assert got == (
         "Residual risk: src/new-util.ts changed with no test that a mutation of it reddens."
     ), f"got {got!r}, {result}"
+
+
+def test_collect_reads_each_report_at_the_path_its_report_flag_names(run, tmp_path):
+    """pablo-code-review collect: collect reads each report at the path its --report flag names"""
+    work = work_of(tmp_path, "handed-in")
+    handed = tmp_path / "handed-in-reports"
+    handed.mkdir()
+    flags = []
+    for agent in AGENTS:
+        path = handed / f"{agent}-1.md"
+        (work / f"{agent}.md").rename(path)
+        flags += ["--report", f"{agent}={path}"]
+    result = code_review(run, "collect", work, *flags)
+
+    assert result.code == 0, str(result)
+    assert output(result) == "code-review: collect ok; records: 16; groups: 1", str(result)
+    assert (work / "records.json").exists(), str(result)
+    assert list(work.glob("*.md")) == [], str(result)
+
+
+def test_collect_names_the_path_it_read_in_the_diagnostic_of_a_malformed_report(run, tmp_path):
+    """pablo-code-review collect: collect names the path it read in the diagnostic of a malformed report"""
+    work = work_of(tmp_path, "handed-malformed")
+    handed = tmp_path / "handed-malformed-reports"
+    handed.mkdir()
+    broken = handed / "code-qa-1.md"
+    broken.write_text(
+        (work / "code-qa.md").read_text(encoding="utf-8").replace("### Verdict: BLOCK", "### Verdict: SOUND"),
+        encoding="utf-8",
+    )
+    (work / "code-qa.md").unlink()
+    result = code_review(run, "collect", work, "--report", f"code-qa={broken}")
+
+    assert result.code == 1, str(result)
+    assert output(result) == (
+        f"code-review: {broken}:29: the verdict line is `### Verdict: PASS`, "
+        "`### Verdict: NEEDS WORK` or `### Verdict: BLOCK`"
+    ), str(result)
+    assert not (work / "records.json").exists(), str(result)
+
+
+def test_collect_refuses_a_report_value_naming_no_agent_of_the_round(run, tmp_path):
+    """pablo-code-review collect: collect refuses a --report value naming no agent of the round"""
+    work = work_of(tmp_path, "handed-stranger")
+    manifest = document(work / "manifest.json")
+    manifest.update({"agents": ["code-reviewer"], "round": 2})
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for agent in ("code-qa", "tests-reviewer"):
+        (work / f"{agent}.md").unlink()
+    second = tmp_path / "second-code-reviewer.md"
+    shutil.copyfile(work / "code-reviewer.md", second)
+    stranger = code_review(run, "collect", work, "--report", "code-qa=x")
+    bare = code_review(run, "collect", work, "--report", "code-reviewer")
+    twice = code_review(
+        run,
+        "collect",
+        work,
+        "--report",
+        f"code-reviewer={work / 'code-reviewer.md'}",
+        "--report",
+        f"code-reviewer={second}",
+    )
+
+    got = (stranger.code, output(stranger), bare.code, output(bare), twice.code, output(twice))
+    want = (
+        2,
+        "code-review: --report code-qa=x: the round demands code-reviewer, not code-qa",
+        2,
+        "code-review: --report code-reviewer: must be AGENT=PATH",
+        2,
+        f"code-review: --report code-reviewer={second}: code-reviewer is given twice",
+    )
+
+    assert got == want, f"got {got!r}"
+    assert not (work / "records.json").exists(), str(twice)
+
+
+def test_collect_refuses_a_report_path_it_cannot_read(run, tmp_path):
+    """pablo-code-review collect: collect refuses a --report path it cannot read"""
+    work = work_of(tmp_path, "handed-missing")
+    missing = tmp_path / "gone" / "code-reviewer-1.md"
+    (work / "code-reviewer.md").unlink()
+    result = code_review(run, "collect", work, "--report", f"code-reviewer={missing}")
+
+    assert result.code == 2, str(result)
+    assert output(result).startswith(f"code-review: cannot read {missing}: "), str(result)
+    assert not (work / "records.json").exists(), str(result)

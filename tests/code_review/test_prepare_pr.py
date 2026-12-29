@@ -20,7 +20,6 @@ from code_review.helpers import (
     git,
     output,
     realpath,
-    scratch_dir,
     spy_spawn,
 )
 from support.trees import copy_tree
@@ -91,12 +90,12 @@ def attached(clone):
     return True
 
 
-def dispatch_want(work, clone, scratch, agent):
+def dispatch_want(work, clone, agent):
     """The dispatch one reporting agent gets of a pull request round."""
     return (
         f"diff: {work / 'diff.patch'}\n"
         f"repo: {clone}\n"
-        f"validate: python3 {realpath(CODE_REVIEW)} parse --agent {agent} {scratch / f'{agent}.md'}\n"
+        f"validate: python3 {realpath(CODE_REVIEW)} parse --agent {agent}\n"
     )
 
 
@@ -110,12 +109,14 @@ def validate_line(work, agent):
     return found[0] if found else None
 
 
-def validated(run, work, scratch, cwd, agent, report):
-    """Write `report` as the round's `agent`.md and run that agent's validate line verbatim."""
-    shutil.copyfile(report, scratch / f"{agent}.md")
+def validated(run, work, cwd, agent, report, reports):
+    """Write `report` into `reports` as the agent's own `<agent>-1.md` and run that agent's validate line with its path appended."""
+    path = reports / f"{agent}-1.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(report, path)
     line = validate_line(work, agent)
     assert line is not None, f"the dispatch of {agent} carries no validate line\n{work}"
-    return run(shlex.split(line), cwd=cwd)
+    return run(shlex.split(line) + [str(path)], cwd=cwd)
 
 
 def sed(text, old, new):
@@ -193,17 +194,16 @@ def test_a_pr_is_reviewed_from_a_temporary_clone_when_the_cwd_is_not_a_repositor
     assert got == f"{pull.head} detached", f"clone head {got!r}, want {pull.head!r} detached\n{result}"
 
 
-def test_a_pr_dispatch_names_the_clone_and_the_validate_command_and_the_scratch_starts_empty(run, tmp_path, pull):
-    """pablo-code-review prepare: a PR dispatch names the clone and the validate command, and the round's scratch starts empty"""
+def test_a_pr_dispatch_names_the_clone_and_the_validate_command_and_the_round_holds_no_scratch(run, tmp_path, pull):
+    """pablo-code-review prepare: a PR dispatch names the clone and the validate command, and the round holds no scratch"""
     plain = plain_dir(tmp_path)
     out_dir = tmp_path / "dispatch-out"
     result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain)
     work = out_dir / WORK_NAME
     clone = clone_of(tmp_path)
-    scratch = scratch_dir(WORK_NAME, tmp_path)
     dispatch = work / "dispatch"
     got = {path.name: path.read_text(encoding="utf-8") for path in sorted(dispatch.iterdir())}
-    want = {f"{agent}.txt": dispatch_want(work, clone, scratch, agent) for agent in AGENTS}
+    want = {f"{agent}.txt": dispatch_want(work, clone, agent) for agent in AGENTS}
     heads = [line for text in got.values() for line in text.splitlines() if line.startswith("reviewed head ")]
 
     assert result.code == 0, str(result)
@@ -211,28 +211,7 @@ def test_a_pr_dispatch_names_the_clone_and_the_validate_command_and_the_scratch_
     assert sorted(got) == ["code-qa.txt", "code-reviewer.txt", "tests-reviewer.txt"], f"dispatch holds {sorted(got)}"
     assert result.err == "", str(result)
     assert heads == [], f"dispatch names a reviewed head: {heads}"
-    assert scratch.is_dir(), f"no scratch dir at {scratch}\n{result}"
-    assert list(scratch.iterdir()) == [], f"scratch holds {sorted(scratch.iterdir())}"
-
-
-def test_a_draft_in_the_scratch_survives_another_round_and_not_a_re_prepare_of_the_same_one(run, tmp_path, pull):
-    """pablo-code-review prepare: a draft in the round's scratch survives another round and not a re-prepare of the same one"""
-    plain = plain_dir(tmp_path)
-    out_dir = tmp_path / "dispatch-out"
-    first = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain)
-    assert first.code == 0, str(first)
-    scratch = scratch_dir(WORK_NAME, tmp_path)
-    draft = scratch / "code-reviewer.md"
-    draft.write_text("draft\n", encoding="utf-8")
-    other = code_review(run, "prepare", pull.url, "--out-dir", tmp_path / "dispatch-other", cwd=plain)
-    kept = draft.is_file()
-    result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain)
-
-    assert kept, f"after the other round the draft was gone\n{other}"
-    assert result.code == 0, str(result)
-    assert not draft.exists(), f"the re-prepare kept {draft}\n{result}"
-    assert scratch.is_dir(), f"no scratch dir at {scratch}\n{result}"
-    assert list(scratch.iterdir()) == [], f"scratch holds {sorted(scratch.iterdir())}"
+    assert not (tmp_path / CACHE / "scratch").exists(), f"the round created a scratch dir\n{result}"
 
 
 def test_the_validate_line_of_each_dispatch_accepts_that_agents_own_report(run, tmp_path, pull):
@@ -242,9 +221,9 @@ def test_the_validate_line_of_each_dispatch_accepts_that_agents_own_report(run, 
     result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain)
     assert result.code == 0, str(result)
     work = out_dir / WORK_NAME
-    scratch = scratch_dir(WORK_NAME, tmp_path)
+    reports = tmp_path / "reports"
     for agent in AGENTS:
-        done = validated(run, work, scratch, plain, agent, REPORTS / agent / "valid.md")
+        done = validated(run, work, plain, agent, REPORTS / agent / "valid.md", reports)
 
         assert done.code == 0, f"{agent}: exit {done.code}\n{done}"
 
@@ -256,14 +235,14 @@ def test_the_same_validate_line_refuses_a_report_that_breaks_its_grammar(run, tm
     result = code_review(run, "prepare", pull.url, "--out-dir", out_dir, cwd=plain)
     assert result.code == 0, str(result)
     work = out_dir / WORK_NAME
-    scratch = scratch_dir(WORK_NAME, tmp_path)
+    reports = tmp_path / "reports"
     for agent in AGENTS:
         old, new = BROKEN[agent]
         broken = tmp_path / f"broken-{agent}.md"
         broken.write_text(
             sed((REPORTS / agent / "valid.md").read_text(encoding="utf-8"), old, new), encoding="utf-8"
         )
-        done = validated(run, work, scratch, plain, agent, broken)
+        done = validated(run, work, plain, agent, broken, reports)
 
         assert done.code == 1, f"{agent}: exit {done.code}\n{done}"
 

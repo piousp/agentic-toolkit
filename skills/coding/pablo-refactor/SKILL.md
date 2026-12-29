@@ -23,8 +23,10 @@ the plan the agent writes from the selected rows. `refactor-planner` is dispatch
 `mode: detect` and once in `mode: plan`; four transitions of the state machine sit around and
 between those two dispatches.
 
-The cycle keeps the validated candidate block and the validated plan the agent wrote in the artifact
-directory. Those files are the deliverable.
+The agent writes the candidate block and the plan as its own reports, in the `reports/` directory of
+its session's artifact directory, and answers with each report path alone. The cycle hands the path
+it returned to the machine, which reads the document there and seals it. Those reports are the
+deliverable.
 
 ## Session artifact directory
 
@@ -120,19 +122,22 @@ selector:
   area: { mode: area, granularity: <function|class|module|repository>, targets: [<target>], sealed: <the seal freeze printed> }
 references: <the directory resolved above>
 repo: <the tree the agent reads>
-validate: <the command that validates the candidate block, its last argument the draft path>
+validate: <the command that validates the candidate block, naming no path>
 ```
 
 Exactly one selector branch, its `sealed` value as printed, and no other field that defines scope.
 
-The `validate:` line is what puts the block on disk: its last argument is the draft path
-`<artifacts-dir>/refactor-candidates.md`, which sits outside the repository of the cycle. The agent
-writes the complete markdown block there, corrects the lines the command's exit `1` names until the
-command passes, and answers with the single line `candidates: <path>; validate: ok`. The validated
-block is that file, so there is no row to transcribe: the machine reads the markdown block as it
-stands, and the seal covers its bytes. The command is the caller's parser for that block, written
-into the line verbatim: this driver writes no validator of its own, and a dispatch with no
-`validate:` line leaves no file for `detect` to read.
+The agent writes the candidate block as its own report, in the `reports/` directory of its session's
+artifact directory, and answers with the report path alone, one line. No dispatch carries a path:
+the `validate:` line names the validator command only, the caller's parser for that block written
+into the line verbatim, and the agent appends its report path as the command's last argument and
+corrects the lines the exit `1` names until the command passes. This driver writes no validator of
+its own, and a dispatch with no `validate:` line leaves no report to read: the block then travels in
+the agent's message.
+
+The block is the report at the path the agent returned, so there is no row to transcribe: the
+coordinator hands that path to the machine, which reads the markdown block as it stands, and the
+seal covers its bytes.
 
 The block is not a function of the seal: two runs over the same sealed scope can return a different
 set of rows, because a cue is a starting point and the judgement is the run's. Present the block as
@@ -141,7 +146,7 @@ sealed block instead of running detection again.
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> detect \
-  --candidates <artifacts-dir>/refactor-candidates.md
+  --candidates <returned path>
 ```
 
 An empty block is a result like any other: `detect` accepts it, and the cycle still runs to `plan`.
@@ -183,26 +188,26 @@ selector:
 candidates: <the selected RF-n rows, verbatim>
 conventions: <the four facts status --json returns>
 repo: <the tree the agent reads>
-validate: <the command that validates the plan, its last argument the draft path>
+validate: <the command that validates the plan, naming no path>
 ```
 
 `conventions` travels because this driver froze them; the agent plans without them when a caller
 invokes it directly, marking each fact it would have named `[UNVERIFIED]`.
 
-Here too `validate:` is what puts the draft on disk: its last argument is the draft path
-`<artifacts-dir>/refactor-plan.md`, outside the repository of the cycle. The agent writes the
-complete plan there, `## PLAN` then `## TECHNICAL` with the candidate disposition table, corrects it
-until the command passes, and answers with the single line `plan: <path>; validate: ok`. The machine
-reads the disposition of every selected candidate off that table, so there is no manifest to
-extract and no row to copy:
+Here too the plan is the agent's own report: it writes the complete plan, `## PLAN` then
+`## TECHNICAL` with the candidate disposition table, in the `reports/` directory of its session's
+artifact directory, appends that report path to the command the `validate:` line names, corrects the
+plan until the command passes, and answers with the report path alone. The coordinator hands that
+path to the machine, which reads the disposition of every selected candidate off the table, so there
+is no manifest to extract and no row to copy:
 
 ```bash
 python3 scripts/refactor_machine.py <artifacts-dir> plan \
-  --plan <artifacts-dir>/refactor-plan.md
+  --plan <returned path>
 ```
 
-The validated plan file is the plan the cycle closes: the machine records the dispositions its table
-spells, and the plan itself has one home, that file.
+The report at the path the agent returned is the plan the cycle closes: the machine records the
+dispositions its table spells, and the plan itself has one home, that report.
 
 The plan's ordered steps group the selected candidates by area into few large steps with disjoint
 paths: one step carries every candidate whose root cause sits in the same area, and a step declares
@@ -214,8 +219,9 @@ no path another step of the plan declares.
 the stage between the commit of the last sealed step and `review-start`, and never after a repair.
 The four states of the machine run unchanged in that directory, the selection is the decision
 seat's under the `refactor` threshold family, and the stage's closure is its own committed attempt,
-not the run's open one. The draft path each dispatch names is the sealed staging path of the run,
-outside the repository it edits.
+not the run's open one. No dispatch names a report path: the agent writes its report in the `reports/`
+directory of its own session, outside the repository the run edits, and the coordinator hands the
+returned path to the machine.
 
 ## Rejections
 
