@@ -4,10 +4,13 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-29
 
+### Changed
+
+- `tests/atelier/test_artifact.py`: T299 reads the changelog entries the range adds between the merge base of `main` and the working tree instead of the entries of the newest dated block, so an entry of an earlier dated block of the same range names the paths it covers.
+
 ### Fixed
 
 - `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_goal.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_guards.py`, `tests/atelier/test_kernel.py`, `CHANGELOG.md`: the review repair quotes the sealed plan path of the planner dispatch so a run directory with a space yields a runnable validator command, validates the refactor plan output contract at the `M refactor-plan` seal with no manifest given, reads a blob entry of the approved area by its NUL byte alone while a text file carrying a binary-marker line stays in the area, holds the per-file binary refusal in `_binary_file_refusal`, pins the literal 1 MiB and 4 MiB ceilings, the tracked binary branch, the bold lead-in `Contracts` block and the two `G plan-validate` answers over a non-UTF-8 plan and a two-step plan, and renames T10 to `test_whitespace_damage_is_refused_by_name`, with T398 to T407 pinning the behavior.
-- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/references/sequence.md`, `tests/atelier/test_artifact.py`, `tests/atelier/test_contract.py`, `tests/atelier/test_run.py`, `tests/atelier/test_state.py`, `tests/fixtures/pablo-atelier/plan.txt`, `tests/fixtures/pablo-atelier/request-duplicate-paths.json`, `tests/fixtures/pablo-atelier/request-empty-paths.json`, `tests/fixtures/pablo-atelier/request-schema-1.json`, `tests/fixtures/pablo-atelier/request-schema-2.json`, `tests/fixtures/pablo-atelier/request-schema-3.json`, `tests/fixtures/pablo-atelier/request-unknown-key.json`, `tests/fixtures/pablo-atelier/request-valid.json`, `tests/fixtures/pablo-atelier/workflow-refactor-plan.md`, `tests/fixtures/pablo-atelier/workflow-repair-plan.md`: the block of 2026-12-28 records their changes and this block carries them forward so the newest block names every path the pull request changes.
 
 ## 2026-12-28
 

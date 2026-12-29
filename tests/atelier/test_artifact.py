@@ -244,30 +244,33 @@ def catalog_mismatches(index):
     return problems
 
 
-def newest_block(text):
-    """The lines under the newest dated heading of a changelog, or an empty list without one."""
-    lines = text.split("\n")
-    starts = [index for index, line in enumerate(lines) if line.startswith("## ")]
-    if not starts:
-        return []
-    block = []
-    for line in lines[starts[0] + 1:]:
-        if line.startswith("## "):
-            break
-        block.append(line)
-    return block
+def range_entry_lines(base):
+    """The changelog lines the range merge-base(base, HEAD)..working tree adds, or None."""
+    merged = subprocess.run(
+        ["git", "-C", str(ROOT), "merge-base", base, "HEAD"], capture_output=True, text=True
+    )
+    if merged.returncode != 0:
+        return None
+    added = subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "-U0", merged.stdout.strip(), "--", CHANGELOG_SELF],
+        capture_output=True,
+        text=True,
+    )
+    if added.returncode != 0:
+        return None
+    return [line[1:] for line in added.stdout.split("\n") if line.startswith("+")]
 
 
-def changelog_range_problems(changelog, changed):
-    """One line per changed path that no entry of the newest changelog block names."""
+def changelog_range_problems(entries, changed):
+    """One line per changed path that no changelog entry added in the range names."""
     check_changelog = script_module("check_changelog")
     recorded = set()
-    for line in newest_block(changelog):
+    for line in entries:
         entry = check_changelog.ENTRY_RE.match(line)
         if entry:
             recorded.update(token[1:-1] for token in re.findall(r"`[^`]+`", entry.group(1)))
     return [
-        "no entry of the newest changelog block names the changed path " + path
+        "no entry added in the range names the changed path " + path
         for path in changed
         if path != CHANGELOG_SELF
         and not any(
@@ -1153,14 +1156,15 @@ def test_the_runbook_publishes_the_refactor_stage_and_the_two_pass_review():
 def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contract():
     """atelier artifact T299: the catalog and the changelog describe the new contract and name every changed path"""
     index = text_of(os.path.join(str(ROOT), "skills", "README.md"))
-    changelog = text_of(os.path.join(str(ROOT), CHANGELOG_SELF))
 
     problems = catalog_mismatches(index)
     base = range_base()
     assert base is not None, "T299: the repository carries no ref to read the changed range from"
     changed = range_changed_paths(base)
     assert changed is not None, "T299: the range of " + base + " cannot be read"
-    problems += changelog_range_problems(changelog, changed)
+    entries = range_entry_lines(base)
+    assert entries is not None, "T299: the range of " + base + " cannot be read"
+    problems += changelog_range_problems(entries, changed)
     assert not problems, "\n".join("T299: " + problem for problem in problems)
 
     mutants = (
@@ -1170,12 +1174,12 @@ def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contra
         ),
         (
             "a changed path no entry names",
-            changelog_range_problems(changelog, changed + ["notes/unrecorded.md"]),
+            changelog_range_problems(entries, changed + ["notes/unrecorded.md"]),
         ),
         (
             "a changed path named only in the description of an entry",
             changelog_range_problems(
-                "## 2099-01-01\n\n- `notes/other.md`: mentions `notes/unrecorded.md` in its description.\n",
+                ["- `notes/other.md`: mentions `notes/unrecorded.md` in its description."],
                 ["notes/unrecorded.md"],
             ),
         ),
