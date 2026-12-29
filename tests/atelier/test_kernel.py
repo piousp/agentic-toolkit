@@ -677,9 +677,8 @@ def test_a_request_carrying_an_older_schema_or_an_approval_is_refused():
 
 def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_request():
     """atelier kernel T198: the steps of a request are numbered by the plan and never by the request"""
-    plan = (
-        "# Approved plan\n\nThe plan declares two steps.\n\n```atelier-steps\n"
-        + "\n".join(
+    plan = plan_with_steps(
+        *[
             str(number)
             + ". Close the step "
             + str(number)
@@ -687,8 +686,7 @@ def test_the_steps_of_a_request_are_numbered_by_the_plan_and_never_by_the_reques
             + " \u2014 covers: R1 \u2014 depends on: none \u2014 seam: S1 goal-projection"
             + " \u2014 tests: T1 \u2192 verify: python3 -V"
             for number in (1, 2)
-        )
-        + "\n```\n"
+        ]
     ).encode("utf-8")
     goal = fixture("goal-valid.md").encode("utf-8")
     identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
@@ -885,15 +883,38 @@ def plan_step_line(
     )
 
 
+def plan_test_rows(*lines):
+    """Return the test rows of the test ids the given step lines name."""
+    ids = []
+    for line in lines:
+        if " \u2014 tests: " not in line or " \u2192" not in line:
+            continue
+        tests = line.split(" \u2014 tests: ", 1)[1].split(" \u2014 ", 1)[0].split(" \u2192", 1)[0]
+        if tests == "none":
+            continue
+        for test_id in tests.split(","):
+            if test_id not in ids:
+                ids.append(test_id)
+    return tuple(
+        "| " + test_id + " | S1 | a step names its test line | input -> expected | boundary | C |"
+        for test_id in ids
+    )
+
+
 def plan_with_steps(*lines):
     """Return a plan document that declares the given step lines in its atelier-steps block."""
-    return (
-        "# Approved plan\n"
-        "\n"
-        "The steps the plan declares sit in the fenced block below.\n"
-        "\n"
-        "```atelier-steps\n" + "\n".join(lines) + "\n```\n"
-    )
+    return contracted_plan(lines, plan_test_rows(*lines))
+
+
+def contracted_plan(step_lines, test_rows, headings=("## PLAN", "## TECHNICAL"), contracts=True):
+    """Return a plan document carrying the required headings, the Contracts block and the given test rows."""
+    parts = ["# Approved plan", "", "```atelier-steps", *step_lines, "```", ""]
+    for heading in headings:
+        parts.extend((heading, ""))
+    if contracts:
+        parts.extend(("## Contracts (signatures only, no bodies)", ""))
+    parts.extend(("## Test plan (lines verbatim)", "", *test_rows, ""))
+    return "\n".join(parts)
 
 
 def test_a_fenced_step_line_yields_every_field_it_declares():
@@ -1601,3 +1622,172 @@ def test_the_kernel_exposes_one_declared_repository_and_no_sole_accessor():
     source = inspect.getsource(kernel)
     for name in ("sole_repository", "sole_workspace"):
         assert name not in source, "T56: the kernel source still carries " + repr(name)
+
+
+def test_the_plan_output_contract_holds_and_yields_its_steps_and_test_ids():
+    """atelier kernel T373: a plan that carries the output contract yields its steps and its test ids"""
+    validate_plan = getattr(kernel, "validate_plan", None)
+    assert callable(validate_plan), (
+        "T373: the kernel exposes no validate_plan validator: " + repr(validate_plan)
+    )
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+    )
+    accepted = validate_plan(plan)
+    assert isinstance(accepted, kernel.Pass), (
+        "T373: the contracted plan gave " + repr(accepted)
+    )
+    assert isinstance(accepted.value, kernel.PlanDocument), (
+        "T373: the contracted plan yielded " + repr(accepted.value)
+    )
+    steps = accepted.value.steps
+    assert len(steps) == 1, "T373: the contracted plan yielded " + repr(steps)
+    assert steps[0].tests == ("T1",), (
+        "T373: the contracted plan yielded the step tests " + repr(steps[0].tests)
+    )
+    assert accepted.value.testIds == ("T1",), (
+        "T373: the contracted plan yielded the test ids " + repr(accepted.value.testIds)
+    )
+
+
+def test_a_plan_without_a_required_heading_is_refused_naming_it():
+    """atelier kernel T374: a plan without a required heading is refused naming it"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+        headings=("## TECHNICAL",),
+    )
+    refused = kernel.validate_plan(plan)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T374: the plan without the ## PLAN heading gave " + repr(refused)
+    )
+    assert refused.detail == "the plan carries no ## PLAN heading", (
+        "T374: the plan without the ## PLAN heading reasons " + repr(refused.detail)
+    )
+
+
+def test_a_plan_without_a_contracts_block_is_refused():
+    """atelier kernel T375: a plan without the Contracts block is refused naming it"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+        contracts=False,
+    )
+    refused = kernel.validate_plan(plan)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T375: the plan without the Contracts block gave " + repr(refused)
+    )
+    assert refused.detail == "the plan carries no Contracts block", (
+        "T375: the plan without the Contracts block reasons " + repr(refused.detail)
+    )
+
+
+def test_a_numbered_test_line_off_the_six_field_grammar_is_refused_naming_the_line():
+    """atelier kernel T376: a numbered test line off the six-field grammar is refused naming the line"""
+    row = "| T1 | S1 | name | input -> expected | boundary |"
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator"),),
+        (row,),
+    )
+    refused = kernel.validate_plan(plan)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T376: the plan whose test line carries five fields gave " + repr(refused)
+    )
+    assert "the numbered test line does not follow the test-line format: " + row in (
+        refused.detail
+    ), "T376: the five-field test line reasons " + repr(refused.detail)
+
+
+def test_a_step_naming_a_test_id_the_plan_does_not_declare_is_refused_naming_step_and_id():
+    """atelier kernel T377: a step naming a test id the plan does not declare is refused naming step and id"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator", tests="T9"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+    )
+    refused = kernel.validate_plan(plan)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T377: the plan whose step names T9 gave " + repr(refused)
+    )
+    assert refused.detail == (
+        "step 1 names the test line T9, which the plan does not declare"
+    ), "T377: the plan whose step names T9 reasons " + repr(refused.detail)
+
+
+def test_a_test_line_id_declared_twice_is_refused_naming_the_id():
+    """atelier kernel T378: a test line id declared twice is refused naming the id"""
+    row = "| T1 | S1 | name | input -> expected | boundary | C |"
+    plan = contracted_plan(
+        (plan_step_line(1, "Add the plan output contract validator"),),
+        (row, row),
+    )
+    refused = kernel.validate_plan(plan)
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T378: the plan declaring T1 twice gave " + repr(refused)
+    )
+    assert refused.detail == "the plan declares the test line T1 twice", (
+        "T378: the plan declaring T1 twice reasons " + repr(refused.detail)
+    )
+
+
+def test_the_validator_tolerates_pipes_and_both_arrows_of_the_published_test_line():
+    """atelier kernel T379: the validator tolerates leading and trailing pipes and both arrows of the test line"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Guard the binary files of the workspace", tests="T7,T8"),),
+        (
+            "| T7 | S-resources | n | 65 ids -> 65 PNG | boundary | C |",
+            "T8 | S-mob | n | set -> bonus | branch | C",
+        ),
+    )
+    accepted = kernel.validate_plan(plan)
+    assert isinstance(accepted, kernel.Pass), (
+        "T379: the plan of the two rows gave " + repr(accepted)
+    )
+    assert accepted.value.testIds == ("T7", "T8"), (
+        "T379: the plan of the two rows yielded " + repr(accepted.value.testIds)
+    )
+
+
+def test_a_run_request_whose_plan_misses_the_output_contract_is_refused_at_the_seal_gate():
+    """atelier kernel T380: a run request whose plan misses the output contract is refused at the seal gate"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Close the kernel vocabulary and the shapes the run parses"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+        headings=("## TECHNICAL",),
+    )
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["approvedPlan"]["sha256"] = hashlib.sha256(plan.encode("utf-8")).hexdigest()
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    refused = kernel.parse_run_request(
+        json.dumps(manifest), plan.encode("utf-8"), goal, (identity,)
+    )
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T380: the plan without the ## PLAN heading gave " + repr(refused)
+    )
+    assert refused.detail == "the plan carries no ## PLAN heading", (
+        "T380: the plan without the ## PLAN heading reasons " + repr(refused.detail)
+    )
+
+
+def test_a_repair_manifest_whose_plan_misses_the_output_contract_is_refused_at_the_seal_gate():
+    """atelier kernel T381: a repair manifest whose plan misses the output contract is refused at the seal gate"""
+    plan = contracted_plan(
+        (plan_step_line(1, "Close the kernel vocabulary and the shapes the run parses"),),
+        ("| T1 | S1 | name | input -> expected | boundary | C |",),
+        contracts=False,
+    )
+    manifest = json.loads(fixture("request-valid.json"))
+    manifest["approvedPlan"]["sha256"] = hashlib.sha256(plan.encode("utf-8")).hexdigest()
+    manifest["resolvedFindings"] = [{"round": 1, "repo": "agentic-toolkit", "id": "H1"}]
+    goal = fixture("goal-valid.md").encode("utf-8")
+    identity = kernel.RepoIdentity(repo="agentic-toolkit", branch="atelier/workflow")
+    refused = kernel.parse_run_request(
+        json.dumps(manifest), plan.encode("utf-8"), goal, (identity,)
+    )
+    assert isinstance(refused, kernel.Failure) and refused.code == "TICKET_INVALID", (
+        "T381: the repair plan without the Contracts block gave " + repr(refused)
+    )
+    assert refused.detail == "the plan carries no Contracts block", (
+        "T381: the repair plan without the Contracts block reasons " + repr(refused.detail)
+    )

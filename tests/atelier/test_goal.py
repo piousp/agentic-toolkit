@@ -222,6 +222,11 @@ def test_the_dispatch_without_a_plan_is_a_deterministic_contract_offline(run, tm
     )
 
 
+def plan_validate_line(sealed):
+    """The validate line the planner dispatch carries for the sealed plan path."""
+    return "validate: python3 " + str(GOAL.resolve()) + " plan-validate --plan " + sealed
+
+
 def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path):
     """atelier goal T3: the plan dispatch names the sealed plan path and no other"""
     run_dir = os.path.join(str(tmp_path), "run")
@@ -246,8 +251,12 @@ def test_the_plan_dispatch_names_the_sealed_plan_path_and_no_other(run, tmp_path
     assert "plan: " + sealed in lines, (
         "T3: the task carries no 'plan: <sealed path>' line: " + repr(lines)
     )
+    validate = plan_validate_line(sealed)
+    assert validate in lines, (
+        "T3: the task carries no validate line of the sealed plan: " + repr(lines)
+    )
     staging = [line for line in lines if "staging/" in line]
-    assert staging == ["plan: " + sealed], (
+    assert staging == ["plan: " + sealed, validate], (
         "T3: the task names another staging path: " + repr(staging)
     )
     assert os.listdir(run_dir) == ["staging"], (
@@ -344,7 +353,7 @@ def test_the_planner_dispatch_keeps_the_goal_the_criteria_the_check_and_the_sing
         missing.append(check)
     sealed = os.path.join(str(tmp_path), "run", "staging", "plan", "plan.md")
     staging = [line for line in task.split("\n") if "staging/" in line]
-    if staging != ["plan: " + sealed]:
+    if staging != ["plan: " + sealed, plan_validate_line(sealed)]:
         missing.append("staging lines " + repr(staging))
     assert not missing, "T344: the task loses the criteria, the check or the single staged path: " + repr(missing)
 
@@ -1352,4 +1361,127 @@ def test_the_planner_dispatch_names_the_universal_check_and_one_line_per_reposit
     )
     assert [line for line in single if line.startswith("checks:")] == [], (
         "T367: the task of one repository names repository checks: " + repr(single)
+    )
+
+
+CONTRACT_STEP_LINE = (
+    "1. Add the plan validate command \u2014 where:"
+    " skills/coding/pablo-atelier/scripts/atelier_goal.py \u2014 covers: R3 \u2014 depends on:"
+    " none \u2014 seam: S3 goal-cli \u2014 tests: T1 \u2192 verify: python3 -m pytest"
+    " tests/atelier/test_goal.py -q"
+)
+CONTRACT_TEST_ROW = "| T1 | S3 goal-cli | a step names its test line | input -> expected | boundary | C |"
+
+
+def contract_plan(contracts=True):
+    """The text of a plan that carries the output contract and one step naming T1."""
+    parts = [
+        "# Approved plan",
+        "",
+        "```atelier-steps",
+        CONTRACT_STEP_LINE,
+        "```",
+        "",
+        "## PLAN",
+        "",
+        "## TECHNICAL",
+        "",
+    ]
+    if contracts:
+        parts.extend(("## Contracts (signatures only, no bodies)", ""))
+    parts.extend(("## Test plan (lines verbatim)", "", CONTRACT_TEST_ROW, ""))
+    return "\n".join(parts)
+
+
+def test_plan_validate_exits_zero_over_a_plan_that_carries_the_contract(run, tmp_path):
+    """atelier goal T382: `G plan-validate` exits 0 over a plan that carries the contract and prints the steps and the test ids"""
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(contract_plan(), encoding="utf-8")
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T382: plan-validate exited " + str(result.code) + ": " + str(result)
+    document = json.loads(result.out)
+    assert document == {"plan": str(plan_path), "steps": 1, "testIds": ["T1"]}, (
+        "T382: plan-validate printed " + repr(document)
+    )
+
+
+def test_plan_validate_exits_one_naming_the_defect_over_a_plan_that_misses_the_contract(
+    run, tmp_path
+):
+    """atelier goal T383: `G plan-validate` exits 1 naming the defect over a plan that misses the contract"""
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(contract_plan(contracts=False), encoding="utf-8")
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T383: plan-validate exited " + str(result.code) + ": " + str(result)
+    assert result.out.strip() != "", "T383: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T383: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "TICKET_INVALID", (
+        "T383: the refusal code is " + repr(error.get("code"))
+    )
+    assert "Contracts" in error.get("detail", ""), (
+        "T383: the refusal detail is " + repr(error.get("detail"))
+    )
+
+
+def test_plan_validate_of_a_missing_plan_prints_the_error_document(run, tmp_path):
+    """atelier goal T384: `G plan-validate` of a missing plan path prints the error document"""
+    missing = tmp_path / "absent.md"
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(missing)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T384: the missing plan exited " + str(result.code) + ": " + str(result)
+    assert result.out.strip() != "", "T384: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T384: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "TICKET_INVALID", (
+        "T384: the refusal code is " + repr(error.get("code"))
+    )
+    assert str(missing) in error.get("detail", ""), (
+        "T384: the refusal detail names no path: " + repr(error.get("detail"))
+    )
+
+
+def test_the_planner_dispatch_carries_the_validate_line_of_the_sealed_plan_path(run, tmp_path):
+    """atelier goal T385: the planner dispatch carries the validate line of the sealed plan path"""
+    run_dir = os.path.join(str(tmp_path), "run")
+    os.makedirs(run_dir)
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+            "--run-dir",
+            run_dir,
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T385: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
+    task = json.loads(result.out)["task"]
+    lines = task.split("\n")
+    validate = plan_validate_line(sealed)
+    assert validate in lines, "T385: the task carries no validate line: " + repr(lines)
+    staging = [line for line in lines if "staging/" in line]
+    assert staging == ["plan: " + sealed, validate], (
+        "T385: the task names another staging path: " + repr(staging)
     )

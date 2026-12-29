@@ -1,5 +1,19 @@
 # Repair plan
 
+## PLAN
+
+The step of the repair sits in the fenced block below.
+
+## TECHNICAL
+
+### Contracts (signatures only, no bodies)
+
+The repair publishes no new signature.
+
+## Test plan (lines verbatim)
+
+| T34 | S6 workflow-transitions | the repair raises the finding the review reported | the reported finding -> the raised finding | accepted | WorkflowTest |
+
 ## Steps
 
 ```atelier-steps

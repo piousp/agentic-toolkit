@@ -36,6 +36,43 @@ def write(root, name, data):
         handle.write(data)
 
 
+def binary_repository(tmp_path):
+    """Return the root and the sealed identity of a repository with one committed text file."""
+    root = str(tmp_path / "repo")
+    os.mkdir(root)
+    git(root, "init", "-q")
+    write(root, "notes.txt", "first line\n")
+    git(root, "add", "notes.txt")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+    return root, sealed
+
+
+def workspace_of(root, sealed):
+    """Return the workspace evidence of a tree against its sealed identity."""
+    return kernel.evaluate_workspace(
+        kernel.WorkspaceInput(
+            recorded=sealed,
+            baseRef=sealed.head,
+            baseline=kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0)),
+        ),
+        kernel.SubprocessGitRunner(root),
+    )
+
+
 def test_a_failed_baseline_or_an_unclassifiable_outcome_fails_closed():
     """atelier guards T7: a failed baseline or an unclassifiable outcome fails closed"""
 
@@ -244,11 +281,6 @@ def test_binary_content_and_whitespace_damage_are_refused_by_name(tmp_path):
     refused("ws-new.txt")
     os.remove(os.path.join(root, "ws-new.txt"))
 
-    # A binary file, which git reports as a marker instead of content.
-    write(root, "blob.bin", b"binary\x00content\n")
-    refused("blob.bin")
-    os.remove(os.path.join(root, "blob.bin"))
-
     # The same tree without damage is accepted, so the guard reads the damage
     # and not the attempt itself.
     write(root, "plain.txt", "plain line\nsecond line\n")
@@ -256,6 +288,120 @@ def test_binary_content_and_whitespace_damage_are_refused_by_name(tmp_path):
     assert accepted.ok is True, "T10: the clean attempt gave " + repr(accepted)
     assert accepted.value.diffCheck.output == "", (
         "T10: the clean attempt reports " + repr(accepted.value.diffCheck.output)
+    )
+
+
+def test_a_binary_file_inside_the_tree_under_both_ceilings_is_accepted_by_its_marker(tmp_path):
+    """atelier guards T386: a binary file under both ceilings is accepted by its marker"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "blob.bin", b"binary\x00bytes")
+    accepted = workspace_of(root, sealed)
+    assert accepted.ok is True, "T386: the binary under both ceilings gave " + repr(
+        accepted.error
+    )
+    assert "Binary files /dev/null and b/blob.bin differ" in accepted.value.patch, (
+        "T386: the patch carries " + repr(accepted.value.patch)
+    )
+    assert kernel.BINARY_BYTE not in accepted.value.patch, (
+        "T386: the patch carries the content of the binary: " + repr(accepted.value.patch)
+    )
+
+
+def test_a_binary_file_over_the_per_file_ceiling_is_refused_with_evidence_too_large(tmp_path):
+    """atelier guards T387: a binary file over the per-file ceiling is refused by name"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "huge.bin", b"\x00" * (kernel.BINARY_FILE_MAX_BYTES + 1))
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T387: the oversize binary gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T387: the oversize binary gave " + repr([error.code for error in refused.error])
+    )
+    assert refused.error[0].paths == ("huge.bin",), (
+        "T387: the oversize binary blamed " + repr(refused.error[0].paths)
+    )
+
+
+def test_binaries_each_under_the_per_file_ceiling_whose_sum_passes_the_aggregate_are_refused(
+    tmp_path,
+):
+    """atelier guards T388: binaries under the per-file ceiling pass the aggregate"""
+    root, sealed = binary_repository(tmp_path)
+    names = ("five.bin", "four.bin", "one.bin", "three.bin", "two.bin")
+    for name in names:
+        write(root, name, b"\x00" * kernel.BINARY_FILE_MAX_BYTES)
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T388: the aggregate of five binaries gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T388: the aggregate of five binaries gave "
+        + repr([error.code for error in refused.error])
+    )
+    assert len(refused.error) == 1, (
+        "T388: the aggregate of five binaries gave " + repr(refused.error)
+    )
+    error = refused.error[0]
+    assert tuple(sorted(error.paths)) == names, (
+        "T388: the aggregate of five binaries blamed " + repr(error.paths)
+    )
+    assert str(len(names) * kernel.BINARY_FILE_MAX_BYTES) in error.detail, (
+        "T388: the aggregate reason is " + repr(error.detail)
+    )
+    assert str(kernel.BINARY_TOTAL_MAX_BYTES) in error.detail, (
+        "T388: the aggregate reason names no limit: " + repr(error.detail)
+    )
+
+
+def test_a_binary_file_exactly_at_the_per_file_ceiling_is_accepted(tmp_path):
+    """atelier guards T389: a binary file exactly at the per-file ceiling is accepted"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "limit.bin", b"\x00" * kernel.BINARY_FILE_MAX_BYTES)
+    accepted = workspace_of(root, sealed)
+    assert accepted.ok is True, "T389: the binary on the ceiling gave " + repr(accepted.error)
+    assert "Binary files /dev/null and b/limit.bin differ" in accepted.value.patch, (
+        "T389: the patch carries " + repr(accepted.value.patch)
+    )
+
+
+def test_a_binary_path_outside_allowed_paths_is_refused_with_diff_outside_paths(tmp_path):
+    """atelier guards T390: a binary path outside the allowed paths is refused by name"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "blob.bin", b"binary\x00bytes")
+    outcome = kernel.evaluate_implementation(
+        kernel.ImplementationInput(
+            ticket=kernel.Ticket(
+                allowedPaths=("notes.txt",),
+                contextPaths=(),
+                check=kernel.TicketCheck(argv=("true",), cwd=".", timeoutMs=60000),
+            ),
+            git=kernel.SubprocessGitRunner(root),
+            runner=kernel.SubprocessCommandRunner(root),
+            recorded=sealed,
+            baseRef=sealed.head,
+            baseline=kernel.BaselineEvidence(argv=("true",), outcome=kernel.Exit(0)),
+        )
+    )
+    assert outcome.ok is False, "T390: the binary outside the paths gave " + repr(outcome.ok)
+    assert tuple(error.code for error in outcome.error) == ("DIFF_OUTSIDE_PATHS",), (
+        "T390: the binary outside the paths gave "
+        + repr([error.code for error in outcome.error])
+    )
+    blamed = tuple(path for error in outcome.error for path in error.paths)
+    assert blamed == ("blob.bin",), (
+        "T390: the binary outside the paths blamed " + repr(blamed)
+    )
+
+
+def test_whitespace_damage_beside_an_accepted_binary_is_refused_by_name(tmp_path):
+    """atelier guards T391: whitespace damage beside an accepted binary is refused by name"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "blob.bin", b"binary\x00bytes")
+    write(root, "notes.txt", "first line\nsecond line  \n")
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T391: the damaged tree gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("DIFF_INVALID",), (
+        "T391: the damaged tree gave " + repr([error.code for error in refused.error])
+    )
+    assert refused.error[0].paths == ("notes.txt",), (
+        "T391: the damaged tree blamed " + repr(refused.error[0].paths)
     )
 
 

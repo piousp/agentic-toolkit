@@ -81,6 +81,16 @@ GOAL_SC_ID = re.compile(r"^SC-([1-9][0-9]*)$")
 
 DIFF_MAX_BYTES: int = 256 * 1024
 
+BINARY_FILE_MAX_BYTES: int = 1024 * 1024
+
+BINARY_TOTAL_MAX_BYTES: int = 4 * 1024 * 1024
+
+BINARY_MARKERS: Tuple[str, ...] = ("Binary files ", "GIT binary patch")
+
+BINARY_BYTE: str = "\x00"
+
+BIN_STAT_ROW = re.compile(r"\|\s+Bin\s+[0-9]+ -> (?P<size>[0-9]+) bytes")
+
 CHECK_STREAM_MAX_BYTES: int = 1024 * 1024
 
 JUDGE_OUTPUT_MAX_BYTES: int = 64 * 1024
@@ -782,6 +792,99 @@ def parse_plan_steps(plan_text: str) -> Union[Pass[Tuple[PlanStep, ...]], Failur
     return Pass(tuple(steps))
 
 
+PLAN_REQUIRED_HEADINGS: Tuple[str, ...] = ("## PLAN", "## TECHNICAL")
+
+PLAN_TEST_ID = re.compile(r"^T[1-9][0-9]*$")
+
+PLAN_TEST_FIELDS: int = 6
+
+PLAN_CONTRACTS_LINE = re.compile(
+    r"^(?:#{1,6}\s.*\bContracts\b|(?:\s*[-*]\s+)?\*\*Contracts\b)"
+)
+
+
+@dataclass(frozen=True)
+class PlanDocument:
+    """The steps an approved plan declares and the test lines it names."""
+
+    steps: Tuple[PlanStep, ...]
+    testIds: Tuple[str, ...]
+
+
+def _plan_test_row(line: str) -> Optional[Tuple[str, ...]]:
+    """Return the fields of a line that declares a test id, or None."""
+    stripped = line.strip().strip("|").strip()
+    fields = tuple(field.strip() for field in stripped.split("|"))
+    if not PLAN_TEST_ID.match(fields[0].strip("`")):
+        return None
+    return fields
+
+
+def _read_plan_test_lines(plan_text: str, details: List[str]) -> Tuple[str, ...]:
+    """Return the test ids the plan declares, recording every defect it found."""
+    declared: List[str] = []
+    for line in plan_text.splitlines():
+        fields = _plan_test_row(line)
+        if fields is None:
+            continue
+        if len(fields) != PLAN_TEST_FIELDS:
+            details.append(
+                "the numbered test line does not follow the test-line format: " + line
+            )
+            continue
+        test_id = fields[0].strip("`")
+        if test_id in declared:
+            details.append("the plan declares the test line " + test_id + " twice")
+            continue
+        declared.append(test_id)
+    return tuple(declared)
+
+
+def _check_plan_headings(plan_text: str, details: List[str]) -> None:
+    """Record every defect the required headings of a plan carry."""
+    found: Dict[str, int] = {}
+    for index, line in enumerate(plan_text.splitlines()):
+        heading = line.rstrip()
+        if heading in PLAN_REQUIRED_HEADINGS and heading not in found:
+            found[heading] = index
+    for heading in PLAN_REQUIRED_HEADINGS:
+        if heading not in found:
+            details.append("the plan carries no " + heading + " heading")
+    first, second = PLAN_REQUIRED_HEADINGS
+    if first in found and second in found and found[second] < found[first]:
+        details.append("the plan declares " + second + " before " + first)
+
+
+def _check_plan_contracts(plan_text: str, details: List[str]) -> None:
+    """Record the absence of the Contracts block of a plan."""
+    if not any(PLAN_CONTRACTS_LINE.match(line) for line in plan_text.splitlines()):
+        details.append("the plan carries no Contracts block")
+
+
+def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:
+    """Return the steps and test ids an approved plan declares, or the rejection that refuses it."""
+    details: List[str] = []
+    _check_plan_headings(plan_text, details)
+    _check_plan_contracts(plan_text, details)
+    steps = parse_plan_steps(plan_text)
+    if isinstance(steps, Failure):
+        return Failure("TICKET_INVALID", "; ".join(details + [steps.detail]))
+    test_ids = _read_plan_test_lines(plan_text, details)
+    for step in steps.value:
+        for test_id in step.tests:
+            if test_id not in test_ids:
+                details.append(
+                    "step "
+                    + str(step.number)
+                    + " names the test line "
+                    + test_id
+                    + ", which the plan does not declare"
+                )
+    if details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return Pass(PlanDocument(steps=steps.value, testIds=test_ids))
+
+
 def _derived_check(check: TicketCheck) -> Mapping[str, Any]:
     """Return the check document one derived step carries."""
     return {"argv": list(check.argv), "cwd": check.cwd, "timeoutMs": check.timeoutMs}
@@ -996,6 +1099,9 @@ def _derived_steps(
         plan_text = approved_plan_bytes.decode("utf-8")
     except UnicodeDecodeError:
         return Failure("TICKET_INVALID", "the approved plan is not UTF-8")
+    validated = validate_plan(plan_text)
+    if isinstance(validated, Failure):
+        return validated
     derived = derive_steps(plan_text, declared, checks, workspaces)
     if isinstance(derived, Failure):
         return derived
@@ -1323,7 +1429,7 @@ def _dispatch_check_line(check: TicketCheck) -> str:
 
 
 def build_planner_dispatch(
-    goal_text: str, goal: GoalProjection, plan_path: str
+    goal_text: str, goal: GoalProjection, plan_path: str, validate_command: str
 ) -> PlannerDispatch:
     """Return the offline dispatch that asks code-planner to plan one projected goal."""
     goal_sha256 = sha256_hex(goal_text)
@@ -1336,6 +1442,7 @@ def build_planner_dispatch(
         "",
         "goalSha256: " + goal_sha256,
         "plan: " + plan_path,
+        "validate: " + validate_command,
         "areaScope: " + ", ".join(goal.areaScope),
         "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
     ]
@@ -1741,21 +1848,101 @@ def _diff_header_path(line: str) -> Optional[str]:
     return path or None
 
 
-def _binary_rejection(patch: str) -> Optional[GuardError]:
-    """Return the rejection of a patch git reports as binary, blaming the file."""
+def is_binary_text(text: str) -> bool:
+    """Return whether a text carries the mark of a binary file."""
+    if BINARY_BYTE in text:
+        return True
+    return any(
+        line.startswith(marker) for line in text.split("\n") for marker in BINARY_MARKERS
+    )
+
+
+def binary_paths(patch: str) -> Tuple[str, ...]:
+    """Return the paths a patch reports as binary, in the order they appear."""
+    paths: List[str] = []
     path: Optional[str] = None
     for line in patch.split("\n"):
         header = _diff_header_path(line)
         if header is not None:
             path = header
             continue
-        if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
-            return GuardError(
-                "DIFF_INVALID",
-                "diff carries binary content and cannot be reviewed: " + line,
-                (path,) if path is not None else (),
+        if path is not None and is_binary_text(line) and path not in paths:
+            paths.append(path)
+    return tuple(paths)
+
+
+def _binary_size(git: GitRunner, base_ref: str, path: str, untracked: bool) -> GuardResult[int]:
+    """Return the size git reports for one binary path, or the rejection that stops the read."""
+    if untracked:
+        args: Tuple[str, ...] = (
+            "diff",
+            "--stat",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-index",
+            "--",
+            DEV_NULL,
+            path,
+        )
+        tolerated: Tuple[int, ...] = (0, 1)
+    else:
+        args = ("diff", "--stat", "--no-color", "--no-ext-diff", base_ref, "--", path)
+        tolerated = (0,)
+    reported = _read_git_raw(git, args, tolerated)
+    if not reported.ok:
+        return GuardResult(False, None, reported.error)
+    row = BIN_STAT_ROW.search(reported.value)
+    if row is None:
+        return GuardResult(True, 0)
+    return GuardResult(True, int(row.group("size")))
+
+
+def _binary_ceiling(
+    git: GitRunner, base_ref: str, patch: str, untracked: Sequence[str]
+) -> GuardResult[Tuple[str, ...]]:
+    """Return the binary paths of a patch under both ceilings, or the refusal naming them."""
+    paths = binary_paths(patch)
+    sizes: List[Tuple[str, int]] = []
+    for path in paths:
+        measured = _binary_size(git, base_ref, path, path in untracked)
+        if not measured.ok:
+            return GuardResult(False, None, measured.error)
+        sizes.append((path, measured.value))
+    for path, size in sizes:
+        if size > BINARY_FILE_MAX_BYTES:
+            return GuardResult(
+                False,
+                None,
+                (
+                    GuardError(
+                        "EVIDENCE_TOO_LARGE",
+                        "the binary file "
+                        + path
+                        + " is "
+                        + str(size)
+                        + " bytes, the limit is "
+                        + str(BINARY_FILE_MAX_BYTES),
+                        (path,),
+                    ),
+                ),
             )
-    return None
+    total = sum(size for _, size in sizes)
+    if total > BINARY_TOTAL_MAX_BYTES:
+        return GuardResult(
+            False,
+            None,
+            (
+                GuardError(
+                    "EVIDENCE_TOO_LARGE",
+                    "the binary files of the diff are "
+                    + str(total)
+                    + " bytes, the limit is "
+                    + str(BINARY_TOTAL_MAX_BYTES),
+                    paths,
+                ),
+            ),
+        )
+    return GuardResult(True, paths)
 
 
 WHITESPACE_REPORT = re.compile(r"^(?P<path>.+?):(?P<line>\d+): ")
@@ -1845,9 +2032,9 @@ def evaluate_workspace(
     ceiling = enforce_evidence_ceiling(rendered.value, DIFF_MAX_BYTES)
     if isinstance(ceiling, Failure):
         return GuardResult(False, None, (GuardError(ceiling.code, "diff: " + ceiling.detail),))
-    binary = _binary_rejection(rendered.value)
-    if binary is not None:
-        return GuardResult(False, None, (binary,))
+    binaries = _binary_ceiling(git, input.baseRef, rendered.value, untracked_files)
+    if not binaries.ok:
+        return binaries
     diff_check = _check_whitespace(git, untracked_files, input.baseRef)
     if not diff_check.ok:
         return diff_check

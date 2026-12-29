@@ -108,6 +108,7 @@ from atelier_kernel import (
     contain_step,
     finding_identity,
     goal_check,
+    is_binary_text,
     is_safe_repository_path,
     one_declared_repository,
     parse_goal,
@@ -8130,7 +8131,7 @@ def refactor_range_files(
                 path,
             )
         )
-        if shown.status == 0 and shown.stdout:
+        if shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout):
             files.append(DiffFile(prefix + path, shown.stdout))
     return Pass(tuple(files))
 
@@ -9201,7 +9202,7 @@ def plan_diff(
             continue
         for path in sorted(name for name in listed.stdout.split("\n") if name):
             shown = git.run(("show", base + ":" + path))
-            if shown.status == 0 and shown.stdout:
+            if shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout):
                 files.append(
                     DiffFile(str(repo.get("name")) + "/" + path if several else path, shown.stdout)
                 )

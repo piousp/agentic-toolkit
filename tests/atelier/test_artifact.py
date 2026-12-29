@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
+from atelier.test_contract import GOAL_ROWS, accepted_commands, command_table_problems
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
 from support.paths import ROOT
 
@@ -2788,3 +2789,98 @@ def test_the_sequence_and_the_command_table_publish_one_body_per_open_pr_filtere
             "T64: the mutant " + label + " changes nothing"
         )
         assert publication_problems(*mutated), "T64: the check stays green with " + label
+
+
+PLAN_VALIDATE_ROW = "| `G plan-validate --plan FILE` |"
+PLAN_VALIDATE_LINE_RULE = (
+    "the line `validate: python3 <abs path of atelier_goal.py> plan-validate --plan "
+    "<run-dir>/staging/plan/plan.md`"
+)
+PLAN_CONTRACT_RULE = (
+    "An approved plan carries the output contract every seal reads: the literal headings "
+    "`## PLAN` and `## TECHNICAL` in that order, a `Contracts` block — a heading carrying the word "
+    "`Contracts` or a `**Contracts**` lead-in — and one six-field test row "
+    "`| T<n> | <seam> | <name> | <input> -> <expected> | boundary or branch | <test class> |` per "
+    "test id, each id declared once and every id a step's `tests:` names declared, so a plan that "
+    "misses either heading, the block, a well-formed row or a declared id is refused "
+    "`TICKET_INVALID` naming the line or the id when `init`, `repair-start` or `refactor-plan` "
+    "seals it."
+)
+BINARY_CEILING_RULE = (
+    "the guard accepts a binary file of at most 1 MiB and binary files summing to at most 4 MiB "
+    "across the diff, and a file over its per-file ceiling or a sum over the aggregate ceiling is "
+    "`EVIDENCE_TOO_LARGE` naming the file or every binary path of the diff"
+)
+SKILL_VALIDATE_RULE = "the line `validate: <command>` of `G plan-validate` over that path"
+SKILL_PLAN_VALIDATE_RULE = "the `G plan-validate` check of the plan it names"
+PLAN_PUBLICATION_NEEDLES = (
+    ("references/commands.md", PLAN_VALIDATE_ROW),
+    ("SKILL.md", SKILL_VALIDATE_RULE),
+    ("SKILL.md", SKILL_PLAN_VALIDATE_RULE),
+    ("references/sequence.md", PLAN_VALIDATE_LINE_RULE),
+    ("references/sequence.md", PLAN_CONTRACT_RULE),
+    ("references/sequence.md", BINARY_CEILING_RULE),
+)
+
+
+def plan_publication_problems(documents):
+    """One line per way the skill documents fail to publish the plan contract, the binary ceiling and the plan-validate row."""
+    problems = [
+        name + " does not publish " + repr(needle)
+        for name, needle in PLAN_PUBLICATION_NEEDLES
+        if needle not in flat(documents[name])
+    ]
+    problems += command_table_problems(documents["references/commands.md"], accepted_commands())
+    return problems
+
+
+def test_the_skill_publishes_the_plan_contract_the_binary_ceiling_and_the_plan_validate_row():
+    """atelier artifact T394: the skill publishes the plan contract, the binary ceiling and the plan-validate row"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name))
+        for name in ("SKILL.md", "references/commands.md", "references/sequence.md")
+    }
+    assert GOAL_ROWS == 2, "T394: the command table expects " + str(GOAL_ROWS) + " goal rows"
+    problems = plan_publication_problems(documents)
+    assert not problems, "\n".join("T394: " + problem for problem in problems)
+
+    sequence_text = documents["references/sequence.md"]
+    mutants = (
+        (
+            "the plan-validate row removed from the command table",
+            {
+                **documents,
+                "references/commands.md": documents["references/commands.md"].replace(
+                    "G plan-validate --plan FILE", "G plan-check --plan FILE"
+                ),
+            },
+        ),
+        (
+            "the validate line of the dispatch removed from the sequence",
+            {
+                **documents,
+                "references/sequence.md": sequence_text.replace("plan-validate", "plan-check"),
+            },
+        ),
+        (
+            "the plan contract sentence removed from the sequence",
+            {**documents, "references/sequence.md": sequence_text.replace("a `Contracts` block", "")},
+        ),
+        (
+            "the binary ceiling sentence removed from the sequence",
+            {
+                **documents,
+                "references/sequence.md": sequence_text.replace("at most 4 MiB", "no limit"),
+            },
+        ),
+        (
+            "the plan-validate line of the dispatch removed from the runbook",
+            {
+                **documents,
+                "SKILL.md": documents["SKILL.md"].replace("validate: <command>", "mode: tdd"),
+            },
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != documents, "T394: the mutant " + label + " changes nothing"
+        assert plan_publication_problems(mutated), "T394: the check stays green with " + label
