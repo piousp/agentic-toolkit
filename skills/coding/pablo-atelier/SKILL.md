@@ -43,7 +43,7 @@ draft pull request.
   dispatch.
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
 - The entry contract: the session produces `goal.md` with the user and hands over that goal file, the repositories with their branches and base commits and the approved operations (possibly
-  none). `G plan-dispatch --goal FILE --run-dir DIR` prints the dispatch for `code-planner` and names the sealed plan path `plan: <run-dir>/staging/plan/plan.md`; the run's coordinator hands
+  none). `G plan-dispatch --goal FILE --run-dir DIR` prints the dispatch for `code-planner`, naming the sealed plan path `plan: <run-dir>/staging/plan/plan.md` and the line `validate: <command>` of `G plan-validate` over that path; the run's coordinator hands
   it over verbatim, approves the plan staged there, composes the schema-4 manifest and runs `init`, whose flags and manifest shapes [references/commands.md](references/commands.md)
   publishes. A plan that leaves a success criterion uncovered, steps outside the area, crosses a forbidden path, or carries a step without a seam or without tests is another dispatch to
   `code-planner`: the run never edits the bytes of a plan. Nothing else: `git` goes through the script; `gh` and `npm` only by approved operation.
@@ -68,7 +68,7 @@ draft pull request.
 
 [references/sequence.md](references/sequence.md) holds the contract of each transition: read it before the first transition and for the one `next` names.
 
-1. Preconditions: the goal, the plan the run's coordinator approved, the schema-4 manifest with its `workspaces` list, the configuration and `G plan-dispatch`.
+1. Preconditions: the goal, the plan the run's coordinator approved, the schema-4 manifest with its `workspaces` list, the configuration, `G plan-dispatch` and the `G plan-validate` check of the plan it names.
 2. `M init`: measures every declared repository, derives the steps of the plan, seals revision 1 and freezes `config.json`.
 3. `M coverage-decide`, `M baseline`, `M plan-decide`: the coverage of the plan by the goal, the clean base check in every declared repository and the single batch of plan questions.
 4. `M implement-start --step N`, then `M step-close [--step N]`: ready steps open by `dependsOn`, the report is sealed, the guard measures each repository and the commit lands on its

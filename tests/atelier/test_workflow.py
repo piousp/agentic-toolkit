@@ -171,15 +171,47 @@ def plan_step_line(
     )
 
 
+def plan_test_rows(*lines):
+    """The test rows of the test ids the given step lines name."""
+    ids = []
+    for line in lines:
+        if " \u2014 tests: " not in line or " \u2192" not in line:
+            continue
+        tests = line.split(" \u2014 tests: ", 1)[1].split(" \u2014 ", 1)[0].split(" \u2192", 1)[0]
+        if tests == "none":
+            continue
+        for test_id in tests.split(","):
+            if test_id not in ids:
+                ids.append(test_id)
+    return tuple(
+        "| " + test_id + " | S6 workflow-transitions | a step names its test line | input -> expected | boundary | C |"
+        for test_id in ids
+    )
+
+
 def approved_plan(*lines):
     """The bytes of a plan document that declares the given step lines in its atelier-steps block."""
-    return (
-        "# Approved plan\n"
-        "\n"
-        "The steps the approved plan declares sit in the fenced block below.\n"
-        "\n"
-        "```atelier-steps\n" + "\n".join(lines) + "\n```\n"
-    ).encode("utf-8")
+    parts = [
+        "# Approved plan",
+        "",
+        "The steps the approved plan declares sit in the fenced block below.",
+        "",
+        "## PLAN",
+        "",
+        "## TECHNICAL",
+        "",
+        "### Contracts (signatures only, no bodies)",
+        "",
+        "## Test plan (lines verbatim)",
+        "",
+        *plan_test_rows(*lines),
+        "",
+        "```atelier-steps",
+        *lines,
+        "```",
+        "",
+    ]
+    return "\n".join(parts).encode("utf-8")
 
 
 def plan_request(plan_sha256, goal_sha256, head, steps, questions, run_id):
@@ -4552,6 +4584,93 @@ def test_a_refactor_plan_that_dispatches_no_step_closes_the_stage(run, tmp_path)
     document = status_document(run, ctx)
     assert document["state"] == "review-open" and document["review"]["round"] == 1, (
         "T287: the review left the run in " + repr(document["state"])
+    )
+
+
+def staged_refactor_plan_text(ctx, text):
+    """Write one refactor plan text where the refactor stage stages it, and return the path."""
+    path = staging_path(ctx, "refactor", "plan.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    return path
+
+
+def test_a_refactor_plan_off_the_plan_output_contract_is_refused_at_the_seal(run, tmp_path):
+    """atelier workflow T399: a refactor plan off the plan output contract is refused at the seal"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    plan = staged_refactor_plan_text(
+        ctx,
+        "# Refactor plan\n"
+        "\n"
+        "## TECHNICAL\n"
+        "\n"
+        "### Contracts (signatures only, no bodies)\n"
+        "\n"
+        "The refactor publishes no new signature.\n"
+        "\n"
+        "```atelier-steps\n"
+        "```\n",
+    )
+    status, output, error = change(
+        run, ctx["run"], "refactor-plan", "--plan", plan, request_id="F-4"
+    )
+    assert status == 1, (
+        "T399: the refactor plan without the ## PLAN heading exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T399: the refactor plan without the ## PLAN heading carries " + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert receipt["reason"] == (
+        "the refactor plan misses the plan output contract: the plan carries no ## PLAN heading"
+    ), "T399: the refactor plan without the ## PLAN heading reasons " + repr(receipt["reason"])
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open", (
+        "T399: the refused refactor plan left the run in " + repr(document["state"])
+    )
+
+
+def test_a_refactor_plan_with_technical_before_plan_is_refused_naming_the_order(run, tmp_path):
+    """atelier workflow T400: a refactor plan declaring ## TECHNICAL before ## PLAN is refused naming the order"""
+    ctx = committed_run(run, str(tmp_path))
+    refactor_selected(run, ctx)
+    plan_text = read_bytes(str(FIXTURES / "workflow-refactor-plan.md")).decode("utf-8")
+    swapped = (
+        plan_text.replace("## PLAN", "## TEMP")
+        .replace("## TECHNICAL", "## PLAN")
+        .replace("## TEMP", "## TECHNICAL")
+    )
+    plan = staged_refactor_plan_text(ctx, swapped)
+    status, output, error = change(
+        run, ctx["run"], "refactor-plan", "--plan", plan, request_id="F-4"
+    )
+    assert status == 1, (
+        "T400: the refactor plan with ## TECHNICAL before ## PLAN exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    assert printed_code(output) == "TICKET_INVALID", (
+        "T400: the refactor plan with ## TECHNICAL before ## PLAN carries "
+        + repr(printed_code(output))
+    )
+    receipt = json.loads(output)
+    assert receipt["reason"] == (
+        "the refactor plan misses the plan output contract: "
+        "the plan declares ## TECHNICAL before ## PLAN"
+    ), "T400: the refactor plan with ## TECHNICAL before ## PLAN reasons " + repr(receipt["reason"])
+    document = status_document(run, ctx)
+    assert document["state"] == "refactor-open", (
+        "T400: the refused refactor plan left the run in " + repr(document["state"])
     )
 
 
@@ -11764,4 +11883,183 @@ def test_a_fix_manifest_with_a_step_for_a_repository_with_no_finding_is_refused(
     after = document_of(ctx["run"])
     assert after["state"] == "review-recorded", (
         "T370: the refused direct fix left the run in " + repr(after["state"])
+    )
+
+
+def test_refactor_range_files_skips_the_binary_paths_of_the_committed_range(tmp_path):
+    """atelier workflow T392: refactor_range_files skips the binary paths of the committed range"""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "a.py"), "w", encoding="utf-8") as handle:
+        handle.write("value = 1\n")
+    with open(os.path.join(repo, "blob.bin"), "wb") as handle:
+        handle.write(b"\x00\x01base\x00")
+    git(repo, "add", "a.py", "blob.bin")
+    git(
+        repo,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    with open(os.path.join(repo, "a.py"), "w", encoding="utf-8") as handle:
+        handle.write("value = 2\n")
+    with open(os.path.join(repo, "blob.bin"), "wb") as handle:
+        handle.write(b"\x00\x02changed\x00")
+    git(repo, "add", "a.py", "blob.bin")
+    git(
+        repo,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "change",
+    )
+    head = git(repo, "rev-parse", "HEAD")
+    ranged = machine.refactor_range_files(
+        base + ".." + head, machine.SubprocessGitRunner(repo)
+    )
+    assert not isinstance(ranged, machine.Failure), (
+        "T392: the committed range of the refactor was refused as " + repr(ranged)
+    )
+    paths = tuple(entry.path for entry in ranged.value)
+    assert paths == ("a.py",), (
+        "T392: the committed range of the refactor returned " + repr(paths)
+    )
+
+
+def test_plan_diff_skips_the_binary_files_of_the_approved_area(tmp_path):
+    """atelier workflow T393: plan_diff skips the binary files of the approved area"""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.md"), "w", encoding="utf-8") as handle:
+        handle.write("# notes\n")
+    with open(os.path.join(repo, "blob.png"), "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    git(repo, "add", "notes.md", "blob.png")
+    git(
+        repo,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    document = {
+        "repos": [{"name": "repo-a", "dir": repo}],
+        "workspaces": [{"repo": "repo-a", "baseCommit": base}],
+    }
+    files = machine.plan_diff(document, ("notes.md", "blob.png"))
+    assert not isinstance(files, machine.Failure), (
+        "T393: the approved area of the plan was refused as " + repr(files)
+    )
+    paths = tuple(entry.path for entry in files)
+    assert paths == ("notes.md",), (
+        "T393: the approved area of the plan returned " + repr(paths)
+    )
+
+
+def test_the_machine_decides_a_text_diff_entry_through_one_predicate_both_loops_read():
+    """atelier workflow T397: the machine decides a text diff entry through one predicate both loops read"""
+    source = MACHINE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    conditions = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BoolOp)
+        and isinstance(node.op, ast.And)
+        and any(
+            isinstance(child, ast.Attribute) and child.attr == "status"
+            for value in node.values
+            for child in ast.walk(value)
+        )
+        and any(
+            isinstance(child, ast.Attribute) and child.attr == "stdout"
+            for value in node.values
+            for child in ast.walk(value)
+        )
+    ]
+    assert len(conditions) == 1, (
+        "T397: the machine decides a git output is a text diff entry at "
+        + repr(sorted(node.lineno for node in conditions))
+    )
+    predicate = getattr(machine, "is_text_diff_entry", None)
+    assert callable(predicate), (
+        "T397: the machine exposes no is_text_diff_entry predicate: " + repr(predicate)
+    )
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "is_text_diff_entry"
+    ]
+    assert len(calls) == 2, (
+        "T397: the predicate is called at " + repr(sorted(node.lineno for node in calls))
+    )
+
+
+def test_a_text_file_carrying_a_binary_marker_line_stays_in_the_approved_area(tmp_path):
+    """atelier workflow T401: a text file carrying a binary-marker line stays in the approved area"""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "atelier")
+    git(repo, "config", "user.email", "atelier")
+    git(repo, "checkout", "-q", "-b", "run-branch")
+    with open(os.path.join(repo, "notes.md"), "w", encoding="utf-8") as handle:
+        handle.write("# notes\n")
+    os.makedirs(os.path.join(repo, "docs"))
+    with open(os.path.join(repo, "docs", "diff-format.md"), "w", encoding="utf-8") as handle:
+        handle.write(
+            "# diff format\n"
+            "\n"
+            "Binary files a/logo.png and b/logo.png differ\n"
+            "GIT binary patch\n"
+            "literal 12\n"
+        )
+    git(repo, "add", "notes.md", "docs/diff-format.md")
+    git(
+        repo,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    document = {
+        "repos": [{"name": "repo-a", "dir": repo}],
+        "workspaces": [{"repo": "repo-a", "baseCommit": base}],
+    }
+    files = machine.plan_diff(document, ("notes.md", "docs/diff-format.md"))
+    assert not isinstance(files, machine.Failure), (
+        "T401: the approved area of the plan was refused as " + repr(files)
+    )
+    paths = tuple(entry.path for entry in files)
+    assert paths == ("docs/diff-format.md", "notes.md"), (
+        "T401: the approved area of the plan returned " + repr(paths)
     )

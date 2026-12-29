@@ -43,7 +43,7 @@ COMMAND_ENTRY = re.compile(r"^`([MG])\s+([a-z][a-z0-9-]*)")
 COMMANDS_HEADER = "| Command | Kind | What it does |"
 INVENTED_COMMAND = "t4-synthetic-command"
 MACHINE_ROWS = 22
-GOAL_ROWS = 1
+GOAL_ROWS = 2
 GOAL_ARTIFACTS = ("goal", "goal.check")
 REPO_ARTIFACTS = (
     "manifest.operation.delete",

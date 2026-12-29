@@ -161,13 +161,33 @@ def schema_step_line(number=1, seam="S9 run-schema", tests="T36", where="src"):
 
 def schema_plan(line=None):
     """The bytes of a plan document that declares one step line in its atelier-steps block."""
-    return (
-        "# Approved plan\n"
-        "\n"
-        "The step the run opens sits in the fenced block below.\n"
-        "\n"
-        "```atelier-steps\n" + (line or schema_step_line()) + "\n```\n"
-    ).encode("utf-8")
+    step = line or schema_step_line()
+    tests = step.split(" \u2014 tests: ", 1)[1].split(" \u2014 ", 1)[0].split(" \u2192", 1)[0]
+    rows = [
+        "| " + test_id + " | S9 run-schema | a step names its test line | input -> expected | boundary | C |"
+        for test_id in tests.split(",")
+    ]
+    parts = [
+        "# Approved plan",
+        "",
+        "The step the run opens sits in the fenced block below.",
+        "",
+        "## PLAN",
+        "",
+        "## TECHNICAL",
+        "",
+        "### Contracts (signatures only, no bodies)",
+        "",
+        "## Test plan (lines verbatim)",
+        "",
+        *rows,
+        "",
+        "```atelier-steps",
+        step,
+        "```",
+        "",
+    ]
+    return "\n".join(parts).encode("utf-8")
 
 
 def schema_init(run, base, version, steps, line=None, area=("src",)):
