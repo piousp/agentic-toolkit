@@ -820,24 +820,25 @@ def _plan_test_row(line: str) -> Optional[Tuple[str, ...]]:
     return fields
 
 
-def _read_plan_test_lines(plan_text: str, details: List[str]) -> Tuple[str, ...]:
-    """Return the test ids the plan declares, recording every defect it found."""
+def _read_plan_test_lines(plan_text: str) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """Return the test ids the plan declares and the defects its test lines carry."""
     declared: List[str] = []
+    defects: List[str] = []
     for line in plan_text.splitlines():
         fields = _plan_test_row(line)
         if fields is None:
             continue
         if len(fields) != PLAN_TEST_FIELDS:
-            details.append(
+            defects.append(
                 "the numbered test line does not follow the test-line format: " + line
             )
             continue
         test_id = fields[0].strip("`")
         if test_id in declared:
-            details.append("the plan declares the test line " + test_id + " twice")
+            defects.append("the plan declares the test line " + test_id + " twice")
             continue
         declared.append(test_id)
-    return tuple(declared)
+    return tuple(declared), tuple(defects)
 
 
 def _check_plan_headings(plan_text: str, details: List[str]) -> None:
@@ -869,7 +870,8 @@ def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:
     steps = parse_plan_steps(plan_text)
     if isinstance(steps, Failure):
         return Failure("TICKET_INVALID", "; ".join(details + [steps.detail]))
-    test_ids = _read_plan_test_lines(plan_text, details)
+    test_ids, defects = _read_plan_test_lines(plan_text)
+    details.extend(defects)
     for step in steps.value:
         for test_id in step.tests:
             if test_id not in test_ids:

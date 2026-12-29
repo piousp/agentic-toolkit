@@ -15,6 +15,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_kernel.py`, `tests/atelier/test_goal.py`, `tests/atelier/test_workflow.py`: the plan test-line reader answers `(test_ids, defects)` without mutating its caller, the goal stage keeps one document reader, one error answer and the named `TypedDict` documents of its two commands, and one `is_text_diff_entry` predicate serves both diff loops, with the architecture assertions T395, T396 and T397 pinning the three shapes.
 - `docs/roadmap/parallelism.md`: the roadmap replaces the superseded limits and next steps with the open next steps of a per-repository lock over the single run document, worktrees per step, parallel per-repository checks and the deferred measurement of the runs `parallelism-1` and `parallelism-2`.
 - `docs/roadmap/atelier-multi-repo.md`: the roadmap narrows the characterization step to the `code-implementer` mode rule, counts the pending `tempfile.mkdtemp` call sites per file and gathers the harness anomaly and the overlap check note under notes from the runs.
 - `CHANGELOG.md`: the block of 2026-12-28 records the roadmap update and the removal of T66.

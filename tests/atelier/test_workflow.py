@@ -11890,3 +11890,43 @@ def test_plan_diff_skips_the_binary_files_of_the_approved_area(tmp_path):
     assert paths == ("notes.md",), (
         "T393: the approved area of the plan returned " + repr(paths)
     )
+
+
+def test_the_machine_decides_a_text_diff_entry_through_one_predicate_both_loops_read():
+    """atelier workflow T397: the machine decides a text diff entry through one predicate both loops read"""
+    source = MACHINE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    conditions = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BoolOp)
+        and isinstance(node.op, ast.And)
+        and any(
+            isinstance(child, ast.Attribute) and child.attr == "status"
+            for value in node.values
+            for child in ast.walk(value)
+        )
+        and any(
+            isinstance(child, ast.Attribute) and child.attr == "stdout"
+            for value in node.values
+            for child in ast.walk(value)
+        )
+    ]
+    assert len(conditions) == 1, (
+        "T397: the machine decides a git output is a text diff entry at "
+        + repr(sorted(node.lineno for node in conditions))
+    )
+    predicate = getattr(machine, "is_text_diff_entry", None)
+    assert callable(predicate), (
+        "T397: the machine exposes no is_text_diff_entry predicate: " + repr(predicate)
+    )
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "is_text_diff_entry"
+    ]
+    assert len(calls) == 2, (
+        "T397: the predicate is called at " + repr(sorted(node.lineno for node in calls))
+    )

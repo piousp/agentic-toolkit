@@ -3,6 +3,7 @@
 import hashlib
 import inspect
 import json
+import typing
 
 from atelier.helpers import fixture, script
 
@@ -1790,4 +1791,20 @@ def test_a_repair_manifest_whose_plan_misses_the_output_contract_is_refused_at_t
     )
     assert refused.detail == "the plan carries no Contracts block", (
         "T381: the repair plan without the Contracts block reasons " + repr(refused.detail)
+    )
+
+
+def test_the_plan_test_line_reader_returns_its_ids_and_its_defects():
+    """atelier kernel T395: the plan test-line reader returns its ids and its defects and takes no list to mutate"""
+    reader = getattr(kernel, "_read_plan_test_lines", None)
+    assert callable(reader), (
+        "T395: the kernel exposes no plan test-line reader: " + repr(reader)
+    )
+    parameters = list(inspect.signature(reader).parameters)
+    assert parameters == ["plan_text"], (
+        "T395: the plan test-line reader takes " + repr(parameters)
+    )
+    returned = typing.get_type_hints(reader).get("return")
+    assert returned == typing.Tuple[typing.Tuple[str, ...], typing.Tuple[str, ...]], (
+        "T395: the plan test-line reader returns " + repr(returned)
     )

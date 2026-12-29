@@ -79,6 +79,7 @@ from atelier_kernel import (
     Failure,
     FindingIdentity,
     GitRunner,
+    GitResult,
     GoalProjection,
     GuardCheckEntry,
     GuardError,
@@ -8110,6 +8111,11 @@ def refactor_stage_ranges(
     )
 
 
+def is_text_diff_entry(shown: GitResult) -> bool:
+    """Return whether a git output is a text diff entry."""
+    return bool(shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout))
+
+
 def refactor_range_files(
     diff_spec: str, git: GitRunner, prefix: str = ""
 ) -> Union[Pass[Tuple[DiffFile, ...]], Failure]:
@@ -8131,7 +8137,7 @@ def refactor_range_files(
                 path,
             )
         )
-        if shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout):
+        if is_text_diff_entry(shown):
             files.append(DiffFile(prefix + path, shown.stdout))
     return Pass(tuple(files))
 
@@ -9202,7 +9208,7 @@ def plan_diff(
             continue
         for path in sorted(name for name in listed.stdout.split("\n") if name):
             shown = git.run(("show", base + ":" + path))
-            if shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout):
+            if is_text_diff_entry(shown):
                 files.append(
                     DiffFile(str(repo.get("name")) + "/" + path if several else path, shown.stdout)
                 )

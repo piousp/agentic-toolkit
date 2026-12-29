@@ -1,5 +1,6 @@
 """Cases for the goal stage of pablo-atelier."""
 
+import ast
 import hashlib
 import json
 import os
@@ -1485,3 +1486,58 @@ def test_the_planner_dispatch_carries_the_validate_line_of_the_sealed_plan_path(
     assert staging == ["plan: " + sealed, validate], (
         "T385: the task names another staging path: " + repr(staging)
     )
+
+
+def test_the_goal_stage_reads_documents_builds_errors_and_names_its_answers_in_one_place():
+    """atelier goal T396: the goal stage reads documents in one place, builds the error document in one place and names the documents its commands answer with"""
+    source = (SCRIPTS / "atelier_goal.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    readers = sorted(
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Attribute)
+            and child.func.attr == "read_bytes"
+            for child in ast.walk(node)
+        )
+    )
+    assert readers == ["read_document"], "T396: the readers of a document are " + repr(readers)
+    builders = sorted(
+        name
+        for name, node in functions.items()
+        if any(
+            isinstance(child, ast.Dict)
+            and any(
+                isinstance(key, ast.Constant) and key.value == "error" for key in child.keys
+            )
+            for child in ast.walk(node)
+        )
+    )
+    assert builders == ["error_answer"], (
+        "T396: the builders of an error document are " + repr(builders)
+    )
+    for name in ("read_goal", "read_plan"):
+        assert name not in functions, "T396: the module still declares " + name
+    answers = (
+        ("command_plan_dispatch", ("DispatchAnswer", "ErrorAnswer")),
+        ("command_plan_validate", ("ValidationAnswer", "ErrorAnswer")),
+    )
+    for command, named in answers:
+        node = functions.get(command)
+        assert node is not None, "T396: the module declares no " + command
+        annotation = node.returns
+        assert annotation is not None, "T396: " + command + " carries no return annotation"
+        declared = {child.id for child in ast.walk(annotation) if isinstance(child, ast.Name)}
+        assert declared == {"Tuple", "int", "Union"} | set(named), (
+            "T396: " + command + " answer names " + repr(sorted(declared))
+        )
+        for document in named:
+            shape = classes.get(document)
+            assert shape is not None, "T396: the module declares no " + document
+            bases = [base.id for base in shape.bases if isinstance(base, ast.Name)]
+            assert bases == ["TypedDict"], (
+                "T396: the document " + document + " is declared over " + repr(bases)
+            )
