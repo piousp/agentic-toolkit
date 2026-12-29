@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple, TypedDict, Union
@@ -94,7 +95,12 @@ def command_plan_dispatch(
 
 def plan_validate_command(plan_path: str) -> str:
     """Return the command that validates the plan staged at the path it names."""
-    return "python3 " + str(SCRIPT) + " plan-validate --plan " + plan_path
+    return (
+        "python3 "
+        + shlex.quote(str(SCRIPT))
+        + " plan-validate --plan "
+        + shlex.quote(plan_path)
+    )
 
 
 def command_plan_validate(plan_path: str) -> Tuple[int, Union[ValidationAnswer, ErrorAnswer]]:

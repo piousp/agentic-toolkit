@@ -1899,6 +1899,22 @@ def _binary_size(git: GitRunner, base_ref: str, path: str, untracked: bool) -> G
     return GuardResult(True, int(row.group("size")))
 
 
+def _binary_file_refusal(path: str, size: int) -> Optional[GuardError]:
+    """Return the refusal of one binary path over its ceiling, or None when it fits."""
+    if size <= BINARY_FILE_MAX_BYTES:
+        return None
+    return GuardError(
+        "EVIDENCE_TOO_LARGE",
+        "the binary file "
+        + path
+        + " is "
+        + str(size)
+        + " bytes, the limit is "
+        + str(BINARY_FILE_MAX_BYTES),
+        (path,),
+    )
+
+
 def _binary_ceiling(
     git: GitRunner, base_ref: str, patch: str, untracked: Sequence[str]
 ) -> GuardResult[Tuple[str, ...]]:
@@ -1911,23 +1927,9 @@ def _binary_ceiling(
             return GuardResult(False, None, measured.error)
         sizes.append((path, measured.value))
     for path, size in sizes:
-        if size > BINARY_FILE_MAX_BYTES:
-            return GuardResult(
-                False,
-                None,
-                (
-                    GuardError(
-                        "EVIDENCE_TOO_LARGE",
-                        "the binary file "
-                        + path
-                        + " is "
-                        + str(size)
-                        + " bytes, the limit is "
-                        + str(BINARY_FILE_MAX_BYTES),
-                        (path,),
-                    ),
-                ),
-            )
+        refusal = _binary_file_refusal(path, size)
+        if refusal is not None:
+            return GuardResult(False, None, (refusal,))
     total = sum(size for _, size in sizes)
     if total > BINARY_TOTAL_MAX_BYTES:
         return GuardResult(

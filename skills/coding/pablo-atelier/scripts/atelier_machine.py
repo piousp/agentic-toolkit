@@ -62,6 +62,7 @@ from atelier_kernel import (
     DOMAIN_REJECTION_CODES,
     PROTOCOL_ERROR_CODES,
     APPROVED_PLAN_KEYS,
+    BINARY_BYTE,
     CHECK_KEYS,
     DEV_NULL,
     GOAL_KEYS,
@@ -122,6 +123,7 @@ from atelier_kernel import (
     run_check,
     sha256_hex,
     ticket_document,
+    validate_plan,
     workspace_of,
 )
 from atelier_pr_body import (
@@ -4034,6 +4036,18 @@ def refactor_plan_locked(
             "refactor-plan",
             "INVALID_TRANSITION",
             "the refactor plan is sealed once the seat closed the selection of the sealed candidate block",
+            created_at,
+        )
+    validated = validate_plan(plan.value)
+    if isinstance(validated, Failure):
+        return reject_transition(
+            run_dir,
+            document,
+            request_id,
+            payload_sha256,
+            "refactor-plan",
+            validated.code,
+            "the refactor plan misses the plan output contract: " + validated.detail,
             created_at,
         )
     held = dict(stage)
@@ -8111,9 +8125,13 @@ def refactor_stage_ranges(
     )
 
 
-def is_text_diff_entry(shown: GitResult) -> bool:
+def is_text_diff_entry(shown: GitResult, blob: bool = False) -> bool:
     """Return whether a git output is a text diff entry."""
-    return bool(shown.status == 0 and shown.stdout and not is_binary_text(shown.stdout))
+    return bool(
+        shown.status == 0
+        and shown.stdout
+        and (BINARY_BYTE not in shown.stdout if blob else not is_binary_text(shown.stdout))
+    )
 
 
 def refactor_range_files(
@@ -9208,7 +9226,7 @@ def plan_diff(
             continue
         for path in sorted(name for name in listed.stdout.split("\n") if name):
             shown = git.run(("show", base + ":" + path))
-            if is_text_diff_entry(shown):
+            if is_text_diff_entry(shown, blob=True):
                 files.append(
                     DiffFile(str(repo.get("name")) + "/" + path if several else path, shown.stdout)
                 )

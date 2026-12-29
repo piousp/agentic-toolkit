@@ -1808,3 +1808,40 @@ def test_the_plan_test_line_reader_returns_its_ids_and_its_defects():
     assert returned == typing.Tuple[typing.Tuple[str, ...], typing.Tuple[str, ...]], (
         "T395: the plan test-line reader returns " + repr(returned)
     )
+
+
+def test_a_contracts_block_written_as_a_bold_lead_in_counts_as_the_block():
+    """atelier kernel T405: a Contracts block written as a bold lead-in counts as the block"""
+    line = plan_step_line(1, "Add the plan output contract validator")
+    rows = ("| T1 | S1 | name | input -> expected | boundary | C |",)
+    for marker in ("**Contracts**", "- **Contracts**"):
+        plan = contracted_plan((line,), rows, contracts=False).replace(
+            "## Test plan (lines verbatim)",
+            marker + "\n\n## Test plan (lines verbatim)",
+        )
+        accepted = kernel.validate_plan(plan)
+        assert isinstance(accepted, kernel.Pass), (
+            "T405: the plan whose only Contracts marker is "
+            + marker
+            + " gave "
+            + repr(accepted)
+        )
+        steps = accepted.value.steps
+        assert len(steps) == 1, (
+            "T405: the plan whose only Contracts marker is "
+            + marker
+            + " yielded "
+            + repr(steps)
+        )
+        assert steps[0].tests == ("T1",), (
+            "T405: the plan whose only Contracts marker is "
+            + marker
+            + " yielded the step tests "
+            + repr(steps[0].tests)
+        )
+        assert accepted.value.testIds == ("T1",), (
+            "T405: the plan whose only Contracts marker is "
+            + marker
+            + " yielded the test ids "
+            + repr(accepted.value.testIds)
+        )

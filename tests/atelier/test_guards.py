@@ -229,8 +229,8 @@ def test_an_empty_attempt_is_no_implementation_evidence(tmp_path):
     )
 
 
-def test_binary_content_and_whitespace_damage_are_refused_by_name(tmp_path):
-    """atelier guards T10: binary content and whitespace damage are refused by name"""
+def test_whitespace_damage_is_refused_by_name(tmp_path):
+    """atelier guards T10: whitespace damage is refused by name"""
     root = str(tmp_path / "repo")
     os.mkdir(root)
     git(root, "init", "-q")
@@ -403,6 +403,98 @@ def test_whitespace_damage_beside_an_accepted_binary_is_refused_by_name(tmp_path
     assert refused.error[0].paths == ("notes.txt",), (
         "T391: the damaged tree blamed " + repr(refused.error[0].paths)
     )
+
+
+def test_the_per_file_ceiling_refuses_one_byte_over_one_mebibyte_and_accepts_one_mebibyte(
+    tmp_path,
+):
+    """atelier guards T402: the per-file ceiling refuses one byte over one mebibyte and accepts one"""
+    root, sealed = binary_repository(tmp_path)
+    write(root, "over.bin", b"\x00" * 1048577)
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T402: the oversize binary gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T402: the oversize binary gave " + repr([error.code for error in refused.error])
+    )
+    assert refused.error[0].paths == ("over.bin",), (
+        "T402: the oversize binary blamed " + repr(refused.error[0].paths)
+    )
+
+    os.remove(os.path.join(root, "over.bin"))
+    write(root, "exact.bin", b"\x00" * 1048576)
+    accepted = workspace_of(root, sealed)
+    assert accepted.ok is True, "T402: the binary on the ceiling gave " + repr(accepted.error)
+    assert "Binary files /dev/null and b/exact.bin differ" in accepted.value.patch, (
+        "T402: the patch carries " + repr(accepted.value.patch)
+    )
+
+
+def test_a_committed_binary_modified_in_the_tree_is_measured_by_its_new_size(tmp_path):
+    """atelier guards T403: a committed binary modified in the tree is measured by its new size"""
+    root, _ = binary_repository(tmp_path)
+    write(root, "blob.bin", b"small\x00binary")
+    git(root, "add", "blob.bin")
+    git(
+        root,
+        "-c",
+        "user.name=atelier",
+        "-c",
+        "user.email=atelier",
+        "commit",
+        "-q",
+        "-m",
+        "binary",
+    )
+    sealed = kernel.WorkspaceRecord(
+        branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        head=git(root, "rev-parse", "HEAD"),
+    )
+
+    write(root, "blob.bin", b"\x00" * 1048577)
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T403: the grown binary gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T403: the grown binary gave " + repr([error.code for error in refused.error])
+    )
+    assert refused.error[0].paths == ("blob.bin",), (
+        "T403: the grown binary blamed " + repr(refused.error[0].paths)
+    )
+
+    write(root, "blob.bin", b"\x00" * 1048575)
+    accepted = workspace_of(root, sealed)
+    assert accepted.ok is True, "T403: the shrunken binary gave " + repr(accepted.error)
+    assert "Binary files a/blob.bin and b/blob.bin differ" in accepted.value.patch, (
+        "T403: the patch carries " + repr(accepted.value.patch)
+    )
+
+
+def test_the_aggregate_ceiling_refuses_one_byte_over_four_mebibytes_and_accepts_four(tmp_path):
+    """atelier guards T404: the aggregate ceiling refuses one byte over four mebibytes and accepts four"""
+    root, sealed = binary_repository(tmp_path)
+    for name in ("four.bin", "one.bin", "three.bin", "two.bin"):
+        write(root, name, b"\x00" * 1048576)
+    accepted = workspace_of(root, sealed)
+    assert accepted.ok is True, "T404: the aggregate on the ceiling gave " + repr(
+        accepted.error
+    )
+
+    write(root, "fifth.bin", b"\x00")
+    refused = workspace_of(root, sealed)
+    assert refused.ok is False, "T404: the aggregate one byte over gave " + repr(refused.ok)
+    assert tuple(error.code for error in refused.error) == ("EVIDENCE_TOO_LARGE",), (
+        "T404: the aggregate one byte over gave "
+        + repr([error.code for error in refused.error])
+    )
+    assert len(refused.error) == 1, (
+        "T404: the aggregate one byte over gave " + repr(refused.error)
+    )
+    assert tuple(sorted(refused.error[0].paths)) == (
+        "fifth.bin",
+        "four.bin",
+        "one.bin",
+        "three.bin",
+        "two.bin",
+    ), "T404: the aggregate one byte over blamed " + repr(refused.error[0].paths)
 
 
 def test_evidence_over_its_ceiling_is_refused_and_never_truncated(tmp_path):

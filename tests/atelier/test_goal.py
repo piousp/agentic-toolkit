@@ -4,6 +4,7 @@ import ast
 import hashlib
 import json
 import os
+import shlex
 import sys
 
 from atelier.helpers import FIXTURES, SCRIPTS, fixture, script, staged_plan
@@ -1374,13 +1375,23 @@ CONTRACT_STEP_LINE = (
 CONTRACT_TEST_ROW = "| T1 | S3 goal-cli | a step names its test line | input -> expected | boundary | C |"
 
 
-def contract_plan(contracts=True):
-    """The text of a plan that carries the output contract and one step naming T1."""
+def contract_plan(contracts=True, steps=1):
+    """The text of a plan that carries the output contract and the steps that name their test ids."""
+    numbers = [str(number) for number in range(1, steps + 1)]
+    step_lines = [
+        CONTRACT_STEP_LINE.replace("1. ", number + ". ", 1).replace(
+            "tests: T1", "tests: T" + number
+        )
+        for number in numbers
+    ]
+    test_rows = [
+        CONTRACT_TEST_ROW.replace("| T1 |", "| T" + number + " |") for number in numbers
+    ]
     parts = [
         "# Approved plan",
         "",
         "```atelier-steps",
-        CONTRACT_STEP_LINE,
+        *step_lines,
         "```",
         "",
         "## PLAN",
@@ -1390,7 +1401,7 @@ def contract_plan(contracts=True):
     ]
     if contracts:
         parts.extend(("## Contracts (signatures only, no bodies)", ""))
-    parts.extend(("## Test plan (lines verbatim)", "", CONTRACT_TEST_ROW, ""))
+    parts.extend(("## Test plan (lines verbatim)", "", *test_rows, ""))
     return "\n".join(parts)
 
 
@@ -1485,6 +1496,78 @@ def test_the_planner_dispatch_carries_the_validate_line_of_the_sealed_plan_path(
     staging = [line for line in lines if "staging/" in line]
     assert staging == ["plan: " + sealed, validate], (
         "T385: the task names another staging path: " + repr(staging)
+    )
+
+
+def test_the_planner_dispatch_quotes_the_sealed_plan_path_of_a_run_directory_with_a_space(
+    run, tmp_path
+):
+    """atelier goal T398: the dispatch quotes the sealed plan path of a run directory with a space"""
+    run_dir = os.path.join(str(tmp_path), "run dir")
+    os.makedirs(run_dir)
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "goal-valid.md"),
+            "--run-dir",
+            run_dir,
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T398: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    sealed = os.path.join(run_dir, "staging", "plan", "plan.md")
+    lines = json.loads(result.out)["task"].split("\n")
+    validate = [line for line in lines if line.startswith("validate: ")]
+    assert len(validate) == 1, "T398: the task carries validate lines " + repr(validate)
+    argv = shlex.split(validate[0][len("validate: ") :])
+    assert "--plan" in argv, "T398: the validate line drops --plan: " + repr(argv)
+    plan = argv[argv.index("--plan") + 1]
+    assert plan == sealed, "T398: the validate line reads its plan as " + repr(plan)
+
+
+def test_plan_validate_of_a_plan_that_is_not_utf8_is_refused_naming_the_plan_path(run, tmp_path):
+    """atelier goal T406: `G plan-validate` refuses a plan that is not UTF-8 naming the plan path"""
+    plan_path = tmp_path / "not-utf8.md"
+    plan_path.write_bytes(b"the plan is \xff not utf8\n")
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T406: the not UTF-8 plan exited " + str(result.code) + ": " + str(
+        result
+    )
+    assert result.out.strip() != "", "T406: the refusal printed no error document: " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T406: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "TICKET_INVALID", (
+        "T406: the refusal code is " + repr(error.get("code"))
+    )
+    assert str(plan_path) in error.get("detail", ""), (
+        "T406: the refusal detail names no plan path: " + repr(error.get("detail"))
+    )
+
+
+def test_plan_validate_of_two_steps_answers_the_step_count_and_the_test_ids(run, tmp_path):
+    """atelier goal T407: `G plan-validate` over a plan of two steps prints the step count and the test ids"""
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(contract_plan(steps=2), encoding="utf-8")
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T407: plan-validate exited " + str(result.code) + ": " + str(result)
+    document = json.loads(result.out)
+    assert document == {"plan": str(plan_path), "steps": 2, "testIds": ["T1", "T2"]}, (
+        "T407: plan-validate printed " + repr(document)
     )
 
 
