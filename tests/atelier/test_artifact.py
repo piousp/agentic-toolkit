@@ -2359,6 +2359,17 @@ ENTRY_TICKET_RULE = "The entry of a run is a ticket the user names"
 ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
 ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
 ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
+GOAL_DOCUMENT_RULE = (
+    "the goal document the session writes from it to `<session-dir>/goal.md`, "
+    "the one format `parse_goal` reads"
+)
+GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
+GOAL_KEYS_ORDER_RULE = (
+    "The rows of the block are the authority over the prose, the block is closed to those "
+    "five keys in that order, and no tracker, ticket format or `docs/` guide is required "
+    "or read."
+)
+NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
 
 
 def goal_section_problems(text):
@@ -2374,6 +2385,10 @@ def goal_section_problems(text):
         ("the text from any tracker or a note", ENTRY_ANY_TEXT_RULE),
         ("the atelier reading no ticket and no tracker", ENTRY_NO_TRACKER_RULE),
         ("the ticket outside the artifacts of the run", ENTRY_NOT_ARTIFACT_RULE),
+        ("the goal document the session writes", GOAL_DOCUMENT_RULE),
+        ("the authority of the rows of the block", GOAL_ROWS_AUTHORITY_RULE),
+        ("the order of the goal keys", GOAL_KEYS_ORDER_RULE),
+        ("no tracker or guide required or read", NO_TRACKER_READ_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2426,6 +2441,27 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         (
             "the ticket made an artifact of the run",
             text.replace(ENTRY_NOT_ARTIFACT_RULE, "the ticket is an artifact of the run"),
+        ),
+        (
+            "the goal document the session writes removed",
+            text.replace(GOAL_DOCUMENT_RULE, "the goal document the session asks the user for"),
+        ),
+        (
+            "the authority of the rows of the block removed",
+            text.replace(GOAL_ROWS_AUTHORITY_RULE, "The rows of the block are advisory"),
+        ),
+        (
+            "the order of the goal keys removed",
+            text.replace(
+                GOAL_KEYS_ORDER_RULE,
+                "The rows of the block are the authority over the prose, the block is closed "
+                "to those keys, and no tracker, ticket format or `docs/` guide is required "
+                "or read.",
+            ),
+        ),
+        (
+            "no tracker or guide required or read removed",
+            text.replace(NO_TRACKER_READ_RULE, "no tracker or guide is required or read"),
         ),
     )
     for label, mutated in mutants:
