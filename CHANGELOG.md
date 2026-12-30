@@ -8,6 +8,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-29
 
+### Added
+
+- `docs/tickets.md`: the guide for filing GitHub issues from research, audits and roadmaps, covering the issue format and acceptance-criteria rules, validating source items against the tree and against existing issues, the elaboration process with per-area planners, the GitHub persistence steps and the closing checklist.
+
 ### Changed
 
 - `CHANGELOG.md`, `AGENTS.md`, `docs/conventions.md`, `scripts/check_changelog.py`, `tests/checks/test_check_changelog.py`, `tests/checks/test_check_changelog_range.py`, `tests/fixtures/changelog/`: the changelog opens with the Keep a Changelog preamble, orders its six sections Added, Changed, Deprecated, Removed, Fixed and Security, and `scripts/check_changelog.py` requires the preamble before the first date block with the fixture `no-preamble` and the two missing lines pinning the refusal.
