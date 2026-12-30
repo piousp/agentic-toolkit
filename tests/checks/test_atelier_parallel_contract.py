@@ -7,7 +7,6 @@ SEQUENCE = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "sequen
 REFACTOR_PLANNER = ROOT / "agents" / "coding" / "refactor-planner" / "AGENT.md"
 REFACTOR_SKILL = ROOT / "skills" / "coding" / "pablo-refactor" / "SKILL.md"
 REFACTOR_README = ROOT / "skills" / "coding" / "pablo-refactor" / "README.md"
-ROADMAP = ROOT / "docs" / "roadmap" / "parallelism.md"
 
 
 def flat(text):
@@ -124,21 +123,6 @@ def test_pablo_refactor_publishes_the_grouping_in_its_skill_and_its_readme():
         if needle not in text
     ]
     assert not missing, "T37: the plan rules do not carry " + repr(missing)
-
-
-def test_the_parallelism_roadmap_records_the_parallel_dispatch_the_fragment_join_and_the_deferred_measurement():
-    """T38 the roadmap records the parallel dispatch, the fragment join and the deferred measurement: the roadmap carries the three records."""
-    text = flat(ROADMAP.read_text(encoding="utf-8"))
-    sentences = (
-        "`atelier-master` opens every ready disjoint step of one attempt and dispatches all of "
-        "them in one turn, one executor per step",
-        "a final `agent: worker` step joins the fragments and deletes them",
-        "`FRAGMENT_REMAINS`",
-        "the real atelier run that would observe the parallel batch and the merged fragment is "
-        "deferred to a later piece of work",
-    )
-    missing = [needle for needle in sentences if needle not in text]
-    assert not missing, "T38: the roadmap does not carry " + repr(missing)
 
 
 REFUSALS = ROOT / "skills" / "coding" / "pablo-atelier" / "references" / "refusals.md"

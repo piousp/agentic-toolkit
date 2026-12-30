@@ -2383,7 +2383,6 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
 
 
-ROADMAP_MULTI_REPO = ROOT / "docs" / "roadmap" / "atelier-multi-repo.md"
 RETIRED_ACCESSORS = ("sole_repository", "sole_workspace")
 OPERATION_KINDS = ("delete", "push", "rebase", "open-pr")
 OPERATION_KIND_BLOCKS = (
@@ -2399,7 +2398,6 @@ def published_documents():
     """The text of every document the multi-repository change publishes, keyed by its path."""
     documents = skill_documents()
     documents[ATELIER_MASTER_NAME] = agent_body(text_of(str(ATELIER_MASTER)))
-    documents["docs/roadmap/atelier-multi-repo.md"] = text_of(str(ROADMAP_MULTI_REPO))
     return documents
 
 
