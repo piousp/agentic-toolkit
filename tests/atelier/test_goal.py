@@ -1630,3 +1630,15 @@ def test_the_goal_stage_reads_documents_builds_errors_and_names_its_answers_in_o
             assert bases == ["TypedDict"], (
                 "T396: the document " + document + " is declared over " + repr(bases)
             )
+
+
+def test_the_entry_goal_document_block_closes_to_the_five_goal_keys_in_order():
+    """atelier goal T455: the entry goal document block closes to the five goal keys in their order"""
+    kernel = script("atelier_kernel")
+    path = FIXTURES / "entry-goal.md"
+    assert path.is_file(), "T455: the entry goal fixture is missing at " + str(path)
+    _, rest = fixture("entry-goal.md").split("```atelier-goal\n", 1)
+    block = json.loads(rest.split("```", 1)[0])
+    assert list(block) == [key for key in kernel.GOAL_KEYS if key in block], (
+        "T455: the atelier-goal block carries the keys " + repr(list(block))
+    )
