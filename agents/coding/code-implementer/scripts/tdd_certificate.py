@@ -43,6 +43,69 @@ STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "pablo-tdd-certificate/v1"
 
 
+@dataclass(frozen=True)
+class Counts:
+    """The green quadruple, one value per count the summary table reads."""
+
+    passed: int
+    failed: int
+    skipped: int
+    total: int
+
+
+@dataclass(frozen=True)
+class SummaryRow:
+    """One row of the closed summary table: its family, its line and its tokens."""
+
+    family: str
+    line: re.Pattern[str]
+    counted: tuple[tuple[str, str], ...]
+    refused: tuple[str, ...]
+    ignored: tuple[str, ...]
+    total: str
+
+
+SUMMARY_PATTERNS: tuple[SummaryRow, ...] = (
+    SummaryRow(
+        family="pytest",
+        line=re.compile(r"^(?:=+ )?(?:\d+ \w+(?:, )?)+ in \d+(?:\.\d+)?s(?: =+)?$"),
+        counted=(("passed", "passed"), ("failed", "failed"), ("skipped", "skipped")),
+        refused=("error", "errors", "xfailed", "xpassed"),
+        ignored=("deselected", "warnings"),
+        total="",
+    ),
+    SummaryRow(
+        family="JUnit/Surefire",
+        line=re.compile(r"^Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+$"),
+        counted=(("Tests run", "total"), ("Failures", "failed"), ("Skipped", "skipped")),
+        refused=("Errors",),
+        ignored=(),
+        total="Tests run",
+    ),
+    SummaryRow(
+        family="Gradle",
+        line=re.compile(r"^\d+ tests completed(?:, \d+ failed)?(?:, \d+ skipped)?$"),
+        counted=(("tests completed", "total"), ("failed", "failed"), ("skipped", "skipped")),
+        refused=(),
+        ignored=(),
+        total="tests completed",
+    ),
+    SummaryRow(
+        family="Jest",
+        line=re.compile(r"^Tests:\s+(?:\d+ \w+(?:, )?)+$"),
+        counted=(
+            ("passed", "passed"),
+            ("failed", "failed"),
+            ("skipped", "skipped"),
+            ("total", "total"),
+        ),
+        refused=("todo",),
+        ignored=(),
+        total="total",
+    ),
+)
+
+
 class Refusal(Exception):
     """One refusal of the certificate: the exit code it returns and the fact it names."""
 
@@ -144,6 +207,71 @@ def subject_rows(repo: Path, test_file: str, certificate: Path) -> tuple[dict[st
     )
 
 
+def number_beside(text: str, token: str) -> Optional[int]:
+    """Return the number text carries beside token, or none when the token is absent."""
+    after = re.search(rf"(?<![A-Za-z]){re.escape(token)}\s*:\s*(\d+)", text, re.IGNORECASE)
+    if after:
+        return int(after.group(1))
+    before = re.search(
+        rf"(?<![A-Za-z0-9])(\d+)\s+{re.escape(token)}(?![A-Za-z])", text, re.IGNORECASE
+    )
+    if before:
+        return int(before.group(1))
+    return None
+
+
+def _row_refusal(row: SummaryRow, token: str) -> str:
+    """Return the exit-1 message naming the token the row of family could not read."""
+    return (
+        f"no green: the {row.family} summary carries {token}, "
+        "which the four counts cannot represent"
+    )
+
+
+def _row_counts(row: SummaryRow, text: str) -> tuple[Optional[Counts], Optional[str]]:
+    """Return the four counts one matched line carries, or the refusal of the row."""
+    for token in row.refused:
+        if number_beside(text, token):
+            return None, _row_refusal(row, token)
+    values = {role: number_beside(text, token) for token, role in row.counted}
+    if row.family in ("pytest", "Jest") and not any(
+        values.get(role) is not None for role in ("passed", "failed", "skipped")
+    ):
+        return None, _row_refusal(row, "passed, failed or skipped")
+    failed = values.get("failed") or 0
+    skipped = values.get("skipped") or 0
+    total = values.get("total")
+    if total is None:
+        passed = values.get("passed") or 0
+        total = passed + failed + skipped
+    else:
+        passed = values.get("passed")
+        if passed is None:
+            passed = total - failed - skipped
+    if passed < 0:
+        return None, _row_refusal(row, "passed")
+    if row.total and total != passed + failed + skipped:
+        return None, _row_refusal(row, row.total)
+    return Counts(passed, failed, skipped, total), None
+
+
+def counts_of(output: str) -> Optional[Counts]:
+    """Return the four counts of the first summary row of the table that yields them."""
+    refusal: Optional[str] = None
+    for row in SUMMARY_PATTERNS:
+        for text in output.splitlines():
+            if not row.line.search(text):
+                continue
+            counts, message = _row_counts(row, text)
+            if counts is not None:
+                return counts
+            if refusal is None:
+                refusal = message
+    if refusal is not None:
+        raise Refusal(1, refusal)
+    return None
+
+
 def write_certificate(path: Path, document: dict[str, object]) -> None:
     """Write document to path as sorted-key JSON with one trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -216,12 +344,72 @@ def certify_red(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_certificate(path: Path) -> dict[str, object]:
+    """Read the certificate at path and return its document, refusing what cannot be read."""
+    try:
+        payload = path.read_text(encoding="utf-8")
+    except OSError:
+        raise Refusal(2, f"no such file: {path}") from None
+    try:
+        document = json.loads(payload)
+    except ValueError:
+        raise Refusal(2, f"not a certificate: {path}") from None
+    if not isinstance(document, dict):
+        raise Refusal(2, f"not a certificate: {path}")
+    return document
+
+
+def certify_green(args: argparse.Namespace) -> int:
+    """Keep the red observation and the base commit and fill the green counts into the certificate."""
+    repo = Path(args.repo).resolve()
+    certificate = Path(args.certificate)
+    document = read_certificate(certificate)
+    predicate = document.get("predicate")
+    if not isinstance(predicate, dict) or not isinstance(predicate.get("red"), dict):
+        raise Refusal(2, f"not a certificate: {certificate}: predicate.red is missing")
+    try:
+        cwd = (repo / args.cwd).resolve()
+        relative_cwd = cwd.relative_to(repo).as_posix()
+    except ValueError:
+        raise Refusal(2, f"outside the repository: {args.cwd}") from None
+    for flag, value, recorded in (
+        ("--command", args.command, predicate.get("command")),
+        ("--cwd", relative_cwd, predicate.get("cwd")),
+        ("--test-file", args.test_file, predicate.get("testFile")),
+        ("--test-id", args.test_id, predicate.get("testId")),
+    ):
+        if value != recorded:
+            raise Refusal(
+                2, f"{flag} disagrees with the certificate: {value} against {recorded}"
+            )
+    observation = run_command(args.command, cwd)
+    counts = counts_of(observation.output)
+    if counts is None:
+        raise Refusal(
+            1, "no green: the output matches no summary pattern (pytest, JUnit, Gradle, Jest)"
+        )
+    predicate["green"] = {
+        "exitCode": observation.exit_code,
+        "passed": counts.passed,
+        "failed": counts.failed,
+        "skipped": counts.skipped,
+        "total": counts.total,
+    }
+    document["subject"] = list(subject_rows(repo, args.test_file, certificate))
+    write_certificate(certificate, document)
+    print(f"{PREFIX} certified green {certificate}")
+    return 0
+
+
+PHASE_HANDLERS = {"red": certify_red, "green": certify_green}
+
+
 def main(argv: list[str]) -> int:
     """Parse the command line and return the status of the subcommand it names."""
     args = build_parser().parse_args(argv)
     try:
-        if args.subcommand == "certify" and args.phase == "red":
-            return certify_red(args)
+        if args.subcommand == "certify":
+            return PHASE_HANDLERS[args.phase](args)
     except Refusal as refusal:
         print(f"{PREFIX} {refusal}", file=sys.stderr)
         return refusal.code

@@ -24,12 +24,59 @@ FAKE_TEST = (
     "    sys.exit(1)\n"
     'print("===== 2 passed in 0.01s =====")\n'
 )
+EXIT_TEST = (
+    "import os\n"
+    "import sys\n"
+    "from pathlib import Path\n"
+    "\n"
+    'widget = Path(__file__).resolve().parent / "src" / "widget.py"\n'
+    'if "len(" in widget.read_text(encoding="utf-8"):\n'
+    '    print(f"FAILED {os.getcwd()}/tests/test_widget.py::test_widget - AssertionError: assert 1 == 2")\n'
+    "    sys.exit(1)\n"
+    'print("===== 1 failed, 2 passed, 3 skipped in 0.12s =====")\n'
+    "sys.exit(3)\n"
+)
 BASE_FILES = {
     ".gitignore": "ignored/\n",
     "src/widget.py": "def total(items):\n    return len(items)\n",
     "sub/keep.txt": "keep\n",
     "fake_test.py": FAKE_TEST,
 }
+SUMMARY_TEST = (
+    "import os\n"
+    "import sys\n"
+    "from pathlib import Path\n"
+    "\n"
+    'widget = Path(__file__).resolve().parent / "src" / "widget.py"\n'
+    'if "len(" in widget.read_text(encoding="utf-8"):\n'
+    '    print(f"FAILED {os.getcwd()}/tests/test_widget.py::test_widget - AssertionError: assert 1 == 2")\n'
+    "    sys.exit(1)\n"
+    'print(os.environ["SUMMARY_LINE"])\n'
+    "sys.exit(0)\n"
+)
+SUMMARY_CASES = (
+    ("===== 1 failed, 2 passed, 3 skipped in 0.12s =====", (2, 1, 3, 6)),
+    ("Tests run: 7, Failures: 2, Errors: 0, Skipped: 1", (4, 2, 1, 7)),
+    ("8 tests completed, 3 failed, 1 skipped", (4, 3, 1, 8)),
+    ("Tests:       3 failed, 1 skipped, 5 passed, 9 total", (5, 3, 1, 9)),
+)
+REFUSED_SUMMARIES = (
+    "===== 1 error, 2 passed in 0.10s =====",
+    "Tests: 2 passed, 5 total",
+)
+GREEN_TEST = (
+    "import pytest\n"
+    "\n"
+    "def test_widget():\n"
+    "    assert 1 == 1\n"
+    "\n"
+    "def test_second():\n"
+    "    assert 1 == 1\n"
+    "\n"
+    '@pytest.mark.skip(reason="skipped")\n'
+    "def test_skipped():\n"
+    "    assert 1 == 1\n"
+)
 REPORT = (
     "import os\n"
     "import sys\n"
@@ -115,6 +162,30 @@ def certify_red(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=No
     if cwd is not None:
         argv += ["--cwd", cwd]
     return run(argv)
+
+
+def certify_green(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None, env=None):
+    """Run `certify --phase green` over the repository at repo and return its result."""
+    argv = [
+        sys.executable,
+        SCRIPT,
+        "certify",
+        "--phase",
+        "green",
+        "--repo",
+        str(repo),
+        "--command",
+        f"{sys.executable} fake_test.py" if command is None else command,
+        "--test-file",
+        TEST_FILE,
+        "--test-id",
+        test_id,
+        "--certificate",
+        str(certificate),
+    ]
+    if cwd is not None:
+        argv += ["--cwd", cwd]
+    return run(argv, env=env)
 
 
 def test_the_red_phase_writes_the_statement_with_the_base_commit_and_one_subject_row(run, tmp_path):
@@ -332,3 +403,179 @@ def test_the_docstring_names_process_evidence_not_a_quality_predictor():
     assert docstring is not None, "T413: the script carries no module docstring"
     assert "not a quality predictor" in docstring, f"T413: the docstring does not state that the certificate is not a quality predictor\n{docstring}"
     assert "https://dl.acm.org/doi/10.1145/2652524.2652526" in docstring, f"T413: the docstring does not carry the ESEM study URL\n{docstring}"
+
+
+def test_the_green_phase_keeps_the_red_observation_and_the_base_commit_and_fills_the_green_counts(
+    run, tmp_path
+):
+    """certificate CLI T424: the green phase keeps the red observation and the base commit and fills the green counts"""
+    repo = red_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    red_result = certify_red(run, repo, certificate)
+    assert red_result.code == 0, f"T424: certify --phase red did not exit 0\n{red_result}"
+    red_document = json.loads(certificate.read_text(encoding="utf-8"))
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+
+    result = certify_green(run, repo, certificate)
+
+    assert result.code == 0, f"T424: certify --phase green did not exit 0\n{result}"
+    predicate = json.loads(certificate.read_text(encoding="utf-8"))["predicate"]
+    assert predicate["red"] == red_document["predicate"]["red"], (
+        f"T424: the green phase did not keep the red observation\n{predicate['red']!r}"
+    )
+    assert predicate["baseCommit"] == red_document["predicate"]["baseCommit"], (
+        f"T424: the green phase did not keep the base commit\n{predicate['baseCommit']!r}"
+    )
+    assert predicate.get("green") == {
+        "exitCode": 0,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "total": 2,
+    }, f"T424: the green counts are not the table's\n{predicate.get('green')!r}"
+
+
+def test_the_green_exit_code_is_the_command_exit_code(run, tmp_path):
+    """certificate CLI T425: the green exit code is the command's exit code"""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "exit_test.py": EXIT_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST})
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} exit_test.py"
+    red_result = certify_red(run, repo, certificate, command=command)
+    assert red_result.code == 0, f"T425: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+
+    result = certify_green(run, repo, certificate, command=command)
+
+    assert result.code == 0, f"T425: certify --phase green did not exit 0\n{result}"
+    green = json.loads(certificate.read_text(encoding="utf-8"))["predicate"].get("green")
+    assert green == {"exitCode": 3, "passed": 2, "failed": 1, "skipped": 3, "total": 6}, (
+        f"T425: the green exit code is not the command's\n{green!r}"
+    )
+
+
+def test_every_summary_family_of_the_closed_table_yields_its_four_counts(run, tmp_path):
+    """certificate CLI T426: every summary family of the closed table yields its four counts"""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "summary_test.py": SUMMARY_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST})
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} summary_test.py"
+    red_result = certify_red(run, repo, certificate, command=command)
+    assert red_result.code == 0, f"T426: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+
+    for line, (passed, failed, skipped, total) in SUMMARY_CASES:
+        result = certify_green(run, repo, certificate, command=command, env={"SUMMARY_LINE": line})
+
+        assert result.code == 0, f"T426: certify --phase green refused {line!r}\n{result}"
+        green = json.loads(certificate.read_text(encoding="utf-8"))["predicate"].get("green")
+        assert green == {
+            "exitCode": 0,
+            "passed": passed,
+            "failed": failed,
+            "skipped": skipped,
+            "total": total,
+        }, f"T426: the counts of {line!r} are not the table's\n{green!r}"
+
+    live_repo = git_repo(tmp_path / "live", BASE_FILES)
+    write_files(live_repo, {TEST_FILE: RED_TEST})
+    live_certificate = tmp_path / "live.json"
+    live_command = f"{sys.executable} -m pytest -q tests"
+    live_red = certify_red(run, live_repo, live_certificate, command=live_command)
+    assert live_red.code == 0, f"T426: the live red certify did not exit 0\n{live_red}"
+    write_files(live_repo, {TEST_FILE: GREEN_TEST})
+
+    live_result = certify_green(run, live_repo, live_certificate, command=live_command)
+
+    assert live_result.code == 0, f"T426: the live green certify did not exit 0\n{live_result}"
+    live_green = json.loads(live_certificate.read_text(encoding="utf-8"))["predicate"].get(
+        "green"
+    )
+    assert live_green == {"exitCode": 0, "passed": 2, "failed": 0, "skipped": 1, "total": 3}, (
+        f"T426: the live pytest counts are not the table's\n{live_green!r}"
+    )
+
+
+def test_a_summary_carrying_a_token_the_four_counts_cannot_represent_is_refused(run, tmp_path):
+    """certificate CLI T427: a summary carrying a token the four counts cannot represent is refused"""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "summary_test.py": SUMMARY_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST})
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} summary_test.py"
+    red_result = certify_red(run, repo, certificate, command=command)
+    assert red_result.code == 0, f"T427: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    before = certificate.read_bytes()
+
+    for line in REFUSED_SUMMARIES:
+        result = certify_green(run, repo, certificate, command=command, env={"SUMMARY_LINE": line})
+
+        assert result.code == 1, f"T427: certify --phase green did not refuse {line!r}\n{result}"
+        assert certificate.read_bytes() == before, (
+            f"T427: the certificate changed on the refused {line!r}"
+        )
+
+
+def test_an_output_matching_no_summary_row_writes_no_green_observation(run, tmp_path):
+    """certificate CLI T428: an output matching no summary row writes no green observation"""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "summary_test.py": SUMMARY_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST})
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} summary_test.py"
+    red_result = certify_red(run, repo, certificate, command=command)
+    assert red_result.code == 0, f"T428: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    before = certificate.read_bytes()
+
+    result = certify_green(run, repo, certificate, command=command, env={"SUMMARY_LINE": "ok"})
+
+    assert result.code == 1, f"T428: certify --phase green did not refuse the output\n{result}"
+    assert certificate.read_bytes() == before, (
+        "T428: the certificate changed on the refused output"
+    )
+
+
+def test_the_green_phase_exits_2_when_the_certificate_is_missing_or_carries_no_predicate_red(
+    run, tmp_path
+):
+    """certificate CLI T429: the green phase exits 2 when the certificate is missing or carries no predicate.red"""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "summary_test.py": SUMMARY_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST})
+    command = f"{sys.executable} summary_test.py"
+    missing = tmp_path / "missing.json"
+
+    missing_result = certify_green(run, repo, missing, command=command)
+
+    assert missing_result.code == 2, (
+        f"T429: certify --phase green did not exit 2 on a missing certificate\n{missing_result}"
+    )
+    assert not missing.exists(), f"T429: certify --phase green wrote a certificate\n{missing_result}"
+
+    broken = tmp_path / "broken.json"
+    write_files(
+        tmp_path,
+        {
+            "broken.json": json.dumps(
+                {
+                    "_type": "https://in-toto.io/Statement/v1",
+                    "predicate": {"baseCommit": "0" * 40},
+                    "predicateType": "pablo-tdd-certificate/v1",
+                    "subject": [],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        },
+    )
+    before = broken.read_bytes()
+
+    broken_result = certify_green(run, repo, broken, command=command)
+
+    assert broken_result.code == 2, (
+        f"T429: certify --phase green did not exit 2 on a certificate with no predicate.red\n"
+        f"{broken_result}"
+    )
+    assert broken.read_bytes() == before, (
+        "T429: certify --phase green rewrote the certificate carrying no predicate.red"
+    )
