@@ -2370,6 +2370,13 @@ GOAL_KEYS_ORDER_RULE = (
     "or read."
 )
 NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
+NO_ACCEPTANCE_CRITERIA_RULE = "A ticket need not carry acceptance criteria"
+DERIVED_CRITERIA_RULE = "the session derives the `SC-<n>` rows from the ticket"
+SESSION_COMPLETES_RULE = (
+    "completes what the ticket leaves open by its own reconnaissance and by asking "
+    "the user"
+)
+RUN_WRITES_NO_GOAL_RULE = "the run neither writes nor edits the goal document"
 
 
 def goal_section_problems(text):
@@ -2389,6 +2396,10 @@ def goal_section_problems(text):
         ("the authority of the rows of the block", GOAL_ROWS_AUTHORITY_RULE),
         ("the order of the goal keys", GOAL_KEYS_ORDER_RULE),
         ("no tracker or guide required or read", NO_TRACKER_READ_RULE),
+        ("a ticket without acceptance criteria", NO_ACCEPTANCE_CRITERIA_RULE),
+        ("the criteria derived from the ticket", DERIVED_CRITERIA_RULE),
+        ("the session completing what the ticket leaves open", SESSION_COMPLETES_RULE),
+        ("the run neither writing nor editing the goal document", RUN_WRITES_NO_GOAL_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2462,6 +2473,24 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         (
             "no tracker or guide required or read removed",
             text.replace(NO_TRACKER_READ_RULE, "no tracker or guide is required or read"),
+        ),
+        (
+            "the ticket required to carry acceptance criteria",
+            text.replace(NO_ACCEPTANCE_CRITERIA_RULE, "A ticket carries acceptance criteria"),
+        ),
+        (
+            "the criteria derived from the ticket removed",
+            text.replace(
+                DERIVED_CRITERIA_RULE, "the session copies the `SC-<n>` rows from the ticket"
+            ),
+        ),
+        (
+            "the session completing what the ticket leaves open removed",
+            text.replace(SESSION_COMPLETES_RULE, "completes what the ticket leaves open"),
+        ),
+        (
+            "the run writing the goal document",
+            text.replace(RUN_WRITES_NO_GOAL_RULE, "the run writes the goal document"),
         ),
     )
     for label, mutated in mutants:
