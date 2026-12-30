@@ -17,7 +17,7 @@ The transition that opens a step or a direct fix seals that path, and an executo
 
 ### 1. Preconditions
 
-Read the run's authority in [../SKILL.md](../SKILL.md), the goal, the plan the run's coordinator approved and the manifest it composed. The run needs a regular pi session, in which `atelier-master` conducts the run and the session produces the goal with the user, a run branch of its own, the two dependent skills and the three agents installed.
+Read the run's authority in [../SKILL.md](../SKILL.md), the entry ticket the user names, the goal document the session writes from it, the plan the run's coordinator approved and the manifest it composed. The run needs a regular pi session, in which `atelier-master` conducts the run and the session writes the goal document from the entry ticket, a run branch of its own, the two dependent skills and the three agents installed.
 Read [configuration.md](configuration.md) before setting any decision value or account value: `init` freezes the defaults in `<run-dir>/config.json` when the environment names none, and a saved response in `--response-file` needs no account value.
 
 The closed options the planners return are consumed as given: the `O<n>` options a plan carries arrive resolved on their recommendation, the run asks nothing about them, and it seals the plan whole as the bytes it hashed. When `atelier-master` wants another option it returns the goal through `plan-dispatch`, and the new bytes

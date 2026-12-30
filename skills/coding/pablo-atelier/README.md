@@ -19,7 +19,7 @@ open. An agent loads [`SKILL.md`](./SKILL.md); this file is the guide for a pers
 
 ```mermaid
 flowchart LR
-    G([goal.md, produced by the session with the user]) --> I([init])
+    G([goal.md, written by the session from the entry ticket]) --> I([init])
     I --> CV{coverage-decide}
     CV -->|deny| X[fail closed]
     CV -->|allow| B[baseline]

@@ -13,6 +13,7 @@ import sys
 from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_contract import GOAL_ROWS, accepted_commands, command_table_problems
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
+from support.agent_docs import bullet
 from support.paths import ROOT
 
 SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
@@ -2496,6 +2497,87 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
     for label, mutated in mutants:
         assert mutated != text, "T60: the mutant " + label + " changes nothing"
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
+
+
+ENTRY_BULLET = "- The entry contract:"
+ENTRY_SKILL_NEEDLES = ("a ticket the user names", "the session writes `goal.md` from it")
+RETIRED_ENTRY_CLAUSES = (
+    "produces `goal.md` with the user",
+    "produces the goal with the user",
+    "produced by the session with the user",
+)
+
+
+def entry_document_problems(skill_text, sequence_text, guide_text):
+    """One line per entry document that fails to name the ticket as the source of the goal document."""
+    problems = []
+    skill_bullet = bullet(skill_text, ENTRY_BULLET)
+    for needle in ENTRY_SKILL_NEEDLES:
+        if needle not in skill_bullet:
+            problems.append("the SKILL.md entry bullet misses " + repr(needle))
+    sequence = next(
+        (part for part in paragraphs(sequence_text) if "Read the run's authority" in part), ""
+    )
+    for needle in (
+        "the entry ticket the user names",
+        "the session writes the goal document from the entry ticket",
+    ):
+        if needle not in sequence:
+            problems.append("the sequence preconditions miss " + repr(needle))
+    guide = flat(next((line for line in guide_text.split("\n") if "G([" in line), ""))
+    for needle in ("goal.md", "entry ticket"):
+        if needle not in guide:
+            problems.append("the guide flow node misses " + repr(needle))
+    for name, text in (
+        ("SKILL.md", skill_text),
+        ("references/sequence.md", sequence_text),
+        ("README.md", guide_text),
+    ):
+        for retired in RETIRED_ENTRY_CLAUSES:
+            if retired in flat(text):
+                problems.append(name + " still states " + repr(retired))
+    return problems
+
+
+def test_the_entry_documents_name_the_ticket_as_the_source_of_the_goal_document():
+    """atelier artifact T456: the three entry documents name the ticket as the source of the goal document"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    sequence_text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    guide_text = text_of(os.path.join(str(SKILL), "README.md"))
+    problems = entry_document_problems(skill_text, sequence_text, guide_text)
+    assert not problems, "\n".join("T456: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the ticket removed from the entry bullet of the runbook",
+            (
+                skill_text.replace(ENTRY_SKILL_NEEDLES[0], "a note the user names"),
+                sequence_text,
+                guide_text,
+            ),
+        ),
+        (
+            "the entry ticket removed from the sequence preconditions",
+            (
+                skill_text,
+                sequence_text.replace("the entry ticket the user names", "the goal"),
+                guide_text,
+            ),
+        ),
+        (
+            "the entry ticket removed from the flow node of the guide",
+            (
+                skill_text,
+                sequence_text,
+                guide_text.replace(", written by the session from the entry ticket", ""),
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != (skill_text, sequence_text, guide_text), (
+            "T456: the mutant " + label + " changes nothing"
+        )
+        assert entry_document_problems(*mutated), "T456: the check stays green with " + label
 
 
 RETIRED_ACCESSORS = ("sole_repository", "sole_workspace")
