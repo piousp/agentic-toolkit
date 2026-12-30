@@ -15,6 +15,16 @@ def parse_script():
     return ast.parse(path.read_text(encoding="utf-8"))
 
 
+def test_the_parser_registers_exactly_certify_and_verify(run):
+    """certificate CLI T411: the parser registers exactly certify and verify"""
+    result = run([sys.executable, SCRIPT, "--help"])
+
+    assert result.code == 0, f"T411: --help did not exit 0\n{result}"
+    assert "{certify,verify}" in result.out, (
+        f"T411: the usage does not carry exactly certify and verify\n{result}"
+    )
+
+
 def test_the_script_imports_only_the_standard_library():
     """certificate file T412: the script imports only the standard library"""
     roots = set()
