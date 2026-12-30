@@ -12,12 +12,15 @@ machine = script("atelier_machine")
 
 
 def test_rejection_vocabulary_is_closed_and_literal():
-    """atelier kernel T1: realigned literal of the domain vocabulary and its 28 codes"""
-    # The two families as they are specified apart from the module: the 28 domain
+    """atelier kernel T1: realigned literal of the domain vocabulary and its 32 codes"""
+    # The two families as they are specified apart from the module: the 32 domain
     # codes the machine can emit, and the 4 protocol codes.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
         "BASELINE_FAILED",
+        "CERTIFICATE_INVALID",
+        "CERTIFICATE_MISMATCH",
+        "CERTIFICATE_MISSING",
         "CHECK_DISAGREEMENT",
         "CHECK_FAILED",
         "CHECK_TIMEOUT",
@@ -27,6 +30,7 @@ def test_rejection_vocabulary_is_closed_and_literal():
         "DIFF_INVALID",
         "DIFF_OUTSIDE_PATHS",
         "EMPTY_DIFF",
+        "EVIDENCE_INVALID",
         "EVIDENCE_TOO_LARGE",
         "FRAGMENT_REMAINS",
         "GOAL_INVALID",
@@ -62,11 +66,14 @@ def test_rejection_vocabulary_is_closed_and_literal():
 
 def test_the_domain_vocabulary_carries_the_fragment_residue_code():
     """atelier kernel T335: the closed domain vocabulary carries the fragment residue code"""
-    # The 28 domain codes as they are specified apart from the module, with the
+    # The 32 domain codes as they are specified apart from the module, with the
     # fragment residue code between EVIDENCE_TOO_LARGE and GOAL_INVALID.
     domain = (
         "ATTEMPT_BUDGET_EXHAUSTED",
         "BASELINE_FAILED",
+        "CERTIFICATE_INVALID",
+        "CERTIFICATE_MISMATCH",
+        "CERTIFICATE_MISSING",
         "CHECK_DISAGREEMENT",
         "CHECK_FAILED",
         "CHECK_TIMEOUT",
@@ -76,6 +83,7 @@ def test_the_domain_vocabulary_carries_the_fragment_residue_code():
         "DIFF_INVALID",
         "DIFF_OUTSIDE_PATHS",
         "EMPTY_DIFF",
+        "EVIDENCE_INVALID",
         "EVIDENCE_TOO_LARGE",
         "FRAGMENT_REMAINS",
         "GOAL_INVALID",
@@ -103,8 +111,8 @@ def test_the_domain_vocabulary_carries_the_fragment_residue_code():
     )
 
 
-def test_the_kernel_carries_the_twenty_eight_domain_codes_the_machine_can_emit():
-    """atelier kernel T336: the kernel carries the twenty eight domain codes the machine can emit"""
+def test_the_kernel_carries_the_thirty_two_domain_codes_the_machine_can_emit():
+    """atelier kernel T336: the kernel carries the thirty two domain codes the machine can emit"""
     codes = tuple(kernel.DOMAIN_REJECTION_CODES)
     retired = (
         "ATTEMPT_IN_FLIGHT",
@@ -112,7 +120,7 @@ def test_the_kernel_carries_the_twenty_eight_domain_codes_the_machine_can_emit()
         "ESCALATION_EXHAUSTED",
         "RESTART_LIMIT_REACHED",
     )
-    assert len(codes) == 28, "T336: the domain vocabulary has " + str(len(codes)) + " codes"
+    assert len(codes) == 32, "T336: the domain vocabulary has " + str(len(codes)) + " codes"
     still = [code for code in retired if code in codes]
     assert not still, "T336: the domain vocabulary still carries " + repr(still)
     assert "TOOL_ENV_MISSING" in codes, "T336: the domain vocabulary lost TOOL_ENV_MISSING"
