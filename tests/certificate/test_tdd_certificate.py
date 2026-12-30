@@ -6,7 +6,7 @@ import json
 import sys
 
 from support.paths import ROOT
-from support.trees import git_head, git_repo, write_files
+from support.trees import _git, git_head, git_repo, write_files
 
 SCRIPT = "agents/coding/code-implementer/scripts/tdd_certificate.py"
 TEST_FILE = "tests/test_widget.py"
@@ -140,7 +140,9 @@ def paths_repo(tmp_path):
     return repo
 
 
-def certify_red(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None):
+def certify_red(
+    run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None, test_file=TEST_FILE
+):
     """Run `certify --phase red` over the repository at repo and return its result."""
     argv = [
         sys.executable,
@@ -153,7 +155,7 @@ def certify_red(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=No
         "--command",
         f"{sys.executable} fake_test.py" if command is None else command,
         "--test-file",
-        TEST_FILE,
+        test_file,
         "--test-id",
         test_id,
         "--certificate",
@@ -186,6 +188,43 @@ def certify_green(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=
     if cwd is not None:
         argv += ["--cwd", cwd]
     return run(argv, env=env)
+
+
+def verify(run, repo, certificate):
+    """Run `verify` over the certificate at certificate and the repository at repo."""
+    return run(
+        [
+            sys.executable,
+            SCRIPT,
+            "verify",
+            "--certificate",
+            str(certificate),
+            "--repo",
+            str(repo),
+        ]
+    )
+
+
+def completed_certificate(run, tmp_path, *, command=None, cwd=None):
+    """Certify a red repository and its green fix and return the repository and certificate."""
+    repo = red_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} fake_test.py" if command is None else command
+    red_result = certify_red(run, repo, certificate, command=command, cwd=cwd)
+    assert red_result.code == 0, f"the red certify did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    green_result = certify_green(run, repo, certificate, command=command, cwd=cwd)
+    assert green_result.code == 0, f"the green certify did not exit 0\n{green_result}"
+    return repo, certificate
+
+
+def edit_certificate(certificate, change):
+    """Apply change to the certificate document at certificate and write it back."""
+    document = json.loads(certificate.read_text(encoding="utf-8"))
+    change(document)
+    certificate.write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def test_the_red_phase_writes_the_statement_with_the_base_commit_and_one_subject_row(run, tmp_path):
@@ -579,3 +618,227 @@ def test_the_green_phase_exits_2_when_the_certificate_is_missing_or_carries_no_p
     assert broken.read_bytes() == before, (
         "T429: certify --phase green rewrote the certificate carrying no predicate.red"
     )
+
+
+def test_verify_exits_0_when_every_observation_replays(run, tmp_path):
+    """certificate CLI T430: verify exits 0 when every observation replays"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 0, f"T430: verify did not exit 0\n{result}"
+    assert "tdd_certificate: verified" in result.out, (
+        f"T430: verify did not name the verified certificate\n{result}"
+    )
+
+
+def test_verify_leaves_the_repository_at_the_same_commit_and_status_and_removes_the_temporary_tree(
+    run, tmp_path
+):
+    """certificate CLI T431: verify leaves the repository at the same commit and the same status and removes the temporary tree"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    before_head = git_head(repo)
+    before_status = _git(repo, "status", "--porcelain")
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 0, f"T431: verify did not exit 0\n{result}"
+    assert "tdd_certificate: verified" in result.out, (
+        f"T431: verify did not name the verified certificate\n{result}"
+    )
+    assert git_head(repo) == before_head, f"T431: verify moved the commit\n{result}"
+    assert _git(repo, "status", "--porcelain") == before_status, (
+        f"T431: verify changed the working tree status\n{result}"
+    )
+    kept = sorted(
+        entry.name
+        for entry in tmp_path.iterdir()
+        if entry.name.startswith("tdd-certificate-")
+    )
+    assert not kept, f"T431: the temporary tree remains: {kept}"
+
+
+def test_verify_exits_1_when_the_certificate_is_not_a_readable_statement(run, tmp_path):
+    """certificate CLI T438: verify exits 1 when the certificate is not a readable statement"""
+    repo, _ = completed_certificate(run, tmp_path)
+    empty = tmp_path / "empty.json"
+    broken = tmp_path / "broken.json"
+    write_files(tmp_path, {"empty.json": "{}\n", "broken.json": "not json\n"})
+
+    for certificate in (empty, broken):
+        result = verify(run, repo, certificate)
+
+        assert result.code == 1, (
+            f"T438: verify did not exit 1 on {certificate.name}\n{result}"
+        )
+        assert str(certificate) in result.err, (
+            f"T438: stderr does not carry {certificate}\n{result}"
+        )
+
+
+def test_verify_names_the_first_mismatch_when_the_recorded_failing_test_differs(run, tmp_path):
+    """certificate CLI T433: verify names the first mismatch when the recorded failing test differs"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    def change(document):
+        document["predicate"]["red"]["failingTest"] = "tests/test_widget.py::test_other"
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T433: verify did not exit 1\n{result}"
+    assert "failingTest" in result.err, f"T433: stderr does not name failingTest\n{result}"
+
+
+def test_verify_names_the_first_mismatch_when_the_sealed_assertion_digest_differs(run, tmp_path):
+    """certificate CLI T434: verify names the first mismatch when the sealed assertion digest differs"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    def change(document):
+        document["predicate"]["red"]["assertionSha256"] = "0" * 64
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T434: verify did not exit 1\n{result}"
+    assert "assertionSha256" in result.err, (
+        f"T434: stderr does not name assertionSha256\n{result}"
+    )
+
+
+def test_verify_exits_1_when_the_base_commit_is_not_a_commit_of_the_repository(run, tmp_path):
+    """certificate CLI T437: verify exits 1 when the base commit is not a commit of the repository"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    def change(document):
+        document["predicate"]["baseCommit"] = "0" * 40
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T437: verify did not exit 1\n{result}"
+    assert "baseCommit" in result.err, f"T437: stderr does not name baseCommit\n{result}"
+
+
+def test_verify_names_the_first_mismatch_when_a_subject_digest_differs(run, tmp_path):
+    """certificate CLI T436: verify names the first mismatch when a subject digest differs"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    write_files(repo, {"src/widget.py": GREEN_WIDGET + "\n"})
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T436: verify did not exit 1\n{result}"
+    assert "src/widget.py" in result.err, f"T436: stderr does not name the subject\n{result}"
+
+
+def test_verify_names_the_first_mismatch_when_the_recorded_red_exit_code_differs(run, tmp_path):
+    """certificate CLI T432: verify names the first mismatch when the recorded red exit code differs"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    def change(document):
+        document["predicate"]["red"]["exitCode"] = 2
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T432: verify did not exit 1\n{result}"
+    assert "red.exitCode" in result.err, f"T432: stderr does not name red.exitCode\n{result}"
+
+
+def test_verify_names_the_first_mismatch_when_a_green_count_differs(run, tmp_path):
+    """certificate CLI T435: verify names the first mismatch when a green count differs"""
+    repo, certificate = completed_certificate(run, tmp_path)
+
+    def change(document):
+        document["predicate"]["green"]["passed"] += 1
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T435: verify did not exit 1\n{result}"
+    assert "green.passed" in result.err, f"T435: stderr does not name green.passed\n{result}"
+
+
+def test_verify_replays_both_observations_at_the_recorded_cwd(run, tmp_path):
+    """certificate CLI T439: verify replays both observations at the recorded cwd"""
+    repo, certificate = completed_certificate(
+        run, tmp_path, command=f"{sys.executable} ../fake_test.py", cwd="sub"
+    )
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 0, f"T439: verify did not exit 0\n{result}"
+    assert "tdd_certificate: verified" in result.out, (
+        f"T439: verify did not name the verified certificate\n{result}"
+    )
+
+
+def test_a_missing_flag_or_an_unreadable_path_is_an_environment_error(run, tmp_path):
+    """certificate CLI T440: a missing flag or an unreadable path is an environment error"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    red = red_repo(tmp_path / "red")
+    no_repo = run([sys.executable, SCRIPT, "verify", "--certificate", str(certificate)])
+    absent_repo = verify(run, tmp_path / "absent", certificate)
+    missing_test_file = certify_red(
+        run, red, tmp_path / "missing_test_file.json", test_file="tests/missing.py"
+    )
+    blue_phase = run(
+        [
+            sys.executable,
+            SCRIPT,
+            "certify",
+            "--phase",
+            "blue",
+            "--repo",
+            str(red),
+            "--command",
+            f"{sys.executable} fake_test.py",
+            "--test-file",
+            TEST_FILE,
+            "--test-id",
+            TEST_ID,
+            "--certificate",
+            str(tmp_path / "blue.json"),
+        ]
+    )
+    missing_certificate = verify(run, repo, tmp_path / "missing.json")
+    bad_command = certify_red(
+        run, red, tmp_path / "bad_command.json", command="tdd-certificate-not-on-path"
+    )
+
+    for name, result in (
+        ("verify without --repo", no_repo),
+        ("--repo not a directory", absent_repo),
+        ("--test-file missing", missing_test_file),
+        ("--phase blue", blue_phase),
+        ("verify on a missing certificate", missing_certificate),
+        ("a command not on PATH", bad_command),
+    ):
+        assert result.code == 2, f"T440: {name} did not exit 2\n{result}"
+
+
+def test_a_command_that_cannot_be_spawned_keeps_the_temporary_tree(run, tmp_path):
+    """certificate CLI T441: a command that cannot be spawned keeps the temporary tree"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    missing_command = "tdd-certificate-not-on-path"
+
+    def change(document):
+        document["predicate"]["command"] = missing_command
+
+    edit_certificate(certificate, change)
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 2, f"T441: verify did not exit 2\n{result}"
+    assert missing_command in result.err, f"T441: stderr does not carry the command\n{result}"
+    kept = sorted(
+        entry.name
+        for entry in tmp_path.iterdir()
+        if entry.name.startswith("tdd-certificate-")
+    )
+    assert len(kept) == 1, f"T441: the temporary tree is not kept: {kept}"

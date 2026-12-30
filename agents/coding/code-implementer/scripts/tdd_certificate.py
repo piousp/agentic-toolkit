@@ -25,6 +25,7 @@ Usage:
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -41,6 +42,7 @@ from typing import Optional
 PREFIX = "tdd_certificate:"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "pablo-tdd-certificate/v1"
+TEMP_PREFIX = "tdd-certificate-"
 
 
 @dataclass(frozen=True)
@@ -138,14 +140,33 @@ def run_command(command: str, cwd: Path) -> Observation:
     environment["NO_COLOR"] = "1"
     environment["COLUMNS"] = "80"
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    completed = subprocess.run(
-        shlex.split(command),
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
+    try:
+        completed = subprocess.run(
+            shlex.split(command),
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+    except OSError:
+        raise Refusal(2, f"the command cannot be run: {command}") from None
     return Observation(completed.returncode, completed.stdout + completed.stderr)
+
+
+def repository_root(path: str) -> Path:
+    """Return the resolved git repository at path, refusing a path that is not one."""
+    repo = Path(path)
+    if not repo.is_dir():
+        raise Refusal(2, f"not a directory: {path}")
+    if git(repo, "rev-parse", "--git-dir").exit_code != 0:
+        raise Refusal(2, f"not a git repository: {path}")
+    return repo.resolve()
+
+
+def require_test_file(repo: Path, test_file: str) -> None:
+    """Refuse a test file that is not a file of the tree at repo."""
+    if not (repo / test_file).is_file():
+        raise Refusal(2, f"no such file: {test_file}")
 
 
 def rooted(text: str, root: Path) -> str:
@@ -272,6 +293,16 @@ def counts_of(output: str) -> Optional[Counts]:
     return None
 
 
+def green_counts(output: str) -> Counts:
+    """Return the four counts of the summary line in output, refusing a summary none matches."""
+    counts = counts_of(output)
+    if counts is None:
+        raise Refusal(
+            1, "no green: the output matches no summary pattern (pytest, JUnit, Gradle, Jest)"
+        )
+    return counts
+
+
 def write_certificate(path: Path, document: dict[str, object]) -> None:
     """Write document to path as sorted-key JSON with one trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def certify_red(args: argparse.Namespace) -> int:
     """Seal the red observation of the command and the subject rows into the certificate."""
-    repo = Path(args.repo).resolve()
+    repo = repository_root(args.repo)
+    require_test_file(repo, args.test_file)
     cwd = (repo / args.cwd).resolve()
     observation = run_command(args.command, cwd)
     if observation.exit_code == 0:
@@ -344,14 +376,18 @@ def certify_red(args: argparse.Namespace) -> int:
     return 0
 
 
+def _text_of(path: Path) -> str:
+    """Return the text at path, refusing a path that cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        raise Refusal(2, f"no such file: {path}") from None
+
+
 def read_certificate(path: Path) -> dict[str, object]:
     """Read the certificate at path and return its document, refusing what cannot be read."""
     try:
-        payload = path.read_text(encoding="utf-8")
-    except OSError:
-        raise Refusal(2, f"no such file: {path}") from None
-    try:
-        document = json.loads(payload)
+        document = json.loads(_text_of(path))
     except ValueError:
         raise Refusal(2, f"not a certificate: {path}") from None
     if not isinstance(document, dict):
@@ -359,9 +395,61 @@ def read_certificate(path: Path) -> dict[str, object]:
     return document
 
 
+def statement_problem(document: dict[str, object]) -> Optional[str]:
+    """Return the reason document is not a statement, or none when its shape holds."""
+    if document.get("_type") != STATEMENT_TYPE:
+        return f"_type is not {STATEMENT_TYPE}"
+    if document.get("predicateType") != PREDICATE_TYPE:
+        return f"predicateType is not {PREDICATE_TYPE}"
+    predicate = document.get("predicate")
+    if not isinstance(predicate, dict):
+        return "predicate is not an object"
+    for key in ("baseCommit", "command", "cwd", "testFile", "testId", "red", "green"):
+        if key not in predicate:
+            return f"predicate.{key} is missing"
+    red = predicate["red"]
+    if not isinstance(red, dict):
+        return "predicate.red is not an object"
+    for key in ("assertion", "assertionSha256", "exitCode", "failingTest"):
+        if key not in red:
+            return f"predicate.red.{key} is missing"
+    green = predicate["green"]
+    if not isinstance(green, dict):
+        return "predicate.green is not an object"
+    for key in ("exitCode", "passed", "failed", "skipped", "total"):
+        if key not in green:
+            return f"predicate.green.{key} is missing"
+    subject = document.get("subject")
+    if not isinstance(subject, list):
+        return "subject is not a list"
+    for row in subject:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("name"), str)
+            or not isinstance(row.get("digest"), dict)
+            or not isinstance(row["digest"].get("sha256"), str)
+        ):
+            return "a subject row carries no name and sha256 digest"
+    return None
+
+
+def read_statement(path: Path) -> dict[str, object]:
+    """Read the certificate at path as a statement, refusing bytes that are not one."""
+    try:
+        document = json.loads(_text_of(path))
+    except ValueError:
+        raise Refusal(1, f"not a statement: {path}: not JSON") from None
+    if not isinstance(document, dict):
+        raise Refusal(1, f"not a statement: {path}: not an object")
+    problem = statement_problem(document)
+    if problem is not None:
+        raise Refusal(1, f"not a statement: {path}: {problem}")
+    return document
+
+
 def certify_green(args: argparse.Namespace) -> int:
     """Keep the red observation and the base commit and fill the green counts into the certificate."""
-    repo = Path(args.repo).resolve()
+    repo = repository_root(args.repo)
     certificate = Path(args.certificate)
     document = read_certificate(certificate)
     predicate = document.get("predicate")
@@ -382,12 +470,9 @@ def certify_green(args: argparse.Namespace) -> int:
             raise Refusal(
                 2, f"{flag} disagrees with the certificate: {value} against {recorded}"
             )
+    require_test_file(repo, args.test_file)
     observation = run_command(args.command, cwd)
-    counts = counts_of(observation.output)
-    if counts is None:
-        raise Refusal(
-            1, "no green: the output matches no summary pattern (pytest, JUnit, Gradle, Jest)"
-        )
+    counts = green_counts(observation.output)
     predicate["green"] = {
         "exitCode": observation.exit_code,
         "passed": counts.passed,
@@ -404,16 +489,127 @@ def certify_green(args: argparse.Namespace) -> int:
 PHASE_HANDLERS = {"red": certify_red, "green": certify_green}
 
 
+def certify(args: argparse.Namespace) -> int:
+    """Dispatch certify to the handler of its phase."""
+    return PHASE_HANDLERS[args.phase](args)
+
+
+def mismatch(field: str, recorded: object, observed: object) -> Refusal:
+    """Return the exit-1 refusal naming the first recorded value that differs."""
+    return Refusal(1, f"mismatch: {field}: recorded {recorded}, observed {observed}")
+
+
+def _tree_snapshot(repo: Path) -> tuple[str, str]:
+    """Return the HEAD commit and the porcelain status of the tree at repo."""
+    return (
+        git(repo, "rev-parse", "HEAD").output.strip(),
+        git(repo, "status", "--porcelain").output,
+    )
+
+
+def _changed_names(before: tuple[str, str], after: tuple[str, str]) -> tuple[str, ...]:
+    """Return the paths, and HEAD when it moved, that differ between two snapshots."""
+    names = {
+        line[3:]
+        for line in set(after[1].splitlines()) ^ set(before[1].splitlines())
+        if len(line) > 3
+    }
+    if before[0] != after[0]:
+        names.add("HEAD")
+    return tuple(sorted(names))
+
+
+def verify(args: argparse.Namespace) -> int:
+    """Replay the certificate against repo and return the status of the first mismatch."""
+    repo = repository_root(args.repo)
+    certificate = Path(args.certificate)
+    document = read_statement(certificate)
+    predicate = document["predicate"]
+    red = predicate["red"]
+    green = predicate["green"]
+    if red["failingTest"] != predicate["testId"]:
+        raise mismatch("failingTest", red["failingTest"], predicate["testId"])
+    sealed = hashlib.sha256(red["assertion"].encode("utf-8")).hexdigest()
+    if red["assertionSha256"] != sealed:
+        raise mismatch("assertionSha256", red["assertionSha256"], sealed)
+    base_commit = predicate["baseCommit"]
+    if git(repo, "cat-file", "-e", f"{base_commit}^{{commit}}").exit_code != 0:
+        raise mismatch("baseCommit", base_commit, "not a commit of the repository")
+    for row in document["subject"]:
+        path = repo / row["name"]
+        observed = (
+            hashlib.sha256(path.read_bytes()).hexdigest()
+            if path.is_file()
+            else "no such file"
+        )
+        if observed != row["digest"]["sha256"]:
+            raise mismatch(f"subject {row['name']}", row["digest"]["sha256"], observed)
+    snapshot = _tree_snapshot(repo)
+    temp = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
+    keep = False
+    try:
+        archive = subprocess.run(
+            ["git", "-C", str(repo), "archive", "--format=tar", base_commit],
+            capture_output=True,
+        )
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(temp, filter="data")
+        target = temp / predicate["testFile"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repo / predicate["testFile"], target)
+        replayed_red = run_command(predicate["command"], temp / predicate["cwd"])
+        if replayed_red.exit_code != red["exitCode"]:
+            raise mismatch("red.exitCode", red["exitCode"], replayed_red.exit_code)
+        replayed_assertion = assertion_of(replayed_red, predicate["testId"], temp)
+        replayed_digest = (
+            hashlib.sha256(replayed_assertion.encode("utf-8")).hexdigest()
+            if replayed_assertion is not None
+            else "no assertion"
+        )
+        if replayed_digest != red["assertionSha256"]:
+            raise mismatch("assertionSha256", red["assertionSha256"], replayed_digest)
+        replayed_green = run_command(predicate["command"], repo / predicate["cwd"])
+        if replayed_green.exit_code != green["exitCode"]:
+            raise mismatch("green.exitCode", green["exitCode"], replayed_green.exit_code)
+        replayed_counts = green_counts(replayed_green.output)
+        for field, recorded, observed in (
+            ("passed", green["passed"], replayed_counts.passed),
+            ("failed", green["failed"], replayed_counts.failed),
+            ("skipped", green["skipped"], replayed_counts.skipped),
+            ("total", green["total"], replayed_counts.total),
+        ):
+            if recorded != observed:
+                raise mismatch(f"green.{field}", recorded, observed)
+        after = _tree_snapshot(repo)
+        if after != snapshot:
+            raise mismatch(
+                "working tree " + ", ".join(_changed_names(snapshot, after)),
+                snapshot[1].strip() or "clean",
+                after[1].strip() or "clean",
+            )
+        print(f"{PREFIX} verified {certificate}")
+        return 0
+    except Refusal as refusal:
+        if refusal.code == 2:
+            keep = True
+            print(f"{PREFIX} the temporary tree is kept: {temp}", file=sys.stderr)
+        raise
+    finally:
+        if not keep:
+            shutil.rmtree(temp)
+
+
+COMMANDS = {"certify": certify, "verify": verify}
+
+
 def main(argv: list[str]) -> int:
     """Parse the command line and return the status of the subcommand it names."""
     args = build_parser().parse_args(argv)
     try:
-        if args.subcommand == "certify":
-            return PHASE_HANDLERS[args.phase](args)
+        return COMMANDS[args.subcommand](args)
     except Refusal as refusal:
         print(f"{PREFIX} {refusal}", file=sys.stderr)
         return refusal.code
-    return 0
 
 
 if __name__ == "__main__":
