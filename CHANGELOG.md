@@ -32,6 +32,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Removed
 
 - `tests/checks/test_atelier_backlog.py`, `tests/checks/test_atelier_parallel_contract.py`, `tests/atelier/test_artifact.py`: the roadmap-pinning cases T30 and T38 and the multi-repository roadmap document leave the suite, so no test reads a roadmap document.
+- `docs/roadmap.md`, `docs/roadmap/`, `README.md`, `docs/tickets.md`: the repository roadmap and its atelier theme documents leave the tree once their valid items live as GitHub issues, and the two documents that linked them point to `docs/tickets.md`.
 
 ### Fixed
 

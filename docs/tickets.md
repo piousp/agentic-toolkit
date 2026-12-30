@@ -2,7 +2,7 @@
 
 How work in this repository becomes a GitHub issue: what earns a ticket, the shape every ticket has, how it is
 validated before it is written, and how the batch is filed without duplicating what GitHub already holds. Read
-[`AGENTS.md`](../AGENTS.md), [`docs/conventions.md`](conventions.md) and [`docs/roadmap.md`](roadmap.md) first: a
+[`AGENTS.md`](../AGENTS.md) and [`docs/conventions.md`](conventions.md) first: a
 ticket describes work under those rules and never relaxes them.
 
 ## What a ticket is

@@ -78,7 +78,7 @@ the harness prompt and its settings are in
 ## Contributing
 
 Read [`docs/conventions.md`](docs/conventions.md) before adding an artifact, and
-[`docs/roadmap.md`](docs/roadmap.md) before proposing one.
+[`docs/tickets.md`](docs/tickets.md) before proposing one.
 
 ## License
 
