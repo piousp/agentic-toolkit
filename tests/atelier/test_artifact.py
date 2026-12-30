@@ -2355,6 +2355,10 @@ GOAL_EFFECTIVE_CHECK_RULE = "each declared repository resolves one effective che
 GOAL_MISSING_CHECK_RULE = "is `GOAL_INVALID` naming the repository"
 PLANNER_DISPATCH_CHECKS = "checks: <repo> <argv> (cwd ., timeoutMs N)"
 STEP_CHECK_RULE = "`check` equal to the effective check of the step's repository"
+ENTRY_TICKET_RULE = "The entry of a run is a ticket the user names"
+ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
+ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
+ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
 
 
 def goal_section_problems(text):
@@ -2366,6 +2370,10 @@ def goal_section_problems(text):
         ("the refusal of a declared repository without a check", GOAL_MISSING_CHECK_RULE),
         ("the checks line of the planner dispatch", PLANNER_DISPATCH_CHECKS),
         ("the ticket of the check of its repository", STEP_CHECK_RULE),
+        ("the ticket as the entry of a run", ENTRY_TICKET_RULE),
+        ("the text from any tracker or a note", ENTRY_ANY_TEXT_RULE),
+        ("the atelier reading no ticket and no tracker", ENTRY_NO_TRACKER_RULE),
+        ("the ticket outside the artifacts of the run", ENTRY_NOT_ARTIFACT_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2402,6 +2410,22 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         (
             "the step ticket given the universal check",
             text.replace(STEP_CHECK_RULE, "`check` equal to the goal `check`"),
+        ),
+        (
+            "the entry of a run no longer a ticket the user names",
+            text.replace(ENTRY_TICKET_RULE, "The entry of a run is a note the user names"),
+        ),
+        (
+            "the text from any tracker or a note removed",
+            text.replace(ENTRY_ANY_TEXT_RULE, "any text from a tracker"),
+        ),
+        (
+            "the atelier reading no ticket and no tracker removed",
+            text.replace(ENTRY_NO_TRACKER_RULE, "the atelier reads no ticket"),
+        ),
+        (
+            "the ticket made an artifact of the run",
+            text.replace(ENTRY_NOT_ARTIFACT_RULE, "the ticket is an artifact of the run"),
         ),
     )
     for label, mutated in mutants:
