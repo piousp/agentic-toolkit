@@ -1,9 +1,10 @@
 # pablo-atelier
 
-The runbook and the five scripts of one atelier run, from the goal document a person wrote to the draft
-pull request that closes it. The coordinator agent `atelier-master` drives a run: it reads the state,
-runs the scripts, dispatches the agents of each stage and settles the questions its decision seat leaves
-open. An agent loads [`SKILL.md`](./SKILL.md); this file is the guide for a person.
+The runbook and the five scripts of one atelier run, from the entry ticket a person names to the goal
+document the session writes from it to the draft pull request that closes it. The coordinator agent
+`atelier-master` drives a run: it reads the state, runs the scripts, dispatches the agents of each stage
+and settles the questions its decision seat leaves open. An agent loads [`SKILL.md`](./SKILL.md); this
+file is the guide for a person.
 
 ## Documents
 

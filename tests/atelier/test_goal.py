@@ -1709,3 +1709,34 @@ def test_the_planner_dispatch_over_the_derived_goal_document_exits_zero(run, tmp
     ):
         line = "- " + identifier + ": " + observation
         assert line in task, "T454: the task drops the criterion line " + repr(line)
+
+
+def guide_opening_problems(opening):
+    """One line per way the guide's opening paragraph misses the entry contract."""
+    problems = []
+    for needle in (
+        "the entry ticket a person names",
+        "the goal document the session writes from it",
+    ):
+        if needle not in opening:
+            problems.append("the guide opening misses " + repr(needle))
+    if "a person wrote" in opening:
+        problems.append("the guide opening still states 'a person wrote'")
+    return problems
+
+
+def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_session_writes():
+    """atelier goal T458: the guide opens on the entry ticket a person names and the goal document the session writes from it"""
+    guide = (SCRIPTS.parent / "README.md").read_text(encoding="utf-8")
+    paragraph = next(
+        (part for part in guide.split("\n\n") if part.strip().startswith("The runbook")), ""
+    )
+    opening = " ".join(paragraph.split())
+    problems = guide_opening_problems(opening)
+    assert not problems, "\n".join("T458: " + problem for problem in problems)
+
+    mutated = opening.replace(
+        "the goal document the session writes from it", "the goal document a person wrote"
+    )
+    assert mutated != opening, "T458: the mutant changes nothing"
+    assert guide_opening_problems(mutated), "T458: the check stays green with a person as author"

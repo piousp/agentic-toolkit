@@ -2361,7 +2361,7 @@ ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
 ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
 ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
 GOAL_DOCUMENT_RULE = (
-    "the goal document the session writes from it to `<session-dir>/goal.md`, "
+    "the goal document the session writes from it to `<artifacts-dir>/goal.md`, "
     "the one format `parse_goal` reads"
 )
 GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
