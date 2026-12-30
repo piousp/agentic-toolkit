@@ -71,7 +71,29 @@ def green_repo(tmp_path):
     return repo
 
 
-def certify_red(run, repo, certificate, *, command=None, cwd=None):
+def paths_repo(tmp_path):
+    """Build a failing red repository whose untracked paths and modified test file are its subjects."""
+    repo = git_repo(
+        tmp_path / "repo",
+        {
+            ".gitignore": "ignored/\n",
+            "fake_test.py": FAKE_TEST,
+            TEST_FILE: "def test_widget():\n    assert 1 == 1\n",
+        },
+    )
+    write_files(
+        repo,
+        {
+            TEST_FILE: RED_TEST,
+            "src/widget.py": BASE_FILES["src/widget.py"],
+            "notes/todo.txt": "todo\n",
+            "ignored/notes.txt": "ignored\n",
+        },
+    )
+    return repo
+
+
+def certify_red(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None):
     """Run `certify --phase red` over the repository at repo and return its result."""
     argv = [
         sys.executable,
@@ -86,7 +108,7 @@ def certify_red(run, repo, certificate, *, command=None, cwd=None):
         "--test-file",
         TEST_FILE,
         "--test-id",
-        TEST_ID,
+        test_id,
         "--certificate",
         str(certificate),
     ]
@@ -169,7 +191,7 @@ def test_cwd_runs_the_command_in_that_directory(run, tmp_path):
 
 def test_the_subject_rows_name_every_modified_and_untracked_path_once_sorted_and_no_ignored_path(run, tmp_path):
     """certificate CLI T421: the subject rows name every modified and untracked path once, sorted, and no ignored path"""
-    repo = green_repo(tmp_path)
+    repo = paths_repo(tmp_path)
     certificate = tmp_path / "certificate.json"
 
     result = certify_red(run, repo, certificate)
@@ -185,7 +207,7 @@ def test_the_subject_rows_name_every_modified_and_untracked_path_once_sorted_and
 
 def test_each_subject_digest_is_the_sha256_of_the_path_bytes(run, tmp_path):
     """certificate CLI T422: each subject digest is the SHA-256 of the path's bytes"""
-    repo = green_repo(tmp_path)
+    repo = paths_repo(tmp_path)
     write_files(repo, {"notes/empty.txt": ""})
     certificate = tmp_path / "certificate.json"
 
@@ -238,6 +260,45 @@ def test_two_red_runs_over_the_same_tree_write_byte_identical_certificates(run, 
         "exitCode",
         "failingTest",
     ], f"T423: the red keys are not the sorted ones: {list(document['predicate']['red'])}"
+
+
+def test_the_red_phase_refuses_a_command_that_exits_0(run, tmp_path):
+    """certificate CLI T418: the red phase refuses a command that exits 0"""
+    repo = red_repo(tmp_path)
+    write_files(repo, {"passing.py": 'print("FAILED ./tests/test_widget.py::test_widget")\n'})
+    certificate = tmp_path / "certificate.json"
+
+    result = certify_red(run, repo, certificate, command=f"{sys.executable} passing.py")
+
+    assert result.code == 1, f"T418: certify --phase red did not exit 1\n{result}"
+    assert not certificate.exists(), f"T418: certify --phase red wrote a certificate\n{result}"
+    assert "exited 0" in result.err, f"T418: stderr does not name the exit code\n{result}"
+
+
+def test_the_red_phase_refuses_an_output_that_names_no_test_id(run, tmp_path):
+    """certificate CLI T419: the red phase refuses an output that names no test id"""
+    repo = red_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    other = "tests/test_widget.py::test_other"
+
+    result = certify_red(run, repo, certificate, test_id=other)
+
+    assert result.code == 1, f"T419: certify --phase red did not exit 1\n{result}"
+    assert not certificate.exists(), f"T419: certify --phase red wrote a certificate\n{result}"
+    assert other in result.err, f"T419: stderr does not name the test id\n{result}"
+
+
+def test_the_red_phase_refuses_a_tree_changed_outside_the_test_file(run, tmp_path):
+    """certificate CLI T420: the red phase refuses a tree changed outside the test file"""
+    repo = red_repo(tmp_path)
+    write_files(repo, {"src/widget.py": "def total(items):\n    return len(items) + 1\n"})
+    certificate = tmp_path / "certificate.json"
+
+    result = certify_red(run, repo, certificate)
+
+    assert result.code == 1, f"T420: certify --phase red did not exit 1\n{result}"
+    assert not certificate.exists(), f"T420: certify --phase red wrote a certificate\n{result}"
+    assert "src/widget.py" in result.err, f"T420: stderr does not name the changed path\n{result}"
 
 
 def test_the_parser_registers_exactly_certify_and_verify(run):

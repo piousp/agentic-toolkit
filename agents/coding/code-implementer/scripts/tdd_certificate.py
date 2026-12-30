@@ -43,6 +43,14 @@ STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "pablo-tdd-certificate/v1"
 
 
+class Refusal(Exception):
+    """One refusal of the certificate: the exit code it returns and the fact it names."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 @dataclass(frozen=True)
 class Observation:
     """One run of a command or of git: its exit code and its combined output."""
@@ -97,6 +105,12 @@ def assertion_of(observation: Observation, test_id: str, root: Path) -> Optional
             block.append(following)
         return rooted("\n".join(block), root)
     return None
+
+
+def changed_paths(repo: Path, test_file: str) -> tuple[str, ...]:
+    """Return the tracked paths that differ from HEAD in repo, the test file excluded."""
+    names = git(repo, "diff", "--name-only", "HEAD").output.splitlines()
+    return tuple(name for name in names if name and name != test_file)
 
 
 def subject_rows(repo: Path, test_file: str, certificate: Path) -> tuple[dict[str, object], ...]:
@@ -168,7 +182,16 @@ def certify_red(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     cwd = (repo / args.cwd).resolve()
     observation = run_command(args.command, cwd)
-    assertion = assertion_of(observation, args.test_id, repo) or ""
+    if observation.exit_code == 0:
+        raise Refusal(1, f"no red: the command exited 0: {args.command}")
+    assertion = assertion_of(observation, args.test_id, repo)
+    if assertion is None:
+        raise Refusal(1, f"no red: the output names no {args.test_id}")
+    other = changed_paths(repo, args.test_file)
+    if other:
+        raise Refusal(
+            1, f"no red: paths other than the test file differ from HEAD: {', '.join(other)}"
+        )
     certificate = Path(args.certificate)
     document = {
         "_type": STATEMENT_TYPE,
@@ -196,8 +219,12 @@ def certify_red(args: argparse.Namespace) -> int:
 def main(argv: list[str]) -> int:
     """Parse the command line and return the status of the subcommand it names."""
     args = build_parser().parse_args(argv)
-    if args.subcommand == "certify" and args.phase == "red":
-        return certify_red(args)
+    try:
+        if args.subcommand == "certify" and args.phase == "red":
+            return certify_red(args)
+    except Refusal as refusal:
+        print(f"{PREFIX} {refusal}", file=sys.stderr)
+        return refusal.code
     return 0
 
 
