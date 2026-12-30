@@ -6,8 +6,8 @@ commit, the sorted subject rows and the assertion block rooted at the
 repository with its SHA-256. `certify --phase green` keeps the red observation
 and the base commit, recomputes the subject rows and fills the green counts
 from the closed summary table of the four runner families. `verify` rebuilds
-the base tree in a temporary directory and replays the red and the green
-observations and every subject digest.
+the base tree in a temporary directory, stages the red subject rows into it
+and replays the red and the green observations and every subject digest.
 
 The limit: the certificate is process evidence and not a quality predictor. It
 computes no score, carries no timestamp and no host, and signs nothing; the
@@ -37,12 +37,37 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, NotRequired, Optional, TypedDict
+from typing import Mapping, NotRequired, Optional, Sequence, TypedDict
 
 PREFIX = "tdd_certificate:"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "pablo-tdd-certificate/v1"
 TEMP_PREFIX = "tdd-certificate-"
+KINDS: tuple[str, ...] = (
+    "an object",
+    "a string",
+    "an integer",
+    "a path inside the repository",
+)
+STATEMENT_FIELDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("predicate",), "an object"),
+    (("predicate", "baseCommit"), "a string"),
+    (("predicate", "command"), "a string"),
+    (("predicate", "cwd"), "a path inside the repository"),
+    (("predicate", "testFile"), "a path inside the repository"),
+    (("predicate", "testId"), "a string"),
+    (("predicate", "red"), "an object"),
+    (("predicate", "red", "assertion"), "a string"),
+    (("predicate", "red", "assertionSha256"), "a string"),
+    (("predicate", "red", "exitCode"), "an integer"),
+    (("predicate", "red", "failingTest"), "a string"),
+    (("predicate", "green"), "an object"),
+    (("predicate", "green", "exitCode"), "an integer"),
+    (("predicate", "green", "passed"), "an integer"),
+    (("predicate", "green", "failed"), "an integer"),
+    (("predicate", "green", "skipped"), "an integer"),
+    (("predicate", "green", "total"), "an integer"),
+)
 
 
 class Digest(TypedDict):
@@ -59,6 +84,7 @@ class RedEvidence(TypedDict):
     assertionSha256: str
     exitCode: int
     failingTest: str
+    subject: list[SubjectRow]
 
 
 class GreenEvidence(TypedDict):
@@ -194,13 +220,26 @@ def run_command(command: str, cwd: Path, environment: Mapping[str, str]) -> Obse
 
 
 def repository_root(path: str) -> Path:
-    """Return the resolved git repository at path, refusing a path that is not one."""
+    """Return the resolved repository at path, refusing a path that is not the root of one."""
     repo = Path(path)
     if not repo.is_dir():
         raise Refusal(2, f"not a directory: {path}")
-    if git(repo, "rev-parse", "--git-dir").exit_code != 0:
+    toplevel = git(repo, "rev-parse", "--show-toplevel")
+    if toplevel.exit_code != 0:
         raise Refusal(2, f"not a git repository: {path}")
-    return repo.resolve()
+    resolved = repo.resolve()
+    root = Path(toplevel.output.strip()).resolve()
+    if resolved != root:
+        raise Refusal(2, f"not the repository root: {path}: the root is {root}")
+    return resolved
+
+
+def relative_path(repo: Path, text: str) -> str:
+    """Return text as its resolved POSIX path relative to repo, refusing a path outside it."""
+    try:
+        return (repo / text).resolve().relative_to(repo).as_posix()
+    except ValueError:
+        raise Refusal(2, f"outside the repository: {text}") from None
 
 
 def require_test_file(repo: Path, test_file: str) -> None:
@@ -379,37 +418,40 @@ def build_parser() -> argparse.ArgumentParser:
 def certify_red(args: argparse.Namespace) -> int:
     """Seal the red observation of the command and the subject rows into the certificate."""
     repo = repository_root(args.repo)
-    require_test_file(repo, args.test_file)
-    cwd = (repo / args.cwd).resolve()
-    observation = run_command(args.command, cwd, os.environ)
+    test_file = relative_path(repo, args.test_file)
+    require_test_file(repo, test_file)
+    relative_cwd = relative_path(repo, args.cwd)
+    observation = run_command(args.command, repo / relative_cwd, os.environ)
     if observation.exit_code == 0:
         raise Refusal(1, f"no red: the command exited 0: {args.command}")
     assertion = assertion_of(observation, args.test_id, repo)
     if assertion is None:
         raise Refusal(1, f"no red: the output names no {args.test_id}")
-    other = changed_paths(repo, args.test_file)
+    other = changed_paths(repo, test_file)
     if other:
         raise Refusal(
             1, f"no red: paths other than the test file differ from HEAD: {', '.join(other)}"
         )
     certificate = Path(args.certificate)
+    subjects = list(subject_rows(repo, test_file, certificate))
     document = {
         "_type": STATEMENT_TYPE,
         "predicate": {
             "baseCommit": git(repo, "rev-parse", "HEAD").output.strip(),
             "command": args.command,
-            "cwd": cwd.relative_to(repo).as_posix(),
+            "cwd": relative_cwd,
             "red": {
                 "assertion": assertion,
                 "assertionSha256": hashlib.sha256(assertion.encode("utf-8")).hexdigest(),
                 "exitCode": observation.exit_code,
                 "failingTest": args.test_id,
+                "subject": subjects,
             },
-            "testFile": args.test_file,
+            "testFile": test_file,
             "testId": args.test_id,
         },
         "predicateType": PREDICATE_TYPE,
-        "subject": list(subject_rows(repo, args.test_file, certificate)),
+        "subject": subjects,
     }
     write_certificate(certificate, document)
     print(f"{PREFIX} certified red {certificate}")
@@ -440,42 +482,66 @@ def read_certificate(path: Path) -> Statement:
     return _json_object(path, 2, "certificate")
 
 
-def statement_problem(document: Mapping[str, object]) -> Optional[str]:
-    """Return the reason document is not a statement, or none when its shape holds."""
-    if document.get("_type") != STATEMENT_TYPE:
-        return f"_type is not {STATEMENT_TYPE}"
-    if document.get("predicateType") != PREDICATE_TYPE:
-        return f"predicateType is not {PREDICATE_TYPE}"
-    predicate = document.get("predicate")
-    if not isinstance(predicate, dict):
-        return "predicate is not an object"
-    for key in ("baseCommit", "command", "cwd", "testFile", "testId", "red", "green"):
-        if key not in predicate:
-            return f"predicate.{key} is missing"
-    red = predicate["red"]
-    if not isinstance(red, dict):
-        return "predicate.red is not an object"
-    for key in ("assertion", "assertionSha256", "exitCode", "failingTest"):
-        if key not in red:
-            return f"predicate.red.{key} is missing"
-    green = predicate["green"]
-    if not isinstance(green, dict):
-        return "predicate.green is not an object"
-    for key in ("exitCode", "passed", "failed", "skipped", "total"):
-        if key not in green:
-            return f"predicate.green.{key} is missing"
-    subject = document.get("subject")
-    if not isinstance(subject, list):
-        return "subject is not a list"
-    for row in subject:
+def _repo_relative(text: str) -> bool:
+    """Return whether text is a non-empty relative path that climbs nowhere."""
+    if not text or Path(text).is_absolute():
+        return False
+    return ".." not in Path(text).parts
+
+
+def _has_kind(value: object, kind: str) -> bool:
+    """Return whether value carries the JSON kind one of the four KINDS names."""
+    object_kind, string_kind, integer_kind, path_kind = KINDS
+    if kind == object_kind:
+        return isinstance(value, dict)
+    if kind == string_kind:
+        return isinstance(value, str)
+    if kind == integer_kind:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == path_kind:
+        return isinstance(value, str) and _repo_relative(value)
+    return False
+
+
+def _subjects_problem(rows: object, label: str) -> Optional[str]:
+    """Return the reason rows is not a list of subject rows, or none when every row holds."""
+    if not isinstance(rows, list):
+        return f"{label} is not a list"
+    for row in rows:
         if (
             not isinstance(row, dict)
             or not isinstance(row.get("name"), str)
             or not isinstance(row.get("digest"), dict)
             or not isinstance(row["digest"].get("sha256"), str)
         ):
-            return "a subject row carries no name and sha256 digest"
+            return f"a {label} row carries no name and sha256 digest"
+        if not _repo_relative(row["name"]):
+            return f"{label} row {row['name']} is not a path inside the repository"
     return None
+
+
+def statement_problem(document: Mapping[str, object]) -> Optional[str]:
+    """Return the reason document is not a statement, or none when its shape holds."""
+    if document.get("_type") != STATEMENT_TYPE:
+        return f"_type is not {STATEMENT_TYPE}"
+    if document.get("predicateType") != PREDICATE_TYPE:
+        return f"predicateType is not {PREDICATE_TYPE}"
+    for keys, kind in STATEMENT_FIELDS:
+        holder = document
+        for key in keys[:-1]:
+            holder = holder[key]
+        leaf = keys[-1]
+        if leaf not in holder:
+            return f"{'.'.join(keys)} is missing"
+        if not _has_kind(holder[leaf], kind):
+            return f"{'.'.join(keys)} is not {kind}"
+    problem = _subjects_problem(document.get("subject"), "subject")
+    if problem is not None:
+        return problem
+    red = document["predicate"]["red"]
+    if "subject" not in red:
+        return "predicate.red.subject is missing"
+    return _subjects_problem(red["subject"], "predicate.red.subject")
 
 
 def read_statement(path: Path) -> Statement:
@@ -495,22 +561,20 @@ def certify_green(args: argparse.Namespace) -> int:
     predicate = document.get("predicate")
     if not isinstance(predicate, dict) or not isinstance(predicate.get("red"), dict):
         raise Refusal(2, f"not a certificate: {certificate}: predicate.red is missing")
-    try:
-        cwd = (repo / args.cwd).resolve()
-        relative_cwd = cwd.relative_to(repo).as_posix()
-    except ValueError:
-        raise Refusal(2, f"outside the repository: {args.cwd}") from None
+    relative_cwd = relative_path(repo, args.cwd)
+    test_file = relative_path(repo, args.test_file)
+    cwd = repo / relative_cwd
     for flag, value, recorded in (
         ("--command", args.command, predicate.get("command")),
         ("--cwd", relative_cwd, predicate.get("cwd")),
-        ("--test-file", args.test_file, predicate.get("testFile")),
+        ("--test-file", test_file, predicate.get("testFile")),
         ("--test-id", args.test_id, predicate.get("testId")),
     ):
         if value != recorded:
             raise Refusal(
                 2, f"{flag} disagrees with the certificate: {value} against {recorded}"
             )
-    require_test_file(repo, args.test_file)
+    require_test_file(repo, test_file)
     observation = run_command(args.command, cwd, os.environ)
     counts = green_counts(observation.output)
     predicate["green"] = {
@@ -520,7 +584,7 @@ def certify_green(args: argparse.Namespace) -> int:
         "skipped": counts.skipped,
         "total": counts.passed + counts.failed + counts.skipped,
     }
-    document["subject"] = list(subject_rows(repo, args.test_file, certificate))
+    document["subject"] = list(subject_rows(repo, test_file, certificate))
     write_certificate(certificate, document)
     print(f"{PREFIX} certified green {certificate}")
     return 0
@@ -559,6 +623,21 @@ def _changed_names(before: tuple[str, str], after: tuple[str, str]) -> tuple[str
     return tuple(sorted(names))
 
 
+def _stage_red_tree(repo: Path, temp: Path, rows: Sequence[SubjectRow]) -> None:
+    """Copy every red subject row of repo into temp, refusing a row whose bytes changed."""
+    for row in rows:
+        name = row["name"]
+        path = repo / name
+        observed = (
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "no such file"
+        )
+        if observed != row["digest"]["sha256"]:
+            raise mismatch(f"red subject {name}", row["digest"]["sha256"], observed)
+        target = temp / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+
+
 def verify(args: argparse.Namespace) -> int:
     """Replay the certificate against repo and return the status of the first mismatch."""
     repo = repository_root(args.repo)
@@ -594,9 +673,7 @@ def verify(args: argparse.Namespace) -> int:
         )
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(temp, filter="data")
-        target = temp / predicate["testFile"]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(repo / predicate["testFile"], target)
+        _stage_red_tree(repo, temp, red["subject"])
         replayed_red = run_command(predicate["command"], temp / predicate["cwd"], os.environ)
         if replayed_red.exit_code != red["exitCode"]:
             raise mismatch("red.exitCode", red["exitCode"], replayed_red.exit_code)

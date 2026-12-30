@@ -87,6 +87,18 @@ REPORT = (
     'print("===== 1 failed in 0.02s =====")\n'
     "sys.exit(1)\n"
 )
+NOTES_TEST = (
+    "import os\n"
+    "import sys\n"
+    "from pathlib import Path\n"
+    "\n"
+    'widget = Path(__file__).resolve().parent / "src" / "widget.py"\n'
+    'notes = Path(__file__).resolve().parent / "notes" / "todo.txt"\n'
+    'if "len(" in widget.read_text(encoding="utf-8") and notes.is_file():\n'
+    '    print(f"FAILED {os.getcwd()}/tests/test_widget.py::test_widget - AssertionError: assert 1 == 2")\n'
+    "    sys.exit(1)\n"
+    'print("===== 2 passed in 0.01s =====")\n'
+)
 
 
 def parse_script():
@@ -140,6 +152,13 @@ def paths_repo(tmp_path):
     return repo
 
 
+def notes_repo(tmp_path):
+    """Build a repository whose failing command reads the untracked notes/todo.txt beside the widget."""
+    repo = git_repo(tmp_path / "repo", {**BASE_FILES, "notes_test.py": NOTES_TEST})
+    write_files(repo, {TEST_FILE: RED_TEST, "notes/todo.txt": "todo\n"})
+    return repo
+
+
 def certify_red(
     run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None, test_file=TEST_FILE
 ):
@@ -166,7 +185,9 @@ def certify_red(
     return run(argv)
 
 
-def certify_green(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None, env=None):
+def certify_green(
+    run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=None, env=None, test_file=TEST_FILE
+):
     """Run `certify --phase green` over the repository at repo and return its result."""
     argv = [
         sys.executable,
@@ -179,7 +200,7 @@ def certify_green(run, repo, certificate, *, command=None, test_id=TEST_ID, cwd=
         "--command",
         f"{sys.executable} fake_test.py" if command is None else command,
         "--test-file",
-        TEST_FILE,
+        test_file,
         "--test-id",
         test_id,
         "--certificate",
@@ -369,6 +390,7 @@ def test_two_red_runs_over_the_same_tree_write_byte_identical_certificates(run, 
         "assertionSha256",
         "exitCode",
         "failingTest",
+        "subject",
     ], f"T423: the red keys are not the sorted ones: {list(document['predicate']['red'])}"
 
 
@@ -866,3 +888,200 @@ def test_the_green_phase_refuses_certificate_bytes_that_are_not_a_json_object_wi
         assert certificate.read_text(encoding="utf-8") == text, (
             f"T442: certify --phase green rewrote {name}"
         )
+
+
+def test_a_repo_that_is_not_the_repository_root_is_refused_naming_the_root(run, tmp_path):
+    """certificate CLI T444: a --repo that is not the repository root is refused naming the root"""
+    repo = red_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+
+    result = certify_red(run, repo / "sub", certificate)
+
+    assert result.code == 2, (
+        f"T444: certify --phase red did not exit 2 on a subdirectory\n{result}"
+    )
+    assert not certificate.exists(), f"T444: certify --phase red wrote a certificate\n{result}"
+    assert "not the repository root" in result.err, (
+        f"T444: stderr does not name the repository root refusal\n{result}"
+    )
+    assert str(repo.resolve()) in result.err, (
+        f"T444: stderr does not carry the resolved repository root\n{result}"
+    )
+
+
+def test_the_red_phase_refuses_a_cwd_outside_the_repository_before_it_runs_the_command(
+    run, tmp_path
+):
+    """certificate CLI T445: the red phase refuses a --cwd outside the repository before it runs the command"""
+    repo = red_repo(tmp_path)
+    write_files(
+        repo,
+        {"toucher.py": "from pathlib import Path\nPath('ran.txt').write_text('ran')\n"},
+    )
+    certificate = tmp_path / "certificate.json"
+
+    result = certify_red(
+        run,
+        repo,
+        certificate,
+        command=f"{sys.executable} {repo / 'toucher.py'}",
+        cwd="..",
+    )
+
+    assert result.code == 2, (
+        f"T445: certify --phase red did not exit 2 on a cwd outside the repository\n{result}"
+    )
+    assert not certificate.exists(), f"T445: certify --phase red wrote a certificate\n{result}"
+    assert "outside the repository: .." in result.err, (
+        f"T445: stderr does not carry the outside path\n{result}"
+    )
+    assert not (tmp_path / "ran.txt").exists(), (
+        f"T445: certify --phase red ran the command before refusing the cwd\n{result}"
+    )
+
+
+def test_a_dotslash_spelling_of_the_test_file_certifies_red_as_the_git_relative_path(
+    run, tmp_path
+):
+    """certificate CLI T446: a ./ spelling of the test file certifies red and is recorded as the git-relative path"""
+    repo = paths_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+
+    result = certify_red(run, repo, certificate, test_file=f"./{TEST_FILE}")
+
+    assert result.code == 0, (
+        f"T446: certify --phase red did not exit 0 on a ./ spelling\n{result}"
+    )
+    assert certificate.is_file(), f"T446: certify --phase red wrote no certificate\n{result}"
+    document = json.loads(certificate.read_text(encoding="utf-8"))
+    recorded = document["predicate"]["testFile"]
+    assert recorded == TEST_FILE, (
+        f"T446: the recorded test file is not the git-relative path\n{recorded!r}"
+    )
+    names = [row["name"] for row in document["subject"]]
+    assert names.count(TEST_FILE) == 1, f"T446: the test file is not named once: {names}"
+
+
+def test_an_absolute_spelling_of_the_test_file_certifies_red_and_green_and_verifies(
+    run, tmp_path
+):
+    """certificate CLI T447: an absolute test file spelling certifies red and green and verifies at exit 0"""
+    repo = red_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    absolute = str(repo / TEST_FILE)
+
+    red_result = certify_red(run, repo, certificate, test_file=absolute)
+    assert red_result.code == 0, f"T447: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    green_result = certify_green(run, repo, certificate, test_file=absolute)
+    assert green_result.code == 0, (
+        f"T447: certify --phase green did not exit 0 on an absolute spelling\n{green_result}"
+    )
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 0, f"T447: verify did not exit 0\n{result}"
+
+
+def test_verify_refuses_a_field_whose_json_type_is_wrong_naming_the_field_path(run, tmp_path):
+    """certificate CLI T448: verify refuses a field whose JSON type is wrong, naming the field path"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    original = certificate.read_text(encoding="utf-8")
+    cases = (
+        (("predicate", "red", "assertion"), 1, "predicate.red.assertion is not a string"),
+        (
+            ("predicate", "green", "exitCode"),
+            "0",
+            "predicate.green.exitCode is not an integer",
+        ),
+        (("predicate", "red", "exitCode"), True, "predicate.red.exitCode is not an integer"),
+    )
+
+    for keys, value, message in cases:
+        certificate.write_text(original, encoding="utf-8")
+
+        def change(document, keys=keys, value=value):
+            holder = document
+            for key in keys[:-1]:
+                holder = holder[key]
+            holder[keys[-1]] = value
+
+        edit_certificate(certificate, change)
+
+        result = verify(run, repo, certificate)
+
+        assert result.code == 1, f"T448: verify did not exit 1 on {message}\n{result}"
+        assert "not a statement" in result.err, (
+            f"T448: stderr does not name the statement refusal for {message}\n{result}"
+        )
+        assert message in result.err, f"T448: stderr does not carry {message}\n{result}"
+
+
+def test_verify_refuses_a_path_field_that_is_not_a_path_inside_the_repository(run, tmp_path):
+    """certificate CLI T449: verify refuses a path field that is not a path inside the repository"""
+    repo, certificate = completed_certificate(run, tmp_path)
+    original = certificate.read_text(encoding="utf-8")
+
+    def escape_test_file(document):
+        document["predicate"]["testFile"] = str(tmp_path / "escape.py")
+
+    def escape_subject_row(document):
+        document["subject"][0]["name"] = "../escape.py"
+
+    for change, message in (
+        (escape_test_file, "predicate.testFile is not a path inside the repository"),
+        (escape_subject_row, "subject row ../escape.py is not a path inside the repository"),
+    ):
+        certificate.write_text(original, encoding="utf-8")
+        edit_certificate(certificate, change)
+
+        result = verify(run, repo, certificate)
+
+        assert result.code == 1, f"T449: verify did not exit 1 on {message}\n{result}"
+        assert "not a statement" in result.err, (
+            f"T449: stderr does not name the statement refusal for {message}\n{result}"
+        )
+        assert message in result.err, f"T449: stderr does not carry {message}\n{result}"
+
+
+def test_verify_stages_the_red_subject_rows_and_exits_0_when_they_are_unchanged(run, tmp_path):
+    """certificate CLI T450: verify stages the red subject rows and exits 0 when they are unchanged"""
+    repo = notes_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    command = f"{sys.executable} notes_test.py"
+    red_result = certify_red(run, repo, certificate, command=command)
+    assert red_result.code == 0, f"T450: certify --phase red did not exit 0\n{red_result}"
+    document = json.loads(certificate.read_text(encoding="utf-8"))
+    names = [row["name"] for row in document["predicate"]["red"]["subject"]]
+    assert names == ["notes/todo.txt", TEST_FILE], (
+        f"T450: the red subject rows are not the red-time tree\n{names}"
+    )
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    green_result = certify_green(run, repo, certificate, command=command)
+    assert green_result.code == 0, (
+        f"T450: certify --phase green did not exit 0\n{green_result}"
+    )
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 0, f"T450: verify did not exit 0\n{result}"
+
+
+def test_verify_names_the_red_subject_whose_digest_no_longer_matches_its_red_digest(run, tmp_path):
+    """certificate CLI T451: verify names the red subject whose digest no longer matches its red digest"""
+    repo = paths_repo(tmp_path)
+    certificate = tmp_path / "certificate.json"
+    red_result = certify_red(run, repo, certificate)
+    assert red_result.code == 0, f"T451: certify --phase red did not exit 0\n{red_result}"
+    write_files(repo, {"src/widget.py": GREEN_WIDGET})
+    green_result = certify_green(run, repo, certificate)
+    assert green_result.code == 0, (
+        f"T451: certify --phase green did not exit 0\n{green_result}"
+    )
+
+    result = verify(run, repo, certificate)
+
+    assert result.code == 1, f"T451: verify did not exit 1\n{result}"
+    assert "mismatch: red subject src/widget.py" in result.err, (
+        f"T451: stderr does not name the red subject whose digest changed\n{result}"
+    )
