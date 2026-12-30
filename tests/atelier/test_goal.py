@@ -1642,3 +1642,70 @@ def test_the_entry_goal_document_block_closes_to_the_five_goal_keys_in_order():
     assert list(block) == [key for key in kernel.GOAL_KEYS if key in block], (
         "T455: the atelier-goal block carries the keys " + repr(list(block))
     )
+
+
+def test_the_entry_ticket_is_refused_with_goal_invalid_for_its_missing_goal_block():
+    """atelier goal T452: the entry ticket is refused with GOAL_INVALID for its missing goal block"""
+    kernel = script("atelier_kernel")
+    path = FIXTURES / "entry-ticket.md"
+    assert path.is_file(), "T452: the entry ticket fixture is missing at " + str(path)
+    refused = kernel.parse_goal(fixture("entry-ticket.md"))
+    assert isinstance(refused, kernel.Failure), "T452: the entry ticket gave " + repr(refused)
+    assert refused.code == "GOAL_INVALID", "T452: the refusal code is " + repr(refused.code)
+    assert "atelier-goal" in refused.detail, (
+        "T452: the refusal detail names no atelier-goal block: " + repr(refused.detail)
+    )
+
+
+def test_the_goal_document_derived_from_the_ticket_projects_without_a_defect():
+    """atelier goal T453: the goal document derived from the ticket projects without a defect"""
+    kernel = script("atelier_kernel")
+    accepted = kernel.parse_goal(fixture("entry-goal.md"))
+    assert isinstance(accepted, kernel.Pass), "T453: the derived goal gave " + repr(accepted)
+    goal = accepted.value
+    assert goal.areaScope == ("skills/coding/pablo-atelier",), (
+        "T453: areaScope is " + repr(goal.areaScope)
+    )
+    assert goal.successCriteria == (
+        kernel.GoalSuccessCriterion(
+            "SC-1", "the runbook states that the entry of a run is a ticket any person names"
+        ),
+        kernel.GoalSuccessCriterion(
+            "SC-2",
+            "the runbook states that the session writes the goal document a run reads from that ticket",
+        ),
+    ), "T453: successCriteria is " + repr(goal.successCriteria)
+
+
+def test_the_planner_dispatch_over_the_derived_goal_document_exits_zero(run, tmp_path):
+    """atelier goal T454: the planner dispatch over the derived goal document exits zero"""
+    goal_text = fixture("entry-goal.md")
+    result = run(
+        [
+            sys.executable,
+            str(GOAL),
+            "plan-dispatch",
+            "--goal",
+            str(FIXTURES / "entry-goal.md"),
+        ],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T454: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    dispatch = json.loads(result.out)
+    assert set(dispatch) == {"agent", "goalSha256", "task"}, (
+        "T454: the dispatch carries the keys " + repr(sorted(dispatch))
+    )
+    assert dispatch["goalSha256"] == hashlib.sha256(goal_text.encode("utf-8")).hexdigest(), (
+        "T454: the dispatch binds the goal hash " + repr(dispatch["goalSha256"])
+    )
+    task = dispatch["task"]
+    for identifier, observation in (
+        ("SC-1", "the runbook states that the entry of a run is a ticket any person names"),
+        (
+            "SC-2",
+            "the runbook states that the session writes the goal document a run reads from that ticket",
+        ),
+    ):
+        line = "- " + identifier + ": " + observation
+        assert line in task, "T454: the task drops the criterion line " + repr(line)
