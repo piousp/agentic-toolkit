@@ -842,3 +842,27 @@ def test_a_command_that_cannot_be_spawned_keeps_the_temporary_tree(run, tmp_path
         if entry.name.startswith("tdd-certificate-")
     )
     assert len(kept) == 1, f"T441: the temporary tree is not kept: {kept}"
+
+
+def test_the_green_phase_refuses_certificate_bytes_that_are_not_a_json_object_with_exit_2_naming_the_path(
+    run, tmp_path
+):
+    """certificate CLI T442: the green phase refuses certificate bytes that are not a JSON object, exits 2 naming the path and writes no certificate"""
+    repo = red_repo(tmp_path)
+    cases = {"not_json.json": "not json\n", "not_object.json": "[]\n"}
+    write_files(tmp_path, cases)
+
+    for name, text in cases.items():
+        certificate = tmp_path / name
+
+        result = certify_green(run, repo, certificate)
+
+        assert result.code == 2, (
+            f"T442: certify --phase green did not exit 2 on {name}\n{result}"
+        )
+        assert str(certificate) in result.err, (
+            f"T442: stderr does not carry {certificate}\n{result}"
+        )
+        assert certificate.read_text(encoding="utf-8") == text, (
+            f"T442: certify --phase green rewrote {name}"
+        )

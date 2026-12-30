@@ -37,7 +37,7 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, NotRequired, Optional, TypedDict
 
 PREFIX = "tdd_certificate:"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -45,14 +45,54 @@ PREDICATE_TYPE = "pablo-tdd-certificate/v1"
 TEMP_PREFIX = "tdd-certificate-"
 
 
-@dataclass(frozen=True)
-class Counts:
-    """The green quadruple, one value per count the summary table reads."""
+class Digest(TypedDict):
+    sha256: str
 
+
+class SubjectRow(TypedDict):
+    digest: Digest
+    name: str
+
+
+class RedEvidence(TypedDict):
+    assertion: str
+    assertionSha256: str
+    exitCode: int
+    failingTest: str
+
+
+class GreenEvidence(TypedDict):
+    exitCode: int
     passed: int
     failed: int
     skipped: int
     total: int
+
+
+class Predicate(TypedDict):
+    baseCommit: str
+    command: str
+    cwd: str
+    green: NotRequired[GreenEvidence]
+    red: RedEvidence
+    testFile: str
+    testId: str
+
+
+class Statement(TypedDict):
+    _type: str
+    predicate: Predicate
+    predicateType: str
+    subject: list[SubjectRow]
+
+
+@dataclass(frozen=True)
+class Counts:
+    """The green triple: the passed, failed and skipped counts a summary line yields."""
+
+    passed: int
+    failed: int
+    skipped: int
 
 
 @dataclass(frozen=True)
@@ -134,19 +174,19 @@ def git(root: Path, *args: str) -> Observation:
     return Observation(completed.returncode, completed.stdout + completed.stderr)
 
 
-def run_command(command: str, cwd: Path) -> Observation:
-    """Run command without a shell in cwd and return its exit code and its output."""
-    environment = dict(os.environ)
-    environment["NO_COLOR"] = "1"
-    environment["COLUMNS"] = "80"
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+def run_command(command: str, cwd: Path, environment: Mapping[str, str]) -> Observation:
+    """Run command in cwd with environment without a shell and return its exit code and its output."""
+    child_environment = dict(environment)
+    child_environment["NO_COLOR"] = "1"
+    child_environment["COLUMNS"] = "80"
+    child_environment["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         completed = subprocess.run(
             shlex.split(command),
             cwd=cwd,
             capture_output=True,
             text=True,
-            env=environment,
+            env=child_environment,
         )
     except OSError:
         raise Refusal(2, f"the command cannot be run: {command}") from None
@@ -197,7 +237,7 @@ def changed_paths(repo: Path, test_file: str) -> tuple[str, ...]:
     return tuple(name for name in names if name and name != test_file)
 
 
-def subject_rows(repo: Path, test_file: str, certificate: Path) -> tuple[dict[str, object], ...]:
+def subject_rows(repo: Path, test_file: str, certificate: Path) -> tuple[SubjectRow, ...]:
     """Return the sorted subject rows of the tree at repo, the test file included."""
     names: set[str] = set()
     records = git(repo, "status", "--porcelain", "-z", "--untracked-files=all").output.split("\0")
@@ -273,7 +313,7 @@ def _row_counts(row: SummaryRow, text: str) -> tuple[Optional[Counts], Optional[
         return None, _row_refusal(row, "passed")
     if row.total and total != passed + failed + skipped:
         return None, _row_refusal(row, row.total)
-    return Counts(passed, failed, skipped, total), None
+    return Counts(passed, failed, skipped), None
 
 
 def counts_of(output: str) -> Optional[Counts]:
@@ -303,7 +343,7 @@ def green_counts(output: str) -> Counts:
     return counts
 
 
-def write_certificate(path: Path, document: dict[str, object]) -> None:
+def write_certificate(path: Path, document: Statement) -> None:
     """Write document to path as sorted-key JSON with one trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
@@ -341,7 +381,7 @@ def certify_red(args: argparse.Namespace) -> int:
     repo = repository_root(args.repo)
     require_test_file(repo, args.test_file)
     cwd = (repo / args.cwd).resolve()
-    observation = run_command(args.command, cwd)
+    observation = run_command(args.command, cwd, os.environ)
     if observation.exit_code == 0:
         raise Refusal(1, f"no red: the command exited 0: {args.command}")
     assertion = assertion_of(observation, args.test_id, repo)
@@ -384,18 +424,23 @@ def _text_of(path: Path) -> str:
         raise Refusal(2, f"no such file: {path}") from None
 
 
-def read_certificate(path: Path) -> dict[str, object]:
-    """Read the certificate at path and return its document, refusing what cannot be read."""
+def _json_object(path: Path, code: int, label: str) -> Statement:
+    """Return the JSON object at path, refusing bytes that are not one with code and label."""
     try:
         document = json.loads(_text_of(path))
     except ValueError:
-        raise Refusal(2, f"not a certificate: {path}") from None
+        raise Refusal(code, f"not a {label}: {path}: not JSON") from None
     if not isinstance(document, dict):
-        raise Refusal(2, f"not a certificate: {path}")
+        raise Refusal(code, f"not a {label}: {path}: not an object")
     return document
 
 
-def statement_problem(document: dict[str, object]) -> Optional[str]:
+def read_certificate(path: Path) -> Statement:
+    """Read the certificate at path and return its document, refusing what cannot be read."""
+    return _json_object(path, 2, "certificate")
+
+
+def statement_problem(document: Mapping[str, object]) -> Optional[str]:
     """Return the reason document is not a statement, or none when its shape holds."""
     if document.get("_type") != STATEMENT_TYPE:
         return f"_type is not {STATEMENT_TYPE}"
@@ -433,14 +478,9 @@ def statement_problem(document: dict[str, object]) -> Optional[str]:
     return None
 
 
-def read_statement(path: Path) -> dict[str, object]:
+def read_statement(path: Path) -> Statement:
     """Read the certificate at path as a statement, refusing bytes that are not one."""
-    try:
-        document = json.loads(_text_of(path))
-    except ValueError:
-        raise Refusal(1, f"not a statement: {path}: not JSON") from None
-    if not isinstance(document, dict):
-        raise Refusal(1, f"not a statement: {path}: not an object")
+    document = _json_object(path, 1, "statement")
     problem = statement_problem(document)
     if problem is not None:
         raise Refusal(1, f"not a statement: {path}: {problem}")
@@ -471,14 +511,14 @@ def certify_green(args: argparse.Namespace) -> int:
                 2, f"{flag} disagrees with the certificate: {value} against {recorded}"
             )
     require_test_file(repo, args.test_file)
-    observation = run_command(args.command, cwd)
+    observation = run_command(args.command, cwd, os.environ)
     counts = green_counts(observation.output)
     predicate["green"] = {
         "exitCode": observation.exit_code,
         "passed": counts.passed,
         "failed": counts.failed,
         "skipped": counts.skipped,
-        "total": counts.total,
+        "total": counts.passed + counts.failed + counts.skipped,
     }
     document["subject"] = list(subject_rows(repo, args.test_file, certificate))
     write_certificate(certificate, document)
@@ -557,7 +597,7 @@ def verify(args: argparse.Namespace) -> int:
         target = temp / predicate["testFile"]
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / predicate["testFile"], target)
-        replayed_red = run_command(predicate["command"], temp / predicate["cwd"])
+        replayed_red = run_command(predicate["command"], temp / predicate["cwd"], os.environ)
         if replayed_red.exit_code != red["exitCode"]:
             raise mismatch("red.exitCode", red["exitCode"], replayed_red.exit_code)
         replayed_assertion = assertion_of(replayed_red, predicate["testId"], temp)
@@ -568,15 +608,18 @@ def verify(args: argparse.Namespace) -> int:
         )
         if replayed_digest != red["assertionSha256"]:
             raise mismatch("assertionSha256", red["assertionSha256"], replayed_digest)
-        replayed_green = run_command(predicate["command"], repo / predicate["cwd"])
+        replayed_green = run_command(predicate["command"], repo / predicate["cwd"], os.environ)
         if replayed_green.exit_code != green["exitCode"]:
             raise mismatch("green.exitCode", green["exitCode"], replayed_green.exit_code)
         replayed_counts = green_counts(replayed_green.output)
+        replayed_total = (
+            replayed_counts.passed + replayed_counts.failed + replayed_counts.skipped
+        )
         for field, recorded, observed in (
             ("passed", green["passed"], replayed_counts.passed),
             ("failed", green["failed"], replayed_counts.failed),
             ("skipped", green["skipped"], replayed_counts.skipped),
-            ("total", green["total"], replayed_counts.total),
+            ("total", green["total"], replayed_total),
         ):
             if recorded != observed:
                 raise mismatch(f"green.{field}", recorded, observed)
