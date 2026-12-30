@@ -8,6 +8,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ## 2026-12-30
 
+### Added
+
+- `agents/coding/code-implementer/scripts/tdd_certificate.py`, `tests/certificate/test_tdd_certificate.py`, `scripts/check_comment_policy.py`, `tests/checks/test_check_comment_policy.py`: the code-implementer ships a standard-library `tdd_certificate.py` whose `certify` subcommand seals a red-then-green TDD cycle into an in-toto Statement v1 certificate and whose `verify` subcommand replays both observations, `check_comment_policy.py` scans `agents/*/*/scripts/*.py` beside the skill scripts, and T411 to T443, T252 and T261 pin the certificate, the widened check and the sixteen-script count.
+
 ### Changed
 
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/references/refusals.md`, `tests/atelier/test_kernel.py`: `DOMAIN_REJECTION_CODES` carries `CERTIFICATE_INVALID`, `CERTIFICATE_MISMATCH`, `CERTIFICATE_MISSING` between `BASELINE_FAILED` and `CHECK_DISAGREEMENT` and `EVIDENCE_INVALID` between `EMPTY_DIFF` and `EVIDENCE_TOO_LARGE`, `references/refusals.md` names the one action of each code, and T1, T335 and T336 pin the 32-code vocabulary.
