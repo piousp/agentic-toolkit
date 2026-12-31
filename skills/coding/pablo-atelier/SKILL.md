@@ -47,7 +47,7 @@ draft pull request.
   none). `G plan-dispatch --goal FILE` prints the dispatch for `code-planner`, carrying the line `validate: <command>` of `G plan-validate` over the plan path the agent appends and no
   `plan:` line; `code-planner` writes its report in its own session's `reports/` directory and answers with the path alone. The run's coordinator hands
   it over verbatim, reads the plan at the path `code-planner` returned, approves it, composes the schema-4 manifest and runs `init --plan <the returned path>`, whose flags and manifest shapes [references/commands.md](references/commands.md)
-  publishes. A plan that leaves a success criterion uncovered, steps outside the area, crosses a forbidden path, or carries a step without a seam or without tests is another dispatch to
+  publishes. A plan that leaves a success criterion uncovered, steps outside the area, crosses a forbidden path, carries a step without a seam or without tests, or carries a step not run by `agent: worker` that names more than one test line, is another dispatch to
   `code-planner`: the run never edits the bytes of a plan. Nothing else: `git` goes through the script; `gh` and `npm` only by approved operation.
 
 ## Run directory

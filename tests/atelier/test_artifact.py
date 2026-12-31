@@ -4104,6 +4104,125 @@ def test_the_references_publish_the_certificate_row_its_sealed_paths_and_the_thr
         )
 
 
+CERTIFICATE_BINDING_PUBLISHED = (
+    (
+        "the certificate that binds no row inside the step's allowedPaths",
+        "references/sequence.md",
+        "no subject row inside the step's own `allowedPaths`",
+    ),
+    (
+        "the subject rows outside the step's allowedPaths left uncompared",
+        "references/sequence.md",
+        "Subject rows outside the step's own `allowedPaths` are never compared with the working tree",
+    ),
+    (
+        "the unreadable sealed path",
+        "references/sequence.md",
+        "a sealed path holding something that cannot be read",
+    ),
+    (
+        "the predicate, subject row or digest that is not an object",
+        "references/sequence.md",
+        "a predicate, subject row or digest that is not an object",
+    ),
+    (
+        "the type literals the kernel accepts",
+        "references/sequence.md",
+        "a `_type` or `predicateType` other than the two literals the kernel accepts",
+    ),
+    (
+        "the base commit that is not a string",
+        "references/sequence.md",
+        "a `predicate.baseCommit` that is not a string",
+    ),
+    (
+        "the digest that is not a sha256",
+        "references/sequence.md",
+        "a `digest.sha256` that is not a sha256",
+    ),
+    (
+        "the replay boundary",
+        "references/sequence.md",
+        "replaying the cycle and judging its red and green runs is the job of the replay command `tdd_certificate.py verify`",
+    ),
+)
+
+
+def certificate_binding_problems(documents):
+    """One line per certificate binding, refusal or boundary the sequence leaves unpublished."""
+    return [
+        what + " is missing from " + name
+        for what, name, needle in CERTIFICATE_BINDING_PUBLISHED
+        if flat(needle) not in flat(documents[name])
+    ]
+
+
+def test_the_references_publish_the_step_scoped_binding_the_invalid_list_and_the_replay_boundary():
+    """atelier artifact T507: the references publish the binding scoped to the step, the unreadable refusal, the complete invalid list and the replay boundary"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in CERTIFICATE_DOCUMENTS
+    }
+    problems = certificate_binding_problems(documents)
+    assert not problems, "\n".join("T507: " + problem for problem in problems)
+    for what, name, needle in CERTIFICATE_BINDING_PUBLISHED:
+        mutant = {**documents, name: flat(documents[name]).replace(flat(needle), "")}
+        assert flat(mutant[name]) != flat(documents[name]), (
+            "T507: the mutant without " + what + " changes nothing"
+        )
+        assert certificate_binding_problems(mutant), (
+            "T507: the check stays green without " + what
+        )
+
+
+ONE_TEST_LINE_DOCUMENTS = ("references/sequence.md", "references/commands.md", "SKILL.md")
+ONE_TEST_LINE_PUBLISHED = (
+    (
+        "the one-test-line rule of the plan grammar",
+        "references/sequence.md",
+        "A step that does not declare `agent: worker` names exactly one test line in `tests:`",
+    ),
+    (
+        "the one-test-line rule of the direct fix",
+        "references/sequence.md",
+        "give each fix step exactly one test line to carry",
+    ),
+    (
+        "the multi-test plan among the plan problems",
+        "SKILL.md",
+        "or carries a step not run by `agent: worker` that names more than one test line, is another dispatch to",
+    ),
+    (
+        "the one-test-line request of the plan dispatch",
+        "references/commands.md",
+        "for exactly one test line in every step not run by `agent: worker`",
+    ),
+)
+
+
+def one_test_line_problems(documents):
+    """One line per document that leaves the one-test-line rule unpublished."""
+    return [
+        what + " is missing from " + name
+        for what, name, needle in ONE_TEST_LINE_PUBLISHED
+        if flat(needle) not in flat(documents[name])
+    ]
+
+
+def test_the_references_publish_the_one_test_line_rule_of_a_step_not_run_by_a_worker():
+    """atelier artifact T508: the references publish the one-test-line rule of a step not run by agent worker"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in ONE_TEST_LINE_DOCUMENTS
+    }
+    problems = one_test_line_problems(documents)
+    assert not problems, "\n".join("T508: " + problem for problem in problems)
+    for what, name, needle in ONE_TEST_LINE_PUBLISHED:
+        mutant = {**documents, name: flat(documents[name]).replace(flat(needle), "")}
+        assert flat(mutant[name]) != flat(documents[name]), (
+            "T508: the mutant without " + what + " changes nothing"
+        )
+        assert one_test_line_problems(mutant), "T508: the check stays green without " + what
+
+
 MASTER_HANDOFF_RETIRED = (
     "--run-dir DIR",
     "staging/plan/plan.md",
