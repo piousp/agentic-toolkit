@@ -145,8 +145,21 @@ previous run's evidence is another dispatch.
 
 The report is the whole record of the run, in the file at the sealed report path: the step and the
 seam as dispatched, the mode, one line per state with its command and the evidence that state
-produced, the files touched, and the stop object. Nothing is persisted beside it, and a run that
-finds nothing to do reports that instead of replaying an earlier one.
+produced, the files touched, and the stop object. Nothing else is persisted beside it but the
+certificate of a `mode: tdd` run, and a run that finds nothing to do reports that instead of
+replaying an earlier one.
+
+Under `mode: tdd`, a dispatch that carries a `certificate:` row gets two more calls:
+`tdd_certificate.py certify --phase red` at S3, right after the valid red, and
+`tdd_certificate.py certify --phase green` at S5, after the green, both with the same `--repo`,
+`--command`, `--cwd`, `--test-file`, `--test-id` and `--certificate`. The certificate lives at the
+absolute path that row names, beside the sealed report in the staging directory of the run and
+outside the repository, and the S3 and S5 evidence records `certificate=<path>`. A dispatch with no
+`certificate:` row, `mode: refactor`, a refused certify call, and STOP-2, STOP-3 and STOP-4 record
+`certificate=none`, and a certificate an earlier S3 or S5 of the run wrote stays at its path. The
+agent never runs `verify`: the coordinator replays the certificate. A refused certify call goes to
+Flags and changes no test, no code and no stop, and in a step with several test lines the
+first-cycle certificate stays.
 
 A report with exactly four sections, in this order, and no fifth:
 
@@ -185,8 +198,9 @@ them.
 - Mark the step done. The report records the end of its own run; the work item stays open
   until the coordinator reads the result.
 - Write outside the paths its `where:` declares. A step that writes elsewhere lands outside the
-  writing set, and the gate reads it as a change outside the set. The sealed report path is the
-  other write a run owns, and it sits outside the repository.
+  writing set, and the gate reads it as a change outside the set. The sealed report path and the
+  certificate path the dispatch names are the other writes a run owns, and both sit outside the
+  repository.
 - Measure beyond the step's evidence. `structure_check` runs for the step's evidence, and no command
   on its list authorizes a number for an approval or a closing check.
 - Restructure under `mode: tdd`, run a formatter or a linter, or touch version control.

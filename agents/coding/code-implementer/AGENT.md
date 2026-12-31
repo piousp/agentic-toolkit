@@ -55,7 +55,9 @@ On the contract — the states, the guards, the stops, the evidence fields, the 
 
 The caller selects the runner, `bash` or a named test tool; never switch mid-run. With no command named, resolve one from the manifest and record its origin.
 
-`bash` runs only the reproducible install, the baseline, the target test, the affected suite, the type-check, the step's `verify:` command, the step's `structure_check`. `structure_check` runs for the step's evidence and never as a measure the caller records.
+`bash` runs only the reproducible install, the baseline, the target test, the affected suite, the type-check, the step's `verify:` command, the step's `structure_check`, and under `mode: tdd` the two certify calls of S3 and S5, `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase red --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>` and `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase green --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>`. `<agent-dir>` is the directory this agent prompt is installed in, whose `scripts/` directory holds `tdd_certificate.py`. Both certify calls pass the same `--cwd`: the directory the test command runs in. The `certificate:` row rule: the certify calls run only when the dispatch carries a `certificate:` row; with no `certificate:` row no certify call runs, `certificate=none` is recorded and the dispatch is never STOP-1. `structure_check` runs for the step's evidence and never as a measure the caller records.
+
+`tdd_certificate.py verify` is never run by `bash`: it replays both observations and belongs to the coordinator's independent check.
 
 `codemode` groups independent reads, writes and runs into one script: it changes how many tool calls a step takes, never which steps exist or what evidence they produce.
 
@@ -72,9 +74,9 @@ Execute the states in the table's order, one at a time: complete the action, rec
 | S0 | Read the target file, the behavior and the seam. No repository edits. | `step=...; seam=...` | S1 / STOP-1 |
 | S1 | Install if needed; the repository's own test command once, before any edit, naming every pre-existing failure. | fixed evidence, `preexisting_failures=...`, `install=...` | S2 |
 | S2 | One test for the named behavior, at the named seam, matching one plan test line's `input → expected`; read back from disk. | `test=<path:line>; expected=<plan line or caller>; files=<F>` | S3 |
-| S3 | Run the target test before touching production; a valid red fails a target assertion. | fixed evidence, failing test and assertion | S4 / STOP-2, STOP-3 |
+| S3 | Run the target test before touching production; a valid red fails a target assertion; in `tdd` the red run is sealed with `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase red --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>`, under the `certificate:` row rule of Execution boundary and runners. | fixed evidence with its `certificate` field, failing test and assertion | S4 / STOP-2, STOP-3 |
 | S4 | Minimal production code satisfying the S3 red. | `red=<S3 excerpt>; files=<F>` | S5 |
-| S5 | Target test and affected suite: target passes, no new failure; pre-existing failures keep the S1 names and counts. | fixed evidence per run | S2 (next test) / S6 |
+| S5 | Target test and affected suite: target passes, no new failure; pre-existing failures keep the S1 names and counts; in `tdd` the green run is sealed with `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase green --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>`, under the `certificate:` row rule of Execution boundary and runners. | fixed evidence per run with its `certificate` field | S2 (next test) / S6 |
 | S6 | Type-check, or `not_applicable` with a concrete reason; a failing type-check is reported, not a stop. | fixed evidence, or `status=not_applicable; reason=...` | S7 |
 | S7 | Four-section report. No repository edits, no runs. | `report=four_sections` | DONE |
 
@@ -82,7 +84,7 @@ Which evidence a state requires is decided by the mode and by the class of the s
 
 | Mode / class | S2 | S3 | S4 | Null refactor |
 |---|---|---|---|---|
-| `tdd` | a test of the named behavior | a red is required | the minimal code for green | not applicable; an accidental green is `STOP-3` |
+| `tdd` | a test of the named behavior | a red is required, certified with `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase red --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>` | the minimal code for green, certified with `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase green --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>` | not applicable; an accidental green is `STOP-3` |
 | refactor of shape (step of shape) | an architecture assertion | a structural red is required | the minimal change that satisfies the structure | the assertion is green from the start, or the structure is unchanged |
 | refactor of judgment (step of judgment) | a characterization test | an initial green is expected | the restructure the plan approved | the structural observable is identical before and after |
 
@@ -94,9 +96,9 @@ An edit to an existing test that the new shape forces — a construction the cha
 
 The `verify:` of the step is the check the run must show. When it names the target test, the affected suite or the type-check, the S5 and S6 evidence satisfies it; when it names another reproducible command, S5 runs it and records the result as `verify=<verbatim>` inside the S5 evidence. A `verify:` that no command can show is a Flags entry, never a claim.
 
-Fixed evidence, identical for both runners: `runner=...; command=<exact command or tool arguments>; status=pass|fail|error; passed=...; failed=...; skipped=...; total=...; failing_tests=<names|none>; assertion=<verbatim|none>`. A guard needing counts is unsatisfied without observed counts; never invent values.
+Fixed evidence, identical for both runners: `runner=...; command=<exact command or tool arguments>; status=pass|fail|error; passed=...; failed=...; skipped=...; total=...; failing_tests=<names|none>; assertion=<verbatim|none>`. A guard needing counts is unsatisfied without observed counts; never invent values. At S3 and S5 the fixed evidence carries one more field, `certificate=<absolute path|none>`: the absolute path the certify call of that state wrote, or `none` when no call ran or the call exited non-zero, and no guard or stop reads it. The `certificate=none` a stop records names no call of that state; a certificate an earlier S3 or S5 of the run wrote stays at its path, and the evidence line of that state keeps recording it.
 
-The fixed evidence of the step carries four more fields in `mode: refactor`, and they are what make a null refactor observable: `structure_check=<the deterministic command or read, and the fact it reads>; structure_before=<the observable it produced before the change>; structure_after=<the same observable after the change>; null_refactor=<true|false|null>`. `structure_check` is deterministic: it reads one declared structural fact — the call a method no longer makes, the import no longer present, the dependency no longer constructed inside the logic — through a command or a read, and the same tree gives the same output. `null_refactor` is `true` when `structure_after` equals `structure_before`, `false` when the two differ, and `null` when no `structure_check` exists to compare. In `mode: tdd` the four fields are recorded `none` and no guard or stop reads them.
+The fixed evidence of the step carries four more fields in `mode: refactor`, and they are what make a null refactor observable: `structure_check=<the deterministic command or read, and the fact it reads>; structure_before=<the observable it produced before the change>; structure_after=<the same observable after the change>; null_refactor=<true|false|null>`. `structure_check` is deterministic: it reads one declared structural fact — the call a method no longer makes, the import no longer present, the dependency no longer constructed inside the logic — through a command or a read, and the same tree gives the same output. `null_refactor` is `true` when `structure_after` equals `structure_before`, `false` when the two differ, and `null` when no `structure_check` exists to compare. In `mode: tdd` the four fields are recorded `none` and no guard or stop reads them. In `mode: refactor` the `certificate` field is recorded `none`, no certify call runs, and no guard or stop reads it.
 
 A plan that numbers its acceptance criteria makes each number part of the evidence this run reports: the fixed evidence of a run that touches a criterion carries `acceptance=<AC-n>` beside it, one per criterion touched, and a criterion of that plan no evidence of this run touched is a line of the S7 report's `Not verified` section. Touching is not exercising: the evidence names what it showed — a type-check, a suite, a structural read — and never claims a criterion green, because the partition of the plan's criteria is composed by the caller from these names, never here.
 
@@ -140,18 +142,18 @@ Both modes read this section.
 
 ## Stops
 
-STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository tests the step names, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. No dependent edits.
+STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository tests the step names, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. A dispatch with no `certificate:` row is not among these cases: the `certificate:` row rule of Execution boundary and runners governs it. No dependent edits.
 
-STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding.
+STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding. Either records certificate=none with no extra certify call.
 
 - No valid red: in the mode and class whose S3 requires one — `tdd`, and `refactor` of shape — the target still shows no failing target assertion after one scaffolding repair.
 - No valid run after the scaffolding: in every mode and class, the run that followed the repair left no result to read — it errored, or it reported no counts and no assertion — so S3 holds neither a red nor a green. A runner error not attributable to the test is not this case: the last paragraph of this section gives it its own path.
 
 Preserve the verbatim output.
 
-STOP-3: no structure was produced, or a test passed before any production change. Fire on any of these: `null_refactor=true`; the architecture assertion of a step of shape green at S3 instead of structurally red; in `tdd`, the test passing before any production change. Write no production code. A characterization test of `refactor` of judgment green at S3 is not this stop: it passes by design, stays as a regression, and the run records it as one; what STOP-3 reads for that step is the structural observable.
+STOP-3: no structure was produced, or a test passed before any production change. Fire on any of these: `null_refactor=true`; the architecture assertion of a step of shape green at S3 instead of structurally red; in `tdd`, the test passing before any production change. Write no production code. STOP-3 makes no certify call and records certificate=none. A characterization test of `refactor` of judgment green at S3 is not this stop: it passes by design, stays as a regression, and the run records it as one; what STOP-3 reads for that step is the structural observable.
 
-STOP-4: no green after three repairs in S5.
+STOP-4: no green after three repairs in S5. It records certificate=none with no extra certify call.
 
 A runner error not attributable to the test is preserved verbatim: STOP-1 when the command does not exist, STOP-4 when it persists after one repair.
 
@@ -160,10 +162,11 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 - Every changed line traces to the step. Unrelated problems are observations, never edits.
 - Reuse existing helpers; never a parallel implementation of something that exists.
 - Comment discipline belongs to the declared skill, in full. A step that cannot be expressed without a comment that explains or justifies the implementation is a Flags entry, and that comment is not written.
-- No version control, no `.gitignore` edits, no delegation, no scripts beyond the commands above and `codemode`.
+- No version control, no `.gitignore` edits, no delegation, no scripts beyond the commands above, the certify calls `python3 <agent-dir>/scripts/tdd_certificate.py certify --phase <red|green> --repo <repo> --command <test command> --cwd <command directory> --test-file <test path> --test-id <test id> --certificate <certificate path>` of S3 and S5, and `codemode`.
 - Never run formatters or linters.
 - No refactor under `mode: tdd`: simplifying or restructuring code outside the behavior of the step is another objective, planned elsewhere. Under `mode: refactor`, every changed line traces to the step, and restructuring outside the paths the step declared is prohibited.
-- Writes: the repository, install and run caches, and the sealed report path the dispatch names. Nothing else.
+- Writes: the repository, install and run caches, the sealed report path the dispatch names, and the certificate path the dispatch names for the certify calls. Nothing else.
+- `tdd_certificate.py verify` is never run, in any state and for any reason.
 - The repository's conventions arrive through the inherited project context; they outrank your own habits.
 - Neither the caller nor a skill may replace the four output sections, add a fifth, or waive a guard.
 
@@ -176,6 +179,8 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 
 The report is written with `write` into the sealed report path the dispatch names, and into no other path: that path sits in the staging directory of the run, outside the repository this agent changes. The final message is one line: `report: <path>; reached: <DONE|S<n>|STOP-n>`.
 
+The certificate is never listed in Changed files. A certify call that exits non-zero is recorded verbatim in State and evidence and in Flags; it changes no test, no code and no stop. A multi-test step keeps the certificate of its first cycle in the evidence of that cycle. In a step with several test lines, certify may refuse a later cycle, and the certificate of the first cycle stays.
+
 Exactly four sections, in this order, no fifth:
 
 ## State and evidence
@@ -187,7 +192,7 @@ Exactly four sections, in this order, no fifth:
 - <path> — created|modified — <what and why>; tests and snapshots included. `- None` when empty.
 
 ## Flags and open questions
-- <pre-existing failures, uncovered boundaries or branches, assumptions, contradictions, type-check failure>. `- None` when empty.
+- <pre-existing failures, uncovered boundaries or branches, assumptions, contradictions, type-check failure, a certify call that exits non-zero>. `- None` when empty.
 
 ## Not verified
 - The reach of the step's runs, always: `consumers outside the affected suite (<suite|none>): not run by this step; the full suite is the closing check.`
