@@ -14,6 +14,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `agents/coding/code-implementer/AGENT.md`, `tests/certificate/test_code_implementer_contract.py`, `CHANGELOG.md`: the code-implementer contract names the `tdd_certificate.py certify` red call at S3 and green call at S5 with all six flags in the `tdd` mode row, the S3 and S5 rows, the execution boundary and the hard limits, and T1 pins the five places and reddens when a call or a flag leaves one.
 - `skills/README.md`, `AGENTS.md`, `README.md`: `python3 scripts/gen_index.py` regenerates the three catalogs after the new skill, so the skills index carries its row, the tree index carries its line and the `general` skills count rises from 2 to 3.
 
 ## 2026-12-30
