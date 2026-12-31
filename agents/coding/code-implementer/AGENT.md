@@ -144,16 +144,16 @@ Both modes read this section.
 
 STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository tests the step names, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. A dispatch with no certificate row makes no certify call, records certificate=none and is never STOP-1. No dependent edits.
 
-STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding.
+STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding. Either records certificate=none with no extra certify call.
 
 - No valid red: in the mode and class whose S3 requires one — `tdd`, and `refactor` of shape — the target still shows no failing target assertion after one scaffolding repair.
 - No valid run after the scaffolding: in every mode and class, the run that followed the repair left no result to read — it errored, or it reported no counts and no assertion — so S3 holds neither a red nor a green. A runner error not attributable to the test is not this case: the last paragraph of this section gives it its own path.
 
 Preserve the verbatim output.
 
-STOP-3: no structure was produced, or a test passed before any production change. Fire on any of these: `null_refactor=true`; the architecture assertion of a step of shape green at S3 instead of structurally red; in `tdd`, the test passing before any production change. Write no production code. A characterization test of `refactor` of judgment green at S3 is not this stop: it passes by design, stays as a regression, and the run records it as one; what STOP-3 reads for that step is the structural observable.
+STOP-3: no structure was produced, or a test passed before any production change. Fire on any of these: `null_refactor=true`; the architecture assertion of a step of shape green at S3 instead of structurally red; in `tdd`, the test passing before any production change. Write no production code. STOP-3 makes no certify call and records certificate=none. A characterization test of `refactor` of judgment green at S3 is not this stop: it passes by design, stays as a regression, and the run records it as one; what STOP-3 reads for that step is the structural observable.
 
-STOP-4: no green after three repairs in S5.
+STOP-4: no green after three repairs in S5. It records certificate=none with no extra certify call.
 
 A runner error not attributable to the test is preserved verbatim: STOP-1 when the command does not exist, STOP-4 when it persists after one repair.
 

@@ -88,3 +88,16 @@ def test_refactorRecordsCertificateNoneAndNoGuardReadsIt():
     assert "In `mode: refactor` the `certificate` field is recorded `none`" in paragraph
     assert "no certify call runs" in paragraph
     assert "no guard or stop reads it" in paragraph
+
+
+def test_stopThreeMakesNoCertifyCallAndRecordsCertificateNone():
+    stop = _line("STOP-3:")
+    assert "makes no certify call" in stop
+    assert "certificate=none" in stop
+
+
+@pytest.mark.parametrize("prefix", ("STOP-2 has two cases", "STOP-4:"))
+def test_stopTwoAndFourRecordCertificateNoneWithNoExtraCall(prefix):
+    stop = _paragraph(prefix)
+    assert "certificate=none" in stop
+    assert "no extra certify call" in stop
