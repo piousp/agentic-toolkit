@@ -2325,6 +2325,8 @@ def test_the_atelier_master_agent_states_the_repository_of_every_operation_and_t
 
 GOAL_DEFINITION_STEP = "0. **The goal document.**"
 SESSION_STEP = "1. **Session and run directory.**"
+GOAL_RESOLVE_NEEDLE = GOAL_DEFINITION_STEP + " Resolve `<artifacts-dir>` first"
+GOAL_ANALYST_NEEDLE = "Dispatch `analyst` once over the entry ticket text"
 MASTER_GOAL_STAGE_NEEDLES = (
     (
         "the description of the agent",
@@ -2343,14 +2345,12 @@ MASTER_GOAL_STAGE_NEEDLES = (
         "A task that reaches you without the ticket text, a repository or a branch is a "
         "question to the session",
     ),
-    (
-        "step 0",
-        GOAL_DEFINITION_STEP + " Dispatch `analyst` once over the entry ticket text",
-    ),
+    ("the stage-0 resolution of the artifacts directory", GOAL_RESOLVE_NEEDLE),
+    ("the analyst dispatch of step 0", GOAL_ANALYST_NEEDLE),
     ("the row labels of the report", "labelled `Verified`, `Inferred` or `Unverified`"),
     (
-        "the documents derived from that one report",
-        "derive `goal.md` and `decisions.md` from that one report",
+        "the documents derived at their artifacts-dir paths",
+        "derive `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` from that one report",
     ),
     ("the validator of the goal document", "`G plan-dispatch --goal FILE` over the derived goal"),
 )
@@ -2378,6 +2378,14 @@ def atelier_master_goal_stage_problems(text):
         problems.append("the agent does not carry step 0 beside " + repr(SESSION_STEP))
     elif body.index(GOAL_DEFINITION_STEP) > body.index(SESSION_STEP):
         problems.append("step 0 does not stand before " + repr(SESSION_STEP))
+    if (
+        GOAL_RESOLVE_NEEDLE in body
+        and GOAL_ANALYST_NEEDLE in body
+        and body.index(GOAL_RESOLVE_NEEDLE) > body.index(GOAL_ANALYST_NEEDLE)
+    ):
+        problems.append(
+            "the artifacts directory is resolved after " + repr(GOAL_ANALYST_NEEDLE)
+        )
     return problems
 
 
@@ -2420,10 +2428,7 @@ def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_docume
         ),
         (
             "step 0 moved after step 1",
-            flat_text.replace(GOAL_DEFINITION_STEP + " ", "")
-            + " "
-            + GOAL_DEFINITION_STEP
-            + " Dispatch `analyst` once over the entry ticket text",
+            flat_text.replace(GOAL_DEFINITION_STEP + " ", "") + " " + GOAL_RESOLVE_NEEDLE,
         ),
         (
             "the single analyst dispatch removed",
@@ -2435,8 +2440,22 @@ def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_docume
         (
             "the documents derived from the report removed",
             flat_text.replace(
-                "derive `goal.md` and `decisions.md` from that one report",
+                "derive `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` from that one "
+                "report",
                 "write the goal document",
+            ),
+        ),
+        (
+            "the artifacts directory resolved after the analyst dispatch",
+            flat_text.replace(
+                GOAL_RESOLVE_NEEDLE
+                + " with the `--create` run of the `find-pi-session` script and use the printed "
+                "path literally; exit `2` means an unknown session: report it and stop. ",
+                "",
+            ).replace(
+                "no second analyst dispatch and no user approval.",
+                "no second analyst dispatch and no user approval. " + GOAL_RESOLVE_NEEDLE,
+                1,
             ),
         ),
         (
@@ -2657,7 +2676,10 @@ STAGE_ZERO_ANALYST_NEEDLES = (
         "the goal derived from the rows of that one report alone",
         "from the rows of that one report alone",
     ),
-    ("the refusal of a second analyst dispatch", "dispatches no second `analyst`"),
+    (
+        "the refusal of a second analyst dispatch in stage 0",
+        "stage 0 dispatches no second `analyst`",
+    ),
 )
 
 
@@ -2702,6 +2724,182 @@ def test_stage_zero_dispatches_one_analyst_and_no_second():
         assert mutated != text, "T14: the mutant " + label + " changes nothing"
         assert stage_zero_analyst_problems(mutated), (
             "T14: the check stays green with " + label
+        )
+
+
+STAGE_ZERO_RESOLVE_CLAUSE = (
+    "resolves `<artifacts-dir>` with the `--create` run of the `find-pi-session` script before "
+    "the analyst dispatch"
+)
+STAGE_ZERO_DOCUMENT_PATHS = (
+    ("the resolve clause of the artifacts directory", STAGE_ZERO_RESOLVE_CLAUSE),
+    ("the goal document at its artifacts-dir path", "`<artifacts-dir>/goal.md`"),
+    ("the decisions document at its artifacts-dir path", "`<artifacts-dir>/decisions.md`"),
+)
+STAGE_ZERO_DISPATCH_CLAUSE = "one `analyst` dispatch"
+STAGE_ZERO_RESOLVE_SENTENCE = (
+    "The run resolves `<artifacts-dir>` with the `--create` run of the `find-pi-session` script "
+    "before the analyst dispatch and writes the two documents at `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md`."
+)
+
+
+def stage_zero_document_paths_problems(text):
+    """One line per way stage 0 of the sequence fails to name both documents under the artifacts directory ahead of the dispatch."""
+    if STAGE_ZERO_HEADING not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO_HEADING) + " section"]
+    body = section(text, STAGE_ZERO_HEADING)
+    problems = [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_DOCUMENT_PATHS
+        if needle not in body
+    ]
+    if (
+        STAGE_ZERO_RESOLVE_CLAUSE in body
+        and STAGE_ZERO_DISPATCH_CLAUSE in body
+        and body.index(STAGE_ZERO_RESOLVE_CLAUSE) > body.index(STAGE_ZERO_DISPATCH_CLAUSE)
+    ):
+        problems.append(
+            "the resolve stands after " + repr(STAGE_ZERO_DISPATCH_CLAUSE)
+        )
+    return problems
+
+
+def test_stage_zero_names_the_artifacts_dir_paths_of_the_goal_and_decisions_documents():
+    """atelier artifact T459: stage 0 names the artifacts-dir paths of the goal and decisions documents with the resolve ahead of the dispatch"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_document_paths_problems(text)
+    assert not problems, "\n".join("T459: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the goal document path renamed outside the artifacts directory",
+            text.replace("`<artifacts-dir>/goal.md`", "`<run-dir>/goal.md`"),
+        ),
+        (
+            "the decisions document path dropped",
+            text.replace(" and `<artifacts-dir>/decisions.md`", ""),
+        ),
+        (
+            "the resolve clause placed after the analyst dispatch",
+            text.replace(STAGE_ZERO_RESOLVE_SENTENCE + "\n", "", 1).replace(
+                "from that one report. ",
+                "from that one report. " + STAGE_ZERO_RESOLVE_SENTENCE + " ",
+                1,
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T459: the mutant " + label + " changes nothing"
+        assert stage_zero_document_paths_problems(mutated), (
+            "T459: the check stays green with " + label
+        )
+
+
+STAGE_ZERO_WRITE_LABEL = "**Run staging writes:**"
+STAGE_ZERO_WRITE_TIMING = "In stage 0 and before `init`"
+STAGE_ZERO_WRITE_PATHS = (
+    ("the goal document", "`<artifacts-dir>/goal.md`"),
+    ("the decisions document", "`<artifacts-dir>/decisions.md`"),
+)
+STAGE_ZERO_NEVER_HEADING = "## Never"
+STAGE_ZERO_WRITE_SKILL_SENTENCE = (
+    "In stage 0 and before `init`, the coordinator writes the goal document to "
+    "`<artifacts-dir>/goal.md` and the decisions document to `<artifacts-dir>/decisions.md` "
+    "inside the artifact directory of its own session."
+)
+STAGE_ZERO_WRITE_AGENT_SENTENCE = (
+    "In stage 0 and before `init`, you write the goal document to `<artifacts-dir>/goal.md` and "
+    "the decisions document to `<artifacts-dir>/decisions.md` inside the artifact directory of "
+    "your own session."
+)
+SKILL_STAGE_ZERO_NEVER_CLAUSE = (
+    ", and in stage 0 and before `init` the coordinator writes `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` only to the artifact directory of its own session"
+)
+AGENT_STAGE_ZERO_NEVER_CLAUSE = (
+    "; in stage 0 and before `init` you write `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` only into the artifact directory of your own session"
+)
+
+
+def stage_zero_write_exemption_problems(skill_text, agent_text):
+    """One line per way the run staging writes exemption of the two documents fails to authorize the stage-0 documents."""
+    problems = []
+    for name, text in (("SKILL.md", skill_text), ("the atelier-master agent", agent_text)):
+        if STAGE_ZERO_WRITE_LABEL not in text:
+            problems.append(name + " carries no " + repr(STAGE_ZERO_WRITE_LABEL) + " bullet")
+        else:
+            item = bullet(text, STAGE_ZERO_WRITE_LABEL)
+            if STAGE_ZERO_WRITE_TIMING not in item:
+                problems.append(
+                    name
+                    + " does not authorize the stage-0 writes with "
+                    + repr(STAGE_ZERO_WRITE_TIMING)
+                )
+            problems += [
+                name + " does not name " + repr(path) + " in the exemption"
+                for _, path in STAGE_ZERO_WRITE_PATHS
+                if path not in item
+            ]
+        if STAGE_ZERO_NEVER_HEADING not in text:
+            problems.append(name + " carries no " + repr(STAGE_ZERO_NEVER_HEADING) + " section")
+            continue
+        never = flat(text[text.index(STAGE_ZERO_NEVER_HEADING):])
+        problems += [
+            name + " does not admit " + repr(path) + " in its never list"
+            for _, path in STAGE_ZERO_WRITE_PATHS
+            if path not in never
+        ]
+    return problems
+
+
+def test_the_run_staging_writes_exemption_authorizes_the_stage_zero_documents():
+    """atelier artifact T460: the run staging writes exemption authorizes the stage-zero documents and the never rules of both documents admit them"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    agent_text = atelier_master_text()
+    problems = stage_zero_write_exemption_problems(skill_text, agent_text)
+    assert not problems, "\n".join("T460: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the stage-0 sentence dropped from the skill exemption",
+            skill_text.replace(STAGE_ZERO_WRITE_SKILL_SENTENCE + " ", "", 1),
+            agent_text,
+        ),
+        (
+            "the stage-0 sentence dropped from the agent exemption",
+            skill_text,
+            agent_text.replace(STAGE_ZERO_WRITE_AGENT_SENTENCE + " ", "", 1),
+        ),
+        (
+            "the decisions document path dropped from the skill exemption",
+            skill_text.replace(
+                STAGE_ZERO_WRITE_SKILL_SENTENCE,
+                STAGE_ZERO_WRITE_SKILL_SENTENCE.replace(
+                    " and the decisions document to `<artifacts-dir>/decisions.md`", ""
+                ),
+                1,
+            ),
+            agent_text,
+        ),
+        (
+            "the never rule of the skill reverted",
+            skill_text.replace(SKILL_STAGE_ZERO_NEVER_CLAUSE, "", 1),
+            agent_text,
+        ),
+        (
+            "the never rule of the agent reverted",
+            skill_text,
+            agent_text.replace(AGENT_STAGE_ZERO_NEVER_CLAUSE, "", 1),
+        ),
+    )
+    for label, mutated_skill, mutated_agent in mutants:
+        assert (mutated_skill, mutated_agent) != (skill_text, agent_text), (
+            "T460: the mutant " + label + " changes nothing"
+        )
+        assert stage_zero_write_exemption_problems(mutated_skill, mutated_agent), (
+            "T460: the check stays green with " + label
         )
 
 

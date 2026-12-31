@@ -1877,7 +1877,7 @@ def test_the_sequence_publishes_stage_zero_before_the_preconditions_with_one_ana
 
 
 STAGE_ZERO_CLOSING_NEEDLES = (
-    ("no second analyst dispatch", "dispatches no second `analyst`"),
+    ("no second analyst dispatch in stage 0", "stage 0 dispatches no second `analyst`"),
     ("no user approval", "asks no user approval"),
     (
         "the Unverified row with the option the goal fixes",

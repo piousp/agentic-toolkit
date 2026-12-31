@@ -29,8 +29,8 @@ The exemption is the harness's; this skill declares it: the goal authority is th
   operation their receipt names. Uninstalling global packages always requires explicit human authorization and stays outside the run. Outside those guards, every operation keeps the general
   rule.
 - **Run staging writes:** in a run, a dispatch may direct an agent to write its own report into the `reports/` directory of its session's artifact directory, and may direct an executor or
-  the coordinator to write an artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. That write, and nothing else outside the
-  repository, is authorized by the run; any other path outside the repository falls back to the general rule.
+  the coordinator to write an artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. In stage 0 and before `init`, the coordinator writes the goal document to `<artifacts-dir>/goal.md` and the decisions document to `<artifacts-dir>/decisions.md` inside the artifact directory of its own session. Those writes, and nothing else outside the
+  repository, are authorized by the run; any other path outside the repository falls back to the general rule.
 
 An operation whose post-state the probe cannot establish is `HUMAN_APPROVAL_REQUIRED`: a person reconciles it outside the run and the effect is never repeated. No merge: a run ends at a
 draft pull request.
@@ -125,6 +125,6 @@ rule live there. The mandatory commit of a step is not an operation of this cont
 - [NEVER] let a model, file or agent overturn a failed guard.
 - [NEVER] run git or a destructive operation outside the contract or guarded `commit`, push another branch, ref or force.
 - [NEVER] merge, or carry the run onto another branch.
-- [NEVER] write a run artifact inside the repository; an agent's own report goes only to the `reports/` directory of its session's artifact directory, and an executor or the coordinator writes only to a sealed staging path.
+- [NEVER] write a run artifact inside the repository; an agent's own report goes only to the `reports/` directory of its session's artifact directory, an executor or the coordinator writes only to a sealed staging path, and in stage 0 and before `init` the coordinator writes `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` only to the artifact directory of its own session.
 - [NEVER] persist a provider identity, key, credential, user, host or absolute path in a file.
 - [NEVER] repeat a closed dispatch, review, decision, commit or step: resume from recorded state.
