@@ -1895,3 +1895,133 @@ def test_stage_zero_closes_on_one_report_no_user_approval_the_fixed_unverified_o
     for label, mutated in mutants:
         assert mutated != text, "T4: the mutant " + label + " changes nothing"
         assert stage_zero_closing_problems(mutated), "T4: the check stays green with " + label
+
+
+GOAL_PROSE_SHAPE_NEEDLES = (
+    ("the heading of the goal prose", "`# Goal`"),
+    ("the one-sentence goal line", "`Goal: <one sentence>`"),
+    ("the original prompt line", "`Original prompt: <the ticket text>`"),
+    ("the Decisions list", "`Decisions:`"),
+    ("the Assumptions list", "`Assumptions:`"),
+    ("the Unverified list", "`Unverified:`"),
+    ("the empty-list marker", "each list `- none` when empty"),
+)
+
+
+def goal_prose_shape_problems(text):
+    """One line per way stage 0 of the sequence misses the shape of the goal.md prose."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in GOAL_PROSE_SHAPE_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_shape_of_the_goal_document_prose():
+    """atelier goal T5: the sequence publishes the shape of the goal.md prose"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = goal_prose_shape_problems(text)
+    assert not problems, "\n".join("T5: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the heading of the goal prose removed",
+            text.replace("the heading `# Goal`", "the heading `# Objective`"),
+        ),
+        (
+            "the one-sentence goal line removed",
+            text.replace("`Goal: <one sentence>`", "`Goal: <summary>`"),
+        ),
+        (
+            "the original prompt line removed",
+            text.replace("`Original prompt: <the ticket text>`", "`Prompt: <the ticket text>`"),
+        ),
+        (
+            "the Decisions list removed",
+            text.replace("`Decisions:`", "`Settled:`"),
+        ),
+        (
+            "the Assumptions list removed",
+            text.replace("`Assumptions:`", "`Notes:`"),
+        ),
+        (
+            "the Unverified list removed",
+            text.replace("`Unverified:`", "`Open:`"),
+        ),
+        (
+            "the empty-list marker removed",
+            text.replace("each list `- none` when empty", "each list may stand empty"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T5: the mutant " + label + " changes nothing"
+        assert goal_prose_shape_problems(mutated), "T5: the check stays green with " + label
+
+
+DECISIONS_ROW_NEEDLES = (
+    (
+        "the decision row of the goal.md Decisions list",
+        "the `Decisions:` list of `goal.md` names each decision as `- D<n>: <decision>`",
+    ),
+    (
+        "the one-line row of decisions.md",
+        "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+    ),
+    ("the shared D<n> identifiers", "with the same `D<n>` identifiers in both"),
+)
+
+
+def decisions_row_problems(text):
+    """One line per way stage 0 of the sequence misses the decisions.md row and the identifiers it shares with goal.md."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in DECISIONS_ROW_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_decisions_row_with_the_same_identifier():
+    """atelier goal T6: the sequence publishes the decisions.md row with the same D<n> identifiers"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = decisions_row_problems(text)
+    assert not problems, "\n".join("T6: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the rejected alternative dropped from the decisions.md row",
+            text.replace(
+                "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+                "`- D<n>: <decision>; reason: <reason>`",
+            ),
+        ),
+        (
+            "the reason dropped from the decisions.md row",
+            text.replace(
+                "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+                "`- D<n>: <decision>; rejected: <alternative>`",
+            ),
+        ),
+        (
+            "the D<n> identifier dropped from the goal.md decision row",
+            text.replace(
+                "names each decision as `- D<n>: <decision>`",
+                "names each decision",
+            ),
+        ),
+        (
+            "the identifiers left unrelated between the two documents",
+            text.replace(
+                "with the same `D<n>` identifiers in both",
+                "with their own `D<n>` identifiers in each document",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T6: the mutant " + label + " changes nothing"
+        assert decisions_row_problems(mutated), "T6: the check stays green with " + label

@@ -20,6 +20,8 @@ The transition that opens a step or a direct fix seals that path, and an executo
 Before `init`, `atelier-master` makes one `analyst` dispatch over the ticket text and the declared repositories and derives `goal.md` and `decisions.md` from that one report. Every row of the report is labelled `Verified`, `Inferred` or `Unverified` and carries its `path:line` evidence.
 The goal document derives from the rows of that one report alone: the run dispatches no second `analyst` and asks no user approval, an `Unverified` row of the report lands in the `Unverified` list of `goal.md` with the option the goal fixes, and
 `G plan-dispatch --goal FILE` validates the goal document before `init`, refusing a defect with `GOAL_INVALID`.
+The run writes the prose of `goal.md` in this shape: the heading `# Goal`, the line `Goal: <one sentence>`, the line `Original prompt: <the ticket text>`, and the lists `Decisions:`, `Assumptions:` and `Unverified:`, each list `- none` when empty.
+One item per row: the `Decisions:` list of `goal.md` names each decision as `- D<n>: <decision>`, and `decisions.md` carries one `- D<n>: <decision>; rejected: <alternative>; reason: <reason>` row per decision, with the same `D<n>` identifiers in both.
 
 ### 1. Preconditions
 
