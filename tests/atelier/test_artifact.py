@@ -13,7 +13,7 @@ import sys
 from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_contract import GOAL_ROWS, accepted_commands, command_table_problems
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
-from support.agent_docs import bullet
+from support.agent_docs import bullet, para
 from support.paths import ROOT
 
 SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
@@ -2471,6 +2471,60 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
     for label, mutated in mutants:
         assert mutated != text, "T60: the mutant " + label + " changes nothing"
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
+
+
+GOAL_AUTHORITY_START = "The exemption is the harness's"
+GOAL_AUTHORITY_NEEDLES = (
+    "the goal authority is the entry ticket the user names",
+    "the findings of one analyst dispatch over it and the declared repositories",
+    "the run's coordinator approves the plan within the goal's `areaScope`",
+)
+RETIRED_GOAL_AUTHORITY_CLAUSES = (
+    "a person approved the goal and its `areaScope` before the run existed",
+    "a person approved the goal",
+)
+
+
+def goal_authority_problems(text):
+    """One line per way the runbook fails to state the goal authority as the ticket and one analyst report."""
+    problems = []
+    authority = flat(para(text, GOAL_AUTHORITY_START))
+    for needle in GOAL_AUTHORITY_NEEDLES:
+        if needle not in authority:
+            problems.append("the harness prerequisite misses " + repr(needle))
+    for retired in RETIRED_GOAL_AUTHORITY_CLAUSES:
+        if retired in flat(text):
+            problems.append("SKILL.md still states " + repr(retired))
+    return problems
+
+
+def test_the_runbook_states_the_goal_authority_as_the_entry_ticket_and_one_analyst_report():
+    """atelier artifact T1: the skill states the goal authority as the entry ticket the user names plus the findings of one analyst"""
+    text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = goal_authority_problems(text)
+    assert not problems, "\n".join("T1: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = (
+        (
+            "the person-approved clause restored",
+            flat_text.replace(
+                GOAL_AUTHORITY_NEEDLES[0],
+                RETIRED_GOAL_AUTHORITY_CLAUSES[0] + ", and " + GOAL_AUTHORITY_NEEDLES[0],
+            ),
+        ),
+        (
+            "the analyst findings removed",
+            flat_text.replace(GOAL_AUTHORITY_NEEDLES[1], "the findings of one session"),
+        ),
+        (
+            "the areaScope of the plan approval removed",
+            flat_text.replace(GOAL_AUTHORITY_NEEDLES[2], "the run's coordinator approves the plan"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T1: the mutant " + label + " changes nothing"
+        assert goal_authority_problems(mutated), "T1: the check stays green with " + label
 
 
 ENTRY_BULLET = "- The entry contract:"

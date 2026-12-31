@@ -21,7 +21,7 @@ It consumes the plan's closed `O<n>` options as given and asks nothing about the
 
 ## Harness prerequisite
 
-The exemption is the harness's; this skill declares it: a person approved the goal and its `areaScope` before the run existed, and the run's coordinator approves the plan within that scope:
+The exemption is the harness's; this skill declares it: the goal authority is the entry ticket the user names plus the findings of one analyst dispatch over it and the declared repositories, and the run's coordinator approves the plan within the goal's `areaScope`:
 
 - **Approved run:** when the run's coordinator approved the plan and its `allowedPaths` were recorded in the run's state, the edits a plan step makes inside those paths are authorized by
   that approval and are not confirmed one by one. An edit to a file the plan does not name, or outside its paths, falls back to the general rule.
