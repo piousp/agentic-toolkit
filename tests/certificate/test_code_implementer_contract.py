@@ -64,3 +64,27 @@ def test_dispatchWithoutCertificateRowIsNotStopOne():
     assert "no certify call" in stop
     assert "certificate=none" in stop
     assert "never STOP-1" in stop
+
+
+def _paragraph(prefix):
+    text = AGENT.read_text(encoding="utf-8")
+    return next((p for p in text.split("\n\n") if p.startswith(prefix)), "")
+
+
+@pytest.mark.parametrize("location", ("S3", "S5"))
+def test_s3AndS5EvidenceRowsNameTheCertificateField(location):
+    assert "`certificate`" in _contract_text(location)
+
+
+def test_fixedEvidenceCarriesCertificateAtS3AndS5():
+    paragraph = _paragraph("Fixed evidence, identical")
+    assert "`certificate=<abs path|none>`" in paragraph
+    assert "S3" in paragraph
+    assert "S5" in paragraph
+
+
+def test_refactorRecordsCertificateNoneAndNoGuardReadsIt():
+    paragraph = _paragraph("The fixed evidence of the step carries four more fields")
+    assert "In `mode: refactor` the `certificate` field is recorded `none`" in paragraph
+    assert "no certify call runs" in paragraph
+    assert "no guard or stop reads it" in paragraph
