@@ -14,6 +14,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `.github/workflows/ci.yml`: the checks workflow runs on `push` only for `main` and on every pull request, so a push to a branch of an open pull request no longer runs the checks and overlap jobs twice.
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/references/refusals.md`, `tests/atelier/test_kernel.py`: `DOMAIN_REJECTION_CODES` carries `CERTIFICATE_INVALID`, `CERTIFICATE_MISMATCH`, `CERTIFICATE_MISSING` between `BASELINE_FAILED` and `CHECK_DISAGREEMENT` and `EVIDENCE_INVALID` between `EMPTY_DIFF` and `EVIDENCE_TOO_LARGE`, `references/refusals.md` names the one action of each code, and T1, T335 and T336 pin the 32-code vocabulary.
 
 ## 2026-12-29
