@@ -5,7 +5,12 @@ import pytest
 from support.paths import ROOT
 
 AGENT = ROOT / "agents/coding/code-implementer/AGENT.md"
-FLAGS = ("--phase", "--repo", "--command", "--test-file", "--test-id", "--certificate")
+CALL = (
+    "python3 agents/coding/code-implementer/scripts/tdd_certificate.py certify "
+    "--phase {phase} --repo <repo> --command <test command> "
+    "--cwd <command directory> --test-file <test path> --test-id <test id> "
+    "--certificate <certificate path>"
+)
 
 
 def _line(prefix):
@@ -28,22 +33,28 @@ def _contract_text(location):
 
 
 @pytest.mark.parametrize(
-    ("location", "phase"),
+    ("location", "phases"),
     (
-        ("S3", "red"),
-        ("S5", "green"),
-        ("tdd", None),
-        ("Execution boundary and runners", None),
-        ("Hard limits", None),
+        ("S3", ["red"]),
+        ("S5", ["green"]),
+        ("tdd", ["red", "green"]),
+        ("Execution boundary and runners", ["red", "green"]),
+        ("Hard limits", ["<red|green>"]),
     ),
 )
-def test_certifyCallsAppearWithAllSixFlags(location, phase):
+def test_certifyCallsAppearInTheirFullSpelling(location, phases):
     text = _contract_text(location)
-    assert "tdd_certificate.py certify" in text
-    for flag in FLAGS:
-        assert flag in text
-    if phase:
-        assert f"--phase {phase}" in text
+    assert text.count("tdd_certificate.py certify") == len(phases)
+    for phase in phases:
+        assert CALL.format(phase=phase) in text
+
+
+def test_bothCertifyCallsPassTheSameCwd():
+    runners = _section("Execution boundary and runners")
+    assert (
+        "Both certify calls pass the same `--cwd`: the directory the test command runs in."
+        in runners
+    )
 
 
 def test_verifyIsForbiddenAndCertificatePathIsWritable():
