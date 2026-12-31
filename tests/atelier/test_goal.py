@@ -1740,3 +1740,158 @@ def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_session_w
     )
     assert mutated != opening, "T458: the mutant changes nothing"
     assert guide_opening_problems(mutated), "T458: the check stays green with a person as author"
+
+
+SEQUENCE = SCRIPTS.parent / "references" / "sequence.md"
+STAGE_ZERO = "### 0. The goal document"
+STAGE_ZERO_PRECONDITIONS = "### 1. Preconditions"
+STAGE_ZERO_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` dispatch over the ticket text and the declared repositories",
+    ),
+    ("the Verified row label", "`Verified`"),
+    ("the Inferred row label", "`Inferred`"),
+    ("the Unverified row label", "`Unverified`"),
+    ("the path:line evidence of a row", "its `path:line` evidence"),
+    (
+        "the two documents derived from that one report",
+        "derives `goal.md` and `decisions.md` from that one report",
+    ),
+)
+
+
+def flat_document(text):
+    """The text with its runs of whitespace collapsed into one space."""
+    return " ".join(text.split())
+
+
+def stage_zero(text):
+    """The stage 0 section of the sequence, whitespace collapsed, or nothing when it has no such section."""
+    at = text.find(STAGE_ZERO)
+    if at < 0:
+        return ""
+    after = text.find(STAGE_ZERO_PRECONDITIONS, at)
+    return flat_document(text[at:after if after >= 0 else len(text)])
+
+
+def stage_zero_problems(text):
+    """One line per way stage 0 of the sequence misses the analyst dispatch, its labelled rows and the derived documents."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    problems = []
+    if text.index(STAGE_ZERO) > text.index(STAGE_ZERO_PRECONDITIONS):
+        problems.append("the stage 0 section stands after " + repr(STAGE_ZERO_PRECONDITIONS))
+    body = stage_zero(text)
+    problems += [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_NEEDLES
+        if needle not in body
+    ]
+    return problems
+
+
+def test_the_sequence_publishes_stage_zero_before_the_preconditions_with_one_analyst_and_its_labelled_rows():
+    """atelier goal T3: the sequence publishes stage 0 before the preconditions with one analyst over the ticket text and the declared repositories"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = stage_zero_problems(text)
+    assert not problems, "\n".join("T3: " + problem for problem in problems)
+
+    moved = text.replace(STAGE_ZERO + "\n", "").replace(
+        STAGE_ZERO_PRECONDITIONS,
+        STAGE_ZERO_PRECONDITIONS + "\n" + STAGE_ZERO,
+    )
+    mutants = (
+        ("the stage 0 section placed after the preconditions", moved),
+        (
+            "the declared repositories dropped from the analyst dispatch",
+            text.replace(
+                "one `analyst` dispatch over the ticket text and the declared repositories",
+                "one `analyst` dispatch over the ticket text",
+            ),
+        ),
+        (
+            "the Inferred row label removed",
+            text.replace("`Verified`, `Inferred` or `Unverified`", "`Verified` or `Unverified`"),
+        ),
+        (
+            "the path:line evidence removed",
+            text.replace("its `path:line` evidence", "its evidence"),
+        ),
+        (
+            "the decisions document dropped from the derivation",
+            text.replace(
+                "derives `goal.md` and `decisions.md` from that one report",
+                "derives `goal.md` from that one report",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T3: the mutant " + label + " changes nothing"
+        assert stage_zero_problems(mutated), "T3: the check stays green with " + label
+
+
+STAGE_ZERO_CLOSING_NEEDLES = (
+    ("no second analyst dispatch", "dispatches no second `analyst`"),
+    ("no user approval", "asks no user approval"),
+    (
+        "the Unverified row with the option the goal fixes",
+        "an `Unverified` row of the report lands in the `Unverified` list of `goal.md` "
+        "with the option the goal fixes",
+    ),
+    (
+        "the G plan-dispatch validator",
+        "`G plan-dispatch --goal FILE` validates the goal document",
+    ),
+    ("the refusal of a goal defect", "refusing a defect with `GOAL_INVALID`"),
+)
+
+
+def stage_zero_closing_problems(text):
+    """One line per closing rule stage 0 of the sequence fails to publish: one report, no approval, the fixed option and the validator."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_CLOSING_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_stage_zero_closes_on_one_report_no_user_approval_the_fixed_unverified_option_and_the_validator():
+    """atelier goal T4: stage 0 closes on no second analyst dispatch, no user approval, the fixed option of an Unverified row and the G plan-dispatch validator"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = stage_zero_closing_problems(text)
+    assert not problems, "\n".join("T4: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "a second analyst dispatch restored",
+            text.replace("dispatches no second `analyst`", "dispatches a second `analyst`"),
+        ),
+        (
+            "the user approval restored",
+            text.replace("asks no user approval", "asks the user to approve the goal"),
+        ),
+        (
+            "the option of the Unverified row left open",
+            text.replace(
+                "with the option the goal fixes", "with the option the report leaves open"
+            ),
+        ),
+        (
+            "the validator command removed",
+            text.replace(
+                "`G plan-dispatch --goal FILE` validates the goal document",
+                "`G plan-validate` validates a plan document",
+            ),
+        ),
+        (
+            "the refusal of a defect removed",
+            text.replace("refusing a defect with `GOAL_INVALID`", "and a defect stops the run"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T4: the mutant " + label + " changes nothing"
+        assert stage_zero_closing_problems(mutated), "T4: the check stays green with " + label

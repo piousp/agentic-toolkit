@@ -15,6 +15,12 @@ The reporting agents write their reports into the `reports/` directory of their 
 
 The transition that opens a step or a direct fix seals that path, and an executor report or a fix manifest at any other path is refused with `STAGING_PATH_MISMATCH`, exit `2`, and nothing is mutated. Every planner artifact (the approved plan, the repair plan and its manifest, the refactor candidate block, plan and manifest, and the analyst rows) travels as the path the agent returned, passed to the command that seals it: `init --plan`, `repair-start --plan` and `--manifest`, `refactor-decide --pass 1 --candidates`, `refactor-plan --plan` and `--manifest`, and `decision-analyst --recommendation`. Those flags are required and read the file at the path they name in place, with no copy. `M refactor-open` records the names `<run-dir>/staging/refactor/candidates.json`, `plan.md` and `manifest.json` in the stage it seals, and `M repair-open` records `<run-dir>/staging/repair/plan.md` and `manifest.json` in the review it seals; no sealing flag falls back to those recorded names.
 
+### 0. The goal document
+
+Before `init`, `atelier-master` makes one `analyst` dispatch over the ticket text and the declared repositories and derives `goal.md` and `decisions.md` from that one report. Every row of the report is labelled `Verified`, `Inferred` or `Unverified` and carries its `path:line` evidence.
+The goal document derives from the rows of that one report alone: the run dispatches no second `analyst` and asks no user approval, an `Unverified` row of the report lands in the `Unverified` list of `goal.md` with the option the goal fixes, and
+`G plan-dispatch --goal FILE` validates the goal document before `init`, refusing a defect with `GOAL_INVALID`.
+
 ### 1. Preconditions
 
 Read the run's authority in [../SKILL.md](../SKILL.md), the entry ticket the user names, the goal document the session writes from it, the plan the run's coordinator approved and the manifest it composed. The run needs a regular pi session, in which `atelier-master` conducts the run and the session writes the goal document from the entry ticket, a run branch of its own, the two dependent skills and the three agents installed.
