@@ -155,7 +155,8 @@ Under `mode: tdd`, a dispatch that carries a `certificate:` row gets two more ca
 `--command`, `--cwd`, `--test-file`, `--test-id` and `--certificate`. The certificate lives at the
 absolute path that row names, beside the sealed report in the staging directory of the run and
 outside the repository, and the S3 and S5 evidence records `certificate=<path>`. A dispatch with no
-`certificate:` row, `mode: refactor`, and STOP-2, STOP-3 and STOP-4 record `certificate=none`. The
+`certificate:` row, `mode: refactor`, a refused certify call, and STOP-2, STOP-3 and STOP-4 record
+`certificate=none`, and a certificate an earlier S3 or S5 of the run wrote stays at its path. The
 agent never runs `verify`: the coordinator replays the certificate. A refused certify call goes to
 Flags and changes no test, no code and no stop, and in a step with several test lines the
 first-cycle certificate stays.

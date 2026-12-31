@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from support.cli import script
 from support.paths import ROOT
 
 AGENT = ROOT / "agents/coding/code-implementer/AGENT.md"
@@ -82,14 +83,6 @@ def test_verifyIsForbiddenAndCertificatePathIsWritable():
     assert all("never" in x.lower() for x in never_verify)
 
 
-def test_dispatchWithoutCertificateRowIsNotStopOne():
-    stop = _line("STOP-1:")
-    assert "no certificate row" in stop
-    assert "no certify call" in stop
-    assert "certificate=none" in stop
-    assert "never STOP-1" in stop
-
-
 def _paragraph(prefix):
     text = AGENT.read_text(encoding="utf-8")
     return next((p for p in text.split("\n\n") if p.startswith(prefix)), "")
@@ -108,6 +101,21 @@ def test_fixedEvidenceCarriesCertificateAtS3AndS5():
     assert "S5" in paragraph
 
 
+def test_fixedEvidenceRecordsCertificateNoneForARefusedCall():
+    assert (
+        "or `none` when no call ran or the call exited non-zero, "
+        "and no guard or stop reads it."
+    ) in _paragraph("Fixed evidence, identical")
+
+
+def test_fixedEvidenceKeepsAnEarlierCertificateWhenAStopRecordsNone():
+    assert (
+        "The `certificate=none` a stop records names no call of that state; "
+        "a certificate an earlier S3 or S5 of the run wrote stays at its path, "
+        "and the evidence line of that state keeps recording it."
+    ) in _paragraph("Fixed evidence, identical")
+
+
 ROW = "the dispatch carries a `certificate:` row"
 NO_ROW = (
     "with no `certificate:` row no certify call runs, "
@@ -115,17 +123,28 @@ NO_ROW = (
 )
 
 
-def test_certifyRunsOnlyWithACertificateRow():
+RULE_REF = "the `certificate:` row rule of Execution boundary and runners"
+
+
+@pytest.mark.parametrize("location", ("S3", "S5", "STOP-1"))
+def test_s3S5AndStopOneReferToTheCertificateRowRule(location):
+    text = _line("STOP-1:") if location == "STOP-1" else _contract_text(location)
+    assert (RULE_REF in text, "no certify call" in text) == (True, False)
+
+
+RULE = (
+    "The `certificate:` row rule: the certify calls run only when "
+    + ROW
+    + "; "
+    + NO_ROW
+    + "."
+)
+
+
+def test_certificateRowRuleIsStatedOnceInTheExecutionBoundary():
     runners = _section("Execution boundary and runners")
-    assert ROW in runners
-    assert NO_ROW in runners
-
-
-@pytest.mark.parametrize("location", ("S3", "S5"))
-def test_s3AndS5RowsCertifyOnlyWithACertificateRow(location):
-    row = _contract_text(location)
-    assert ROW in row
-    assert NO_ROW in row
+    text = AGENT.read_text(encoding="utf-8")
+    assert (text.count(NO_ROW), runners.count(RULE)) == (1, 1)
 
 
 def test_refactorRecordsCertificateNoneAndNoGuardReadsIt():
@@ -161,39 +180,111 @@ def test_outputContractKeepsCertificateOutOfChangedFilesAndRecordsCertifyFailure
     ) in contract
 
 
-@pytest.mark.parametrize("heading", ("Output contract", "Flags and open questions"))
-def test_reportContractAndFlagsRecordACertifyFailure(heading):
-    section = _section(heading)
-    assert (
-        "A certify call that exits non-zero is recorded verbatim in State and evidence "
-        "and in Flags; it changes no test, no code and no stop."
-    ) in section
-    assert (
-        "In a step with several test lines, certify may refuse a later cycle, "
-        "and the certificate of the first cycle stays."
-    ) in section
+FAILURE_SENTENCES = (
+    "A certify call that exits non-zero is recorded verbatim in State and evidence "
+    "and in Flags; it changes no test, no code and no stop.",
+    "In a step with several test lines, certify may refuse a later cycle, "
+    "and the certificate of the first cycle stays.",
+)
 
 
-def test_readmePublishesOneCertificateParagraphAndDropsTheFalsifiedSentences():
-    text = README.read_text(encoding="utf-8")
-    flat = " ".join(text.split())
-    paragraphs = [
-        flat_p
-        for flat_p in (" ".join(p.split()) for p in text.split("\n\n"))
-        if "certify --phase red" in flat_p and "certify --phase green" in flat_p
+@pytest.mark.parametrize("sentence", FAILURE_SENTENCES)
+def test_certifyFailureSentencesLiveOnlyInTheOutputContract(sentence):
+    text = AGENT.read_text(encoding="utf-8")
+    assert (text.count(sentence), _section("Output contract").count(sentence)) == (1, 1)
+
+
+SCRIPT = ROOT / "agents/coding/code-implementer/scripts/tdd_certificate.py"
+
+CERTIFICATE_SENTENCES = (
+    "Under `mode: tdd`, a dispatch that carries a `certificate:` row gets two more "
+    "calls: `tdd_certificate.py certify --phase red` at S3, right after the valid "
+    "red, and `tdd_certificate.py certify --phase green` at S5, after the green, "
+    "both with the same `--repo`, `--command`, `--cwd`, `--test-file`, `--test-id` "
+    "and `--certificate`.",
+    "The certificate lives at the absolute path that row names, beside the sealed "
+    "report in the staging directory of the run and outside the repository, and the "
+    "S3 and S5 evidence records `certificate=<path>`.",
+    "A dispatch with no `certificate:` row, `mode: refactor`, a refused certify call, "
+    "and STOP-2, STOP-3 and STOP-4 record `certificate=none`, and a certificate an "
+    "earlier S3 or S5 of the run wrote stays at its path.",
+    "The agent never runs `verify`: the coordinator replays the certificate.",
+    "A refused certify call goes to Flags and changes no test, no code and no stop, "
+    "and in a step with several test lines the first-cycle certificate stays.",
+)
+PERSISTED = (
+    "Nothing else is persisted beside it but the certificate of a `mode: tdd` run, "
+    "and a run that finds nothing to do reports that instead of replaying an earlier one."
+)
+WRITES = (
+    "The sealed report path and the certificate path the dispatch names are the other "
+    "writes a run owns, and both sit outside the repository."
+)
+
+
+def _readme_flat():
+    return " ".join(README.read_text(encoding="utf-8").split())
+
+
+def _certificate_paragraphs():
+    flat = (" ".join(p.split()) for p in README.read_text(encoding="utf-8").split("\n\n"))
+    return [
+        p for p in flat if "certify --phase red" in p and "certify --phase green" in p
     ]
-    assert len(paragraphs) == 1
-    paragraph = paragraphs[0]
-    for needle in (
-        "S3",
-        "S5",
-        "beside the sealed report",
-        "outside the repository",
-        "`certificate=none`",
-    ):
-        assert needle in paragraph
+
+
+def _first_certificate_paragraph():
+    return next(iter(_certificate_paragraphs()), "")
+
+
+def test_readmePublishesExactlyOneCertificateParagraph():
+    assert len(_certificate_paragraphs()) == 1
+
+
+@pytest.mark.parametrize("sentence", CERTIFICATE_SENTENCES)
+def test_readmeCertificateParagraphStatesEachRule(sentence):
+    assert sentence in _first_certificate_paragraph()
+
+
+def test_readmeCertificateParagraphNamesNoExitCode():
+    paragraph = _first_certificate_paragraph()
+    assert paragraph
     assert not re.search(r"\bexit", paragraph, re.IGNORECASE)
-    assert "Nothing is persisted beside it," not in flat
-    assert "The sealed report path is the other write a run owns" not in flat
-    assert "Nothing else is persisted beside it but the certificate" in flat
-    assert "the certificate path the dispatch names are the other writes a run owns" in flat
+
+
+def test_readmeReportParagraphPersistsOnlyTheCertificateBesideTheReport():
+    flat = _readme_flat()
+    assert ("Nothing is persisted beside it," in flat, PERSISTED in flat) == (False, True)
+
+
+def test_readmeNeverListCountsTheCertificatePathAmongTheRunsWrites():
+    flat = _readme_flat()
+    assert (
+        "The sealed report path is the other write a run owns" in flat,
+        WRITES in flat,
+    ) == (False, True)
+
+
+def _documented_call(phase):
+    start = f"python3 <agent-dir>/scripts/tdd_certificate.py certify --phase {phase} "
+    runners = _section("Execution boundary and runners")
+    if start not in runners:
+        return []
+    call = start + runners.partition(start)[2].partition("`")[0]
+    hyphenated = re.sub(r"<([^>]*)>", lambda m: m.group(1).replace(" ", "-"), call)
+    return hyphenated.split()[2:]
+
+
+@pytest.mark.parametrize("phase", ("red", "green"))
+def test_documentedCertifyCallParsesWithTheScriptParser(phase):
+    parsed = script(SCRIPT).build_parser().parse_args(_documented_call(phase))
+    assert vars(parsed) == {
+        "subcommand": "certify",
+        "phase": phase,
+        "repo": "repo",
+        "command": "test-command",
+        "cwd": "command-directory",
+        "test_file": "test-path",
+        "test_id": "test-id",
+        "certificate": "certificate-path",
+    }
