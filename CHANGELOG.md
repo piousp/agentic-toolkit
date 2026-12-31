@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2026-12-31
+
+### Added
+
+- `skills/general/pablo-ac-definition/SKILL.md`, `tests/checks/test_pablo_ac_definition.py`: the definition of done of a ticket gets its own skill, a numbered-round interview that writes `<session-dir>/criteria.md` after the user confirms, and T461 to T468 pin the round format, the entry conditions, the criteria document and the out of scope list and redden when a Recommendation row or the confirmation gate leaves the skill.
+
+### Changed
+
+- `skills/README.md`, `AGENTS.md`, `README.md`: `python3 scripts/gen_index.py` regenerates the three catalogs after the new skill, so the skills index carries its row, the tree index carries its line and the `general` skills count rises from 2 to 3.
+
 ## 2026-12-30
 
 ### Added
