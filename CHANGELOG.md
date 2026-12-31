@@ -27,6 +27,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/README.md`, `AGENTS.md`, `README.md`: `python3 scripts/gen_index.py` regenerates the three catalogs after the retirement, so the skills index drops the row of the retired skill, the tree index drops its line, and the `general` skills count falls from 3 to 2.
 - `tests/atelier/test_contract.py`: T13 adds the closed-table guard case that the goal stage brings no new command, no new refusal code and no new goal key, pinning the five keys of `GOAL_KEYS`, the twenty-two `M` and two `G` commands of the parsers, the twenty-four rows of the Commands table and the thirty-two domain and five protocol refusal codes, and reddening when a command, a refusal code or a goal key is added.
 - `tests/atelier/test_artifact.py`: T14, T15 and T16 add the three pin cases over the sequence, pinning the single analyst dispatch of stage 0, the stage 0 rule ahead of `init` and the sealed-goal rule of the preconditions, and reddening when a second analyst dispatch returns, when stage 0 moves after `init` or when the never-edit clause is reverted.
+- `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_artifact.py`: the runbook sequence list opens on the goal document the run writes in stage 0 from the entry ticket, its never list forbids editing the goal once `init` sealed its `goalSha256`, and T17 pins the item and the rule and reddens when the item leaves the list, moves after the preconditions or the rule allows an edit.
 
 ### Removed
 

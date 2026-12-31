@@ -2806,6 +2806,106 @@ def test_the_sequence_preconditions_forbid_editing_the_sealed_goal():
         )
 
 
+SKILL_GOAL_ITEM = "0. The goal document"
+SKILL_PRECONDITIONS_ITEM = "1. Preconditions"
+SKILL_NEVER_HEADING = "## Never"
+SKILL_GOAL_ITEM_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` over the ticket text and the declared repositories",
+    ),
+    (
+        "the two documents derived from that report",
+        "derives `goal.md` and `decisions.md` from that report",
+    ),
+    (
+        "the validator of the goal document before init",
+        "`G plan-dispatch --goal FILE` validates the goal document before `init`",
+    ),
+)
+SKILL_SEALED_GOAL_NEVER = (
+    "- [NEVER] edit the goal document once init sealed its `goalSha256`: the run writes it "
+    "in stage 0 and never edits the sealed goal."
+)
+
+
+def numbered_item(text, start):
+    """The numbered list item of `text` that holds `start`."""
+    at = text.index(start)
+    following = re.search(r"\n[0-9]+\. ", text[at + len(start):])
+    end = at + len(start) + following.start() if following else len(text)
+    return text[at:end]
+
+
+def skill_goal_stage_problems(text):
+    """One line per way the runbook fails to list the goal document first or to forbid editing the sealed goal."""
+    problems = []
+    if SKILL_GOAL_ITEM not in text:
+        problems.append("the sequence list misses " + repr(SKILL_GOAL_ITEM))
+    else:
+        item = flat(numbered_item(text, SKILL_GOAL_ITEM))
+        for what, needle in SKILL_GOAL_ITEM_NEEDLES:
+            if needle not in item:
+                problems.append("the goal document item misses " + what + ": " + repr(needle))
+        if SKILL_PRECONDITIONS_ITEM in text and text.index(SKILL_GOAL_ITEM) > text.index(
+            SKILL_PRECONDITIONS_ITEM
+        ):
+            problems.append(
+                "the goal document item stands after " + repr(SKILL_PRECONDITIONS_ITEM)
+            )
+    if SKILL_NEVER_HEADING not in text:
+        problems.append("SKILL.md carries no " + repr(SKILL_NEVER_HEADING) + " section")
+    elif flat(SKILL_SEALED_GOAL_NEVER) not in flat(text[text.index(SKILL_NEVER_HEADING):]):
+        problems.append("the never list misses " + repr(SKILL_SEALED_GOAL_NEVER))
+    return problems
+
+
+def test_the_runbook_lists_the_goal_document_first_and_forbids_editing_the_sealed_goal():
+    """atelier artifact T17: the skill names the goal document in its sequence list and forbids editing the sealed goal"""
+    text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = skill_goal_stage_problems(text)
+    assert not problems, "\n".join("T17: " + problem for problem in problems)
+
+    item = numbered_item(text, SKILL_GOAL_ITEM)
+    without_item = text.replace(item, "", 1)
+    preconditions = numbered_item(without_item, SKILL_PRECONDITIONS_ITEM)
+    moved = without_item.replace(preconditions, preconditions + "\n" + item, 1)
+    mutants = (
+        (
+            "the goal document item removed from the sequence list",
+            text.replace(SKILL_GOAL_ITEM, "The goal document", 1),
+        ),
+        ("the goal document item moved after the preconditions", moved),
+        (
+            "the single analyst dispatch removed from the goal document item",
+            text.replace(
+                "one `analyst` over the ticket text", "`analyst` over the ticket text", 1
+            ),
+        ),
+        (
+            "the validator of the goal document removed from the item",
+            text.replace(
+                "`G plan-dispatch --goal FILE` validates the goal document before `init`",
+                "the goal document is validated before `init`",
+                1,
+            ),
+        ),
+        (
+            "the never-edit rule of the sealed goal reverted",
+            text.replace(
+                SKILL_SEALED_GOAL_NEVER,
+                "- [NEVER] edit the goal document once init sealed its `goalSha256`.",
+                1,
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T17: the mutant " + label + " changes nothing"
+        assert skill_goal_stage_problems(mutated), (
+            "T17: the check stays green with " + label
+        )
+
+
 GOAL_AUTHORITY_START = "The exemption is the harness's"
 GOAL_AUTHORITY_NEEDLES = (
     "the goal authority is the entry ticket the user names",

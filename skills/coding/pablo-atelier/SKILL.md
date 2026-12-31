@@ -70,6 +70,7 @@ draft pull request.
 
 [references/sequence.md](references/sequence.md) holds the contract of each transition: read it before the first transition and for the one `next` names.
 
+0. The goal document: in stage 0, `atelier-master` dispatches one `analyst` over the ticket text and the declared repositories, derives `goal.md` and `decisions.md` from that report, and `G plan-dispatch --goal FILE` validates the goal document before `init`.
 1. Preconditions: the goal, the plan the run's coordinator approved, the schema-4 manifest with its `workspaces` list, the configuration, `G plan-dispatch` and the `G plan-validate` check of the plan path the planner returned.
 2. `M init`: measures every declared repository, derives the steps of the plan, seals revision 1 and freezes `config.json`.
 3. `M coverage-decide`, `M baseline`, `M plan-decide`: the coverage of the plan by the goal, the clean base check in every declared repository and the single batch of plan questions.
@@ -113,6 +114,7 @@ rule live there. The mandatory commit of a step is not an operation of this cont
 
 - [NEVER] derive the plan, step, dispatch or ticket, choose a phase, open a round or rewrite a verdict.
 - [NEVER] approve the goal, or edit the bytes of a plan: dispatch `code-planner` again instead.
+- [NEVER] edit the goal document once init sealed its `goalSha256`: the run writes it in stage 0 and never edits the sealed goal.
 - [NEVER] write the code of a step here.
 - [NEVER] ask a person for a per-step, per-file, per-option or per-operation confirmation.
 - [NEVER] dispatch before its opening transition, or override model, tools, timeout, thinking, skills or turns.
