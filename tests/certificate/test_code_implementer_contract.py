@@ -89,9 +89,30 @@ def test_s3AndS5EvidenceRowsNameTheCertificateField(location):
 
 def test_fixedEvidenceCarriesCertificateAtS3AndS5():
     paragraph = _paragraph("Fixed evidence, identical")
-    assert "`certificate=<abs path|none>`" in paragraph
+    assert "`certificate=<absolute path|none>`" in paragraph
+    assert "no guard or stop reads it" in paragraph
     assert "S3" in paragraph
     assert "S5" in paragraph
+
+
+ROW = "the dispatch carries a `certificate:` row"
+NO_ROW = (
+    "with no `certificate:` row no certify call runs, "
+    "`certificate=none` is recorded and the dispatch is never STOP-1"
+)
+
+
+def test_certifyRunsOnlyWithACertificateRow():
+    runners = _section("Execution boundary and runners")
+    assert ROW in runners
+    assert NO_ROW in runners
+
+
+@pytest.mark.parametrize("location", ("S3", "S5"))
+def test_s3AndS5RowsCertifyOnlyWithACertificateRow(location):
+    row = _contract_text(location)
+    assert ROW in row
+    assert NO_ROW in row
 
 
 def test_refactorRecordsCertificateNoneAndNoGuardReadsIt():
