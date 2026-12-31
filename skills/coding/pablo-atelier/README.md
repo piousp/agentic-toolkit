@@ -1,7 +1,7 @@
 # pablo-atelier
 
-The runbook and the five scripts of one atelier run, from the entry ticket a person names to the goal
-document the session writes from it to the draft pull request that closes it. The coordinator agent
+The runbook and the five scripts of one atelier run, from the entry ticket a person names, through the goal
+document the run writes from it in stage 0, to the draft pull request that closes it. The coordinator agent
 `atelier-master` drives a run: it reads the state, runs the scripts, dispatches the agents of each stage
 and settles the questions its decision seat leaves open. An agent loads [`SKILL.md`](./SKILL.md); this
 file is the guide for a person.
@@ -20,7 +20,7 @@ file is the guide for a person.
 
 ```mermaid
 flowchart LR
-    G([goal.md, written by the session from the entry ticket]) --> I([init])
+    G([goal.md, written by the run in stage 0 from the entry ticket]) --> I([init])
     I --> CV{coverage-decide}
     CV -->|deny| X[fail closed]
     CV -->|allow| B[baseline]

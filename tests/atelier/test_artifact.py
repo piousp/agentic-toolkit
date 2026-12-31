@@ -2710,6 +2710,7 @@ RETIRED_ENTRY_CLAUSES = (
     "produces the goal with the user",
     "produced by the session with the user",
     "without a goal document",
+    "written by the session from the entry ticket",
 )
 
 
@@ -2801,6 +2802,17 @@ def test_the_entry_documents_name_the_ticket_as_the_source_of_the_goal_document(
                 skill_text.replace(ENTRY_SKILL_NEEDLES[1], "the session writes `goal.md` from it"),
                 sequence_text,
                 guide_text,
+            ),
+        ),
+        (
+            "the session restored as the writer of the flow node of the guide",
+            (
+                skill_text,
+                sequence_text,
+                guide_text.replace(
+                    "written by the run in stage 0 from the entry ticket",
+                    "written by the session from the entry ticket",
+                ),
             ),
         ),
     )

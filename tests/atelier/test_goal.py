@@ -1711,35 +1711,80 @@ def test_the_planner_dispatch_over_the_derived_goal_document_exits_zero(run, tmp
         assert line in task, "T454: the task drops the criterion line " + repr(line)
 
 
-def guide_opening_problems(opening):
-    """One line per way the guide's opening paragraph misses the entry contract."""
+GUIDE_OPENING_NEEDLES = (
+    "the entry ticket a person names",
+    "the goal document the run writes from it in stage 0",
+)
+GUIDE_FLOW_NODE_NEEDLES = (
+    "goal.md",
+    "written by the run in stage 0 from the entry ticket",
+)
+GUIDE_RETIRED_GOAL_SENTENCES = (
+    "the goal document the session writes from it",
+    "written by the session from the entry ticket",
+)
+
+
+def guide_opening_problems(opening, flow_node):
+    """One line per way the guide's opening paragraph or flow node misses the run-written goal document."""
     problems = []
-    for needle in (
-        "the entry ticket a person names",
-        "the goal document the session writes from it",
-    ):
+    for needle in GUIDE_OPENING_NEEDLES:
         if needle not in opening:
             problems.append("the guide opening misses " + repr(needle))
+    for needle in GUIDE_FLOW_NODE_NEEDLES:
+        if needle not in flow_node:
+            problems.append("the guide flow node misses " + repr(needle))
+    for retired in GUIDE_RETIRED_GOAL_SENTENCES:
+        if retired in opening or retired in flow_node:
+            problems.append("the guide still states " + repr(retired))
     if "a person wrote" in opening:
         problems.append("the guide opening still states 'a person wrote'")
     return problems
 
 
-def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_session_writes():
-    """atelier goal T458: the guide opens on the entry ticket a person names and the goal document the session writes from it"""
+def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_run_writes_in_stage_0():
+    """atelier goal T458: the guide opens on the entry ticket a person names and the goal document the run writes in stage 0"""
     guide = (SCRIPTS.parent / "README.md").read_text(encoding="utf-8")
     paragraph = next(
         (part for part in guide.split("\n\n") if part.strip().startswith("The runbook")), ""
     )
     opening = " ".join(paragraph.split())
-    problems = guide_opening_problems(opening)
+    flow_node = next((line for line in guide.split("\n") if "G([" in line), "")
+    problems = guide_opening_problems(opening, flow_node)
     assert not problems, "\n".join("T458: " + problem for problem in problems)
 
-    mutated = opening.replace(
-        "the goal document the session writes from it", "the goal document a person wrote"
+    mutants = (
+        (
+            "the session restored as the writer of the goal document",
+            opening.replace(
+                "the goal document the run writes from it in stage 0",
+                "the goal document the session writes from it",
+            ),
+            flow_node,
+        ),
+        (
+            "the run dropped from the flow node",
+            opening,
+            flow_node.replace(
+                "written by the run in stage 0 from the entry ticket", "the entry ticket"
+            ),
+        ),
+        (
+            "a person as the author of the goal document",
+            opening.replace(
+                "the goal document the run writes from it in stage 0",
+                "the goal document a person wrote",
+            ),
+            flow_node,
+        ),
     )
-    assert mutated != opening, "T458: the mutant changes nothing"
-    assert guide_opening_problems(mutated), "T458: the check stays green with a person as author"
+    for label, mutated_opening, mutated_flow in mutants:
+        assert (mutated_opening, mutated_flow) != (opening, flow_node), (
+            "T458: the mutant " + label + " changes nothing"
+        )
+        assert guide_opening_problems(mutated_opening, mutated_flow), (
+            "T458: the check stays green with " + label
+        )
 
 
 SEQUENCE = SCRIPTS.parent / "references" / "sequence.md"
