@@ -3840,6 +3840,9 @@ PLAN_DISPATCH_PUBLISHED = (
     ("references/sequence.md", "executor report and the fix manifest"),
     ("references/sequence.md", "staging/step-<N>/report.md"),
     ("references/sequence.md", "staging/fix/manifest.json"),
+    ("references/sequence.md", "staging/step-<N>/certificate.json"),
+    ("references/sequence.md", "staging/repair/certificates/step-<N>.json"),
+    ("references/sequence.md", "staging/fix/certificates/step-<N>.json"),
     ("references/decision-seat.md", "`reports/analyst-<n>.json`"),
     ("references/decision-seat.md", "path alone"),
     ("references/refusals.md", "`STAGING_PATH_MISMATCH`"),
@@ -3921,6 +3924,184 @@ def test_the_atelier_publishes_the_plan_dispatch_without_a_plan_line_and_the_run
     for label, mutated in mutants:
         assert mutated != documents, "T16: the mutant " + label + " changes nothing"
         assert plan_dispatch_document_problems(mutated), "T16: the check stays green with " + label
+
+
+CERTIFICATE_DOCUMENTS = ("references/sequence.md", "references/commands.md")
+CERTIFICATE_PUBLISHED = (
+    (
+        "the implementation certificate row of the staging table",
+        "references/sequence.md",
+        "| certificate of step N | `<run-dir>/staging/step-<N>/certificate.json` |",
+    ),
+    (
+        "the repair certificate row of the staging table",
+        "references/sequence.md",
+        "| certificate of a repair step | `<run-dir>/staging/repair/certificates/step-<N>.json` |",
+    ),
+    (
+        "the direct-fix certificate row of the staging table",
+        "references/sequence.md",
+        "| certificate of a direct-fix step | `<run-dir>/staging/fix/certificates/step-<N>.json` |",
+    ),
+    (
+        "the certificate read from its sealed path alone",
+        "references/sequence.md",
+        "A certificate is read from its sealed path alone",
+    ),
+    (
+        "the dispatch block row in the implementation section",
+        "references/sequence.md",
+        "`certificate: staging/step-<N>/certificate.json` and the sealed step line",
+    ),
+    (
+        "the step line hash left untouched by the row",
+        "references/sequence.md",
+        "so `dispatchSha256` stays the hash of the step line",
+    ),
+    (
+        "the worker step without a certificate row",
+        "references/sequence.md",
+        "A worker step prints no `certificate:` row",
+    ),
+    (
+        "the guard reading the certificates without running a command",
+        "references/sequence.md",
+        "reads the certificate of every sealed code-implementer step there from its sealed path and runs no certificate command",
+    ),
+    (
+        "the missing refusal",
+        "references/sequence.md",
+        "a certificate that is absent is `CERTIFICATE_MISSING`",
+    ),
+    (
+        "the invalid refusal",
+        "references/sequence.md",
+        "is `CERTIFICATE_INVALID`",
+    ),
+    (
+        "the mismatch refusal",
+        "references/sequence.md",
+        "is `CERTIFICATE_MISMATCH`",
+    ),
+    (
+        "the steps that need no certificate",
+        "references/sequence.md",
+        "A worker step and a step record sealed before this change need no certificate",
+    ),
+    (
+        "verify recomputing no digest",
+        "references/sequence.md",
+        "`M verify` recomputes no digest",
+    ),
+    (
+        "the repair dispatch row",
+        "references/sequence.md",
+        "`certificate: staging/repair/certificates/step-<N>.json`",
+    ),
+    (
+        "the direct-fix dispatch row",
+        "references/sequence.md",
+        "`certificate: staging/fix/certificates/step-<N>.json`",
+    ),
+    (
+        "the implement-start row of the command table",
+        "references/commands.md",
+        "`report: staging/step-<N>/report.md`, `certificate: staging/step-<N>/certificate.json` and the sealed step line last",
+    ),
+    (
+        "the worker step without a certificate row in the command table",
+        "references/commands.md",
+        "with no `mode:`, no `seam confirmed:` and no `certificate:` row",
+    ),
+    (
+        "the three refusals of the step-close row",
+        "references/commands.md",
+        "`CERTIFICATE_MISSING`, `CERTIFICATE_INVALID` or `CERTIFICATE_MISMATCH` with exit `1`",
+    ),
+    (
+        "the repair-start row sealing one certificate path per step",
+        "references/commands.md",
+        "seals one certificate path per step",
+    ),
+    (
+        "the dispatch block paragraph",
+        "references/commands.md",
+        "`report: staging/step-<N>/report.md`, `certificate: staging/step-<N>/certificate.json` and the sealed step line last, byte-identical",
+    ),
+)
+
+
+def certificate_publication_problems(documents):
+    """One line per certificate row, path or refusal the sequence and the commands leave unpublished."""
+    return [
+        what + " is missing from " + name
+        for what, name, needle in CERTIFICATE_PUBLISHED
+        if flat(needle) not in flat(documents[name])
+    ]
+
+
+def test_the_references_publish_the_certificate_row_its_sealed_paths_and_the_three_refusals():
+    """atelier artifact T498: the references publish the certificate row, the three sealed certificate paths and the three refusals"""
+    documents = {
+        name: text_of(os.path.join(str(SKILL), name)) for name in CERTIFICATE_DOCUMENTS
+    }
+    problems = certificate_publication_problems(documents)
+    assert not problems, "\n".join("T498: " + problem for problem in problems)
+
+    def mutated(name, old, new):
+        return {**documents, name: documents[name].replace(old, new)}
+
+    mutants = (
+        (
+            "the implementation row removed from the staging table",
+            mutated(
+                "references/sequence.md",
+                "| certificate of step N | `<run-dir>/staging/step-<N>/certificate.json` |",
+                "",
+            ),
+        ),
+        (
+            "the repair certificate path renamed",
+            mutated(
+                "references/sequence.md",
+                "staging/repair/certificates/step-<N>.json` |",
+                "staging/repair/certificate.json` |",
+            ),
+        ),
+        (
+            "the direct-fix certificate path renamed",
+            mutated(
+                "references/sequence.md",
+                "staging/fix/certificates/step-<N>.json` |",
+                "staging/fix/certificate.json` |",
+            ),
+        ),
+        (
+            "the mismatch refusal removed from the sequence",
+            mutated("references/sequence.md", "is `CERTIFICATE_MISMATCH`", "is refused"),
+        ),
+        (
+            "the missing refusal removed from the commands",
+            mutated(
+                "references/commands.md",
+                "`CERTIFICATE_MISSING`, `CERTIFICATE_INVALID` or `CERTIFICATE_MISMATCH` with exit `1`",
+                "a certificate refusal",
+            ),
+        ),
+        (
+            "the worker exclusion removed from the sequence",
+            mutated(
+                "references/sequence.md",
+                "A worker step prints no `certificate:` row",
+                "A worker step prints its report path",
+            ),
+        ),
+    )
+    for label, changed in mutants:
+        assert changed != documents, "T498: the mutant " + label + " changes nothing"
+        assert certificate_publication_problems(changed), (
+            "T498: the check stays green with " + label
+        )
 
 
 MASTER_HANDOFF_RETIRED = (
