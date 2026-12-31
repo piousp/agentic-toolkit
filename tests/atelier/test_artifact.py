@@ -2528,17 +2528,28 @@ def test_the_runbook_states_the_goal_authority_as_the_entry_ticket_and_one_analy
 
 
 ENTRY_BULLET = "- The entry contract:"
-ENTRY_SKILL_NEEDLES = ("a ticket the user names", "the session writes `goal.md` from it")
+ENTRY_REFUSAL_NEEDLE = "[DO NOT] use without an entry ticket and a repository"
+ENTRY_SKILL_NEEDLES = (
+    "a ticket the user names",
+    "`atelier-master` receives the ticket text and derives `goal.md`",
+    "from the findings of one analyst over it and the declared repositories",
+    "the session hands over the ticket text",
+)
 RETIRED_ENTRY_CLAUSES = (
+    "the session writes `goal.md` from it",
+    "hands over that goal file",
     "produces `goal.md` with the user",
     "produces the goal with the user",
     "produced by the session with the user",
+    "without a goal document",
 )
 
 
 def entry_document_problems(skill_text, sequence_text, guide_text):
-    """One line per entry document that fails to name the ticket as the source of the goal document."""
+    """One line per way the entry documents fail to refuse a run without a ticket or to name the ticket as the source of the goal document."""
     problems = []
+    if ENTRY_REFUSAL_NEEDLE not in flat(skill_text):
+        problems.append("the SKILL.md description misses " + repr(ENTRY_REFUSAL_NEEDLE))
     skill_bullet = bullet(skill_text, ENTRY_BULLET)
     for needle in ENTRY_SKILL_NEEDLES:
         if needle not in skill_bullet:
@@ -2548,7 +2559,7 @@ def entry_document_problems(skill_text, sequence_text, guide_text):
     )
     for needle in (
         "the entry ticket the user names",
-        "the session writes the goal document from the entry ticket",
+        "writes the goal document from the entry ticket",
     ):
         if needle not in sequence:
             problems.append("the sequence preconditions miss " + repr(needle))
@@ -2597,7 +2608,31 @@ def test_the_entry_documents_name_the_ticket_as_the_source_of_the_goal_document(
             (
                 skill_text,
                 sequence_text,
-                guide_text.replace(", written by the session from the entry ticket", ""),
+                guide_text.replace("from the entry ticket])", "])"),
+            ),
+        ),
+        (
+            "the entry ticket dropped from the writer sentence of the sequence",
+            (
+                skill_text,
+                sequence_text.replace("writes the goal document from the entry ticket", "writes the goal document"),
+                guide_text,
+            ),
+        ),
+        (
+            "the refusal naming a goal document again",
+            (
+                skill_text.replace("without an entry ticket", "without a goal document"),
+                sequence_text,
+                guide_text,
+            ),
+        ),
+        (
+            "the session restored as the writer of the goal document",
+            (
+                skill_text.replace(ENTRY_SKILL_NEEDLES[1], "the session writes `goal.md` from it"),
+                sequence_text,
+                guide_text,
             ),
         ),
     )

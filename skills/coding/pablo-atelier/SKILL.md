@@ -7,7 +7,7 @@ description: >-
   operations and the fail-closed refusal table. Use when a run must be opened,
   resumed, reviewed, verified or repaired, or when a refusal code must be read.
   Needs `skill:pablo-code-review` and `skill:find-pi-session`. [DO NOT] use
-  without a goal document and a repository; the coordinator agent
+  without an entry ticket and a repository; the coordinator agent
   `atelier-master` drives it.
 summary: "Runs one approved plan in pi under guard: planner dispatch, refactor stage, two-pass review."
 ---
@@ -43,7 +43,7 @@ draft pull request.
 - `atelier-master` is the run's coordinator: its frontmatter carries no uniform `thinking`, its task → thinking table gives each task class its level and the launcher applies that level per
   dispatch.
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
-- The entry contract: the entry of a run is a ticket the user names and the session writes `goal.md` from it and hands over that goal file, the repositories with their branches and base commits and the approved operations (possibly
+- The entry contract: the entry of a run is a ticket the user names and `atelier-master` receives the ticket text and derives `goal.md` from the findings of one analyst over it and the declared repositories; the session hands over the ticket text, the repositories with their branches and base commits and the approved operations (possibly
   none). `G plan-dispatch --goal FILE` prints the dispatch for `code-planner`, carrying the line `validate: <command>` of `G plan-validate` over the plan path the agent appends and no
   `plan:` line; `code-planner` writes its report in its own session's `reports/` directory and answers with the path alone. The run's coordinator hands
   it over verbatim, reads the plan at the path `code-planner` returned, approves it, composes the schema-4 manifest and runs `init --plan <the returned path>`, whose flags and manifest shapes [references/commands.md](references/commands.md)
