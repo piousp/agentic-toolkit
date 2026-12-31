@@ -13,6 +13,7 @@ import sys
 from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_contract import GOAL_ROWS, accepted_commands, command_table_problems
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
+from support.agent_docs import bullet
 from support.paths import ROOT
 
 SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
@@ -1188,6 +1189,32 @@ def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contra
         assert found, "T299: the check stays green with " + label
 
 
+ENTRY_CONTRACT_PATHS = (
+    "skills/coding/pablo-atelier/SKILL.md",
+    "skills/coding/pablo-atelier/references/sequence.md",
+    "skills/coding/pablo-atelier/README.md",
+    "tests/fixtures/pablo-atelier/entry-ticket.md",
+    "tests/fixtures/pablo-atelier/entry-goal.md",
+    "tests/atelier/test_goal.py",
+    "tests/atelier/test_artifact.py",
+)
+
+
+def test_the_range_changelog_entry_names_every_path_of_the_entry_contract():
+    """atelier artifact T457: the range changelog entry names every path of the entry contract"""
+    base = range_base()
+    assert base is not None, "T457: the repository carries no ref to read the changed range from"
+    entries = range_entry_lines(base)
+    assert entries is not None, "T457: the range of " + base + " cannot be read"
+    problems = changelog_range_problems(entries, list(ENTRY_CONTRACT_PATHS))
+    assert not problems, "\n".join("T457: " + problem for problem in problems)
+
+    assert changelog_range_problems(
+        [line for line in entries if ENTRY_CONTRACT_PATHS[0] not in line],
+        list(ENTRY_CONTRACT_PATHS),
+    ), "T457: the check stays green with the entry naming the first path removed"
+
+
 def test_the_runbook_states_the_multi_repository_contract_of_a_run():
     """atelier artifact T30: each multi-repository rule lives in its one home and the other documents link it"""
     documents = {
@@ -2329,6 +2356,28 @@ GOAL_EFFECTIVE_CHECK_RULE = "each declared repository resolves one effective che
 GOAL_MISSING_CHECK_RULE = "is `GOAL_INVALID` naming the repository"
 PLANNER_DISPATCH_CHECKS = "checks: <repo> <argv> (cwd ., timeoutMs N)"
 STEP_CHECK_RULE = "`check` equal to the effective check of the step's repository"
+ENTRY_TICKET_RULE = "The entry of a run is a ticket the user names"
+ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
+ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
+ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
+GOAL_DOCUMENT_RULE = (
+    "the goal document the session writes from it to `<artifacts-dir>/goal.md`, "
+    "the one format `parse_goal` reads"
+)
+GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
+GOAL_KEYS_ORDER_RULE = (
+    "The rows of the block are the authority over the prose, the block is closed to those "
+    "five keys in that order, and no tracker, ticket format or `docs/` guide is required "
+    "or read."
+)
+NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
+NO_ACCEPTANCE_CRITERIA_RULE = "A ticket need not carry acceptance criteria"
+DERIVED_CRITERIA_RULE = "the session derives the `SC-<n>` rows from the ticket"
+SESSION_COMPLETES_RULE = (
+    "completes what the ticket leaves open by its own reconnaissance and by asking "
+    "the user"
+)
+RUN_WRITES_NO_GOAL_RULE = "the run neither writes nor edits the goal document"
 
 
 def goal_section_problems(text):
@@ -2340,6 +2389,18 @@ def goal_section_problems(text):
         ("the refusal of a declared repository without a check", GOAL_MISSING_CHECK_RULE),
         ("the checks line of the planner dispatch", PLANNER_DISPATCH_CHECKS),
         ("the ticket of the check of its repository", STEP_CHECK_RULE),
+        ("the ticket as the entry of a run", ENTRY_TICKET_RULE),
+        ("the text from any tracker or a note", ENTRY_ANY_TEXT_RULE),
+        ("the atelier reading no ticket and no tracker", ENTRY_NO_TRACKER_RULE),
+        ("the ticket outside the artifacts of the run", ENTRY_NOT_ARTIFACT_RULE),
+        ("the goal document the session writes", GOAL_DOCUMENT_RULE),
+        ("the authority of the rows of the block", GOAL_ROWS_AUTHORITY_RULE),
+        ("the order of the goal keys", GOAL_KEYS_ORDER_RULE),
+        ("no tracker or guide required or read", NO_TRACKER_READ_RULE),
+        ("a ticket without acceptance criteria", NO_ACCEPTANCE_CRITERIA_RULE),
+        ("the criteria derived from the ticket", DERIVED_CRITERIA_RULE),
+        ("the session completing what the ticket leaves open", SESSION_COMPLETES_RULE),
+        ("the run neither writing nor editing the goal document", RUN_WRITES_NO_GOAL_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2377,10 +2438,146 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
             "the step ticket given the universal check",
             text.replace(STEP_CHECK_RULE, "`check` equal to the goal `check`"),
         ),
+        (
+            "the entry of a run no longer a ticket the user names",
+            text.replace(ENTRY_TICKET_RULE, "The entry of a run is a note the user names"),
+        ),
+        (
+            "the text from any tracker or a note removed",
+            text.replace(ENTRY_ANY_TEXT_RULE, "any text from a tracker"),
+        ),
+        (
+            "the atelier reading no ticket and no tracker removed",
+            text.replace(ENTRY_NO_TRACKER_RULE, "the atelier reads no ticket"),
+        ),
+        (
+            "the ticket made an artifact of the run",
+            text.replace(ENTRY_NOT_ARTIFACT_RULE, "the ticket is an artifact of the run"),
+        ),
+        (
+            "the goal document the session writes removed",
+            text.replace(GOAL_DOCUMENT_RULE, "the goal document the session asks the user for"),
+        ),
+        (
+            "the authority of the rows of the block removed",
+            text.replace(GOAL_ROWS_AUTHORITY_RULE, "The rows of the block are advisory"),
+        ),
+        (
+            "the order of the goal keys removed",
+            text.replace(
+                GOAL_KEYS_ORDER_RULE,
+                "The rows of the block are the authority over the prose, the block is closed "
+                "to those keys, and no tracker, ticket format or `docs/` guide is required "
+                "or read.",
+            ),
+        ),
+        (
+            "no tracker or guide required or read removed",
+            text.replace(NO_TRACKER_READ_RULE, "no tracker or guide is required or read"),
+        ),
+        (
+            "the ticket required to carry acceptance criteria",
+            text.replace(NO_ACCEPTANCE_CRITERIA_RULE, "A ticket carries acceptance criteria"),
+        ),
+        (
+            "the criteria derived from the ticket removed",
+            text.replace(
+                DERIVED_CRITERIA_RULE, "the session copies the `SC-<n>` rows from the ticket"
+            ),
+        ),
+        (
+            "the session completing what the ticket leaves open removed",
+            text.replace(SESSION_COMPLETES_RULE, "completes what the ticket leaves open"),
+        ),
+        (
+            "the run writing the goal document",
+            text.replace(RUN_WRITES_NO_GOAL_RULE, "the run writes the goal document"),
+        ),
     )
     for label, mutated in mutants:
         assert mutated != text, "T60: the mutant " + label + " changes nothing"
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
+
+
+ENTRY_BULLET = "- The entry contract:"
+ENTRY_SKILL_NEEDLES = ("a ticket the user names", "the session writes `goal.md` from it")
+RETIRED_ENTRY_CLAUSES = (
+    "produces `goal.md` with the user",
+    "produces the goal with the user",
+    "produced by the session with the user",
+)
+
+
+def entry_document_problems(skill_text, sequence_text, guide_text):
+    """One line per entry document that fails to name the ticket as the source of the goal document."""
+    problems = []
+    skill_bullet = bullet(skill_text, ENTRY_BULLET)
+    for needle in ENTRY_SKILL_NEEDLES:
+        if needle not in skill_bullet:
+            problems.append("the SKILL.md entry bullet misses " + repr(needle))
+    sequence = next(
+        (part for part in paragraphs(sequence_text) if "Read the run's authority" in part), ""
+    )
+    for needle in (
+        "the entry ticket the user names",
+        "the session writes the goal document from the entry ticket",
+    ):
+        if needle not in sequence:
+            problems.append("the sequence preconditions miss " + repr(needle))
+    guide = flat(next((line for line in guide_text.split("\n") if "G([" in line), ""))
+    for needle in ("goal.md", "entry ticket"):
+        if needle not in guide:
+            problems.append("the guide flow node misses " + repr(needle))
+    for name, text in (
+        ("SKILL.md", skill_text),
+        ("references/sequence.md", sequence_text),
+        ("README.md", guide_text),
+    ):
+        for retired in RETIRED_ENTRY_CLAUSES:
+            if retired in flat(text):
+                problems.append(name + " still states " + repr(retired))
+    return problems
+
+
+def test_the_entry_documents_name_the_ticket_as_the_source_of_the_goal_document():
+    """atelier artifact T456: the three entry documents name the ticket as the source of the goal document"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    sequence_text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    guide_text = text_of(os.path.join(str(SKILL), "README.md"))
+    problems = entry_document_problems(skill_text, sequence_text, guide_text)
+    assert not problems, "\n".join("T456: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the ticket removed from the entry bullet of the runbook",
+            (
+                skill_text.replace(ENTRY_SKILL_NEEDLES[0], "a note the user names"),
+                sequence_text,
+                guide_text,
+            ),
+        ),
+        (
+            "the entry ticket removed from the sequence preconditions",
+            (
+                skill_text,
+                sequence_text.replace("the entry ticket the user names", "the goal"),
+                guide_text,
+            ),
+        ),
+        (
+            "the entry ticket removed from the flow node of the guide",
+            (
+                skill_text,
+                sequence_text,
+                guide_text.replace(", written by the session from the entry ticket", ""),
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != (skill_text, sequence_text, guide_text), (
+            "T456: the mutant " + label + " changes nothing"
+        )
+        assert entry_document_problems(*mutated), "T456: the check stays green with " + label
 
 
 RETIRED_ACCESSORS = ("sole_repository", "sole_workspace")

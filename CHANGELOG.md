@@ -16,6 +16,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 - `.github/workflows/ci.yml`: the checks workflow runs on `push` only for `main` and on every pull request, so a push to a branch of an open pull request no longer runs the checks and overlap jobs twice.
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/references/refusals.md`, `tests/atelier/test_kernel.py`: `DOMAIN_REJECTION_CODES` carries `CERTIFICATE_INVALID`, `CERTIFICATE_MISMATCH`, `CERTIFICATE_MISSING` between `BASELINE_FAILED` and `CHECK_DISAGREEMENT` and `EVIDENCE_INVALID` between `EMPTY_DIFF` and `EVIDENCE_TOO_LARGE`, `references/refusals.md` names the one action of each code, and T1, T335 and T336 pin the 32-code vocabulary.
+- `skills/coding/pablo-atelier/SKILL.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/README.md`, `tests/fixtures/pablo-atelier/entry-ticket.md`, `tests/fixtures/pablo-atelier/entry-goal.md`, `tests/atelier/test_goal.py`, `tests/atelier/test_artifact.py`: the entry of an atelier run is a ticket the user names, any text from any tracker or a note, and the document a run reads is the goal document the session writes from it, with the tracker-agnostic entry pair, T452 to T457 and T60 pinning the contract while GOAL_KEYS, the goal block and the two row counts stay unchanged.
 
 ## 2026-12-29
 
