@@ -1939,6 +1939,13 @@ def test_a_certificate_with_no_subject_row_is_invalid():
     assert "is missing the field: subject" in absent, "T479: " + absent
 
 
+def test_a_subject_that_is_present_but_not_an_array_is_invalid_naming_it():
+    """atelier kernel T509: a subject that is present but not an array is invalid naming it"""
+    for value in ({}, "x", None):
+        detail = certificate_failure(certificate_bytes(lambda d, v=value: d.update(subject=v)))
+        assert "subject is not an array" in detail, "T509: " + repr(value) + " in " + detail
+
+
 def test_a_subject_name_that_is_not_a_repository_relative_path_is_invalid_naming_it():
     """atelier kernel T480: a subject name that is not a repository-relative path is invalid naming it"""
     for name in ("/etc/passwd", "../x.py", "src/../../x.py", "C:/x.py", "src\\x.py", "", ".git/config"):

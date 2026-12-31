@@ -2468,7 +2468,7 @@ def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
         return _certificate_invalid("is not a JSON object")
     rows = document.get("subject")
     if "subject" in document and not isinstance(rows, list):
-        return _certificate_invalid("carries no subject row")
+        return _certificate_invalid("subject is not an array")
     defect = _certificate_key_defect(document, rows if isinstance(rows, list) else [])
     if defect is not None:
         return _certificate_invalid(defect)
