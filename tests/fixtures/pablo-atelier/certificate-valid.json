@@ -1,0 +1,46 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "baseCommit": "0123456789abcdef0123456789abcdef01234567",
+    "command": "python3 -m pytest -q tests/test_example.py",
+    "cwd": ".",
+    "green": {
+      "exitCode": 0,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0,
+      "total": 1
+    },
+    "red": {
+      "assertion": "AssertionError: assert 0 == 3",
+      "assertionSha256": "2ecbe7507fe40a36f678a2a86d800e6382ed87b87da63477883eaa900d526f3e",
+      "exitCode": 1,
+      "failingTest": "tests/test_example.py::test_total",
+      "subject": [
+        {
+          "digest": {
+            "sha256": "54530fb5a4caff248f44102641054e2e779ccc1bdc579e10b1db443d0207ee1b"
+          },
+          "name": "tests/test_example.py"
+        }
+      ]
+    },
+    "testFile": "tests/test_example.py",
+    "testId": "tests/test_example.py::test_total"
+  },
+  "predicateType": "pablo-tdd-certificate/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "86a21278f650fa127c3dee9a3900ad8e9fdcab567c9b9eb88c5acd339af8e31f"
+      },
+      "name": "src/example.py"
+    },
+    {
+      "digest": {
+        "sha256": "54530fb5a4caff248f44102641054e2e779ccc1bdc579e10b1db443d0207ee1b"
+      },
+      "name": "tests/test_example.py"
+    }
+  ]
+}

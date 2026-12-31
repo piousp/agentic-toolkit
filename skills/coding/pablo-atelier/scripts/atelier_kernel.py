@@ -131,6 +131,14 @@ TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
 GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
+CERTIFICATE_STATEMENT_TYPE: str = "https://in-toto.io/Statement/v1"
+CERTIFICATE_PREDICATE_TYPE: str = "pablo-tdd-certificate/v1"
+CERTIFICATE_KEYS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("", ("_type", "predicate", "predicateType", "subject")),
+    ("subject", ("digest", "name")),
+    ("subject.digest", ("sha256",)),
+    ("predicate", ("baseCommit", "command", "cwd", "green", "red", "testFile", "testId")),
+)
 
 SCHEMA_VERSION: int = 4
 
@@ -2384,6 +2392,126 @@ TREE_IDENTITY_FIELDS: Tuple[str, ...] = (
     "checkSha256",
     "clean",
 )
+
+
+@dataclass(frozen=True)
+class CertificateSubject:
+    """One subject row of a certificate: a repository-relative path and its sha256."""
+
+    name: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Certificate:
+    """The base commit and the subject rows a TDD certificate binds."""
+
+    baseCommit: str
+    subject: Tuple[CertificateSubject, ...]
+
+
+def _certificate_invalid(detail: str) -> Failure:
+    return Failure("CERTIFICATE_INVALID", detail)
+
+
+def _certificate_key_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
+    """Return the first unknown or missing key of the closed table, or none."""
+    scopes: Dict[str, List[Tuple[str, Mapping[str, Any]]]] = {
+        "": [("", document)],
+        "subject": [("subject", row) for row in rows if _is_record(row)],
+        "subject.digest": [
+            ("subject.digest", row["digest"])
+            for row in rows
+            if _is_record(row) and _is_record(row.get("digest"))
+        ],
+        "predicate": [("predicate", document["predicate"])]
+        if _is_record(document.get("predicate"))
+        else [],
+    }
+    for scope, allowed in CERTIFICATE_KEYS:
+        for _, record in scopes[scope]:
+            prefix = scope + "." if scope else ""
+            for key in _unknown_fields(record, allowed):
+                return f"carries the unknown key: {prefix}{key}"
+    for scope, allowed in CERTIFICATE_KEYS:
+        for _, record in scopes[scope]:
+            prefix = scope + "." if scope else ""
+            for key in allowed:
+                if key not in record:
+                    return f"is missing the key: {prefix}{key}"
+    return None
+
+
+def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
+    """Parse the bytes of a TDD certificate against the closed key table."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return _certificate_invalid("is not UTF-8")
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return _certificate_invalid("is not JSON")
+    if not _is_record(document):
+        return _certificate_invalid("is not a JSON object")
+    rows = document.get("subject")
+    if "subject" in document and not isinstance(rows, list):
+        return _certificate_invalid("carries no subject row")
+    defect = _certificate_key_defect(document, rows if isinstance(rows, list) else [])
+    if defect is not None:
+        return _certificate_invalid(defect)
+    if document["_type"] != CERTIFICATE_STATEMENT_TYPE:
+        return _certificate_invalid(f"_type is not {CERTIFICATE_STATEMENT_TYPE}")
+    if document["predicateType"] != CERTIFICATE_PREDICATE_TYPE:
+        return _certificate_invalid(f"predicateType is not {CERTIFICATE_PREDICATE_TYPE}")
+    base_commit = document["predicate"]["baseCommit"]
+    if not isinstance(base_commit, str):
+        return _certificate_invalid("predicate.baseCommit is not a string")
+    if not rows:
+        return _certificate_invalid("carries no subject row")
+    subject: List[CertificateSubject] = []
+    for index, row in enumerate(rows):
+        if not _is_record(row):
+            return _certificate_invalid(f"subject row {index} is not an object")
+        name = row["name"]
+        if not isinstance(name, str) or not is_safe_repository_path(name):
+            label = f"subject name {name}" if isinstance(name, str) else f"subject row {index} name"
+            return _certificate_invalid(f"{label} is not a path inside the repository")
+        digest = row["digest"]["sha256"] if _is_record(row["digest"]) else None
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            return _certificate_invalid(f"subject {name} digest.sha256 is not a sha256")
+        subject.append(CertificateSubject(name, digest))
+    return Pass(Certificate(base_commit, tuple(subject)))
+
+
+def certificate_mismatches(
+    certificate: Certificate,
+    repository: str,
+    base_head: str,
+    digests: Mapping[str, Optional[str]],
+) -> Tuple[GuardError, ...]:
+    """Return the mismatches between a certificate and the base head and digests measured."""
+    errors: List[GuardError] = []
+    if certificate.baseCommit != base_head:
+        errors.append(
+            GuardError(
+                "CERTIFICATE_MISMATCH",
+                f"predicate.baseCommit is {certificate.baseCommit}, "
+                f"the attempt opened {repository} on {base_head}",
+            )
+        )
+    for row in certificate.subject:
+        held = digests.get(row.name)
+        if held != row.sha256:
+            errors.append(
+                GuardError(
+                    "CERTIFICATE_MISMATCH",
+                    f"subject {row.name} records {row.sha256}, "
+                    f"the tree holds {held if held is not None else 'no such file'}",
+                    (row.name,),
+                )
+            )
+    return tuple(errors)
 
 
 def check_receipt_applies(identity: TreeIdentity, sealed: Mapping[str, Any]) -> bool:

@@ -1853,3 +1853,129 @@ def test_a_contracts_block_written_as_a_bold_lead_in_counts_as_the_block():
             + " yielded the test ids "
             + repr(accepted.value.testIds)
         )
+
+
+CERT_BASE = "0123456789abcdef0123456789abcdef01234567"
+CERT_APP = "86a21278f650fa127c3dee9a3900ad8e9fdcab567c9b9eb88c5acd339af8e31f"
+CERT_TEST = "54530fb5a4caff248f44102641054e2e779ccc1bdc579e10b1db443d0207ee1b"
+
+
+def certificate_bytes(edit=None):
+    document = json.loads(fixture("certificate-valid.json"))
+    if edit is not None:
+        edit(document)
+    return json.dumps(document).encode("utf-8")
+
+
+def certificate_failure(raw):
+    outcome = kernel.parse_certificate(raw)
+    assert isinstance(outcome, kernel.Failure), "certificate accepted: " + repr(outcome)
+    assert outcome.code == "CERTIFICATE_INVALID", "code " + outcome.code
+    return outcome.detail
+
+
+def test_the_closed_certificate_key_table_names_the_accepted_keys_of_every_level():
+    """atelier kernel T475: the closed certificate key table names the accepted keys of every level"""
+    assert kernel.CERTIFICATE_KEYS == (
+        ("", ("_type", "predicate", "predicateType", "subject")),
+        ("subject", ("digest", "name")),
+        ("subject.digest", ("sha256",)),
+        ("predicate", ("baseCommit", "command", "cwd", "green", "red", "testFile", "testId")),
+    ), "T475: the table is " + repr(kernel.CERTIFICATE_KEYS)
+
+
+def test_a_certificate_in_the_layout_certify_writes_is_accepted_with_its_base_commit_and_subject_rows():
+    """atelier kernel T476: a certificate in the layout certify writes is accepted with its base commit and subject rows"""
+    outcome = kernel.parse_certificate(fixture("certificate-valid.json").encode("utf-8"))
+    assert isinstance(outcome, kernel.Pass), "T476: refused " + repr(outcome)
+    assert outcome.value.baseCommit == CERT_BASE, "T476: base " + outcome.value.baseCommit
+    assert outcome.value.subject == (
+        kernel.CertificateSubject("src/example.py", CERT_APP),
+        kernel.CertificateSubject("tests/test_example.py", CERT_TEST),
+    ), "T476: subject " + repr(outcome.value.subject)
+
+
+def test_a_key_outside_the_closed_table_is_certificate_invalid_naming_the_key():
+    """atelier kernel T477: a key outside the closed table is CERTIFICATE_INVALID naming the key"""
+    cases = (
+        (lambda d: d.update(signature="x"), "signature"),
+        (lambda d: d["subject"][0].update(uri="x"), "subject.uri"),
+        (lambda d: d["subject"][0]["digest"].update(sha512="x"), "subject.digest.sha512"),
+        (lambda d: d["predicate"].update(timestamp="x"), "predicate.timestamp"),
+    )
+    for edit, key in cases:
+        detail = certificate_failure(certificate_bytes(edit))
+        assert "carries the unknown key: " + key in detail, "T477: " + key + " in " + detail
+
+
+def test_bytes_that_are_not_utf8_not_json_or_not_an_object_are_invalid_naming_the_defect():
+    """atelier kernel T478: bytes that are not UTF-8, not JSON or not an object are invalid naming the defect"""
+    for raw, word in ((b"\xff\xfe", "UTF-8"), (b"{", "JSON"), (b"[]", "object")):
+        detail = certificate_failure(raw)
+        assert word in detail, "T478: " + word + " in " + detail
+
+
+def test_a_certificate_with_no_subject_row_is_invalid():
+    """atelier kernel T479: a certificate with no subject row is invalid"""
+    empty = certificate_failure(certificate_bytes(lambda d: d.update(subject=[])))
+    assert "carries no subject row" in empty, "T479: " + empty
+    absent = certificate_failure(certificate_bytes(lambda d: d.pop("subject")))
+    assert "is missing the key: subject" in absent, "T479: " + absent
+
+
+def test_a_subject_name_that_is_not_a_repository_relative_path_is_invalid_naming_it():
+    """atelier kernel T480: a subject name that is not a repository-relative path is invalid naming it"""
+    for name in ("/etc/passwd", "../x.py", "src/../../x.py", "C:/x.py", "src\\x.py", "", ".git/config"):
+        detail = certificate_failure(
+            certificate_bytes(lambda d, n=name: d["subject"][0].update(name=n))
+        )
+        assert "subject name " + name + " is not a path inside the repository" in detail, (
+            "T480: " + repr(name) + " in " + detail
+        )
+    detail = certificate_failure(certificate_bytes(lambda d: d["subject"][0].update(name=7)))
+    assert "subject row 0" in detail, "T480: integer name in " + detail
+    nested = certificate_bytes(lambda d: d["subject"][0].update(name="src/nested/x.py"))
+    assert isinstance(kernel.parse_certificate(nested), kernel.Pass), "T480: nested path refused"
+
+
+def test_a_missing_table_key_a_foreign_type_or_a_malformed_digest_or_base_commit_is_invalid():
+    """atelier kernel T481: a missing table key, a foreign type or a malformed digest or base commit is invalid"""
+    cases = (
+        (lambda d: d["predicate"].pop("green"), "is missing the key: predicate.green"),
+        (lambda d: d.update(_type="other"), "_type is not"),
+        (lambda d: d.update(predicateType="other"), "predicateType is not"),
+        (lambda d: d["subject"][0]["digest"].update(sha256="abc"), "digest.sha256 is not a sha256"),
+        (lambda d: d["predicate"].update(baseCommit=7), "predicate.baseCommit is not a string"),
+    )
+    for edit, expected in cases:
+        detail = certificate_failure(certificate_bytes(edit))
+        assert expected in detail, "T481: " + expected + " in " + detail
+
+
+def test_a_base_commit_other_than_the_attempt_base_head_is_a_mismatch_naming_the_repository_and_both_commits():
+    """atelier kernel T482: a base commit other than the attempt base head is a mismatch naming the repository and both commits"""
+    certificate = kernel.Certificate("a" * 40, (kernel.CertificateSubject("src/a.py", "1" * 64),))
+    errors = kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, {"src/a.py": "1" * 64})
+    assert len(errors) == 1, "T482: " + repr(errors)
+    assert errors[0].code == "CERTIFICATE_MISMATCH", "T482: code " + errors[0].code
+    for needle in ("repo-a", "a" * 40, "b" * 40):
+        assert needle in errors[0].detail, "T482: " + needle + " in " + errors[0].detail
+
+
+def test_a_subject_digest_the_tree_does_not_hold_or_a_path_it_lacks_is_a_mismatch_naming_the_path():
+    """atelier kernel T483: a subject digest the tree does not hold or a path it lacks is a mismatch naming the path"""
+    certificate = kernel.Certificate(
+        "b" * 40,
+        (
+            kernel.CertificateSubject("src/a.py", "1" * 64),
+            kernel.CertificateSubject("src/b.py", "2" * 64),
+            kernel.CertificateSubject("src/c.py", "3" * 64),
+        ),
+    )
+    digests = {"src/a.py": "1" * 64, "src/b.py": "9" * 64, "src/c.py": None}
+    errors = kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, digests)
+    assert [error.code for error in errors] == ["CERTIFICATE_MISMATCH"] * 2, "T483: " + repr(errors)
+    assert [error.paths for error in errors] == [("src/b.py",), ("src/c.py",)], "T483: " + repr(errors)
+    assert "src/b.py" in errors[0].detail and "src/c.py" in errors[1].detail, "T483: " + repr(errors)
+    equal = {"src/a.py": "1" * 64, "src/b.py": "2" * 64, "src/c.py": "3" * 64}
+    assert kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, equal) == (), "T483: equal digests refused"
