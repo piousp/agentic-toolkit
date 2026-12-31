@@ -1,10 +1,13 @@
 """Cases for the certify calls the code-implementer contract names."""
 
+import re
+
 import pytest
 
 from support.paths import ROOT
 
 AGENT = ROOT / "agents/coding/code-implementer/AGENT.md"
+README = ROOT / "agents/coding/code-implementer/README.md"
 CALL = (
     "python3 agents/coding/code-implementer/scripts/tdd_certificate.py certify "
     "--phase {phase} --repo <repo> --command <test command> "
@@ -159,3 +162,28 @@ def test_reportContractAndFlagsRecordACertifyFailure(heading):
         "In a step with several test lines, certify may refuse a later cycle, "
         "and the certificate of the first cycle stays."
     ) in section
+
+
+def test_readmePublishesOneCertificateParagraphAndDropsTheFalsifiedSentences():
+    text = README.read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    paragraphs = [
+        flat_p
+        for flat_p in (" ".join(p.split()) for p in text.split("\n\n"))
+        if "certify --phase red" in flat_p and "certify --phase green" in flat_p
+    ]
+    assert len(paragraphs) == 1
+    paragraph = paragraphs[0]
+    for needle in (
+        "S3",
+        "S5",
+        "beside the sealed report",
+        "outside the repository",
+        "`certificate=none`",
+    ):
+        assert needle in paragraph
+    assert not re.search(r"\bexit", paragraph, re.IGNORECASE)
+    assert "Nothing is persisted beside it," not in flat
+    assert "The sealed report path is the other write a run owns" not in flat
+    assert "Nothing else is persisted beside it but the certificate" in flat
+    assert "the certificate path the dispatch names are the other writes a run owns" in flat
