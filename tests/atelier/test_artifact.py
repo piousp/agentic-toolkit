@@ -2335,7 +2335,7 @@ ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
 ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
 ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
 GOAL_DOCUMENT_RULE = (
-    "the goal document the session writes from it to `<artifacts-dir>/goal.md`, "
+    "the goal document the run writes from it in stage 0 to `<artifacts-dir>/goal.md`, "
     "the one format `parse_goal` reads"
 )
 GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
@@ -2346,12 +2346,13 @@ GOAL_KEYS_ORDER_RULE = (
 )
 NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
 NO_ACCEPTANCE_CRITERIA_RULE = "A ticket need not carry acceptance criteria"
-DERIVED_CRITERIA_RULE = "the session derives the `SC-<n>` rows from the ticket"
+DERIVED_CRITERIA_RULE = "the run derives the `SC-<n>` rows from the ticket"
 SESSION_COMPLETES_RULE = (
-    "completes what the ticket leaves open by its own reconnaissance and by asking "
-    "the user"
+    "completes what the ticket leaves open by the rows of the analyst report"
 )
-RUN_WRITES_NO_GOAL_RULE = "the run neither writes nor edits the goal document"
+SEALED_GOAL_RULE = (
+    "init seals `goalSha256`, and from init on the run never edits the sealed goal"
+)
 
 
 def goal_section_problems(text):
@@ -2367,14 +2368,14 @@ def goal_section_problems(text):
         ("the text from any tracker or a note", ENTRY_ANY_TEXT_RULE),
         ("the atelier reading no ticket and no tracker", ENTRY_NO_TRACKER_RULE),
         ("the ticket outside the artifacts of the run", ENTRY_NOT_ARTIFACT_RULE),
-        ("the goal document the session writes", GOAL_DOCUMENT_RULE),
+        ("the goal document the run writes in stage 0", GOAL_DOCUMENT_RULE),
         ("the authority of the rows of the block", GOAL_ROWS_AUTHORITY_RULE),
         ("the order of the goal keys", GOAL_KEYS_ORDER_RULE),
         ("no tracker or guide required or read", NO_TRACKER_READ_RULE),
         ("a ticket without acceptance criteria", NO_ACCEPTANCE_CRITERIA_RULE),
-        ("the criteria derived from the ticket", DERIVED_CRITERIA_RULE),
-        ("the session completing what the ticket leaves open", SESSION_COMPLETES_RULE),
-        ("the run neither writing nor editing the goal document", RUN_WRITES_NO_GOAL_RULE),
+        ("the criteria the run derives from the ticket", DERIVED_CRITERIA_RULE),
+        ("the analyst rows completing what the ticket leaves open", SESSION_COMPLETES_RULE),
+        ("the sealed goal after init", SEALED_GOAL_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2429,7 +2430,7 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
             text.replace(ENTRY_NOT_ARTIFACT_RULE, "the ticket is an artifact of the run"),
         ),
         (
-            "the goal document the session writes removed",
+            "the goal document the run writes in stage 0 removed",
             text.replace(GOAL_DOCUMENT_RULE, "the goal document the session asks the user for"),
         ),
         (
@@ -2454,23 +2455,59 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
             text.replace(NO_ACCEPTANCE_CRITERIA_RULE, "A ticket carries acceptance criteria"),
         ),
         (
-            "the criteria derived from the ticket removed",
+            "the run deriving the criteria from the ticket removed",
             text.replace(
                 DERIVED_CRITERIA_RULE, "the session copies the `SC-<n>` rows from the ticket"
             ),
         ),
         (
-            "the session completing what the ticket leaves open removed",
+            "the analyst rows completing what the ticket leaves open removed",
             text.replace(SESSION_COMPLETES_RULE, "completes what the ticket leaves open"),
         ),
         (
-            "the run writing the goal document",
-            text.replace(RUN_WRITES_NO_GOAL_RULE, "the run writes the goal document"),
+            "the sealed goal edited again",
+            text.replace(SEALED_GOAL_RULE, "the run neither writes nor edits the goal document"),
         ),
     )
     for label, mutated in mutants:
         assert mutated != text, "T60: the mutant " + label + " changes nothing"
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
+
+
+RETIRED_SESSION_GOAL_SENTENCES = (
+    "the session writes the goal document from the entry ticket",
+    "the goal document the session writes from it",
+    "the session writes it before any run exists",
+    "the run neither writes nor edits the goal document",
+)
+
+
+def session_goal_sentence_problems(text):
+    """One line per sentence giving the goal to the session that the sequence still states."""
+    body = flat(text)
+    return [
+        "the sequence still states " + repr(retired)
+        for retired in RETIRED_SESSION_GOAL_SENTENCES
+        if retired in body
+    ]
+
+
+def test_the_sequence_retires_the_session_written_goal_sentences():
+    """atelier artifact T8: the retired sentences giving the goal to the session leave the sequence"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = session_goal_sentence_problems(text)
+    assert not problems, "\n".join("T8: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = tuple(
+        ("the sentence restored: " + retired, flat_text + " " + retired)
+        for retired in RETIRED_SESSION_GOAL_SENTENCES
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T8: the mutant " + label + " changes nothing"
+        assert session_goal_sentence_problems(mutated), (
+            "T8: the check stays green with " + label
+        )
 
 
 GOAL_AUTHORITY_START = "The exemption is the harness's"
