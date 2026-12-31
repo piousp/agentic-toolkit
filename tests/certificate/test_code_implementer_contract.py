@@ -56,3 +56,11 @@ def test_verifyIsForbiddenAndCertificatePathIsWritable():
     assert "certificate path" in writes
     assert never_verify
     assert all("never" in x.lower() for x in never_verify)
+
+
+def test_dispatchWithoutCertificateRowIsNotStopOne():
+    stop = _line("STOP-1:")
+    assert "no certificate row" in stop
+    assert "no certify call" in stop
+    assert "certificate=none" in stop
+    assert "never STOP-1" in stop

@@ -142,7 +142,7 @@ Both modes read this section.
 
 ## Stops
 
-STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository tests the step names, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. No dependent edits.
+STOP-1: instructions absent or contradictory — no target file, no named result of the step, a mode absent or ambiguous, no confirmed seam, no test framework in the plan's `conventions` and none in the repository tests the step names, a `refactor` step of judgment with no `structure_check`, more than one step in one run, an incompatible runner, a request to skip a state. A dispatch with no certificate row makes no certify call, records certificate=none and is never STOP-1. No dependent edits.
 
 STOP-2 has two cases, and they are read apart: no valid red, and no valid run after the scaffolding.
 
