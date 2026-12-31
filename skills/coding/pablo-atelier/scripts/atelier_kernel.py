@@ -2487,9 +2487,10 @@ def certificate_mismatches(
     certificate: Certificate,
     repository: str,
     base_head: str,
+    allowed_paths: Tuple[str, ...],
     digests: Mapping[str, Optional[str]],
 ) -> Tuple[GuardError, ...]:
-    """Return the mismatches between a certificate and the base head and digests measured."""
+    """Return the mismatches between a certificate and the base head and the digests of its subject rows inside the allowed paths."""
     errors: List[GuardError] = []
     if certificate.baseCommit != base_head:
         errors.append(
@@ -2499,7 +2500,16 @@ def certificate_mismatches(
                 f"the attempt opened {repository} on {base_head}",
             )
         )
-    for row in certificate.subject:
+    bound = [row for row in certificate.subject if _is_contained(row.name, allowed_paths)]
+    if not bound:
+        errors.append(
+            GuardError(
+                "CERTIFICATE_MISMATCH",
+                "no subject row lies inside the allowedPaths of the step: "
+                + ", ".join(allowed_paths),
+            )
+        )
+    for row in bound:
         held = digests.get(row.name)
         if held != row.sha256:
             errors.append(

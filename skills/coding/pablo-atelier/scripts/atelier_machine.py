@@ -3400,14 +3400,23 @@ def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
 
 
+@dataclass(frozen=True)
+class SealedCertificate:
+    """The sealed certificate path of one step with the paths that step may change."""
+
+    number: Any
+    path: str
+    allowedPaths: Tuple[str, ...]
+
+
 def sealed_certificates(
     attempt: Mapping[str, Any], selector: Optional[str]
-) -> Tuple[Tuple[Any, str], ...]:
-    """Return the step number and sealed certificate path of every step of one repository that seals one."""
+) -> Tuple[SealedCertificate, ...]:
+    """Return the sealed certificate of every step of one repository that seals one."""
     steps = attempt.get("steps")
     if not isinstance(steps, list):
         return ()
-    sealed: List[Tuple[Any, str]] = []
+    sealed: List[SealedCertificate] = []
     for step in steps:
         if not _is_record(step):
             continue
@@ -3415,7 +3424,7 @@ def sealed_certificates(
             continue
         path = sealed_staged_path(step, "staging", "certificate")
         if path is not None:
-            sealed.append((step.get("number"), path))
+            sealed.append(SealedCertificate(step.get("number"), path, step_allowed_paths(step)))
     return tuple(sealed)
 
 
@@ -3435,29 +3444,33 @@ def subject_digests(directory: str, names: Sequence[str]) -> Dict[str, Optional[
 
 
 def certificate_errors(
-    number: Any, path: str, repository: str, directory: str, base_head: str
+    sealed: SealedCertificate, repository: str, directory: str, base_head: str
 ) -> Tuple[GuardError, ...]:
     """Return the refusals one sealed certificate earns, none when it binds to the tree."""
-    prefix = "step " + str(number) + ": "
-    held = read_bytes(path)
+    prefix = "step " + str(sealed.number) + ": "
+    held = read_bytes(sealed.path)
     if isinstance(held, Refusal):
-        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + path),)
+        if os.path.exists(sealed.path):
+            return (GuardError("CERTIFICATE_INVALID", prefix + held.detail),)
+        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + sealed.path),)
     parsed = parse_certificate(held.value)
     if isinstance(parsed, Failure):
         return (GuardError("CERTIFICATE_INVALID", prefix + parsed.detail),)
     digests = subject_digests(directory, [row.name for row in parsed.value.subject])
     return tuple(
         GuardError(error.code, prefix + error.detail, error.paths)
-        for error in certificate_mismatches(parsed.value, repository, base_head, digests)
+        for error in certificate_mismatches(
+            parsed.value, repository, base_head, sealed.allowedPaths, digests
+        )
     )
 
 
 def certificate_guard(
-    certificates: Sequence[Tuple[Any, str]], repository: str, directory: str, base_head: str
+    certificates: Sequence[SealedCertificate], repository: str, directory: str, base_head: str
 ) -> Tuple[GuardCheckEntry, Tuple[GuardError, ...]]:
     """Return the guard entry of the certificates one repository seals and the refusals of the first that fails."""
-    for number, path in certificates:
-        errors = certificate_errors(number, path, repository, directory, base_head)
+    for sealed in certificates:
+        errors = certificate_errors(sealed, repository, directory, base_head)
         if errors:
             return GuardCheckEntry("certificate", "failed", errors[0].detail), errors
     return (

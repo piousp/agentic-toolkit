@@ -1983,7 +1983,9 @@ def test_a_subject_row_or_its_digest_that_is_not_an_object_is_invalid_naming_the
 def test_a_base_commit_other_than_the_attempt_base_head_is_a_mismatch_naming_the_repository_and_both_commits():
     """atelier kernel T482: a base commit other than the attempt base head is a mismatch naming the repository and both commits"""
     certificate = kernel.Certificate("a" * 40, (kernel.CertificateSubject("src/a.py", "1" * 64),))
-    errors = kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, {"src/a.py": "1" * 64})
+    errors = kernel.certificate_mismatches(
+        certificate, "repo-a", "b" * 40, ("src",), {"src/a.py": "1" * 64}
+    )
     assert len(errors) == 1, "T482: " + repr(errors)
     assert errors[0].code == "CERTIFICATE_MISMATCH", "T482: code " + errors[0].code
     for needle in ("repo-a", "a" * 40, "b" * 40):
@@ -2001,9 +2003,9 @@ def test_a_subject_digest_the_tree_does_not_hold_or_a_path_it_lacks_is_a_mismatc
         ),
     )
     digests = {"src/a.py": "1" * 64, "src/b.py": "9" * 64, "src/c.py": None}
-    errors = kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, digests)
+    errors = kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, ("src",), digests)
     assert [error.code for error in errors] == ["CERTIFICATE_MISMATCH"] * 2, "T483: " + repr(errors)
     assert [error.paths for error in errors] == [("src/b.py",), ("src/c.py",)], "T483: " + repr(errors)
     assert "src/b.py" in errors[0].detail and "src/c.py" in errors[1].detail, "T483: " + repr(errors)
     equal = {"src/a.py": "1" * 64, "src/b.py": "2" * 64, "src/c.py": "3" * 64}
-    assert kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, equal) == (), "T483: equal digests refused"
+    assert kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, ("src",), equal) == (), "T483: equal digests refused"

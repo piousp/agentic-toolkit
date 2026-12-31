@@ -3162,6 +3162,8 @@ def test_the_repair_manifest_declares_the_steps_it_seals(run, tmp_path):
     reports = repair_reports(ctx, 2)
     with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
         handle.write("def example():\n    return 7\n")
+    with open(os.path.join(ctx["repo"], "src", "other.py"), "w", encoding="utf-8") as handle:
+        handle.write("def other():\n    return 8\n")
     status, output, error = change(run, ctx["run"], "step-close", request_id="X-2")
     assert status == 0, (
         "T191: the two-report repair exited " + str(status) + ": " + repr(output) + " " + repr(error)

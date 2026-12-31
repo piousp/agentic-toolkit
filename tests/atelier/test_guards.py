@@ -930,15 +930,17 @@ def test_the_batch_attempt_is_measured_against_the_union_of_its_steps(run, tmp_p
         "T43: the refused guard left the attempt sealing " + repr(document["attempt"]["steps"])
     )
 
-    # Without the offender the same batch passes on the path of one of its two steps.
+    # Without the offender the same batch passes once each step changed its own path.
     os.remove(outside)
+    with open(os.path.join(ctx["repo"], "src", "two.py"), "w", encoding="utf-8") as handle:
+        handle.write("def two():\n    return 2\n")
     status, output, error = change(run, ctx["run"], "step-close", request_id="G-2")
     assert status == 0, "T43: the union guard exited " + str(status) + ": " + repr(output)
     document = document_of(ctx["run"])
-    assert document["attempt"]["paths"] == ["src/one.py"], (
+    assert document["attempt"]["paths"] == ["src/one.py", "src/two.py"], (
         "T43: the union guard measured " + repr(document["attempt"]["paths"])
     )
-    assert document["attempt"]["tree"]["paths"] == ["src/one.py"], (
+    assert document["attempt"]["tree"]["paths"] == ["src/one.py", "src/two.py"], (
         "T43: the union guard sealed " + repr(document["attempt"]["tree"])
     )
 
@@ -1471,7 +1473,7 @@ def test_a_base_commit_other_than_the_repository_base_head_is_a_mismatch(run, tm
 
 def test_a_subject_row_that_changed_or_is_absent_is_a_mismatch_naming_the_path(run, tmp_path):
     """atelier guards T493: a subject row whose bytes changed or whose file is absent is a mismatch naming the path"""
-    ctx = recorded_code_step(run, str(tmp_path))
+    ctx = recorded_code_step(run, str(tmp_path), paths=("src/example.py", "src/ghost.py"))
     staged_certificate_of(ctx)
     write(ctx["repo"], "src/example.py", "def example():\n    return 2\n")
     receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH", "G-1", certify=False)
@@ -1523,14 +1525,73 @@ def test_the_certificate_of_a_step_binds_to_the_base_head_of_its_own_repository(
     )
 
 
-def test_the_certificate_of_a_repair_step_is_read_from_its_sealed_repair_path(run, tmp_path):
-    """atelier guards T495: the certificate of a repair step is read from its sealed repair path"""
-    ctx = review_ready(run, str(tmp_path), items="workflow-items-medium.json")
+def recorded_batch(run, base):
+    """A baselined run whose steps 1 and 2 are open, reported and edited on src/one.py and src/two.py."""
+    ctx = open_plan(
+        run,
+        base,
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src/one.py",), ("src/two.py",)],
+        depends=["none", "none"],
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, "step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        staged_report(ctx, number)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    write(ctx["repo"], "src/one.py", "def one():\n    return 1\n")
+    write(ctx["repo"], "src/two.py", "def two():\n    return 1\n")
+    return ctx
+
+
+def test_in_a_batch_of_two_steps_each_certificate_binds_only_its_own_paths(run, tmp_path):
+    """atelier guards T501: in a batch of two steps in one repository each certificate binds only its own paths"""
+    ctx = recorded_batch(run, str(tmp_path))
+    staged_certificate_of(ctx)
+    write(ctx["repo"], "src/two.py", "def two():\n    return 2\n")
+    second = sealed_certificate_path(ctx, 2)
+    os.remove(second)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISSING")
+    assert "step 2" in receipt["reason"] and second in receipt["reason"], (
+        "T501: the refusal reads " + repr(receipt["reason"])
+    )
+
+
+def test_a_certificate_with_no_subject_row_inside_its_step_paths_is_a_mismatch_naming_the_step(run, tmp_path):
+    """atelier guards T502: a certificate with no subject row inside the allowedPaths of its step is a mismatch naming the step and the paths"""
+    ctx = recorded_batch(run, str(tmp_path))
+    document = staged_certificate_of(ctx)
+    document["subject"] = [row for row in document["subject"] if row["name"] == "src/two.py"]
+    write_certificate(ctx, document)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH")
+    for needle in ("step 1", "allowedPaths", "src/one.py"):
+        assert needle in receipt["reason"], "T502: " + needle + " in " + repr(receipt["reason"])
+
+
+def test_a_sealed_certificate_path_that_cannot_be_read_is_invalid_with_the_read_error(run, tmp_path):
+    """atelier guards T503: a sealed certificate path that holds something unreadable is CERTIFICATE_INVALID with the read error"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    sealed = sealed_certificate_path(ctx)
+    os.makedirs(sealed)
+    receipt = refused_close(run, ctx, "CERTIFICATE_INVALID")
+    for needle in ("step 1", "cannot read", sealed):
+        assert needle in receipt["reason"], "T503: " + needle + " in " + repr(receipt["reason"])
+
+
+def recorded_repair_step(run, base):
+    """A run whose blocking review opened a repair attempt, started and edited on src/example.py."""
+    ctx = review_ready(run, base, items="workflow-items-medium.json")
     work = review_work(ctx, 1, ctx["items"])
     status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
-    assert status == 0, "T495: the blocking review exited " + str(status) + ": " + repr(output)
+    assert status == 0, "the blocking review exited " + str(status) + ": " + repr(output)
     status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
-    assert status == 0, "T495: repair-open exited " + str(status) + ": " + repr(output)
+    assert status == 0, "repair-open exited " + str(status) + ": " + repr(output)
     status, output, error = change(
         run,
         ctx["run"],
@@ -1541,23 +1602,32 @@ def test_the_certificate_of_a_repair_step_is_read_from_its_sealed_repair_path(ru
         repair_manifest(run, ctx),
         request_id="Q-1",
     )
-    assert status == 0, "T495: repair-start exited " + str(status) + ": " + repr(output)
+    assert status == 0, "repair-start exited " + str(status) + ": " + repr(output)
     repair_reports(ctx)
     write(ctx["repo"], "src/example.py", "def example():\n    return 11\n")
-    sealed = sealed_certificate_path(ctx)
+    return ctx
+
+
+def test_a_repair_step_without_its_certificate_is_refused_naming_its_sealed_repair_path(run, tmp_path):
+    """atelier guards T495: a repair step without its certificate is refused CERTIFICATE_MISSING naming the sealed repair path"""
+    ctx = recorded_repair_step(run, str(tmp_path))
     expected = os.path.join(ctx["run"], "staging", "repair", "certificates", "step-1.json")
-    assert sealed == expected, "T495: the repair step seals " + repr(sealed)
     receipt = refused_close(run, ctx, "CERTIFICATE_MISSING")
     assert expected in receipt["reason"], "T495: the refusal reads " + repr(receipt["reason"])
+
+
+def test_a_certified_repair_step_closes(run, tmp_path):
+    """atelier guards T504: a certified repair step closes"""
+    ctx = recorded_repair_step(run, str(tmp_path))
     status, output, error = change(run, ctx["run"], "step-close", request_id="G-2")
     assert status == 0, (
-        "T495: the certified close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+        "T504: the certified close exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
 
 
 def test_a_subject_that_resolves_outside_the_repository_is_never_read(run, tmp_path):
     """atelier guards T496: a subject that resolves outside the repository is never read"""
-    ctx = recorded_code_step(run, str(tmp_path))
+    ctx = recorded_code_step(run, str(tmp_path), paths=("src/example.py", "src/link.py"))
     outside = os.path.join(str(tmp_path), "outside.txt")
     write(str(tmp_path), "outside.txt", "bytes outside the repository\n")
     with open(os.path.join(ctx["repo"], ".git", "info", "exclude"), "a", encoding="utf-8") as handle:
