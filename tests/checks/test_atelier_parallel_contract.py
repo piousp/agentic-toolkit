@@ -148,7 +148,7 @@ def test_the_atelier_documents_publish_the_fragment_residue_refusal():
     assert not missing, "T340: the atelier documents do not carry " + repr(missing)
 
 
-PLANNER_DISPATCH = "plan-dispatch --goal FILE"
+PLANNER_DISPATCH = "The task asks for the declared paths"
 
 
 def test_the_atelier_documents_publish_the_planner_dispatch_task_lines():

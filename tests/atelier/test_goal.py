@@ -1711,32 +1711,362 @@ def test_the_planner_dispatch_over_the_derived_goal_document_exits_zero(run, tmp
         assert line in task, "T454: the task drops the criterion line " + repr(line)
 
 
-def guide_opening_problems(opening):
-    """One line per way the guide's opening paragraph misses the entry contract."""
+GUIDE_OPENING_NEEDLES = (
+    "the entry ticket a person names",
+    "the goal document the run writes from it in stage 0",
+)
+GUIDE_FLOW_NODE_NEEDLES = (
+    "goal.md",
+    "written by the run in stage 0 from the entry ticket",
+)
+GUIDE_RETIRED_GOAL_SENTENCES = (
+    "the goal document the session writes from it",
+    "written by the session from the entry ticket",
+)
+
+
+def guide_opening_problems(opening, flow_node):
+    """One line per way the guide's opening paragraph or flow node misses the run-written goal document."""
     problems = []
-    for needle in (
-        "the entry ticket a person names",
-        "the goal document the session writes from it",
-    ):
+    for needle in GUIDE_OPENING_NEEDLES:
         if needle not in opening:
             problems.append("the guide opening misses " + repr(needle))
+    for needle in GUIDE_FLOW_NODE_NEEDLES:
+        if needle not in flow_node:
+            problems.append("the guide flow node misses " + repr(needle))
+    for retired in GUIDE_RETIRED_GOAL_SENTENCES:
+        if retired in opening or retired in flow_node:
+            problems.append("the guide still states " + repr(retired))
     if "a person wrote" in opening:
         problems.append("the guide opening still states 'a person wrote'")
     return problems
 
 
-def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_session_writes():
-    """atelier goal T458: the guide opens on the entry ticket a person names and the goal document the session writes from it"""
+def test_the_guide_opens_on_the_entry_ticket_and_the_goal_document_the_run_writes_in_stage_0():
+    """atelier goal T458: the guide opens on the entry ticket a person names and the goal document the run writes in stage 0"""
     guide = (SCRIPTS.parent / "README.md").read_text(encoding="utf-8")
     paragraph = next(
         (part for part in guide.split("\n\n") if part.strip().startswith("The runbook")), ""
     )
     opening = " ".join(paragraph.split())
-    problems = guide_opening_problems(opening)
+    flow_node = next((line for line in guide.split("\n") if "G([" in line), "")
+    problems = guide_opening_problems(opening, flow_node)
     assert not problems, "\n".join("T458: " + problem for problem in problems)
 
-    mutated = opening.replace(
-        "the goal document the session writes from it", "the goal document a person wrote"
+    mutants = (
+        (
+            "the session restored as the writer of the goal document",
+            opening.replace(
+                "the goal document the run writes from it in stage 0",
+                "the goal document the session writes from it",
+            ),
+            flow_node,
+        ),
+        (
+            "the run dropped from the flow node",
+            opening,
+            flow_node.replace(
+                "written by the run in stage 0 from the entry ticket", "the entry ticket"
+            ),
+        ),
+        (
+            "a person as the author of the goal document",
+            opening.replace(
+                "the goal document the run writes from it in stage 0",
+                "the goal document a person wrote",
+            ),
+            flow_node,
+        ),
     )
-    assert mutated != opening, "T458: the mutant changes nothing"
-    assert guide_opening_problems(mutated), "T458: the check stays green with a person as author"
+    for label, mutated_opening, mutated_flow in mutants:
+        assert (mutated_opening, mutated_flow) != (opening, flow_node), (
+            "T458: the mutant " + label + " changes nothing"
+        )
+        assert guide_opening_problems(mutated_opening, mutated_flow), (
+            "T458: the check stays green with " + label
+        )
+
+
+SEQUENCE = SCRIPTS.parent / "references" / "sequence.md"
+STAGE_ZERO = "### 0. The goal document"
+STAGE_ZERO_PRECONDITIONS = "### 1. Preconditions"
+STAGE_ZERO_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` dispatch over the ticket text and the declared repositories",
+    ),
+    ("the Verified row label", "`Verified`"),
+    ("the Inferred row label", "`Inferred`"),
+    ("the Unverified row label", "`Unverified`"),
+    ("the path:line evidence of a row", "its `path:line` evidence"),
+    (
+        "the two documents derived from that one report",
+        "derives `goal.md` and `decisions.md` from that one report",
+    ),
+)
+
+
+def flat_document(text):
+    """The text with its runs of whitespace collapsed into one space."""
+    return " ".join(text.split())
+
+
+def stage_zero(text):
+    """The stage 0 section of the sequence, whitespace collapsed, or nothing when it has no such section."""
+    at = text.find(STAGE_ZERO)
+    if at < 0:
+        return ""
+    after = text.find(STAGE_ZERO_PRECONDITIONS, at)
+    return flat_document(text[at:after if after >= 0 else len(text)])
+
+
+def stage_zero_problems(text):
+    """One line per way stage 0 of the sequence misses the analyst dispatch, its labelled rows and the derived documents."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    problems = []
+    if text.index(STAGE_ZERO) > text.index(STAGE_ZERO_PRECONDITIONS):
+        problems.append("the stage 0 section stands after " + repr(STAGE_ZERO_PRECONDITIONS))
+    body = stage_zero(text)
+    problems += [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_NEEDLES
+        if needle not in body
+    ]
+    return problems
+
+
+def test_the_sequence_publishes_stage_zero_before_the_preconditions_with_one_analyst_and_its_labelled_rows():
+    """atelier goal T3: the sequence publishes stage 0 before the preconditions with one analyst over the ticket text and the declared repositories"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = stage_zero_problems(text)
+    assert not problems, "\n".join("T3: " + problem for problem in problems)
+
+    moved = text.replace(STAGE_ZERO + "\n", "").replace(
+        STAGE_ZERO_PRECONDITIONS,
+        STAGE_ZERO_PRECONDITIONS + "\n" + STAGE_ZERO,
+    )
+    mutants = (
+        ("the stage 0 section placed after the preconditions", moved),
+        (
+            "the declared repositories dropped from the analyst dispatch",
+            text.replace(
+                "one `analyst` dispatch over the ticket text and the declared repositories",
+                "one `analyst` dispatch over the ticket text",
+            ),
+        ),
+        (
+            "the Inferred row label removed",
+            text.replace("`Verified`, `Inferred` or `Unverified`", "`Verified` or `Unverified`"),
+        ),
+        (
+            "the path:line evidence removed",
+            text.replace("its `path:line` evidence", "its evidence"),
+        ),
+        (
+            "the decisions document dropped from the derivation",
+            text.replace(
+                "derives `goal.md` and `decisions.md` from that one report",
+                "derives `goal.md` from that one report",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T3: the mutant " + label + " changes nothing"
+        assert stage_zero_problems(mutated), "T3: the check stays green with " + label
+
+
+STAGE_ZERO_CLOSING_NEEDLES = (
+    ("no second analyst dispatch in stage 0", "stage 0 dispatches no second `analyst`"),
+    ("no user approval", "asks no user approval"),
+    (
+        "the Unverified row with the option the goal fixes",
+        "an `Unverified` row of the report lands in the `Unverified` list of `goal.md` "
+        "with the option the goal fixes",
+    ),
+    (
+        "the G plan-dispatch validator",
+        "`G plan-dispatch --goal FILE` validates the goal document",
+    ),
+    ("the refusal of a goal defect", "refusing a defect with `GOAL_INVALID`"),
+)
+
+
+def stage_zero_closing_problems(text):
+    """One line per closing rule stage 0 of the sequence fails to publish: one report, no approval, the fixed option and the validator."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_CLOSING_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_stage_zero_closes_on_one_report_no_user_approval_the_fixed_unverified_option_and_the_validator():
+    """atelier goal T4: stage 0 closes on no second analyst dispatch, no user approval, the fixed option of an Unverified row and the G plan-dispatch validator"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = stage_zero_closing_problems(text)
+    assert not problems, "\n".join("T4: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "a second analyst dispatch restored",
+            text.replace("dispatches no second `analyst`", "dispatches a second `analyst`"),
+        ),
+        (
+            "the user approval restored",
+            text.replace("asks no user approval", "asks the user to approve the goal"),
+        ),
+        (
+            "the option of the Unverified row left open",
+            text.replace(
+                "with the option the goal fixes", "with the option the report leaves open"
+            ),
+        ),
+        (
+            "the validator command removed",
+            text.replace(
+                "`G plan-dispatch --goal FILE` validates the goal document",
+                "`G plan-validate` validates a plan document",
+            ),
+        ),
+        (
+            "the refusal of a defect removed",
+            text.replace("refusing a defect with `GOAL_INVALID`", "and a defect stops the run"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T4: the mutant " + label + " changes nothing"
+        assert stage_zero_closing_problems(mutated), "T4: the check stays green with " + label
+
+
+GOAL_PROSE_SHAPE_NEEDLES = (
+    ("the heading of the goal prose", "`# Goal`"),
+    ("the one-sentence goal line", "`Goal: <one sentence>`"),
+    ("the original prompt line", "`Original prompt: <the ticket text>`"),
+    ("the Decisions list", "`Decisions:`"),
+    ("the Assumptions list", "`Assumptions:`"),
+    ("the Unverified list", "`Unverified:`"),
+    ("the empty-list marker", "each list `- none` when empty"),
+)
+
+
+def goal_prose_shape_problems(text):
+    """One line per way stage 0 of the sequence misses the shape of the goal.md prose."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in GOAL_PROSE_SHAPE_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_shape_of_the_goal_document_prose():
+    """atelier goal T5: the sequence publishes the shape of the goal.md prose"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = goal_prose_shape_problems(text)
+    assert not problems, "\n".join("T5: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the heading of the goal prose removed",
+            text.replace("the heading `# Goal`", "the heading `# Objective`"),
+        ),
+        (
+            "the one-sentence goal line removed",
+            text.replace("`Goal: <one sentence>`", "`Goal: <summary>`"),
+        ),
+        (
+            "the original prompt line removed",
+            text.replace("`Original prompt: <the ticket text>`", "`Prompt: <the ticket text>`"),
+        ),
+        (
+            "the Decisions list removed",
+            text.replace("`Decisions:`", "`Settled:`"),
+        ),
+        (
+            "the Assumptions list removed",
+            text.replace("`Assumptions:`", "`Notes:`"),
+        ),
+        (
+            "the Unverified list removed",
+            text.replace("`Unverified:`", "`Open:`"),
+        ),
+        (
+            "the empty-list marker removed",
+            text.replace("each list `- none` when empty", "each list may stand empty"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T5: the mutant " + label + " changes nothing"
+        assert goal_prose_shape_problems(mutated), "T5: the check stays green with " + label
+
+
+DECISIONS_ROW_NEEDLES = (
+    (
+        "the decision row of the goal.md Decisions list",
+        "the `Decisions:` list of `goal.md` names each decision as `- D<n>: <decision>`",
+    ),
+    (
+        "the one-line row of decisions.md",
+        "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+    ),
+    ("the shared D<n> identifiers", "with the same `D<n>` identifiers in both"),
+)
+
+
+def decisions_row_problems(text):
+    """One line per way stage 0 of the sequence misses the decisions.md row and the identifiers it shares with goal.md."""
+    if STAGE_ZERO not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO) + " section"]
+    body = stage_zero(text)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in DECISIONS_ROW_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_the_sequence_publishes_the_decisions_row_with_the_same_identifier():
+    """atelier goal T6: the sequence publishes the decisions.md row with the same D<n> identifiers"""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    problems = decisions_row_problems(text)
+    assert not problems, "\n".join("T6: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the rejected alternative dropped from the decisions.md row",
+            text.replace(
+                "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+                "`- D<n>: <decision>; reason: <reason>`",
+            ),
+        ),
+        (
+            "the reason dropped from the decisions.md row",
+            text.replace(
+                "`- D<n>: <decision>; rejected: <alternative>; reason: <reason>`",
+                "`- D<n>: <decision>; rejected: <alternative>`",
+            ),
+        ),
+        (
+            "the D<n> identifier dropped from the goal.md decision row",
+            text.replace(
+                "names each decision as `- D<n>: <decision>`",
+                "names each decision",
+            ),
+        ),
+        (
+            "the identifiers left unrelated between the two documents",
+            text.replace(
+                "with the same `D<n>` identifiers in both",
+                "with their own `D<n>` identifiers in each document",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T6: the mutant " + label + " changes nothing"
+        assert decisions_row_problems(mutated), "T6: the check stays green with " + label

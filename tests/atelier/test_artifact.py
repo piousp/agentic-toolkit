@@ -13,7 +13,7 @@ import sys
 from atelier.helpers import FIXTURES, SCRIPTS, staged_plan
 from atelier.test_contract import GOAL_ROWS, accepted_commands, command_table_problems
 from atelier.test_state import approved_plan, base_repo, machine_run, refusal_code, write_json
-from support.agent_docs import bullet
+from support.agent_docs import bullet, para
 from support.paths import ROOT
 
 SKILL = ROOT / "skills" / "coding" / "pablo-atelier"
@@ -1725,6 +1725,7 @@ ATELIER_MASTER_TOOLS = (
 ATELIER_PUBLICATION_ORDER = ("verify", "push", "pr-body", "open-pr")
 ATELIER_NO_PUBLICATION_CLOSE = "declares no publication closes with `M complete` from `verified`"
 ATELIER_TASK_CLASSES = (
+    "goal definition",
     "state reading and script runs",
     "plan approval",
     "dispatch",
@@ -2322,6 +2323,176 @@ def test_the_atelier_master_agent_states_the_repository_of_every_operation_and_t
         )
 
 
+GOAL_DEFINITION_STEP = "0. **The goal document.**"
+SESSION_STEP = "1. **Session and run directory.**"
+GOAL_RESOLVE_NEEDLE = GOAL_DEFINITION_STEP + " Resolve `<artifacts-dir>` first"
+GOAL_ANALYST_NEEDLE = "Dispatch `analyst` once over the entry ticket text"
+GOAL_ANALYST_SENTENCE = (
+    "Dispatch `analyst` once over the entry ticket text and the declared repositories, read the "
+    "rows of its report, each labelled `Verified`, `Inferred` or `Unverified` with its "
+    "`path:line` evidence, and derive `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` from that one report with no second analyst dispatch and no "
+    "user approval. "
+)
+MASTER_GOAL_STAGE_NEEDLES = (
+    (
+        "the description of the agent",
+        "carries one pablo-atelier goal from the entry ticket to the draft pull request",
+    ),
+    (
+        "the DO NOT clause",
+        "to derive the goal with a user, to write a step's code, or without an entry ticket, "
+        "a repository and a branch",
+    ),
+    ("the intro of the agent", "from the entry ticket a person names"),
+    ("the first bullet of What you receive", "**The entry ticket text**"),
+    ("the text an entry ticket may be", "any text from any tracker or a note"),
+    (
+        "the closing bullet of What you receive",
+        "A task that reaches you without the ticket text, a repository or a branch is a "
+        "question to the session",
+    ),
+    ("the stage-0 resolution of the artifacts directory", GOAL_RESOLVE_NEEDLE),
+    ("the analyst dispatch of step 0", GOAL_ANALYST_NEEDLE),
+    ("the row labels of the report", "labelled `Verified`, `Inferred` or `Unverified`"),
+    (
+        "the documents derived at their artifacts-dir paths",
+        "derive `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` from that one report",
+    ),
+    ("the validator of the goal document", "`G plan-dispatch --goal FILE` over the derived goal"),
+)
+RETIRED_MASTER_GOAL_CLAUSES = (
+    "**A goal document**: the path of a `goal.md`",
+    "from the goal document a person wrote",
+    "without a goal, a repository and a branch",
+)
+
+
+def atelier_master_goal_stage_problems(text):
+    """One line per way the atelier-master agent fails to run from the entry ticket and derive the goal document in step 0."""
+    body = flat(text)
+    problems = [
+        "the agent misses " + what + ": " + repr(needle)
+        for what, needle in MASTER_GOAL_STAGE_NEEDLES
+        if needle not in body
+    ]
+    problems += [
+        "the agent still states " + repr(retired)
+        for retired in RETIRED_MASTER_GOAL_CLAUSES
+        if retired in body
+    ]
+    if GOAL_DEFINITION_STEP not in body or SESSION_STEP not in body:
+        problems.append("the agent does not carry step 0 beside " + repr(SESSION_STEP))
+    elif body.index(GOAL_DEFINITION_STEP) > body.index(SESSION_STEP):
+        problems.append("step 0 does not stand before " + repr(SESSION_STEP))
+    if (
+        GOAL_RESOLVE_NEEDLE in body
+        and GOAL_ANALYST_NEEDLE in body
+        and body.index(GOAL_RESOLVE_NEEDLE) > body.index(GOAL_ANALYST_NEEDLE)
+    ):
+        problems.append(
+            "the artifacts directory is resolved after " + repr(GOAL_ANALYST_NEEDLE)
+        )
+    if (
+        GOAL_ANALYST_NEEDLE in body
+        and SESSION_STEP in body
+        and body.index(GOAL_ANALYST_NEEDLE) > body.index(SESSION_STEP)
+    ):
+        problems.append("the analyst dispatch stands after " + repr(SESSION_STEP))
+    return problems
+
+
+def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_document_in_step_0():
+    """atelier artifact T9: the atelier-master receives the ticket text and derives the goal document in step 0"""
+    text = atelier_master_text()
+    problems = atelier_master_goal_stage_problems(text)
+    assert not problems, "\n".join("T9: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = (
+        (
+            "the description back on the goal document",
+            flat_text.replace(
+                "carries one pablo-atelier goal from the entry ticket to the draft pull request",
+                "carries one pablo-atelier goal from the goal document to the pull request",
+            ),
+        ),
+        (
+            "the refusal of a task without a goal restored",
+            flat_text.replace(
+                "without an entry ticket, a repository and a branch",
+                "without a goal, a repository and a branch",
+            ),
+        ),
+        (
+            "the goal document handed in again",
+            flat_text.replace("**The entry ticket text**", "**A goal document**"),
+        ),
+        (
+            "the text an entry ticket may be removed",
+            flat_text.replace("any text from any tracker or a note", "an issue"),
+        ),
+        (
+            "the closing bullet back on a goal",
+            flat_text.replace(
+                "A task that reaches you without the ticket text, a repository or a branch",
+                "A task that reaches you without a goal, a repository or a branch",
+            ),
+        ),
+        (
+            "step 0 moved after step 1",
+            flat_text.replace(GOAL_DEFINITION_STEP + " ", "") + " " + GOAL_RESOLVE_NEEDLE,
+        ),
+        (
+            "the single analyst dispatch removed",
+            flat_text.replace(
+                "Dispatch `analyst` once over the entry ticket text",
+                "Dispatch `analyst` over the entry ticket text",
+            ),
+        ),
+        (
+            "the documents derived from the report removed",
+            flat_text.replace(
+                "derive `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` from that one "
+                "report",
+                "write the goal document",
+            ),
+        ),
+        (
+            "the artifacts directory resolved after the analyst dispatch",
+            flat_text.replace(
+                GOAL_RESOLVE_NEEDLE
+                + " with the `--create` run of the `find-pi-session` script and use the printed "
+                "path literally; exit `2` means an unknown session: report it and stop. ",
+                "",
+            ).replace(
+                "no second analyst dispatch and no user approval.",
+                "no second analyst dispatch and no user approval. " + GOAL_RESOLVE_NEEDLE,
+                1,
+            ),
+        ),
+        (
+            "the analyst dispatch moved out of step 0",
+            flat_text.replace(GOAL_ANALYST_SENTENCE, "", 1).replace(
+                "beside the two documents step 0 wrote.",
+                "beside the two documents step 0 wrote. " + GOAL_ANALYST_SENTENCE,
+                1,
+            ),
+        ),
+        (
+            "the validator of the goal document removed",
+            flat_text.replace(
+                "`G plan-dispatch --goal FILE` over the derived goal", "the goal validator"
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T9: the mutant " + label + " changes nothing"
+        assert atelier_master_goal_stage_problems(mutated), (
+            "T9: the check stays green with " + label
+        )
+
+
 GOAL_SECTION = "### 1. Preconditions"
 GOAL_BLOCK_SENTENCE = (
     "closed to `areaScope`, `forbiddenPaths`, `check`, `checks` and `successCriteria`"
@@ -2335,7 +2506,7 @@ ENTRY_ANY_TEXT_RULE = "any text from any tracker or a note"
 ENTRY_NO_TRACKER_RULE = "the atelier reads no ticket and no tracker"
 ENTRY_NOT_ARTIFACT_RULE = "the ticket is not an artifact of the run"
 GOAL_DOCUMENT_RULE = (
-    "the goal document the session writes from it to `<artifacts-dir>/goal.md`, "
+    "the goal document the run writes from it in stage 0 to `<artifacts-dir>/goal.md`, "
     "the one format `parse_goal` reads"
 )
 GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
@@ -2346,12 +2517,13 @@ GOAL_KEYS_ORDER_RULE = (
 )
 NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
 NO_ACCEPTANCE_CRITERIA_RULE = "A ticket need not carry acceptance criteria"
-DERIVED_CRITERIA_RULE = "the session derives the `SC-<n>` rows from the ticket"
+DERIVED_CRITERIA_RULE = "the run derives the `SC-<n>` rows from the ticket"
 SESSION_COMPLETES_RULE = (
-    "completes what the ticket leaves open by its own reconnaissance and by asking "
-    "the user"
+    "completes what the ticket leaves open by the rows of the analyst report"
 )
-RUN_WRITES_NO_GOAL_RULE = "the run neither writes nor edits the goal document"
+SEALED_GOAL_RULE = (
+    "init seals `goalSha256`, and from init on the run never edits the sealed goal"
+)
 
 
 def goal_section_problems(text):
@@ -2367,14 +2539,14 @@ def goal_section_problems(text):
         ("the text from any tracker or a note", ENTRY_ANY_TEXT_RULE),
         ("the atelier reading no ticket and no tracker", ENTRY_NO_TRACKER_RULE),
         ("the ticket outside the artifacts of the run", ENTRY_NOT_ARTIFACT_RULE),
-        ("the goal document the session writes", GOAL_DOCUMENT_RULE),
+        ("the goal document the run writes in stage 0", GOAL_DOCUMENT_RULE),
         ("the authority of the rows of the block", GOAL_ROWS_AUTHORITY_RULE),
         ("the order of the goal keys", GOAL_KEYS_ORDER_RULE),
         ("no tracker or guide required or read", NO_TRACKER_READ_RULE),
         ("a ticket without acceptance criteria", NO_ACCEPTANCE_CRITERIA_RULE),
-        ("the criteria derived from the ticket", DERIVED_CRITERIA_RULE),
-        ("the session completing what the ticket leaves open", SESSION_COMPLETES_RULE),
-        ("the run neither writing nor editing the goal document", RUN_WRITES_NO_GOAL_RULE),
+        ("the criteria the run derives from the ticket", DERIVED_CRITERIA_RULE),
+        ("the analyst rows completing what the ticket leaves open", SESSION_COMPLETES_RULE),
+        ("the sealed goal after init", SEALED_GOAL_RULE),
     )
     return [
         "the goal paragraph misses " + what + ": " + repr(needle)
@@ -2429,7 +2601,7 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
             text.replace(ENTRY_NOT_ARTIFACT_RULE, "the ticket is an artifact of the run"),
         ),
         (
-            "the goal document the session writes removed",
+            "the goal document the run writes in stage 0 removed",
             text.replace(GOAL_DOCUMENT_RULE, "the goal document the session asks the user for"),
         ),
         (
@@ -2454,18 +2626,18 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
             text.replace(NO_ACCEPTANCE_CRITERIA_RULE, "A ticket carries acceptance criteria"),
         ),
         (
-            "the criteria derived from the ticket removed",
+            "the run deriving the criteria from the ticket removed",
             text.replace(
                 DERIVED_CRITERIA_RULE, "the session copies the `SC-<n>` rows from the ticket"
             ),
         ),
         (
-            "the session completing what the ticket leaves open removed",
+            "the analyst rows completing what the ticket leaves open removed",
             text.replace(SESSION_COMPLETES_RULE, "completes what the ticket leaves open"),
         ),
         (
-            "the run writing the goal document",
-            text.replace(RUN_WRITES_NO_GOAL_RULE, "the run writes the goal document"),
+            "the sealed goal edited again",
+            text.replace(SEALED_GOAL_RULE, "the run neither writes nor edits the goal document"),
         ),
     )
     for label, mutated in mutants:
@@ -2473,18 +2645,564 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         assert goal_section_problems(mutated), "T60: the check stays green with " + label
 
 
+RETIRED_SESSION_GOAL_SENTENCES = (
+    "the session writes the goal document from the entry ticket",
+    "the goal document the session writes from it",
+    "the session writes it before any run exists",
+    "the run neither writes nor edits the goal document",
+)
+
+
+def session_goal_sentence_problems(text):
+    """One line per sentence giving the goal to the session that the sequence still states."""
+    body = flat(text)
+    return [
+        "the sequence still states " + repr(retired)
+        for retired in RETIRED_SESSION_GOAL_SENTENCES
+        if retired in body
+    ]
+
+
+def test_the_sequence_retires_the_session_written_goal_sentences():
+    """atelier artifact T8: the retired sentences giving the goal to the session leave the sequence"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = session_goal_sentence_problems(text)
+    assert not problems, "\n".join("T8: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = tuple(
+        ("the sentence restored: " + retired, flat_text + " " + retired)
+        for retired in RETIRED_SESSION_GOAL_SENTENCES
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T8: the mutant " + label + " changes nothing"
+        assert session_goal_sentence_problems(mutated), (
+            "T8: the check stays green with " + label
+        )
+
+
+STAGE_ZERO_HEADING = "### 0. The goal document"
+INIT_HEADING = "### 2. init"
+STAGE_ZERO_RULE = "Before `init`, `atelier-master` makes one `analyst` dispatch"
+STAGE_ZERO_ANALYST_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` dispatch over the ticket text and the declared repositories",
+    ),
+    (
+        "the two documents derived from that one report",
+        "derives `goal.md` and `decisions.md` from that one report",
+    ),
+    (
+        "the goal derived from the rows of that one report alone",
+        "from the rows of that one report alone",
+    ),
+    (
+        "the refusal of a second analyst dispatch in stage 0",
+        "stage 0 dispatches no second `analyst`",
+    ),
+)
+
+
+def stage_zero_analyst_problems(text):
+    """One line per way stage 0 of the sequence loses its single analyst dispatch."""
+    if STAGE_ZERO_HEADING not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO_HEADING) + " section"]
+    body = section(text, STAGE_ZERO_HEADING)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_ANALYST_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_stage_zero_dispatches_one_analyst_and_no_second():
+    """atelier artifact T14: stage 0 of the sequence dispatches one analyst and no second"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_analyst_problems(text)
+    assert not problems, "\n".join("T14: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "a second analyst dispatch restored",
+            text.replace(
+                "dispatches no second `analyst`", "dispatches a second `analyst`"
+            ),
+        ),
+        (
+            "the single analyst dispatch widened to two",
+            text.replace(
+                "one `analyst` dispatch over the ticket text",
+                "two `analyst` dispatches over the ticket text",
+            ),
+        ),
+        (
+            "the refusal of a second analyst removed",
+            text.replace("dispatches no second `analyst` and ", ""),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T14: the mutant " + label + " changes nothing"
+        assert stage_zero_analyst_problems(mutated), (
+            "T14: the check stays green with " + label
+        )
+
+
+STAGE_ZERO_RESOLVE_CLAUSE = (
+    "resolves `<artifacts-dir>` with the `--create` run of the `find-pi-session` script before "
+    "the analyst dispatch"
+)
+STAGE_ZERO_DOCUMENT_PATHS = (
+    ("the resolve clause of the artifacts directory", STAGE_ZERO_RESOLVE_CLAUSE),
+    ("the goal document at its artifacts-dir path", "`<artifacts-dir>/goal.md`"),
+    ("the decisions document at its artifacts-dir path", "`<artifacts-dir>/decisions.md`"),
+)
+STAGE_ZERO_DISPATCH_CLAUSE = "one `analyst` dispatch"
+STAGE_ZERO_RESOLVE_SENTENCE = (
+    "The run resolves `<artifacts-dir>` with the `--create` run of the `find-pi-session` script "
+    "before the analyst dispatch and writes the two documents at `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md`."
+)
+
+
+def stage_zero_document_paths_problems(text):
+    """One line per way stage 0 of the sequence fails to name both documents under the artifacts directory ahead of the dispatch."""
+    if STAGE_ZERO_HEADING not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO_HEADING) + " section"]
+    body = section(text, STAGE_ZERO_HEADING)
+    problems = [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_DOCUMENT_PATHS
+        if needle not in body
+    ]
+    if (
+        STAGE_ZERO_RESOLVE_CLAUSE in body
+        and STAGE_ZERO_DISPATCH_CLAUSE in body
+        and body.index(STAGE_ZERO_RESOLVE_CLAUSE) > body.index(STAGE_ZERO_DISPATCH_CLAUSE)
+    ):
+        problems.append(
+            "the resolve stands after " + repr(STAGE_ZERO_DISPATCH_CLAUSE)
+        )
+    return problems
+
+
+def test_stage_zero_names_the_artifacts_dir_paths_of_the_goal_and_decisions_documents():
+    """atelier artifact T459: stage 0 names the artifacts-dir paths of the goal and decisions documents with the resolve ahead of the dispatch"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_document_paths_problems(text)
+    assert not problems, "\n".join("T459: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the goal document path renamed outside the artifacts directory",
+            text.replace("`<artifacts-dir>/goal.md`", "`<run-dir>/goal.md`"),
+        ),
+        (
+            "the decisions document path dropped",
+            text.replace(" and `<artifacts-dir>/decisions.md`", ""),
+        ),
+        (
+            "the resolve clause placed after the analyst dispatch",
+            text.replace(STAGE_ZERO_RESOLVE_SENTENCE + "\n", "", 1).replace(
+                "from that one report. ",
+                "from that one report. " + STAGE_ZERO_RESOLVE_SENTENCE + " ",
+                1,
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T459: the mutant " + label + " changes nothing"
+        assert stage_zero_document_paths_problems(mutated), (
+            "T459: the check stays green with " + label
+        )
+
+
+STAGE_ZERO_WRITE_LABEL = "**Run staging writes:**"
+STAGE_ZERO_WRITE_TIMING = "In stage 0 and before `init`"
+STAGE_ZERO_WRITE_PATHS = (
+    ("the goal document", "`<artifacts-dir>/goal.md`"),
+    ("the decisions document", "`<artifacts-dir>/decisions.md`"),
+)
+STAGE_ZERO_NEVER_HEADING = "## Never"
+STAGE_ZERO_WRITE_SKILL_SENTENCE = (
+    "In stage 0 and before `init`, the coordinator writes the goal document to "
+    "`<artifacts-dir>/goal.md` and the decisions document to `<artifacts-dir>/decisions.md` "
+    "inside the artifact directory of its own session."
+)
+STAGE_ZERO_WRITE_AGENT_SENTENCE = (
+    "In stage 0 and before `init`, you write the goal document to `<artifacts-dir>/goal.md` and "
+    "the decisions document to `<artifacts-dir>/decisions.md` inside the artifact directory of "
+    "your own session."
+)
+SKILL_STAGE_ZERO_NEVER_CLAUSE = (
+    ", and in stage 0 and before `init` the coordinator writes `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` only to the artifact directory of its own session"
+)
+AGENT_STAGE_ZERO_NEVER_CLAUSE = (
+    "; in stage 0 and before `init` you write `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` only into the artifact directory of your own session"
+)
+
+
+def stage_zero_write_exemption_problems(skill_text, agent_text):
+    """One line per way the run staging writes exemption of the two documents fails to authorize the stage-0 documents."""
+    problems = []
+    for name, text in (("SKILL.md", skill_text), ("the atelier-master agent", agent_text)):
+        if STAGE_ZERO_WRITE_LABEL not in text:
+            problems.append(name + " carries no " + repr(STAGE_ZERO_WRITE_LABEL) + " bullet")
+        else:
+            item = bullet(text, STAGE_ZERO_WRITE_LABEL)
+            if STAGE_ZERO_WRITE_TIMING not in item:
+                problems.append(
+                    name
+                    + " does not authorize the stage-0 writes with "
+                    + repr(STAGE_ZERO_WRITE_TIMING)
+                )
+            problems += [
+                name + " does not name " + repr(path) + " in the exemption"
+                for _, path in STAGE_ZERO_WRITE_PATHS
+                if path not in item
+            ]
+        if STAGE_ZERO_NEVER_HEADING not in text:
+            problems.append(name + " carries no " + repr(STAGE_ZERO_NEVER_HEADING) + " section")
+            continue
+        never = flat(text[text.index(STAGE_ZERO_NEVER_HEADING):])
+        problems += [
+            name + " does not admit " + repr(path) + " in its never list"
+            for _, path in STAGE_ZERO_WRITE_PATHS
+            if path not in never
+        ]
+    return problems
+
+
+def test_the_run_staging_writes_exemption_authorizes_the_stage_zero_documents():
+    """atelier artifact T460: the run staging writes exemption authorizes the stage-zero documents and the never rules of both documents admit them"""
+    skill_text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    agent_text = atelier_master_text()
+    problems = stage_zero_write_exemption_problems(skill_text, agent_text)
+    assert not problems, "\n".join("T460: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the stage-0 sentence dropped from the skill exemption",
+            skill_text.replace(STAGE_ZERO_WRITE_SKILL_SENTENCE + " ", "", 1),
+            agent_text,
+        ),
+        (
+            "the stage-0 sentence dropped from the agent exemption",
+            skill_text,
+            agent_text.replace(STAGE_ZERO_WRITE_AGENT_SENTENCE + " ", "", 1),
+        ),
+        (
+            "the decisions document path dropped from the skill exemption",
+            skill_text.replace(
+                STAGE_ZERO_WRITE_SKILL_SENTENCE,
+                STAGE_ZERO_WRITE_SKILL_SENTENCE.replace(
+                    " and the decisions document to `<artifacts-dir>/decisions.md`", ""
+                ),
+                1,
+            ),
+            agent_text,
+        ),
+        (
+            "the never rule of the skill reverted",
+            skill_text.replace(SKILL_STAGE_ZERO_NEVER_CLAUSE, "", 1),
+            agent_text,
+        ),
+        (
+            "the never rule of the agent reverted",
+            skill_text,
+            agent_text.replace(AGENT_STAGE_ZERO_NEVER_CLAUSE, "", 1),
+        ),
+    )
+    for label, mutated_skill, mutated_agent in mutants:
+        assert (mutated_skill, mutated_agent) != (skill_text, agent_text), (
+            "T460: the mutant " + label + " changes nothing"
+        )
+        assert stage_zero_write_exemption_problems(mutated_skill, mutated_agent), (
+            "T460: the check stays green with " + label
+        )
+
+
+def stage_zero_order_problems(text):
+    """One line per way the stage 0 section of the sequence fails to stand before init."""
+    headings = (
+        ("the stage 0 section", STAGE_ZERO_HEADING),
+        ("the preconditions section", GOAL_SECTION),
+        ("the init section", INIT_HEADING),
+    )
+    missing = [
+        "the sequence carries no " + what + ": " + repr(heading)
+        for what, heading in headings
+        if heading not in text
+    ]
+    if missing:
+        return missing
+    problems = []
+    if text.index(STAGE_ZERO_HEADING) > text.index(GOAL_SECTION):
+        problems.append("stage 0 stands after " + repr(GOAL_SECTION))
+    if text.index(STAGE_ZERO_HEADING) > text.index(INIT_HEADING):
+        problems.append("stage 0 stands after " + repr(INIT_HEADING))
+    if STAGE_ZERO_RULE not in section(text, STAGE_ZERO_HEADING):
+        problems.append("stage 0 does not open on " + repr(STAGE_ZERO_RULE))
+    return problems
+
+
+def test_stage_zero_of_the_sequence_stands_ahead_of_init():
+    """atelier artifact T15: the stage 0 rule of the sequence stands before init"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_order_problems(text)
+    assert not problems, "\n".join("T15: " + problem for problem in problems)
+
+    at = text.index(STAGE_ZERO_HEADING)
+    end = text.index(GOAL_SECTION, at)
+    block = text[at:end]
+    without = text[:at] + text[end:]
+    mutants = (
+        (
+            "the stage 0 section moved after the preconditions",
+            without.replace(INIT_HEADING, block + INIT_HEADING),
+        ),
+        (
+            "the stage 0 section moved to the end of the sequence",
+            without + "\n" + block,
+        ),
+        (
+            "the before-init rule of stage 0 reworded",
+            text.replace(
+                STAGE_ZERO_RULE,
+                "After `init`, `atelier-master` makes one `analyst` dispatch",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T15: the mutant " + label + " changes nothing"
+        assert stage_zero_order_problems(mutated), (
+            "T15: the check stays green with " + label
+        )
+
+
+RETIRED_SEALED_GOAL_CLAUSE = "the run neither writes nor edits the goal document"
+
+
+def goal_preconditions_sealed_problems(text):
+    """One line per way the preconditions of the sequence lose the sealed-goal rule."""
+    if GOAL_SECTION not in text:
+        return ["the sequence carries no " + repr(GOAL_SECTION) + " section"]
+    problems = []
+    if SEALED_GOAL_RULE not in section(text, GOAL_SECTION):
+        problems.append(
+            "the preconditions miss the sealed-goal rule: " + repr(SEALED_GOAL_RULE)
+        )
+    if RETIRED_SEALED_GOAL_CLAUSE in flat(text):
+        problems.append("the sequence still states " + repr(RETIRED_SEALED_GOAL_CLAUSE))
+    return problems
+
+
+def test_the_sequence_preconditions_forbid_editing_the_sealed_goal():
+    """atelier sequence T16: the sequence preconditions forbid editing the goal once init sealed it"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = goal_preconditions_sealed_problems(text)
+    assert not problems, "\n".join("T16: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the never-edit clause reverted to the retired sentence",
+            text.replace(SEALED_GOAL_RULE, RETIRED_SEALED_GOAL_CLAUSE),
+        ),
+        (
+            "the sealed goal allowed to change after init",
+            text.replace(
+                SEALED_GOAL_RULE,
+                "init seals `goalSha256`, and the run may edit the goal after init",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T16: the mutant " + label + " changes nothing"
+        assert goal_preconditions_sealed_problems(mutated), (
+            "T16: the check stays green with " + label
+        )
+
+
+SKILL_GOAL_ITEM = "0. The goal document"
+SKILL_PRECONDITIONS_ITEM = "1. Preconditions"
+SKILL_NEVER_HEADING = "## Never"
+SKILL_GOAL_ITEM_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` over the ticket text and the declared repositories",
+    ),
+    (
+        "the two documents derived from that report",
+        "derives `goal.md` and `decisions.md` from that report",
+    ),
+    (
+        "the validator of the goal document before init",
+        "`G plan-dispatch --goal FILE` validates the goal document before `init`",
+    ),
+)
+SKILL_SEALED_GOAL_NEVER = (
+    "- [NEVER] edit the goal document once init sealed its `goalSha256`: the run writes it "
+    "in stage 0 and never edits the sealed goal."
+)
+
+
+def numbered_item(text, start):
+    """The numbered list item of `text` that holds `start`."""
+    at = text.index(start)
+    following = re.search(r"\n[0-9]+\. ", text[at + len(start):])
+    end = at + len(start) + following.start() if following else len(text)
+    return text[at:end]
+
+
+def skill_goal_stage_problems(text):
+    """One line per way the runbook fails to list the goal document first or to forbid editing the sealed goal."""
+    problems = []
+    if SKILL_GOAL_ITEM not in text:
+        problems.append("the sequence list misses " + repr(SKILL_GOAL_ITEM))
+    else:
+        item = flat(numbered_item(text, SKILL_GOAL_ITEM))
+        for what, needle in SKILL_GOAL_ITEM_NEEDLES:
+            if needle not in item:
+                problems.append("the goal document item misses " + what + ": " + repr(needle))
+        if SKILL_PRECONDITIONS_ITEM in text and text.index(SKILL_GOAL_ITEM) > text.index(
+            SKILL_PRECONDITIONS_ITEM
+        ):
+            problems.append(
+                "the goal document item stands after " + repr(SKILL_PRECONDITIONS_ITEM)
+            )
+    if SKILL_NEVER_HEADING not in text:
+        problems.append("SKILL.md carries no " + repr(SKILL_NEVER_HEADING) + " section")
+    elif flat(SKILL_SEALED_GOAL_NEVER) not in flat(text[text.index(SKILL_NEVER_HEADING):]):
+        problems.append("the never list misses " + repr(SKILL_SEALED_GOAL_NEVER))
+    return problems
+
+
+def test_the_runbook_lists_the_goal_document_first_and_forbids_editing_the_sealed_goal():
+    """atelier artifact T17: the skill names the goal document in its sequence list and forbids editing the sealed goal"""
+    text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = skill_goal_stage_problems(text)
+    assert not problems, "\n".join("T17: " + problem for problem in problems)
+
+    item = numbered_item(text, SKILL_GOAL_ITEM)
+    without_item = text.replace(item, "", 1)
+    preconditions = numbered_item(without_item, SKILL_PRECONDITIONS_ITEM)
+    moved = without_item.replace(preconditions, preconditions + "\n" + item, 1)
+    mutants = (
+        (
+            "the goal document item removed from the sequence list",
+            text.replace(SKILL_GOAL_ITEM, "The goal document", 1),
+        ),
+        ("the goal document item moved after the preconditions", moved),
+        (
+            "the single analyst dispatch removed from the goal document item",
+            text.replace(
+                "one `analyst` over the ticket text", "`analyst` over the ticket text", 1
+            ),
+        ),
+        (
+            "the validator of the goal document removed from the item",
+            text.replace(
+                "`G plan-dispatch --goal FILE` validates the goal document before `init`",
+                "the goal document is validated before `init`",
+                1,
+            ),
+        ),
+        (
+            "the never-edit rule of the sealed goal reverted",
+            text.replace(
+                SKILL_SEALED_GOAL_NEVER,
+                "- [NEVER] edit the goal document once init sealed its `goalSha256`.",
+                1,
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T17: the mutant " + label + " changes nothing"
+        assert skill_goal_stage_problems(mutated), (
+            "T17: the check stays green with " + label
+        )
+
+
+GOAL_AUTHORITY_START = "The exemption is the harness's"
+GOAL_AUTHORITY_NEEDLES = (
+    "the goal authority is the entry ticket the user names",
+    "the findings of one analyst dispatch over it and the declared repositories",
+    "the run's coordinator approves the plan within the goal's `areaScope`",
+)
+RETIRED_GOAL_AUTHORITY_CLAUSES = (
+    "a person approved the goal and its `areaScope` before the run existed",
+    "a person approved the goal",
+)
+
+
+def goal_authority_problems(text):
+    """One line per way the runbook fails to state the goal authority as the ticket and one analyst report."""
+    problems = []
+    authority = flat(para(text, GOAL_AUTHORITY_START))
+    for needle in GOAL_AUTHORITY_NEEDLES:
+        if needle not in authority:
+            problems.append("the harness prerequisite misses " + repr(needle))
+    for retired in RETIRED_GOAL_AUTHORITY_CLAUSES:
+        if retired in flat(text):
+            problems.append("SKILL.md still states " + repr(retired))
+    return problems
+
+
+def test_the_runbook_states_the_goal_authority_as_the_entry_ticket_and_one_analyst_report():
+    """atelier artifact T1: the skill states the goal authority as the entry ticket the user names plus the findings of one analyst"""
+    text = text_of(os.path.join(str(SKILL), "SKILL.md"))
+    problems = goal_authority_problems(text)
+    assert not problems, "\n".join("T1: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = (
+        (
+            "the person-approved clause restored",
+            flat_text.replace(
+                GOAL_AUTHORITY_NEEDLES[0],
+                RETIRED_GOAL_AUTHORITY_CLAUSES[0] + ", and " + GOAL_AUTHORITY_NEEDLES[0],
+            ),
+        ),
+        (
+            "the analyst findings removed",
+            flat_text.replace(GOAL_AUTHORITY_NEEDLES[1], "the findings of one session"),
+        ),
+        (
+            "the areaScope of the plan approval removed",
+            flat_text.replace(GOAL_AUTHORITY_NEEDLES[2], "the run's coordinator approves the plan"),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T1: the mutant " + label + " changes nothing"
+        assert goal_authority_problems(mutated), "T1: the check stays green with " + label
+
+
 ENTRY_BULLET = "- The entry contract:"
-ENTRY_SKILL_NEEDLES = ("a ticket the user names", "the session writes `goal.md` from it")
+ENTRY_REFUSAL_NEEDLE = "[DO NOT] use without an entry ticket and a repository"
+ENTRY_SKILL_NEEDLES = (
+    "a ticket the user names",
+    "`atelier-master` receives the ticket text and derives `goal.md`",
+    "from the findings of one analyst over it and the declared repositories",
+    "the session hands over the ticket text",
+)
 RETIRED_ENTRY_CLAUSES = (
+    "the session writes `goal.md` from it",
+    "hands over that goal file",
     "produces `goal.md` with the user",
     "produces the goal with the user",
     "produced by the session with the user",
+    "without a goal document",
+    "written by the session from the entry ticket",
 )
 
 
 def entry_document_problems(skill_text, sequence_text, guide_text):
-    """One line per entry document that fails to name the ticket as the source of the goal document."""
+    """One line per way the entry documents fail to refuse a run without a ticket or to name the ticket as the source of the goal document."""
     problems = []
+    if ENTRY_REFUSAL_NEEDLE not in flat(skill_text):
+        problems.append("the SKILL.md description misses " + repr(ENTRY_REFUSAL_NEEDLE))
     skill_bullet = bullet(skill_text, ENTRY_BULLET)
     for needle in ENTRY_SKILL_NEEDLES:
         if needle not in skill_bullet:
@@ -2494,7 +3212,7 @@ def entry_document_problems(skill_text, sequence_text, guide_text):
     )
     for needle in (
         "the entry ticket the user names",
-        "the session writes the goal document from the entry ticket",
+        "writes the goal document from the entry ticket",
     ):
         if needle not in sequence:
             problems.append("the sequence preconditions miss " + repr(needle))
@@ -2543,7 +3261,42 @@ def test_the_entry_documents_name_the_ticket_as_the_source_of_the_goal_document(
             (
                 skill_text,
                 sequence_text,
-                guide_text.replace(", written by the session from the entry ticket", ""),
+                guide_text.replace("from the entry ticket])", "])"),
+            ),
+        ),
+        (
+            "the entry ticket dropped from the writer sentence of the sequence",
+            (
+                skill_text,
+                sequence_text.replace("writes the goal document from the entry ticket", "writes the goal document"),
+                guide_text,
+            ),
+        ),
+        (
+            "the refusal naming a goal document again",
+            (
+                skill_text.replace("without an entry ticket", "without a goal document"),
+                sequence_text,
+                guide_text,
+            ),
+        ),
+        (
+            "the session restored as the writer of the goal document",
+            (
+                skill_text.replace(ENTRY_SKILL_NEEDLES[1], "the session writes `goal.md` from it"),
+                sequence_text,
+                guide_text,
+            ),
+        ),
+        (
+            "the session restored as the writer of the flow node of the guide",
+            (
+                skill_text,
+                sequence_text,
+                guide_text.replace(
+                    "written by the run in stage 0 from the entry ticket",
+                    "written by the session from the entry ticket",
+                ),
             ),
         ),
     )

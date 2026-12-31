@@ -7,7 +7,7 @@ description: >-
   operations and the fail-closed refusal table. Use when a run must be opened,
   resumed, reviewed, verified or repaired, or when a refusal code must be read.
   Needs `skill:pablo-code-review` and `skill:find-pi-session`. [DO NOT] use
-  without a goal document and a repository; the coordinator agent
+  without an entry ticket and a repository; the coordinator agent
   `atelier-master` drives it.
 summary: "Runs one approved plan in pi under guard: planner dispatch, refactor stage, two-pass review."
 ---
@@ -21,7 +21,7 @@ It consumes the plan's closed `O<n>` options as given and asks nothing about the
 
 ## Harness prerequisite
 
-The exemption is the harness's; this skill declares it: a person approved the goal and its `areaScope` before the run existed, and the run's coordinator approves the plan within that scope:
+The exemption is the harness's; this skill declares it: the goal authority is the entry ticket the user names plus the findings of one analyst dispatch over it and the declared repositories, and the run's coordinator approves the plan within the goal's `areaScope`:
 
 - **Approved run:** when the run's coordinator approved the plan and its `allowedPaths` were recorded in the run's state, the edits a plan step makes inside those paths are authorized by
   that approval and are not confirmed one by one. An edit to a file the plan does not name, or outside its paths, falls back to the general rule.
@@ -29,8 +29,8 @@ The exemption is the harness's; this skill declares it: a person approved the go
   operation their receipt names. Uninstalling global packages always requires explicit human authorization and stays outside the run. Outside those guards, every operation keeps the general
   rule.
 - **Run staging writes:** in a run, a dispatch may direct an agent to write its own report into the `reports/` directory of its session's artifact directory, and may direct an executor or
-  the coordinator to write an artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. That write, and nothing else outside the
-  repository, is authorized by the run; any other path outside the repository falls back to the general rule.
+  the coordinator to write an artifact to the path its dispatch names inside the run's staging directory, outside the repository the run edits. In stage 0 and before `init`, the coordinator writes the goal document to `<artifacts-dir>/goal.md` and the decisions document to `<artifacts-dir>/decisions.md` inside the artifact directory of its own session. Those writes, and nothing else outside the
+  repository, are authorized by the run; any other path outside the repository falls back to the general rule.
 
 An operation whose post-state the probe cannot establish is `HUMAN_APPROVAL_REQUIRED`: a person reconciles it outside the run and the effect is never repeated. No merge: a run ends at a
 draft pull request.
@@ -43,7 +43,7 @@ draft pull request.
 - `atelier-master` is the run's coordinator: its frontmatter carries no uniform `thinking`, its task → thinking table gives each task class its level and the launcher applies that level per
   dispatch.
 - `pablo-refactor` publishes the refactor stage the run opens once over the committed range.
-- The entry contract: the entry of a run is a ticket the user names and the session writes `goal.md` from it and hands over that goal file, the repositories with their branches and base commits and the approved operations (possibly
+- The entry contract: the entry of a run is a ticket the user names and `atelier-master` receives the ticket text and derives `goal.md` from the findings of one analyst over it and the declared repositories; the session hands over the ticket text, the repositories with their branches and base commits and the approved operations (possibly
   none). `G plan-dispatch --goal FILE` prints the dispatch for `code-planner`, carrying the line `validate: <command>` of `G plan-validate` over the plan path the agent appends and no
   `plan:` line; `code-planner` writes its report in its own session's `reports/` directory and answers with the path alone. The run's coordinator hands
   it over verbatim, reads the plan at the path `code-planner` returned, approves it, composes the schema-4 manifest and runs `init --plan <the returned path>`, whose flags and manifest shapes [references/commands.md](references/commands.md)
@@ -70,6 +70,7 @@ draft pull request.
 
 [references/sequence.md](references/sequence.md) holds the contract of each transition: read it before the first transition and for the one `next` names.
 
+0. The goal document: in stage 0, `atelier-master` dispatches one `analyst` over the ticket text and the declared repositories, derives `goal.md` and `decisions.md` from that report, and `G plan-dispatch --goal FILE` validates the goal document before `init`.
 1. Preconditions: the goal, the plan the run's coordinator approved, the schema-4 manifest with its `workspaces` list, the configuration, `G plan-dispatch` and the `G plan-validate` check of the plan path the planner returned.
 2. `M init`: measures every declared repository, derives the steps of the plan, seals revision 1 and freezes `config.json`.
 3. `M coverage-decide`, `M baseline`, `M plan-decide`: the coverage of the plan by the goal, the clean base check in every declared repository and the single batch of plan questions.
@@ -113,6 +114,7 @@ rule live there. The mandatory commit of a step is not an operation of this cont
 
 - [NEVER] derive the plan, step, dispatch or ticket, choose a phase, open a round or rewrite a verdict.
 - [NEVER] approve the goal, or edit the bytes of a plan: dispatch `code-planner` again instead.
+- [NEVER] edit the goal document once init sealed its `goalSha256`: the run writes it in stage 0 and never edits the sealed goal.
 - [NEVER] write the code of a step here.
 - [NEVER] ask a person for a per-step, per-file, per-option or per-operation confirmation.
 - [NEVER] dispatch before its opening transition, or override model, tools, timeout, thinking, skills or turns.
@@ -123,6 +125,6 @@ rule live there. The mandatory commit of a step is not an operation of this cont
 - [NEVER] let a model, file or agent overturn a failed guard.
 - [NEVER] run git or a destructive operation outside the contract or guarded `commit`, push another branch, ref or force.
 - [NEVER] merge, or carry the run onto another branch.
-- [NEVER] write a run artifact inside the repository; an agent's own report goes only to the `reports/` directory of its session's artifact directory, and an executor or the coordinator writes only to a sealed staging path.
+- [NEVER] write a run artifact inside the repository; an agent's own report goes only to the `reports/` directory of its session's artifact directory, an executor or the coordinator writes only to a sealed staging path, and in stage 0 and before `init` the coordinator writes `<artifacts-dir>/goal.md` and `<artifacts-dir>/decisions.md` only to the artifact directory of its own session.
 - [NEVER] persist a provider identity, key, credential, user, host or absolute path in a file.
 - [NEVER] repeat a closed dispatch, review, decision, commit or step: resume from recorded state.

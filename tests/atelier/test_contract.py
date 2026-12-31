@@ -44,6 +44,9 @@ COMMANDS_HEADER = "| Command | Kind | What it does |"
 INVENTED_COMMAND = "t4-synthetic-command"
 MACHINE_ROWS = 22
 GOAL_ROWS = 2
+GOAL_KEY_NAMES = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
+DOMAIN_REFUSAL_COUNT = 32
+PROTOCOL_REFUSAL_COUNT = 5
 GOAL_ARTIFACTS = ("goal", "goal.check")
 REPO_ARTIFACTS = (
     "manifest.operation.delete",
@@ -354,6 +357,55 @@ def command_table_problems(text, accepted):
     return problems
 
 
+def closed_tables():
+    """The closed tables of the atelier: the goal keys, the two parsers, the command rows and the refusal codes."""
+    kernel = script("atelier_kernel")
+    return {
+        "GOAL_KEYS": tuple(kernel.GOAL_KEYS),
+        "accepted": accepted_commands(),
+        "rows": command_rows(text_of(COMMANDS)),
+        "domain": tuple(kernel.DOMAIN_REJECTION_CODES),
+        "protocol": tuple(kernel.PROTOCOL_ERROR_CODES),
+    }
+
+
+def closed_table_problems(tables):
+    """One line per way the closed tables gain a command, a refusal code or a goal key."""
+    problems = []
+    keys = tuple(tables["GOAL_KEYS"])
+    if keys != GOAL_KEY_NAMES:
+        problems.append(
+            "GOAL_KEYS is " + repr(keys) + " instead of " + repr(GOAL_KEY_NAMES)
+        )
+    for entry, expected in (("M", MACHINE_ROWS), ("G", GOAL_ROWS)):
+        count = len(tables["accepted"][entry])
+        if count != expected:
+            problems.append(
+                "the " + entry + " parser accepts " + str(count) + " commands instead of "
+                + str(expected)
+            )
+    if len(tables["rows"]) != MACHINE_ROWS + GOAL_ROWS:
+        problems.append(
+            "the Commands table holds " + str(len(tables["rows"])) + " rows instead of "
+            + str(MACHINE_ROWS + GOAL_ROWS)
+        )
+    if len(tables["domain"]) != DOMAIN_REFUSAL_COUNT:
+        problems.append(
+            "the kernel carries "
+            + str(len(tables["domain"]))
+            + " domain refusal codes instead of "
+            + str(DOMAIN_REFUSAL_COUNT)
+        )
+    if len(tables["protocol"]) != PROTOCOL_REFUSAL_COUNT:
+        problems.append(
+            "the kernel carries "
+            + str(len(tables["protocol"]))
+            + " protocol refusal codes instead of "
+            + str(PROTOCOL_REFUSAL_COUNT)
+        )
+    return problems
+
+
 def test_the_documented_artifact_blocks_name_every_closed_key_of_the_code():
     """atelier contract T1: the documented schema blocks equal COORDINATOR_ARTIFACTS"""
     text = text_of(COMMANDS)
@@ -496,4 +548,53 @@ def test_command_rows_exist_in_the_parser():
         found = command_table_problems(mutated, accepted)
         assert any(needle in problem for problem in found), (
             "T4: the check stays green with " + label + ": " + repr(found)
+        )
+
+
+def test_the_goal_stage_adds_no_command_no_refusal_code_and_no_goal_key():
+    """atelier contract T13: the goal stage adds no command, no refusal code and no goal key"""
+    tables = closed_tables()
+    problems = closed_table_problems(tables)
+    assert not problems, "\n".join("T13: " + problem for problem in problems)
+
+    accepted = tables["accepted"]
+    mutants = (
+        (
+            "an extra goal key",
+            {"GOAL_KEYS": tables["GOAL_KEYS"] + ("goal",)},
+        ),
+        (
+            "a goal key renamed",
+            {
+                "GOAL_KEYS": tuple(
+                    "guidance" if key == "checks" else key for key in tables["GOAL_KEYS"]
+                )
+            },
+        ),
+        (
+            "an extra machine command",
+            {"accepted": {**accepted, "M": list(accepted["M"]) + ["derive-goal"]}},
+        ),
+        (
+            "an extra goal command",
+            {"accepted": {**accepted, "G": list(accepted["G"]) + ["derive-goal"]}},
+        ),
+        (
+            "an extra command row",
+            {"rows": tables["rows"] + [("M", "derive-goal")]},
+        ),
+        (
+            "an extra domain refusal code",
+            {"domain": tables["domain"] + ("GOAL_MISSING",)},
+        ),
+        (
+            "an extra protocol refusal code",
+            {"protocol": tables["protocol"] + ("GOAL_CONFLICT",)},
+        ),
+    )
+    for label, changes in mutants:
+        mutated = {**tables, **changes}
+        assert mutated != tables, "T13: the mutant " + label + " changes nothing"
+        assert closed_table_problems(mutated), (
+            "T13: the check stays green with " + label
         )
