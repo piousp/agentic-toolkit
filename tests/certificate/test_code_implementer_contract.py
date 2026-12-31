@@ -9,10 +9,14 @@ from support.paths import ROOT
 AGENT = ROOT / "agents/coding/code-implementer/AGENT.md"
 README = ROOT / "agents/coding/code-implementer/README.md"
 CALL = (
-    "python3 agents/coding/code-implementer/scripts/tdd_certificate.py certify "
+    "python3 <agent-dir>/scripts/tdd_certificate.py certify "
     "--phase {phase} --repo <repo> --command <test command> "
     "--cwd <command directory> --test-file <test path> --test-id <test id> "
     "--certificate <certificate path>"
+)
+AGENT_DIR = (
+    "`<agent-dir>` is the directory this agent prompt is installed in, "
+    "whose `scripts/` directory holds `tdd_certificate.py`."
 )
 
 
@@ -58,6 +62,12 @@ def test_bothCertifyCallsPassTheSameCwd():
         "Both certify calls pass the same `--cwd`: the directory the test command runs in."
         in runners
     )
+
+
+def test_agentDirIsDefinedOnceInTheExecutionBoundary():
+    runners = _section("Execution boundary and runners")
+    text = AGENT.read_text(encoding="utf-8")
+    assert (runners.count(AGENT_DIR), text.count(AGENT_DIR)) == (1, 1)
 
 
 def test_verifyIsForbiddenAndCertificatePathIsWritable():
