@@ -101,3 +101,16 @@ def test_stopTwoAndFourRecordCertificateNoneWithNoExtraCall(prefix):
     stop = _paragraph(prefix)
     assert "certificate=none" in stop
     assert "no extra certify call" in stop
+
+
+def test_outputContractKeepsCertificateOutOfChangedFilesAndRecordsCertifyFailure():
+    contract = _section("Output contract")
+    assert "The certificate is never listed in Changed files." in contract
+    assert (
+        "A certify call that exits non-zero is recorded verbatim in State and evidence "
+        "and in Flags; it changes no test, no code and no stop."
+    ) in contract
+    assert (
+        "A multi-test step keeps the certificate of its first cycle in the evidence "
+        "of that cycle."
+    ) in contract

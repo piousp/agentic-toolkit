@@ -179,6 +179,8 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 
 The report is written with `write` into the sealed report path the dispatch names, and into no other path: that path sits in the staging directory of the run, outside the repository this agent changes. The final message is one line: `report: <path>; reached: <DONE|S<n>|STOP-n>`.
 
+The certificate is never listed in Changed files. A certify call that exits non-zero is recorded verbatim in State and evidence and in Flags; it changes no test, no code and no stop. A multi-test step keeps the certificate of its first cycle in the evidence of that cycle.
+
 Exactly four sections, in this order, no fifth:
 
 ## State and evidence
