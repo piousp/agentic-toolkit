@@ -14,6 +14,7 @@ model or agent overturns a failed measurement. Every code names the one action t
 | `DIFF_OUTSIDE_PATHS`, `EMPTY_DIFF`, `DIFF_INVALID` | correct the tree and retake the guard |
 | `WORKSPACE_MISMATCH` | restore the registered head and tree; in an operation the authorization is void and the operation reopens |
 | `BASELINE_FAILED` | report it, correct the environment and repeat the baseline |
+| `CERTIFICATE_MISSING`, `CERTIFICATE_INVALID`, `CERTIFICATE_MISMATCH` | repeat the sealed `mode: tdd` step with its certificate at the sealed staging path, and never edit a certificate by hand |
 | `CHECK_FAILED`, `CHECK_DISAGREEMENT`, `CHECK_TIMEOUT`, `OBJECTIVE_RECHECK_FAILED` | correct the tree or the check and repeat it |
 | `FRAGMENT_REMAINS` | remove the declared fragment of the step and repeat `verify` |
 | `CONFIRMATION_DENIED` | the run failed: stop |
@@ -26,6 +27,7 @@ model or agent overturns a failed measurement. Every code names the one action t
 | `HUMAN_APPROVAL_REQUIRED` | a person reconciles the effect outside the run, and the effect is not repeated |
 | `TICKET_INVALID`, `TICKET_OUTSIDE_GOAL`, `GOAL_INVALID`, `SCHEMA_UNSUPPORTED` | correct the goal, the plan or the manifest and repeat the command before any run artifact exists |
 | `STAGING_PATH_MISMATCH` | the executor report or the fix manifest names another path: name the sealed path and repeat the command |
+| `EVIDENCE_INVALID` | correct the check that declared `evidence` and repeat it |
 | `EVIDENCE_TOO_LARGE` | cut the evidence and repeat the same pass, never pass 2; an `open-pr` body over 48 KiB fails its guard |
 | `RUN_BUSY` | repeat the command once the lock is released |
 | `REQUEST_ID_CONFLICT` | use a new request id |
