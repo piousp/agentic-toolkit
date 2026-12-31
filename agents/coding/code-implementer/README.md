@@ -188,6 +188,80 @@ null_refactor:    true when the two are equal, false when they differ, null when
 gives the same output. Under `mode: tdd` the four fields are recorded `none`, and no guard reads
 them.
 
+## Replay a certificate
+
+A certificate can be replayed by anyone who holds the file and the repository: a reviewer reading
+the committed range, a CI job, or an atelier goal check. The replay is one command:
+
+```sh
+python3 agents/coding/code-implementer/scripts/tdd_certificate.py verify --certificate FILE --repo DIR
+```
+
+`verify` takes only `--certificate` and `--repo` and needs neither the atelier run directory nor the
+agent. `FILE` is the certificate, wherever it was copied to. The script path is relative to the root
+of this repository; the script uses only the Python standard library, so a copy of
+`scripts/tdd_certificate.py` taken from the agent directory runs as well. It is tested on Python
+3.12 and needs `git` on `PATH`.
+
+`DIR` holds the new tree, and `predicate.baseCommit` is reachable in its history (a full clone or
+`fetch-depth: 0`). `DIR` is the root of the repository, not a directory inside it, and its files
+carry the bytes the subject rows of the certificate record: `verify` hashes the files on disk, so a
+later commit that rewrites a subject file fails the replay. It rebuilds the base tree from
+`predicate.baseCommit` with `git archive`, so a shallow clone that lacks that commit fails naming
+`baseCommit`. It re-runs the recorded `predicate.command` without a shell, so the machine that
+replays it needs the same test runner on its `PATH`.
+
+`verify` exits with one of three codes:
+
+- `0`: the certificate replays: the base commit is in the history of `DIR`, every subject digest
+  matches, the red exit code and assertion replay over the base commit with the red subject rows,
+  and the green exit code and counts replay over `DIR`.
+- `1`: an evidence refusal or the first mismatch: `FILE` is not a statement, a recorded value does
+  not replay, or the replay changed `DIR`, and stderr names the first one that fails.
+- `2`: an input or environment error: a flag is missing or unknown, `DIR` is not the root of a git
+  repository, `FILE` cannot be read, or the recorded command cannot be spawned, in which case stderr
+  also names the temporary tree it keeps.
+
+`verify` re-runs the target test alone and judges no quality, coverage, suite or type-check. The
+target test is the recorded `predicate.command`, run once over the base commit with the red subject
+rows and once over `DIR`; the affected suite, the full suite and the type-check of the step are not
+replayed. The certificate carries no signature, timestamp or host, so a replay shows that the
+recorded cycle reproduces, not who ran it.
+
+As an atelier goal `check`, the call runs from the repository root, so `--repo` is `.`:
+
+```json
+{
+  "argv": ["python3", "<script path>", "verify", "--certificate", "<certificate path>", "--repo", "."],
+  "cwd": ".",
+  "timeoutMs": 300000
+}
+```
+
+`<script path>` is the path of `tdd_certificate.py` from the repository root, or an absolute one,
+and `<certificate path>` is the absolute path of the certificate; the atelier runs the `argv` with
+no shell, so both are written out in full. A universal `check` runs in every declared repository
+root, so in a run of several repositories the call belongs in the `checks` row of the repository the
+certificate was sealed in. The atelier runs a check with `PATH`, `HOME` and the C locale only, so
+the recorded command has to reproduce its output in that environment. The block has the shape of
+`goal.check` in the [atelier commands reference](../../../skills/coding/pablo-atelier/references/commands.md).
+
+In CI, check out the full history and run the same command as a job step:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- name: Replay the TDD certificate
+  run: python3 agents/coding/code-implementer/scripts/tdd_certificate.py verify --certificate FILE --repo .
+```
+
+The certificate travels with the job as a file, because a run writes it outside the repository. How
+it reaches the job is the caller's choice, and `--repo .` names the checkout, which sits in the
+job's working directory. On a `pull_request` event the checkout holds the merge commit, so a subject
+file the base branch also changed fails the replay with exit 1; `ref:
+${{ github.event.pull_request.head.sha }}` under `with:` replays the pull request head instead.
+
 ## What it never does
 
 - Reopen the plan. An `O<n>` or an `[ASSUMED]` line arrives as given, and a contradiction between
