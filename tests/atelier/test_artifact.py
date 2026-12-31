@@ -2327,6 +2327,13 @@ GOAL_DEFINITION_STEP = "0. **The goal document.**"
 SESSION_STEP = "1. **Session and run directory.**"
 GOAL_RESOLVE_NEEDLE = GOAL_DEFINITION_STEP + " Resolve `<artifacts-dir>` first"
 GOAL_ANALYST_NEEDLE = "Dispatch `analyst` once over the entry ticket text"
+GOAL_ANALYST_SENTENCE = (
+    "Dispatch `analyst` once over the entry ticket text and the declared repositories, read the "
+    "rows of its report, each labelled `Verified`, `Inferred` or `Unverified` with its "
+    "`path:line` evidence, and derive `<artifacts-dir>/goal.md` and "
+    "`<artifacts-dir>/decisions.md` from that one report with no second analyst dispatch and no "
+    "user approval. "
+)
 MASTER_GOAL_STAGE_NEEDLES = (
     (
         "the description of the agent",
@@ -2386,6 +2393,12 @@ def atelier_master_goal_stage_problems(text):
         problems.append(
             "the artifacts directory is resolved after " + repr(GOAL_ANALYST_NEEDLE)
         )
+    if (
+        GOAL_ANALYST_NEEDLE in body
+        and SESSION_STEP in body
+        and body.index(GOAL_ANALYST_NEEDLE) > body.index(SESSION_STEP)
+    ):
+        problems.append("the analyst dispatch stands after " + repr(SESSION_STEP))
     return problems
 
 
@@ -2455,6 +2468,14 @@ def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_docume
             ).replace(
                 "no second analyst dispatch and no user approval.",
                 "no second analyst dispatch and no user approval. " + GOAL_RESOLVE_NEEDLE,
+                1,
+            ),
+        ),
+        (
+            "the analyst dispatch moved out of step 0",
+            flat_text.replace(GOAL_ANALYST_SENTENCE, "", 1).replace(
+                "beside the two documents step 0 wrote.",
+                "beside the two documents step 0 wrote. " + GOAL_ANALYST_SENTENCE,
                 1,
             ),
         ),
