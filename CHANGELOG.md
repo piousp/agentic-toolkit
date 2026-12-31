@@ -16,6 +16,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Changed
 
+- `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `tests/atelier/test_workflow.py`: `M implement-start` prints `certificate: staging/step-<N>/certificate.json` right after `report:` for a code-implementer step and seals that path in the step record, and `M repair-start` seals one certificate path per repair or direct-fix step, while a worker step gets neither.
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `tests/certificate/test_code_implementer_contract.py`: a certify call that exits non-zero records `certificate=none` in the evidence of its state, and the `certificate=none` of a stop names no call of that state while a certificate an earlier S3 or S5 wrote stays at its path.
 - `tests/certificate/test_code_implementer_contract.py`: the README test splits into one test per behavior whose needles are the full sentences of the certificate paragraph, and a new test parses the certify calls documented in AGENT.md with the `build_parser` of `tdd_certificate.py`, so a renamed or dropped flag turns it red.
 - `agents/coding/code-implementer/AGENT.md`, `tests/certificate/test_code_implementer_contract.py`: the rule for a dispatch with no `certificate:` row is stated once, as the `certificate:` row rule of Execution boundary and runners that the S3 row, the S5 row and STOP-1 refer to, and the Flags bullet lists a refused certify call while its two sentences stay only in the output contract.

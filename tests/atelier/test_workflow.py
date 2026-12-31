@@ -5916,8 +5916,8 @@ def test_init_accepts_the_plan_the_planner_staged(run, tmp_path):
     )
 
 
-def test_the_opening_transition_seals_the_report_path_it_creates(run, tmp_path):
-    """atelier workflow T26: the opening transition seals the report path it creates"""
+def test_the_opening_transition_seals_the_report_and_certificate_paths_it_creates(run, tmp_path):
+    """atelier workflow T26: the opening transition seals the report and certificate paths it creates"""
     ctx = open_run(run, str(tmp_path))
     status, output, error = baseline_of(run, ctx)
     assert status == 0, (
@@ -5930,8 +5930,12 @@ def test_the_opening_transition_seals_the_report_path_it_creates(run, tmp_path):
         "T26: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
     )
     staged = os.path.join(ctx["run"], "staging", "step-1", "report.md")
+    certificate = os.path.join(ctx["run"], "staging", "step-1", "certificate.json")
     document = status_document(run, ctx)
-    assert document["attempt"]["steps"][0]["staging"] == {"report": staged}, (
+    assert document["attempt"]["steps"][0]["staging"] == {
+        "report": staged,
+        "certificate": certificate,
+    }, (
         "T26: the opening sealed " + repr(document["attempt"]["steps"])
     )
     assert os.path.isdir(os.path.dirname(staged)), (
@@ -9955,6 +9959,7 @@ def test_the_dispatch_block_of_a_code_implementer_step_names_the_agent_beside_th
         "mode: tdd",
         "seam confirmed: S6 workflow-transitions",
         "report: staging/step-1/report.md",
+        "certificate: staging/step-1/certificate.json",
         derived_dispatch(read_bytes(ctx["plan"])),
     ]
     assert lines == expected, "T13: the dispatch block carries " + repr(lines)
@@ -9998,6 +10003,69 @@ def test_the_dispatch_block_of_a_worker_step_omits_the_mode_and_carries_the_seal
     assert lines == expected, "T14: the dispatch block carries " + repr(lines)
     modes = [row for row in lines if row.startswith(("mode:", "seam confirmed:"))]
     assert modes == [], "T14: the dispatch block carries the rows " + repr(modes)
+
+
+def test_a_worker_step_seals_no_certificate_path(run, tmp_path):
+    """atelier workflow T484: a worker step seals no certificate path"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, (
+        "T484: the baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, (
+        "T484: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    staged = os.path.join(ctx["run"], "staging", "step-1", "report.md")
+    sealed = document_of(ctx["run"])["attempt"]["steps"][0]["staging"]
+    assert sealed == {"report": staged}, "T484: the worker step sealed " + repr(sealed)
+
+
+def test_the_repair_cycle_seals_one_certificate_path_per_repair_step(run, tmp_path):
+    """atelier workflow T485: the repair cycle seals one certificate path per repair step"""
+    base = str(tmp_path)
+    ctx = two_step_plan_commits(run, base, "T485")
+    two_step_repair_sealed(
+        run,
+        ctx,
+        base,
+        "T485",
+        declared=((("src/one.py",), ()), (("src/two.py",), ())),
+    )
+    steps = document_of(ctx["run"])["attempt"]["steps"]
+    sealed = [row["staging"]["certificate"] for row in steps]
+    expected = [
+        os.path.join(ctx["run"], "staging", "repair", "certificates", "step-" + str(number) + ".json")
+        for number in (1, 2)
+    ]
+    assert sealed == expected, "T485: the repair sealed " + repr(sealed)
+
+
+def test_the_direct_fix_seals_the_certificate_path_of_its_step(run, tmp_path):
+    """atelier workflow T486: the direct fix seals the certificate path of its step"""
+    ctx = fix_blocked_second_pass(run, str(tmp_path))
+    staged_fix_manifest(ctx)
+    status, output, error = change(run, ctx["run"], "repair-start", request_id="K-1")
+    assert status == 0, (
+        "T486: the direct fix exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    steps = document_of(ctx["run"])["attempt"]["steps"]
+    sealed = [row["staging"]["certificate"] for row in steps]
+    expected = [
+        os.path.join(ctx["run"], "staging", "fix", "certificates", "step-" + str(row["number"]) + ".json")
+        for row in steps
+    ]
+    assert sealed == expected and len(steps) == 1, "T486: the fix sealed " + repr(sealed)
 
 
 def test_a_worker_step_opens_without_a_seam_and_the_close_measures_its_declared_paths(run, tmp_path):

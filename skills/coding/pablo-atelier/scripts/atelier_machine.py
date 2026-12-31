@@ -137,6 +137,7 @@ DOCUMENT_FILE = "run.json"
 STAGING_DIR = "staging"
 
 STAGED_REPORT_FILE = "report.md"
+STAGED_CERTIFICATE_FILE = "certificate.json"
 
 STAGED_PLAN_FILE = "plan.md"
 
@@ -2449,6 +2450,35 @@ def staged_step_report(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
 
 
+def staged_step_certificate(run_dir: str, step_number: int) -> str:
+    """Return the absolute path the named step stages its TDD certificate at."""
+    return staging_path(run_dir, "step-" + str(step_number), STAGED_CERTIFICATE_FILE)
+
+
+def repair_certificate_path(run_dir: str, step_number: int) -> str:
+    """Return the absolute path a repair step stages its TDD certificate at."""
+    return staging_path(
+        run_dir, "repair", "certificates", "step-" + str(step_number) + ".json"
+    )
+
+
+def fix_certificate_path(run_dir: str, step_number: int) -> str:
+    """Return the absolute path a direct-fix step stages its TDD certificate at."""
+    return staging_path(
+        run_dir, "fix", "certificates", "step-" + str(step_number) + ".json"
+    )
+
+
+def certified_staging(
+    step: Mapping[str, Any], staged: Mapping[str, str], certificate: str
+) -> Dict[str, str]:
+    """Return the staging a sealed step reserves: the certificate path joins it unless a worker runs the step."""
+    sealed = dict(staged)
+    if step_agent(step) != WORKER_AGENT:
+        sealed["certificate"] = certificate
+    return sealed
+
+
 def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> str:
     """Return one compact dispatch block: the run directory once and every later row relative to it."""
     lines = ["run-dir: " + os.path.abspath(run_dir)]
@@ -2484,6 +2514,8 @@ def step_dispatch_header(run_dir: str, step: Mapping[str, Any]) -> Tuple[str, ..
         "mode: tdd",
         "seam confirmed: " + str(step["seam"]),
         "report: " + report,
+        "certificate: "
+        + os.path.relpath(staged_step_certificate(run_dir, step["number"]), run_dir),
     )
 
 
@@ -2674,7 +2706,14 @@ def implement_start_locked(
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
     report_path = staged_step_report(run_dir, step["number"])
     os.makedirs(os.path.dirname(report_path), exist_ok=True)
-    record = dict(attempt_step(step), staging={"report": report_path})
+    record = dict(
+        attempt_step(step),
+        staging=certified_staging(
+            step,
+            {"report": report_path},
+            staged_step_certificate(run_dir, step["number"]),
+        ),
+    )
     held = document.get("attempt")
     if document["state"] in ("implementation-open", "implementation-recorded") and _is_record(held):
         attempts = dict(document["attempts"])
@@ -5586,6 +5625,7 @@ class RepairStartVariant:
         [str, Mapping[str, Any], Optional[str]], Union[Pass[str], Failure]
     ]
     manifestSubject: Callable[..., Union[Pass[RepairStartManifest], Failure]]
+    certificatePath: Callable[[str, int], str]
     paths: Callable[[RepairStartManifest], Tuple[str, ...]]
     reviewUpdate: Optional[Callable[[Mapping[str, Any], str], Mapping[str, Any]]]
 
@@ -5654,6 +5694,15 @@ def direct_fix_review_update(
     return sealed_review
 
 
+def repair_attempt_step(step: RepairStartStep, certificate: str) -> Dict[str, Any]:
+    """Return one sealed step of a repair or fix attempt, with the certificate path its agent stages."""
+    record = attempt_step(step.document)
+    staging = certified_staging(step.document, {}, certificate)
+    if staging:
+        record["staging"] = staging
+    return record
+
+
 def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
     """Return the flow the run selects: the direct fix of a blocked second pass or the repair cycle."""
     if repair_start_direct_fix(document):
@@ -5667,6 +5716,7 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
             reason="the direct fix of the blocked second pass was sealed before its step is dispatched",
             manifestPath=direct_fix_manifest_path,
             manifestSubject=direct_fix_subject,
+            certificatePath=fix_certificate_path,
             paths=manifest_step_paths,
             reviewUpdate=direct_fix_review_update,
         )
@@ -5680,6 +5730,7 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
         reason="the contained repair plan was sealed before its step is dispatched",
         manifestPath=repair_cycle_manifest_path,
         manifestSubject=repair_cycle_subject,
+        certificatePath=repair_certificate_path,
         paths=manifest_step_paths,
         reviewUpdate=None,
     )
@@ -5921,7 +5972,12 @@ def repair_start_locked(
         heads[sealed_manifest.steps[0].repo],
         sealed_manifest.steps[0].dispatch,
         sealed_manifest.steps[0].seam,
-        [attempt_step(step.document) for step in sealed_manifest.steps],
+        [
+            repair_attempt_step(
+                step, variant.certificatePath(run_dir, step.document["number"])
+            )
+            for step in sealed_manifest.steps
+        ],
         created_at,
         heads,
         plan_sha256=None if plan_text is None else sha256_hex(plan_text),
