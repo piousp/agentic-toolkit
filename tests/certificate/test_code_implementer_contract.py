@@ -146,3 +146,16 @@ def test_outputContractKeepsCertificateOutOfChangedFilesAndRecordsCertifyFailure
         "A multi-test step keeps the certificate of its first cycle in the evidence "
         "of that cycle."
     ) in contract
+
+
+@pytest.mark.parametrize("heading", ("Output contract", "Flags and open questions"))
+def test_reportContractAndFlagsRecordACertifyFailure(heading):
+    section = _section(heading)
+    assert (
+        "A certify call that exits non-zero is recorded verbatim in State and evidence "
+        "and in Flags; it changes no test, no code and no stop."
+    ) in section
+    assert (
+        "In a step with several test lines, certify may refuse a later cycle, "
+        "and the certificate of the first cycle stays."
+    ) in section

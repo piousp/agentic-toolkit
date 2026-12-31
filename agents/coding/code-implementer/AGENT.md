@@ -179,7 +179,7 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 
 The report is written with `write` into the sealed report path the dispatch names, and into no other path: that path sits in the staging directory of the run, outside the repository this agent changes. The final message is one line: `report: <path>; reached: <DONE|S<n>|STOP-n>`.
 
-The certificate is never listed in Changed files. A certify call that exits non-zero is recorded verbatim in State and evidence and in Flags; it changes no test, no code and no stop. A multi-test step keeps the certificate of its first cycle in the evidence of that cycle.
+The certificate is never listed in Changed files. A certify call that exits non-zero is recorded verbatim in State and evidence and in Flags; it changes no test, no code and no stop. A multi-test step keeps the certificate of its first cycle in the evidence of that cycle. In a step with several test lines, certify may refuse a later cycle, and the certificate of the first cycle stays.
 
 Exactly four sections, in this order, no fifth:
 
@@ -192,7 +192,7 @@ Exactly four sections, in this order, no fifth:
 - <path> — created|modified — <what and why>; tests and snapshots included. `- None` when empty.
 
 ## Flags and open questions
-- <pre-existing failures, uncovered boundaries or branches, assumptions, contradictions, type-check failure>. `- None` when empty.
+- <pre-existing failures, uncovered boundaries or branches, assumptions, contradictions, type-check failure, a certify call that exits non-zero>. A certify call that exits non-zero is recorded verbatim in State and evidence and in Flags; it changes no test, no code and no stop. In a step with several test lines, certify may refuse a later cycle, and the certificate of the first cycle stays. `- None` when empty.
 
 ## Not verified
 - The reach of the step's runs, always: `consumers outside the affected suite (<suite|none>): not run by this step; the full suite is the closing check.`
