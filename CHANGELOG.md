@@ -25,6 +25,10 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `agents/coding/code-implementer/AGENT.md`, `agents/coding/code-implementer/README.md`, `tests/certificate/test_code_implementer_contract.py`: under `mode: tdd` the code-implementer calls `python3 <agent-dir>/scripts/tdd_certificate.py certify`, `<agent-dir>` being the directory its prompt is installed in, with `--phase red` at S3 and `--phase green` at S5 and the same `--repo`, `--command`, `--cwd`, `--test-file`, `--test-id` and `--certificate` only when the dispatch carries a `certificate:` row, records `certificate=<absolute path|none>` in the S3 and S5 fixed evidence and a non-zero certify exit verbatim in State and evidence and in Flags, never runs `verify`, the README publishes one paragraph on the certificate beside the sealed report and outside the repository, and T1 to T8 pin the contract and redden when the script path, the `<agent-dir>` definition, a flag or a sentence leaves its place.
 - `skills/README.md`, `AGENTS.md`, `README.md`: `python3 scripts/gen_index.py` regenerates the three catalogs after the new skill, so the skills index carries its row, the tree index carries its line and the `general` skills count rises from 2 to 3.
 
+### Fixed
+
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: `parse_certificate` refuses a predicate, a subject row or a subject digest that is not an object with `CERTIFICATE_INVALID` naming it instead of raising TypeError and walks the closed key table once, and T499, T500 and the rewritten T475 pin the refusals and every required key through the parser.
+
 ## 2026-12-30
 
 ### Added

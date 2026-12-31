@@ -2415,31 +2415,32 @@ def _certificate_invalid(detail: str) -> Failure:
 
 
 def _certificate_key_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
-    """Return the first unknown or missing key of the closed table, or none."""
-    scopes: Dict[str, List[Tuple[str, Mapping[str, Any]]]] = {
-        "": [("", document)],
-        "subject": [("subject", row) for row in rows if _is_record(row)],
+    """Return the first non-object value, unknown key or missing key of the closed table, or none."""
+    scopes: Dict[str, List[Tuple[str, Any]]] = {
+        "": [("certificate", document)],
+        "subject": [(f"subject row {index}", row) for index, row in enumerate(rows)],
         "subject.digest": [
-            ("subject.digest", row["digest"])
-            for row in rows
-            if _is_record(row) and _is_record(row.get("digest"))
+            (f"subject row {index} digest", row["digest"])
+            for index, row in enumerate(rows)
+            if _is_record(row) and "digest" in row
         ],
-        "predicate": [("predicate", document["predicate"])]
-        if _is_record(document.get("predicate"))
-        else [],
+        "predicate": [("predicate", document["predicate"])] if "predicate" in document else [],
     }
+    not_object: Optional[str] = None
+    unknown: Optional[str] = None
+    missing: Optional[str] = None
     for scope, allowed in CERTIFICATE_KEYS:
-        for _, record in scopes[scope]:
-            prefix = scope + "." if scope else ""
+        prefix = scope + "." if scope else ""
+        for label, record in scopes[scope]:
+            if not _is_record(record):
+                not_object = not_object or f"{label} is not an object"
+                continue
             for key in _unknown_fields(record, allowed):
-                return f"carries the unknown key: {prefix}{key}"
-    for scope, allowed in CERTIFICATE_KEYS:
-        for _, record in scopes[scope]:
-            prefix = scope + "." if scope else ""
+                unknown = unknown or f"carries the unknown key: {prefix}{key}"
             for key in allowed:
                 if key not in record:
-                    return f"is missing the key: {prefix}{key}"
-    return None
+                    missing = missing or f"is missing the key: {prefix}{key}"
+    return not_object or unknown or missing
 
 
 def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
@@ -2471,13 +2472,11 @@ def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
         return _certificate_invalid("carries no subject row")
     subject: List[CertificateSubject] = []
     for index, row in enumerate(rows):
-        if not _is_record(row):
-            return _certificate_invalid(f"subject row {index} is not an object")
         name = row["name"]
         if not isinstance(name, str) or not is_safe_repository_path(name):
             label = f"subject name {name}" if isinstance(name, str) else f"subject row {index} name"
             return _certificate_invalid(f"{label} is not a path inside the repository")
-        digest = row["digest"]["sha256"] if _is_record(row["digest"]) else None
+        digest = row["digest"]["sha256"]
         if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             return _certificate_invalid(f"subject {name} digest.sha256 is not a sha256")
         subject.append(CertificateSubject(name, digest))

@@ -1876,12 +1876,25 @@ def certificate_failure(raw):
 
 def test_the_closed_certificate_key_table_names_the_accepted_keys_of_every_level():
     """atelier kernel T475: the closed certificate key table names the accepted keys of every level"""
-    assert kernel.CERTIFICATE_KEYS == (
-        ("", ("_type", "predicate", "predicateType", "subject")),
-        ("subject", ("digest", "name")),
-        ("subject.digest", ("sha256",)),
-        ("predicate", ("baseCommit", "command", "cwd", "green", "red", "testFile", "testId")),
-    ), "T475: the table is " + repr(kernel.CERTIFICATE_KEYS)
+    removals = (
+        ("_type", lambda d: d.pop("_type")),
+        ("predicate", lambda d: d.pop("predicate")),
+        ("predicateType", lambda d: d.pop("predicateType")),
+        ("subject", lambda d: d.pop("subject")),
+        ("subject.digest", lambda d: d["subject"][0].pop("digest")),
+        ("subject.name", lambda d: d["subject"][0].pop("name")),
+        ("subject.digest.sha256", lambda d: d["subject"][0]["digest"].pop("sha256")),
+        ("predicate.baseCommit", lambda d: d["predicate"].pop("baseCommit")),
+        ("predicate.command", lambda d: d["predicate"].pop("command")),
+        ("predicate.cwd", lambda d: d["predicate"].pop("cwd")),
+        ("predicate.green", lambda d: d["predicate"].pop("green")),
+        ("predicate.red", lambda d: d["predicate"].pop("red")),
+        ("predicate.testFile", lambda d: d["predicate"].pop("testFile")),
+        ("predicate.testId", lambda d: d["predicate"].pop("testId")),
+    )
+    for key, edit in removals:
+        detail = certificate_failure(certificate_bytes(edit))
+        assert "is missing the key: " + key in detail, "T475: " + key + " in " + detail
 
 
 def test_a_certificate_in_the_layout_certify_writes_is_accepted_with_its_base_commit_and_subject_rows():
@@ -1950,6 +1963,21 @@ def test_a_missing_table_key_a_foreign_type_or_a_malformed_digest_or_base_commit
     for edit, expected in cases:
         detail = certificate_failure(certificate_bytes(edit))
         assert expected in detail, "T481: " + expected + " in " + detail
+
+
+def test_a_predicate_that_is_not_an_object_is_invalid_naming_the_predicate():
+    """atelier kernel T499: a predicate that is not an object is invalid naming the predicate"""
+    for value in ("x", [], None):
+        detail = certificate_failure(certificate_bytes(lambda d, v=value: d.update(predicate=v)))
+        assert "predicate is not an object" in detail, "T499: " + repr(value) + " in " + detail
+
+
+def test_a_subject_row_or_its_digest_that_is_not_an_object_is_invalid_naming_the_row():
+    """atelier kernel T500: a subject row or its digest that is not an object is invalid naming the row"""
+    row = certificate_failure(certificate_bytes(lambda d: d.update(subject=["x"])))
+    assert "subject row 0 is not an object" in row, "T500: row in " + row
+    digest = certificate_failure(certificate_bytes(lambda d: d["subject"][0].update(digest="x")))
+    assert "subject row 0 digest is not an object" in digest, "T500: digest in " + digest
 
 
 def test_a_base_commit_other_than_the_attempt_base_head_is_a_mismatch_naming_the_repository_and_both_commits():
