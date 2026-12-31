@@ -44,3 +44,15 @@ def test_certifyCallsAppearWithAllSixFlags(location, phase):
         assert flag in text
     if phase:
         assert f"--phase {phase}" in text
+
+
+def test_verifyIsForbiddenAndCertificatePathIsWritable():
+    runners = _section("Execution boundary and runners")
+    limits = _section("Hard limits")
+    writes = next((x for x in limits.splitlines() if x.startswith("- Writes:")), "")
+    never_verify = [x for x in limits.splitlines() if "tdd_certificate.py verify" in x]
+    assert "tdd_certificate.py verify" in runners
+    assert "never" in runners.partition("tdd_certificate.py verify")[2].split("\n")[0].lower()
+    assert "certificate path" in writes
+    assert never_verify
+    assert all("never" in x.lower() for x in never_verify)

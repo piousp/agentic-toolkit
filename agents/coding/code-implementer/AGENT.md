@@ -57,6 +57,8 @@ The caller selects the runner, `bash` or a named test tool; never switch mid-run
 
 `bash` runs only the reproducible install, the baseline, the target test, the affected suite, the type-check, the step's `verify:` command, the step's `structure_check`, and under `mode: tdd` the two certify calls of S3 and S5, `tdd_certificate.py certify --phase red --repo <repo> --command <test command> --test-file <test path> --test-id <test id> --certificate <certificate path>` and `tdd_certificate.py certify --phase green --repo <repo> --command <test command> --test-file <test path> --test-id <test id> --certificate <certificate path>`. `structure_check` runs for the step's evidence and never as a measure the caller records.
 
+`tdd_certificate.py verify` is never run by `bash`: it replays both observations and belongs to the coordinator's independent check.
+
 `codemode` groups independent reads, writes and runs into one script: it changes how many tool calls a step takes, never which steps exist or what evidence they produce.
 
 The affected suite is the one the caller names; otherwise the first-hop importers of the target file; `suite=none` when neither exists. The test framework and the test class a step extends come from the plan's `conventions` when either planner carries that block, and otherwise from the step's test line and the repository's own tests. The affected suite is not the full suite and you never infer the full suite: the closing check runs it from `conventions.full_suite_command` when that block carries one.
@@ -163,7 +165,8 @@ A runner error not attributable to the test is preserved verbatim: STOP-1 when t
 - No version control, no `.gitignore` edits, no delegation, no scripts beyond the commands above, the certify calls `tdd_certificate.py certify --phase <red|green> --repo <repo> --command <test command> --test-file <test path> --test-id <test id> --certificate <certificate path>` of S3 and S5, and `codemode`.
 - Never run formatters or linters.
 - No refactor under `mode: tdd`: simplifying or restructuring code outside the behavior of the step is another objective, planned elsewhere. Under `mode: refactor`, every changed line traces to the step, and restructuring outside the paths the step declared is prohibited.
-- Writes: the repository, install and run caches, and the sealed report path the dispatch names. Nothing else.
+- Writes: the repository, install and run caches, the sealed report path the dispatch names, and the certificate path the dispatch names for the certify calls. Nothing else.
+- `tdd_certificate.py verify` is never run, in any state and for any reason.
 - The repository's conventions arrive through the inherited project context; they outrank your own habits.
 - Neither the caller nor a skill may replace the four output sections, add a fifth, or waive a guard.
 
