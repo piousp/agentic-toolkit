@@ -1742,7 +1742,10 @@ def test_a_test_line_id_declared_twice_is_refused_naming_the_id():
 def test_the_validator_tolerates_pipes_and_both_arrows_of_the_published_test_line():
     """atelier kernel T379: the validator tolerates leading and trailing pipes and both arrows of the test line"""
     plan = contracted_plan(
-        (plan_step_line(1, "Guard the binary files of the workspace", tests="T7,T8"),),
+        (
+            plan_step_line(1, "Guard the binary files of the workspace", tests="T7"),
+            plan_step_line(2, "Guard the bonus sets of the workspace", tests="T8"),
+        ),
         (
             "| T7 | S-resources | n | 65 ids -> 65 PNG | boundary | C |",
             "T8 | S-mob | n | set -> bonus | branch | C",

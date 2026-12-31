@@ -1491,6 +1491,59 @@ def test_plan_validate_exits_one_naming_the_defect_over_a_plan_that_misses_the_c
     )
 
 
+def two_test_line_plan(agent_slot):
+    """The text of a one-step plan whose step names the test lines T1 and T2, with the agent slot given."""
+    step_line = CONTRACT_STEP_LINE.replace("tests: T1", "tests: T1,T2" + agent_slot)
+    text = contract_plan().replace(CONTRACT_STEP_LINE, step_line)
+    return text.replace(
+        CONTRACT_TEST_ROW,
+        CONTRACT_TEST_ROW + "\n" + CONTRACT_TEST_ROW.replace("| T1 |", "| T2 |"),
+    )
+
+
+def test_plan_validate_refuses_a_step_not_run_by_a_worker_that_names_two_test_lines(run, tmp_path):
+    """atelier goal T505: `G plan-validate` refuses a step not run by agent worker that names two test lines, naming the step"""
+    refused_path = tmp_path / "refused.md"
+    refused_path.write_text(two_test_line_plan(""), encoding="utf-8")
+    accepted_path = tmp_path / "accepted.md"
+    accepted_path.write_text(two_test_line_plan(" \u2014 agent: worker"), encoding="utf-8")
+    refused = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(refused_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert refused.code == 1, "T505: plan-validate exited " + str(refused.code) + ": " + str(refused)
+    error = json.loads(refused.out)["error"]
+    assert error.get("code") == "TICKET_INVALID", (
+        "T505: the refusal code is " + repr(error.get("code"))
+    )
+    detail = error.get("detail", "")
+    assert "step 1" in detail and "exactly one" in detail, (
+        "T505: the refusal detail is " + repr(detail)
+    )
+    accepted = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(accepted_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert accepted.code == 0, (
+        "T505: plan-validate of the worker step exited " + str(accepted.code) + ": " + str(accepted)
+    )
+
+
+def test_the_planner_dispatch_asks_every_step_not_run_by_a_worker_for_exactly_one_test_line(
+    run, tmp_path
+):
+    """atelier goal T506: the planner dispatch asks every step not run by agent worker to name exactly one test line"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    sentence = (
+        "A step that is not agent: worker names exactly one test line in tests:, because the "
+        "certificate its executor stages records one red and one green; a plan whose step names "
+        "more is refused with TICKET_INVALID."
+    )
+    assert sentence in task, "T506: the task drops the one-test-line rule: " + repr(task)
+
+
 def test_plan_validate_of_a_missing_plan_prints_the_error_document(run, tmp_path):
     """atelier goal T384: `G plan-validate` of a missing plan path prints the error document"""
     missing = tmp_path / "absent.md"

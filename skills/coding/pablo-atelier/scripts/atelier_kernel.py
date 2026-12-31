@@ -885,6 +885,14 @@ def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:
     test_ids, defects = _read_plan_test_lines(plan_text)
     details.extend(defects)
     for step in steps.value:
+        if step.agent != "worker" and len(step.tests) > 1:
+            details.append(
+                "step "
+                + str(step.number)
+                + " names "
+                + str(len(step.tests))
+                + " test lines, and a step not run by agent: worker names exactly one"
+            )
         for test_id in step.tests:
             if test_id not in test_ids:
                 details.append(
@@ -1484,6 +1492,9 @@ def build_planner_dispatch(
             "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
             "dispatches them in one turn, one executor per step; a step that shares a path with another",
             "waits for it in depends on:.",
+            "A step that is not agent: worker names exactly one test line in tests:, because the",
+            "certificate its executor stages records one red and one green; a plan whose step names",
+            "more is refused with TICKET_INVALID.",
             "Step documentation goes to a fragment: each step declares inside its own paths; close the",
             "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
             "them.",
