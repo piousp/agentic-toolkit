@@ -11,6 +11,7 @@ left exactly as it was found.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -101,6 +102,7 @@ from atelier_kernel import (
     TreeIdentity,
     WorkspaceInput,
     WorkspaceRecord,
+    certificate_mismatches,
     check_receipt_applies,
     classify_check,
     declared_checks,
@@ -113,6 +115,7 @@ from atelier_kernel import (
     is_binary_text,
     is_safe_repository_path,
     one_declared_repository,
+    parse_certificate,
     parse_goal,
     parse_run_request,
     recheck_objective,
@@ -3397,6 +3400,76 @@ def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
 
 
+def sealed_certificates(
+    attempt: Mapping[str, Any], selector: Optional[str]
+) -> Tuple[Tuple[Any, str], ...]:
+    """Return the step number and sealed certificate path of every step of one repository that seals one."""
+    steps = attempt.get("steps")
+    if not isinstance(steps, list):
+        return ()
+    sealed: List[Tuple[Any, str]] = []
+    for step in steps:
+        if not _is_record(step):
+            continue
+        if selector is not None and step.get("repo") != selector:
+            continue
+        path = sealed_staged_path(step, "staging", "certificate")
+        if path is not None:
+            sealed.append((step.get("number"), path))
+    return tuple(sealed)
+
+
+def subject_digests(directory: str, names: Sequence[str]) -> Dict[str, Optional[str]]:
+    """Return the sha256 of each named regular file whose real path stays inside the directory."""
+    root = os.path.realpath(directory)
+    digests: Dict[str, Optional[str]] = {}
+    for name in names:
+        path = os.path.realpath(os.path.join(root, name))
+        digest: Optional[str] = None
+        if path.startswith(root + os.sep) and os.path.isfile(path):
+            held = read_bytes(path)
+            if isinstance(held, Pass):
+                digest = hashlib.sha256(held.value).hexdigest()
+        digests[name] = digest
+    return digests
+
+
+def certificate_errors(
+    number: Any, path: str, repository: str, directory: str, base_head: str
+) -> Tuple[GuardError, ...]:
+    """Return the refusals one sealed certificate earns, none when it binds to the tree."""
+    prefix = "step " + str(number) + ": "
+    held = read_bytes(path)
+    if isinstance(held, Refusal):
+        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + path),)
+    parsed = parse_certificate(held.value)
+    if isinstance(parsed, Failure):
+        return (GuardError("CERTIFICATE_INVALID", prefix + parsed.detail),)
+    digests = subject_digests(directory, [row.name for row in parsed.value.subject])
+    return tuple(
+        GuardError(error.code, prefix + error.detail, error.paths)
+        for error in certificate_mismatches(parsed.value, repository, base_head, digests)
+    )
+
+
+def certificate_guard(
+    certificates: Sequence[Tuple[Any, str]], repository: str, directory: str, base_head: str
+) -> Tuple[GuardCheckEntry, Tuple[GuardError, ...]]:
+    """Return the guard entry of the certificates one repository seals and the refusals of the first that fails."""
+    for number, path in certificates:
+        errors = certificate_errors(number, path, repository, directory, base_head)
+        if errors:
+            return GuardCheckEntry("certificate", "failed", errors[0].detail), errors
+    return (
+        GuardCheckEntry(
+            "certificate",
+            "passed",
+            str(len(certificates)) + " certificate(s) bound to " + base_head,
+        ),
+        (),
+    )
+
+
 def guard_locked(
     run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -3482,6 +3555,20 @@ def guard_locked(
             failures = outcome.error
             failed_repository = name
             break
+        certificates = sealed_certificates(attempt, selector)
+        if certificates:
+            certified, refusals = certificate_guard(certificates, name, directory, base_head)
+            entries.append(
+                GuardCheckEntry(
+                    certified.name,
+                    certified.status,
+                    _repository_prefix(document, name) + certified.detail,
+                )
+            )
+            if refusals:
+                failures = refusals
+                failed_repository = name
+                break
         diff = outcome.evidence.diff
         files = diff.files if diff is not None else ()
         status = repository_status(git_runner)

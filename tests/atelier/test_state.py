@@ -2440,7 +2440,7 @@ def test_verify_runs_and_reuses_the_check_of_each_repository(run, tmp_path):
         [entry["status"] for entry in receipt["guard"]["checks"]]
         for receipt in document["receipts"]
         if receipt.get("requested") == "guard"
-    ] == [["passed"] * 6], "T15: the guard of the attempt is " + repr(document["receipts"][-1])
+    ] == [["passed"] * 8], "T15: the guard of the attempt is " + repr(document["receipts"][-1])
 
     # Every repository reuses the green receipt of its own committed tree, with its own check.
     for name, argv in (("repo-a", argv_a), ("repo-b", argv_b)):

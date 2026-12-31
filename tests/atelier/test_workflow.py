@@ -10,7 +10,15 @@ import sys
 import typing
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, declared_paths, git, script, staged_plan
+from atelier.helpers import (
+    FIXTURES,
+    SCRIPTS,
+    declared_paths,
+    git,
+    script,
+    stage_certificates,
+    staged_plan,
+)
 
 pytestmark = pytest.mark.in_process
 
@@ -74,8 +82,10 @@ def revision_of(run_dir):
     return document_of(run_dir)["revision"]
 
 
-def call(run, run_dir, *args):
+def call(run, run_dir, *args, certify=True):
     """Run one atelier_machine command and return its exit code and the two streams it wrote."""
+    if certify and args[:1] == ("step-close",):
+        stage_certificates(run_dir)
     result = run(
         [sys.executable, str(MACHINE), str(run_dir), *args],
         env=dict({name: None for name in DECISION_NAMES}, PYTHONPATH=str(SCRIPTS)),
@@ -83,7 +93,7 @@ def call(run, run_dir, *args):
     return result.code, result.out, result.err
 
 
-def change(run, run_dir, command, *args, request_id):
+def change(run, run_dir, command, *args, request_id, certify=True):
     """Run one mutation of a run at the revision its document holds."""
     return call(
         run,
@@ -94,6 +104,7 @@ def change(run, run_dir, command, *args, request_id):
         request_id,
         "--expected-revision",
         str(revision_of(run_dir)),
+        certify=certify,
     )
 
 

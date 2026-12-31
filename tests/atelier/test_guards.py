@@ -5,9 +5,9 @@ import json
 import os
 import time
 
-from atelier.helpers import git, script
+from atelier.helpers import git, script, stage_certificates
 from atelier.test_operation import operation_environment
-from atelier.test_run import dispatched, guard_attempt, open_run, write_step
+from atelier.test_run import dispatched, guard_attempt, open_run, walked_run, write_step
 from atelier.test_workflow import (
     baseline_of,
     change,
@@ -17,6 +17,11 @@ from atelier.test_workflow import (
     open_repository_plan,
     printed_code,
     read_json,
+    repair_manifest,
+    repair_reports,
+    review_ready,
+    review_work,
+    staged_repair_plan,
     refactor_pair_committed,
     refactor_pair_manifest,
     refactor_pair_selected,
@@ -1288,4 +1293,304 @@ def test_the_guard_of_an_attempt_runs_the_check_of_the_repository_each_step_name
     )
     assert document_of(red["run"])["state"] == "implementation-recorded", (
         "T14: the red guard left " + repr(document_of(red["run"])["state"])
+    )
+
+
+def recorded_code_step(run, base, paths=("src/example.py",), agent=None):
+    """A baselined run whose step 1 is open, reported and edited on the first of `paths`."""
+    ctx = open_plan(
+        run, base, ("python3", "-V"), ("src",), (), [paths], agent=agent
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, "implement-start exited " + str(status) + ": " + repr(output)
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    write(ctx["repo"], paths[0], "def example():\n    return 1\n")
+    return ctx
+
+
+def sealed_certificate_path(ctx, step=1):
+    """The certificate path the open attempt seals for one step."""
+    return document_of(ctx["run"])["attempt"]["steps"][step - 1]["staging"]["certificate"]
+
+
+def refused_close(run, ctx, code, request_id="G-1", certify=False):
+    """Close the attempt, assert the refusal `code` and return its printed receipt."""
+    status, output, error = change(
+        run, ctx["run"], "step-close", request_id=request_id, certify=certify
+    )
+    assert status == 1, (
+        code + ": the close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert printed_code(output) == code, (
+        code + ": the close printed " + repr(printed_code(output))
+    )
+    return json.loads(output)["receipts"][-1]
+
+
+def test_a_code_step_without_its_certificate_is_refused_before_any_commit(run, tmp_path):
+    """atelier guards T488: a code-implementer step without its certificate is refused CERTIFICATE_MISSING"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    sealed = sealed_certificate_path(ctx)
+    assert not os.path.exists(sealed), "T488: the certificate is already at " + sealed
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISSING")
+    assert "step 1" in receipt["reason"] and sealed in receipt["reason"], (
+        "T488: the refusal reads " + repr(receipt["reason"])
+    )
+    document = document_of(ctx["run"])
+    assert document["state"] == "implementation-recorded", (
+        "T488: the refused close left " + repr(document["state"])
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") == ctx["head"], (
+        "T488: the refused close moved HEAD"
+    )
+    guards = [row for row in document["receipts"] if row.get("requested") == "guard"]
+    assert guards and guards[-1]["code"] == "CERTIFICATE_MISSING", (
+        "T488: the stored guard receipts are " + repr(guards)
+    )
+    assert all(row.get("requested") != "commit" for row in document["receipts"]), (
+        "T488: the refused close wrote a commit receipt"
+    )
+
+
+def staged_certificate_of(ctx, step=1):
+    """Stage the valid certificates of the open attempt and return the parsed one of one step."""
+    stage_certificates(ctx["run"])
+    with open(sealed_certificate_path(ctx, step), "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
+
+
+def write_certificate(ctx, document, step=1):
+    """Write one certificate document, or raw bytes, at the path the step seals."""
+    data = document if isinstance(document, bytes) else json.dumps(document).encode("utf-8")
+    with open(sealed_certificate_path(ctx, step), "wb") as handle:
+        handle.write(data)
+
+
+def test_an_accepted_certificate_passes_the_guard_and_the_step_commits(run, tmp_path):
+    """atelier guards T487: an accepted certificate passes the guard and the step commits"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
+    assert status == 0, "T487: the close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipts = json.loads(output)["receipts"]
+    assert receipts[-1]["requested"] == "commit" and receipts[-1]["code"] is None, (
+        "T487: the close ended with " + repr(receipts[-1])
+    )
+    guard = next(row for row in receipts if row["requested"] == "guard")
+    entries = [entry for entry in guard["guard"]["checks"] if entry["name"] == "certificate"]
+    assert len(entries) == 1 and entries[0]["status"] == "passed", (
+        "T487: the guard records " + repr(guard["guard"]["checks"])
+    )
+    assert git(ctx["repo"], "rev-parse", "HEAD") != ctx["head"], "T487: the step did not commit"
+
+
+def test_a_certificate_anywhere_but_the_sealed_path_is_never_read(run, tmp_path):
+    """atelier guards T489: a certificate anywhere but the sealed path is never read"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    valid = staged_certificate_of(ctx)
+    os.remove(sealed_certificate_path(ctx))
+    for parts in (("certificate.json",), ("step-1", "other.json")):
+        path = os.path.join(ctx["run"], "staging", *parts)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(valid, handle)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISSING")
+    assert sealed_certificate_path(ctx) in receipt["reason"], (
+        "T489: the refusal reads " + repr(receipt["reason"])
+    )
+
+
+def test_a_worker_step_closes_without_a_certificate(run, tmp_path):
+    """atelier guards T490: a worker step closes without a certificate"""
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src", "docs"),
+        (),
+        [("docs/step-1.md",)],
+        seam="none",
+        tests="none",
+        fragment="docs/step-1.md",
+        agent="worker",
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T490: the baseline exited " + str(status) + ": " + repr(output)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, "T490: implement-start exited " + str(status) + ": " + repr(output)
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "docs"), exist_ok=True)
+    write(ctx["repo"], "docs/step-1.md", "the fragment\n")
+    status, output, error = change(
+        run, ctx["run"], "step-close", request_id="G-1", certify=False
+    )
+    assert status == 0, "T490: the close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    guard = next(row for row in json.loads(output)["receipts"] if row["requested"] == "guard")
+    assert [entry["name"] for entry in guard["guard"]["checks"] if entry["name"] == "certificate"] == [], (
+        "T490: the guard records " + repr(guard["guard"]["checks"])
+    )
+
+
+def test_an_unreadable_certificate_is_invalid_naming_the_defect(run, tmp_path):
+    """atelier guards T491: an unreadable certificate is CERTIFICATE_INVALID naming the defect"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    valid = staged_certificate_of(ctx)
+    foreign = dict(valid, signature="x")
+    escaping = json.loads(json.dumps(valid))
+    escaping["subject"][0]["name"] = "../x.py"
+    cases = (
+        ("G-1", b"{", "JSON"),
+        ("G-2", foreign, "signature"),
+        ("G-3", escaping, "../x.py"),
+    )
+    for request_id, document, needle in cases:
+        write_certificate(ctx, document)
+        receipt = refused_close(run, ctx, "CERTIFICATE_INVALID", request_id, certify=False)
+        assert needle in receipt["reason"], (
+            "T491: the refusal of " + request_id + " reads " + repr(receipt["reason"])
+        )
+
+
+def test_a_base_commit_other_than_the_repository_base_head_is_a_mismatch(run, tmp_path):
+    """atelier guards T492: a base commit other than baseHeads of the repository is a mismatch naming both commits"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    document = staged_certificate_of(ctx)
+    other = "f" * 40
+    document["predicate"]["baseCommit"] = other
+    write_certificate(ctx, document)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH")
+    assert other in receipt["reason"] and ctx["head"] in receipt["reason"], (
+        "T492: the refusal reads " + repr(receipt["reason"])
+    )
+
+
+def test_a_subject_row_that_changed_or_is_absent_is_a_mismatch_naming_the_path(run, tmp_path):
+    """atelier guards T493: a subject row whose bytes changed or whose file is absent is a mismatch naming the path"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    staged_certificate_of(ctx)
+    write(ctx["repo"], "src/example.py", "def example():\n    return 2\n")
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH", "G-1", certify=False)
+    assert receipt["paths"] == ["src/example.py"], (
+        "T493: the changed row blames " + repr(receipt["paths"])
+    )
+    document = staged_certificate_of(ctx)
+    document["subject"].append(
+        {"digest": {"sha256": "0" * 64}, "name": "src/ghost.py"}
+    )
+    write_certificate(ctx, document)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH", "G-2", certify=False)
+    assert receipt["paths"] == ["src/ghost.py"], (
+        "T493: the absent row blames " + repr(receipt["paths"])
+    )
+
+
+def test_the_certificate_of_a_step_binds_to_the_base_head_of_its_own_repository(run, tmp_path):
+    """atelier guards T494: the certificate of a step binds to the base head of its own repository"""
+    ctx = open_repository_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T494: the baseline exited " + str(status) + ": " + repr(output)
+    for number in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(number), request_id="I-1-" + str(number)
+        )
+        assert status == 0, "T494: step " + str(number) + " exited " + str(status) + ": " + repr(output)
+        staged_report(ctx, number)
+    os.makedirs(os.path.join(ctx["repos"]["repo-a"], "src"), exist_ok=True)
+    write(ctx["repos"]["repo-a"], "src/x.py", "def x():\n    return 1\n")
+    os.makedirs(os.path.join(ctx["repos"]["repo-b"], "lib"), exist_ok=True)
+    write(ctx["repos"]["repo-b"], "lib/y.py", "def y():\n    return 1\n")
+    document = staged_certificate_of(ctx, 2)
+    foreign = "c" * 40
+    document["predicate"]["baseCommit"] = foreign
+    write_certificate(ctx, document, 2)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH")
+    assert receipt["reason"].startswith("repo-b: "), (
+        "T494: the refusal reads " + repr(receipt["reason"])
+    )
+    assert ctx["heads"]["repo-b"] in receipt["reason"] and foreign in receipt["reason"], (
+        "T494: the refusal reads " + repr(receipt["reason"])
+    )
+
+
+def test_the_certificate_of_a_repair_step_is_read_from_its_sealed_repair_path(run, tmp_path):
+    """atelier guards T495: the certificate of a repair step is read from its sealed repair path"""
+    ctx = review_ready(run, str(tmp_path), items="workflow-items-medium.json")
+    work = review_work(ctx, 1, ctx["items"])
+    status, output, error = change(run, ctx["run"], "review-record", "--work", work, request_id="W-1")
+    assert status == 0, "T495: the blocking review exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, ctx["run"], "repair-open", request_id="P-1")
+    assert status == 0, "T495: repair-open exited " + str(status) + ": " + repr(output)
+    status, output, error = change(
+        run,
+        ctx["run"],
+        "repair-start",
+        "--plan",
+        staged_repair_plan(ctx, paths=[("src",)]),
+        "--manifest",
+        repair_manifest(run, ctx),
+        request_id="Q-1",
+    )
+    assert status == 0, "T495: repair-start exited " + str(status) + ": " + repr(output)
+    repair_reports(ctx)
+    write(ctx["repo"], "src/example.py", "def example():\n    return 11\n")
+    sealed = sealed_certificate_path(ctx)
+    expected = os.path.join(ctx["run"], "staging", "repair", "certificates", "step-1.json")
+    assert sealed == expected, "T495: the repair step seals " + repr(sealed)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISSING")
+    assert expected in receipt["reason"], "T495: the refusal reads " + repr(receipt["reason"])
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-2")
+    assert status == 0, (
+        "T495: the certified close exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+
+
+def test_a_subject_that_resolves_outside_the_repository_is_never_read(run, tmp_path):
+    """atelier guards T496: a subject that resolves outside the repository is never read"""
+    ctx = recorded_code_step(run, str(tmp_path))
+    outside = os.path.join(str(tmp_path), "outside.txt")
+    write(str(tmp_path), "outside.txt", "bytes outside the repository\n")
+    with open(os.path.join(ctx["repo"], ".git", "info", "exclude"), "a", encoding="utf-8") as handle:
+        handle.write("src/link.py\n")
+    os.symlink(outside, os.path.join(ctx["repo"], "src", "link.py"))
+    document = staged_certificate_of(ctx)
+    document["subject"].append(
+        {
+            "digest": {"sha256": hashlib.sha256(b"bytes outside the repository\n").hexdigest()},
+            "name": "src/link.py",
+        }
+    )
+    write_certificate(ctx, document)
+    receipt = refused_close(run, ctx, "CERTIFICATE_MISMATCH")
+    assert "src/link.py" in receipt["reason"] and receipt["paths"] == ["src/link.py"], (
+        "T496: the refusal reads " + repr(receipt)
+    )
+
+
+def test_verify_reuses_the_green_receipt_and_reads_no_certificate(run, tmp_path, monkeypatch):
+    """atelier guards T497: verify reuses the green receipt and reads no certificate"""
+    operation_environment(monkeypatch)
+    ctx = walked_run(run, str(tmp_path), "reuse")
+    removed = 0
+    for directory, _, names in os.walk(os.path.join(ctx["run"], "staging")):
+        for name in names:
+            if name.startswith("certificate") or directory.endswith("certificates"):
+                os.remove(os.path.join(directory, name))
+                removed += 1
+    assert removed >= 1, "T497: the walked run left no certificate to delete"
+    status, output, error = change(run, ctx["run"], "verify", request_id="W-1")
+    assert status == 0, "T497: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    entries = {entry["name"]: entry for entry in json.loads(output)["guard"]["checks"]}
+    assert "the green receipt of " in entries["ticket-check"]["detail"], (
+        "T497: the verification guard names " + repr(entries["ticket-check"])
     )
