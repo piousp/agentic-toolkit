@@ -1725,6 +1725,7 @@ ATELIER_MASTER_TOOLS = (
 ATELIER_PUBLICATION_ORDER = ("verify", "push", "pr-body", "open-pr")
 ATELIER_NO_PUBLICATION_CLOSE = "declares no publication closes with `M complete` from `verified`"
 ATELIER_TASK_CLASSES = (
+    "goal definition",
     "state reading and script runs",
     "plan approval",
     "dispatch",
@@ -2319,6 +2320,136 @@ def test_the_atelier_master_agent_states_the_repository_of_every_operation_and_t
         assert mutated != text, "T65: the mutant " + label + " changes nothing"
         assert atelier_master_publication_problems(mutated), (
             "T65: the check stays green with " + label
+        )
+
+
+GOAL_DEFINITION_STEP = "0. **The goal document.**"
+SESSION_STEP = "1. **Session and run directory.**"
+MASTER_GOAL_STAGE_NEEDLES = (
+    (
+        "the description of the agent",
+        "carries one pablo-atelier goal from the entry ticket to the draft pull request",
+    ),
+    (
+        "the DO NOT clause",
+        "to derive the goal with a user, to write a step's code, or without an entry ticket, "
+        "a repository and a branch",
+    ),
+    ("the intro of the agent", "from the entry ticket a person names"),
+    ("the first bullet of What you receive", "**The entry ticket text**"),
+    ("the text an entry ticket may be", "any text from any tracker or a note"),
+    (
+        "the closing bullet of What you receive",
+        "A task that reaches you without the ticket text, a repository or a branch is a "
+        "question to the session",
+    ),
+    (
+        "step 0",
+        GOAL_DEFINITION_STEP + " Dispatch `analyst` once over the entry ticket text",
+    ),
+    ("the row labels of the report", "labelled `Verified`, `Inferred` or `Unverified`"),
+    (
+        "the documents derived from that one report",
+        "derive `goal.md` and `decisions.md` from that one report",
+    ),
+    ("the validator of the goal document", "`G plan-dispatch --goal FILE` over the derived goal"),
+)
+RETIRED_MASTER_GOAL_CLAUSES = (
+    "**A goal document**: the path of a `goal.md`",
+    "from the goal document a person wrote",
+    "without a goal, a repository and a branch",
+)
+
+
+def atelier_master_goal_stage_problems(text):
+    """One line per way the atelier-master agent fails to run from the entry ticket and derive the goal document in step 0."""
+    body = flat(text)
+    problems = [
+        "the agent misses " + what + ": " + repr(needle)
+        for what, needle in MASTER_GOAL_STAGE_NEEDLES
+        if needle not in body
+    ]
+    problems += [
+        "the agent still states " + repr(retired)
+        for retired in RETIRED_MASTER_GOAL_CLAUSES
+        if retired in body
+    ]
+    if GOAL_DEFINITION_STEP not in body or SESSION_STEP not in body:
+        problems.append("the agent does not carry step 0 beside " + repr(SESSION_STEP))
+    elif body.index(GOAL_DEFINITION_STEP) > body.index(SESSION_STEP):
+        problems.append("step 0 does not stand before " + repr(SESSION_STEP))
+    return problems
+
+
+def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_document_in_step_0():
+    """atelier artifact T9: the atelier-master receives the ticket text and derives the goal document in step 0"""
+    text = atelier_master_text()
+    problems = atelier_master_goal_stage_problems(text)
+    assert not problems, "\n".join("T9: " + problem for problem in problems)
+
+    flat_text = flat(text)
+    mutants = (
+        (
+            "the description back on the goal document",
+            flat_text.replace(
+                "carries one pablo-atelier goal from the entry ticket to the draft pull request",
+                "carries one pablo-atelier goal from the goal document to the pull request",
+            ),
+        ),
+        (
+            "the refusal of a task without a goal restored",
+            flat_text.replace(
+                "without an entry ticket, a repository and a branch",
+                "without a goal, a repository and a branch",
+            ),
+        ),
+        (
+            "the goal document handed in again",
+            flat_text.replace("**The entry ticket text**", "**A goal document**"),
+        ),
+        (
+            "the text an entry ticket may be removed",
+            flat_text.replace("any text from any tracker or a note", "an issue"),
+        ),
+        (
+            "the closing bullet back on a goal",
+            flat_text.replace(
+                "A task that reaches you without the ticket text, a repository or a branch",
+                "A task that reaches you without a goal, a repository or a branch",
+            ),
+        ),
+        (
+            "step 0 moved after step 1",
+            flat_text.replace(GOAL_DEFINITION_STEP + " ", "")
+            + " "
+            + GOAL_DEFINITION_STEP
+            + " Dispatch `analyst` once over the entry ticket text",
+        ),
+        (
+            "the single analyst dispatch removed",
+            flat_text.replace(
+                "Dispatch `analyst` once over the entry ticket text",
+                "Dispatch `analyst` over the entry ticket text",
+            ),
+        ),
+        (
+            "the documents derived from the report removed",
+            flat_text.replace(
+                "derive `goal.md` and `decisions.md` from that one report",
+                "write the goal document",
+            ),
+        ),
+        (
+            "the validator of the goal document removed",
+            flat_text.replace(
+                "`G plan-dispatch --goal FILE` over the derived goal", "the goal validator"
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != flat_text, "T9: the mutant " + label + " changes nothing"
+        assert atelier_master_goal_stage_problems(mutated), (
+            "T9: the check stays green with " + label
         )
 
 
