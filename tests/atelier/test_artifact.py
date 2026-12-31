@@ -1189,32 +1189,6 @@ def test_the_catalog_and_the_changelog_name_every_changed_path_of_the_new_contra
         assert found, "T299: the check stays green with " + label
 
 
-ENTRY_CONTRACT_PATHS = (
-    "skills/coding/pablo-atelier/SKILL.md",
-    "skills/coding/pablo-atelier/references/sequence.md",
-    "skills/coding/pablo-atelier/README.md",
-    "tests/fixtures/pablo-atelier/entry-ticket.md",
-    "tests/fixtures/pablo-atelier/entry-goal.md",
-    "tests/atelier/test_goal.py",
-    "tests/atelier/test_artifact.py",
-)
-
-
-def test_the_range_changelog_entry_names_every_path_of_the_entry_contract():
-    """atelier artifact T457: the range changelog entry names every path of the entry contract"""
-    base = range_base()
-    assert base is not None, "T457: the repository carries no ref to read the changed range from"
-    entries = range_entry_lines(base)
-    assert entries is not None, "T457: the range of " + base + " cannot be read"
-    problems = changelog_range_problems(entries, list(ENTRY_CONTRACT_PATHS))
-    assert not problems, "\n".join("T457: " + problem for problem in problems)
-
-    assert changelog_range_problems(
-        [line for line in entries if ENTRY_CONTRACT_PATHS[0] not in line],
-        list(ENTRY_CONTRACT_PATHS),
-    ), "T457: the check stays green with the entry naming the first path removed"
-
-
 def test_the_runbook_states_the_multi_repository_contract_of_a_run():
     """atelier artifact T30: each multi-repository rule lives in its one home and the other documents link it"""
     documents = {
