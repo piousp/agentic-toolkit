@@ -24,10 +24,12 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/references/sequence.md`, `tests/atelier/test_artifact.py`: the sequence preconditions hand the goal to the run in stage 0, `init` seals `goalSha256` and from `init` on the run never edits the sealed goal, the session-written goal sentences leave the preconditions, and T60, T7 and T8 pin the run-written goal, the analyst rows, the sealed goal and the retired sentences and redden when one returns.
 - `agents/general/atelier-master/AGENT.md`, `tests/atelier/test_artifact.py`: `atelier-master` runs from the entry ticket to the draft pull request, What you receive hands it the entry ticket text, a new step 0 dispatches one `analyst` over the ticket text and derives `goal.md` and `decisions.md` from that report under the `G plan-dispatch --goal FILE` validator, the thinking table gives the goal definition its own row, and T9 and T10 pin them and redden when one returns.
 - `skills/coding/pablo-atelier/README.md`, `tests/atelier/test_artifact.py`, `tests/atelier/test_goal.py`: the guide of the atelier opens on the entry ticket a person names and on the goal document the run writes from it in stage 0, its flow node reads `G([goal.md, written by the run in stage 0 from the entry ticket])`, and T456 and T458 pin the run as the writer of the goal document in the guide and redden when the session returns as its author.
+- `skills/README.md`, `AGENTS.md`, `README.md`: `python3 scripts/gen_index.py` regenerates the three catalogs after the retirement, so the skills index drops the row of the retired skill, the tree index drops its line, and the `general` skills count falls from 3 to 2.
 
 ### Removed
 
 - `tests/atelier/test_artifact.py`: T457 is removed because on main it demands entries an empty range never adds, and T299 keeps the range check.
+- `skills/general/pablo-goal-discovery/`: the skill is retired with its directory, so the tree publishes no goal-discovery skill and the catalog carries no row, tree line or link to it.
 
 ## 2026-12-29
 

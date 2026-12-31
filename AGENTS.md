@@ -87,7 +87,6 @@ python3 -m pytest -n auto --dist worksteal
 - `skills/coding/pablo-code-review/SKILL.md`
 - `skills/coding/pablo-coding-style/SKILL.md`
 - `skills/coding/pablo-refactor/SKILL.md`
-- `skills/general/pablo-goal-discovery/SKILL.md`
 - `skills/general/writing-agent-skills/SKILL.md`
 - `skills/general/writing-agents/SKILL.md`
 - `skills/pi-tooling/decision-delegate/SKILL.md`
