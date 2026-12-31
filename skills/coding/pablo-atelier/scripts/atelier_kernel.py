@@ -133,11 +133,17 @@ GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "checks", 
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 CERTIFICATE_STATEMENT_TYPE: str = "https://in-toto.io/Statement/v1"
 CERTIFICATE_PREDICATE_TYPE: str = "pablo-tdd-certificate/v1"
-CERTIFICATE_KEYS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("", ("_type", "predicate", "predicateType", "subject")),
-    ("subject", ("digest", "name")),
-    ("subject.digest", ("sha256",)),
-    ("predicate", ("baseCommit", "command", "cwd", "green", "red", "testFile", "testId")),
+CERTIFICATE_KEYS: Tuple[str, ...] = ("_type", "predicate", "predicateType", "subject")
+CERTIFICATE_SUBJECT_KEYS: Tuple[str, ...] = ("digest", "name")
+CERTIFICATE_DIGEST_KEYS: Tuple[str, ...] = ("sha256",)
+CERTIFICATE_PREDICATE_KEYS: Tuple[str, ...] = (
+    "baseCommit",
+    "command",
+    "cwd",
+    "green",
+    "red",
+    "testFile",
+    "testId",
 )
 
 SCHEMA_VERSION: int = 4
@@ -2422,40 +2428,38 @@ class Certificate:
 
 
 def _certificate_invalid(detail: str) -> Failure:
+    """Return the CERTIFICATE_INVALID rejection that names one defect of a certificate."""
     return Failure("CERTIFICATE_INVALID", detail)
 
 
-def _certificate_key_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
-    """Return the first non-object value, unknown field or missing field of the closed table, or none."""
-    scopes: Dict[str, List[Tuple[str, Any]]] = {
-        "": [("certificate", document)],
-        "subject": [(f"subject row {index}", row) for index, row in enumerate(rows)],
-        "subject.digest": [
-            (f"subject row {index} digest", row["digest"])
-            for index, row in enumerate(rows)
-            if _is_record(row) and "digest" in row
-        ],
-        "predicate": [("predicate", document["predicate"])] if "predicate" in document else [],
-    }
-    not_object: Optional[str] = None
-    unknown: Optional[str] = None
-    missing: Optional[str] = None
-    for scope, allowed in CERTIFICATE_KEYS:
-        prefix = scope + "." if scope else ""
-        for label, record in scopes[scope]:
-            if not _is_record(record):
-                not_object = not_object or f"{label} is not an object"
-                continue
-            for key in _unknown_fields(record, allowed):
-                unknown = unknown or f"carries the unknown field: {prefix}{key}"
-            for key in allowed:
-                if key not in record:
-                    missing = missing or f"is missing the field: {prefix}{key}"
-    return not_object or unknown or missing
+def _certificate_field_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
+    """Return the first non-object value, unknown field or missing field, in that order, or None."""
+    for index, row in enumerate(rows):
+        if not _is_record(row):
+            return f"subject row {index} is not an object"
+    digested = [(index, row) for index, row in enumerate(rows) if "digest" in row]
+    for index, row in digested:
+        if not _is_record(row["digest"]):
+            return f"subject row {index} digest is not an object"
+    if "predicate" in document and not _is_record(document["predicate"]):
+        return "predicate is not an object"
+    records: List[Tuple[str, Tuple[str, ...], Mapping[str, Any]]] = [("", CERTIFICATE_KEYS, document)]
+    records.extend(("subject.", CERTIFICATE_SUBJECT_KEYS, row) for row in rows)
+    records.extend(("subject.digest.", CERTIFICATE_DIGEST_KEYS, row["digest"]) for _, row in digested)
+    if "predicate" in document:
+        records.append(("predicate.", CERTIFICATE_PREDICATE_KEYS, document["predicate"]))
+    for prefix, allowed, record in records:
+        for key in _unknown_fields(record, allowed):
+            return f"carries the unknown field: {prefix}{key}"
+    for prefix, allowed, record in records:
+        for key in allowed:
+            if key not in record:
+                return f"is missing the field: {prefix}{key}"
+    return None
 
 
 def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
-    """Parse the bytes of a TDD certificate against the closed key table."""
+    """Return the certificate the bytes declare, or the rejection that refuses it."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -2466,10 +2470,10 @@ def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
         return _certificate_invalid("is not JSON")
     if not _is_record(document):
         return _certificate_invalid("is not a JSON object")
-    rows = document.get("subject")
-    if "subject" in document and not isinstance(rows, list):
+    rows = document.get("subject", [])
+    if not isinstance(rows, list):
         return _certificate_invalid("subject is not an array")
-    defect = _certificate_key_defect(document, rows if isinstance(rows, list) else [])
+    defect = _certificate_field_defect(document, rows)
     if defect is not None:
         return _certificate_invalid(defect)
     if document["_type"] != CERTIFICATE_STATEMENT_TYPE:
@@ -2501,7 +2505,7 @@ def certificate_mismatches(
     allowed_paths: Tuple[str, ...],
     digests: Mapping[str, Optional[str]],
 ) -> Tuple[GuardError, ...]:
-    """Return the mismatches between a certificate and the base head and the digests of its subject rows inside the allowed paths."""
+    """Return the mismatches that keep a certificate from binding to the base head and the tree."""
     errors: List[GuardError] = []
     if certificate.baseCommit != base_head:
         errors.append(

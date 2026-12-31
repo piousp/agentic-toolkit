@@ -1990,6 +1990,40 @@ def test_a_subject_row_or_its_digest_that_is_not_an_object_is_invalid_naming_the
     assert "subject row 0 digest is not an object" in digest, "T500: digest in " + digest
 
 
+def test_a_certificate_with_several_defects_is_refused_for_the_first_non_object_then_unknown_then_missing():
+    """atelier kernel T510: a certificate with several defects is refused for the first non-object value, then the first unknown field, then the first missing field"""
+    cases = (
+        (lambda d: (d.update(predicate="x"), d.update(signature=1)), "predicate is not an object"),
+        (
+            lambda d: (d["subject"][0].update(digest="x"), d.update(predicate="x")),
+            "subject row 0 digest is not an object",
+        ),
+        (
+            lambda d: (d["subject"].__setitem__(1, "x"), d["subject"][0].update(uri="u")),
+            "subject row 1 is not an object",
+        ),
+        (lambda d: (d.update(signature=1), d.pop("_type")), "carries the unknown field: signature"),
+        (
+            lambda d: (d["subject"][0].update(uri="u"), d.pop("_type")),
+            "carries the unknown field: subject.uri",
+        ),
+        (
+            lambda d: (
+                d["subject"][0]["digest"].update(sha512="x"),
+                d["predicate"].update(timestamp=1),
+            ),
+            "carries the unknown field: subject.digest.sha512",
+        ),
+        (
+            lambda d: (d.pop("_type"), d["predicate"].pop("green")),
+            "is missing the field: _type",
+        ),
+    )
+    for edit, expected in cases:
+        detail = certificate_failure(certificate_bytes(edit))
+        assert detail == expected, "T510: " + expected + " in " + detail
+
+
 def test_a_base_commit_other_than_the_attempt_base_head_is_a_mismatch_naming_the_repository_and_both_commits():
     """atelier kernel T482: a base commit other than the attempt base head is a mismatch naming the repository and both commits"""
     certificate = kernel.Certificate("a" * 40, (kernel.CertificateSubject("src/a.py", "1" * 64),))

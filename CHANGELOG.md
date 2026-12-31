@@ -29,6 +29,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_artifact.py`: the references publish the certificate binding scoped to the step's paths, the unreadable refusal, the complete `CERTIFICATE_INVALID` list, the boundary with the replay command and the one-test-line rule, and T507 and T508 pin them.
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: `parse_certificate` names a key outside the closed certificate schema as `carries the unknown field:` and a missing one as `is missing the field:`, the wording of the other closed schemas of the atelier, and T475, T477, T479 and T481 pin the new text.
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: `parse_certificate` refuses a `subject` that is present but not an array as `subject is not an array` while an empty array keeps `carries no subject row`, and T509 pins it.
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `tests/atelier/test_kernel.py`: the certificate parser checks four flat key tuples in one ordered walk instead of a scope table, its docstrings follow the kernel phrasing, and T510 pins the refusal precedence of a certificate with several defects.
 
 ### Fixed
 
