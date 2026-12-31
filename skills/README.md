@@ -20,6 +20,7 @@ list below is generated from each `SKILL.md`; rules for adding one are in
 | [`pablo-code-review`](./coding/pablo-code-review/SKILL.md) | `coding` | Reviews a PR or commit range with three agents; a findings report or the full report. |
 | [`pablo-coding-style`](./coding/pablo-coding-style/SKILL.md) | `coding` | The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical edits. |
 | [`pablo-refactor`](./coding/pablo-refactor/SKILL.md) | `coding` | Freeze, detect, select, plan: the driver of the refactor cycle. |
+| [`pablo-ac-definition`](./general/pablo-ac-definition/SKILL.md) | `general` | Defines the acceptance criteria of a ticket in numbered rounds. |
 | [`writing-agent-skills`](./general/writing-agent-skills/SKILL.md) | `general` | How to write, tighten and retire an agent skill, from frontmatter to tests. |
 | [`writing-agents`](./general/writing-agents/SKILL.md) | `general` | How to write an AGENT.md: tool whitelist, contract, prompt body, budget. |
 | [`decision-delegate`](./pi-tooling/decision-delegate/SKILL.md) | `pi-tooling` | When and how to delegate a decision to a decision model. |
