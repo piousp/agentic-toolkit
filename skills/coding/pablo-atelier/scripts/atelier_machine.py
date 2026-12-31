@@ -141,6 +141,7 @@ STAGING_DIR = "staging"
 
 STAGED_REPORT_FILE = "report.md"
 STAGED_CERTIFICATE_FILE = "certificate.json"
+STAGED_CERTIFICATES_DIR = "certificates"
 
 STAGED_PLAN_FILE = "plan.md"
 
@@ -2458,17 +2459,10 @@ def staged_step_certificate(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_CERTIFICATE_FILE)
 
 
-def repair_certificate_path(run_dir: str, step_number: int) -> str:
-    """Return the absolute path a repair step stages its TDD certificate at."""
+def staged_attempt_certificate(run_dir: str, attempt_kind: str, step_number: int) -> str:
+    """Return the absolute path a step of a repair or direct-fix attempt stages its TDD certificate at."""
     return staging_path(
-        run_dir, "repair", "certificates", "step-" + str(step_number) + ".json"
-    )
-
-
-def fix_certificate_path(run_dir: str, step_number: int) -> str:
-    """Return the absolute path a direct-fix step stages its TDD certificate at."""
-    return staging_path(
-        run_dir, "fix", "certificates", "step-" + str(step_number) + ".json"
+        run_dir, attempt_kind, STAGED_CERTIFICATES_DIR, "step-" + str(step_number) + ".json"
     )
 
 
@@ -3413,13 +3407,8 @@ def sealed_certificates(
     attempt: Mapping[str, Any], selector: Optional[str]
 ) -> Tuple[SealedCertificate, ...]:
     """Return the sealed certificate of every step of one repository that seals one."""
-    steps = attempt.get("steps")
-    if not isinstance(steps, list):
-        return ()
     sealed: List[SealedCertificate] = []
-    for step in steps:
-        if not _is_record(step):
-            continue
+    for step in attempt["steps"]:
         if selector is not None and step.get("repo") != selector:
             continue
         path = sealed_staged_path(step, "staging", "certificate")
@@ -3448,11 +3437,11 @@ def certificate_errors(
 ) -> Tuple[GuardError, ...]:
     """Return the refusals one sealed certificate earns, none when it binds to the tree."""
     prefix = "step " + str(sealed.number) + ": "
+    if not os.path.exists(sealed.path):
+        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + sealed.path),)
     held = read_bytes(sealed.path)
     if isinstance(held, Refusal):
-        if os.path.exists(sealed.path):
-            return (GuardError("CERTIFICATE_INVALID", prefix + held.detail),)
-        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + sealed.path),)
+        return (GuardError("CERTIFICATE_INVALID", prefix + held.detail),)
     parsed = parse_certificate(held.value)
     if isinstance(parsed, Failure):
         return (GuardError("CERTIFICATE_INVALID", prefix + parsed.detail),)
@@ -5725,7 +5714,6 @@ class RepairStartVariant:
         [str, Mapping[str, Any], Optional[str]], Union[Pass[str], Failure]
     ]
     manifestSubject: Callable[..., Union[Pass[RepairStartManifest], Failure]]
-    certificatePath: Callable[[str, int], str]
     paths: Callable[[RepairStartManifest], Tuple[str, ...]]
     reviewUpdate: Optional[Callable[[Mapping[str, Any], str], Mapping[str, Any]]]
 
@@ -5816,7 +5804,6 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
             reason="the direct fix of the blocked second pass was sealed before its step is dispatched",
             manifestPath=direct_fix_manifest_path,
             manifestSubject=direct_fix_subject,
-            certificatePath=fix_certificate_path,
             paths=manifest_step_paths,
             reviewUpdate=direct_fix_review_update,
         )
@@ -5830,7 +5817,6 @@ def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
         reason="the contained repair plan was sealed before its step is dispatched",
         manifestPath=repair_cycle_manifest_path,
         manifestSubject=repair_cycle_subject,
-        certificatePath=repair_certificate_path,
         paths=manifest_step_paths,
         reviewUpdate=None,
     )
@@ -6074,7 +6060,7 @@ def repair_start_locked(
         sealed_manifest.steps[0].seam,
         [
             repair_attempt_step(
-                step, variant.certificatePath(run_dir, step.document["number"])
+                step, staged_attempt_certificate(run_dir, kind, step.document["number"])
             )
             for step in sealed_manifest.steps
         ],
