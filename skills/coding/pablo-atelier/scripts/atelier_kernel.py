@@ -2426,7 +2426,7 @@ def _certificate_invalid(detail: str) -> Failure:
 
 
 def _certificate_key_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
-    """Return the first non-object value, unknown key or missing key of the closed table, or none."""
+    """Return the first non-object value, unknown field or missing field of the closed table, or none."""
     scopes: Dict[str, List[Tuple[str, Any]]] = {
         "": [("certificate", document)],
         "subject": [(f"subject row {index}", row) for index, row in enumerate(rows)],
@@ -2447,10 +2447,10 @@ def _certificate_key_defect(document: Mapping[str, Any], rows: Sequence[Any]) ->
                 not_object = not_object or f"{label} is not an object"
                 continue
             for key in _unknown_fields(record, allowed):
-                unknown = unknown or f"carries the unknown key: {prefix}{key}"
+                unknown = unknown or f"carries the unknown field: {prefix}{key}"
             for key in allowed:
                 if key not in record:
-                    missing = missing or f"is missing the key: {prefix}{key}"
+                    missing = missing or f"is missing the field: {prefix}{key}"
     return not_object or unknown or missing
 
 

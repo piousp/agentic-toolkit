@@ -1897,7 +1897,7 @@ def test_the_closed_certificate_key_table_names_the_accepted_keys_of_every_level
     )
     for key, edit in removals:
         detail = certificate_failure(certificate_bytes(edit))
-        assert "is missing the key: " + key in detail, "T475: " + key + " in " + detail
+        assert "is missing the field: " + key in detail, "T475: " + key + " in " + detail
 
 
 def test_a_certificate_in_the_layout_certify_writes_is_accepted_with_its_base_commit_and_subject_rows():
@@ -1921,7 +1921,7 @@ def test_a_key_outside_the_closed_table_is_certificate_invalid_naming_the_key():
     )
     for edit, key in cases:
         detail = certificate_failure(certificate_bytes(edit))
-        assert "carries the unknown key: " + key in detail, "T477: " + key + " in " + detail
+        assert "carries the unknown field: " + key in detail, "T477: " + key + " in " + detail
 
 
 def test_bytes_that_are_not_utf8_not_json_or_not_an_object_are_invalid_naming_the_defect():
@@ -1936,7 +1936,7 @@ def test_a_certificate_with_no_subject_row_is_invalid():
     empty = certificate_failure(certificate_bytes(lambda d: d.update(subject=[])))
     assert "carries no subject row" in empty, "T479: " + empty
     absent = certificate_failure(certificate_bytes(lambda d: d.pop("subject")))
-    assert "is missing the key: subject" in absent, "T479: " + absent
+    assert "is missing the field: subject" in absent, "T479: " + absent
 
 
 def test_a_subject_name_that_is_not_a_repository_relative_path_is_invalid_naming_it():
@@ -1957,7 +1957,7 @@ def test_a_subject_name_that_is_not_a_repository_relative_path_is_invalid_naming
 def test_a_missing_table_key_a_foreign_type_or_a_malformed_digest_or_base_commit_is_invalid():
     """atelier kernel T481: a missing table key, a foreign type or a malformed digest or base commit is invalid"""
     cases = (
-        (lambda d: d["predicate"].pop("green"), "is missing the key: predicate.green"),
+        (lambda d: d["predicate"].pop("green"), "is missing the field: predicate.green"),
         (lambda d: d.update(_type="other"), "_type is not"),
         (lambda d: d.update(predicateType="other"), "predicateType is not"),
         (lambda d: d["subject"][0]["digest"].update(sha256="abc"), "digest.sha256 is not a sha256"),
