@@ -2641,6 +2641,171 @@ def test_the_sequence_retires_the_session_written_goal_sentences():
         )
 
 
+STAGE_ZERO_HEADING = "### 0. The goal document"
+INIT_HEADING = "### 2. init"
+STAGE_ZERO_RULE = "Before `init`, `atelier-master` makes one `analyst` dispatch"
+STAGE_ZERO_ANALYST_NEEDLES = (
+    (
+        "the one analyst dispatch over the ticket text and the declared repositories",
+        "one `analyst` dispatch over the ticket text and the declared repositories",
+    ),
+    (
+        "the two documents derived from that one report",
+        "derives `goal.md` and `decisions.md` from that one report",
+    ),
+    (
+        "the goal derived from the rows of that one report alone",
+        "from the rows of that one report alone",
+    ),
+    ("the refusal of a second analyst dispatch", "dispatches no second `analyst`"),
+)
+
+
+def stage_zero_analyst_problems(text):
+    """One line per way stage 0 of the sequence loses its single analyst dispatch."""
+    if STAGE_ZERO_HEADING not in text:
+        return ["the sequence carries no " + repr(STAGE_ZERO_HEADING) + " section"]
+    body = section(text, STAGE_ZERO_HEADING)
+    return [
+        "stage 0 misses " + what + ": " + repr(needle)
+        for what, needle in STAGE_ZERO_ANALYST_NEEDLES
+        if needle not in body
+    ]
+
+
+def test_stage_zero_dispatches_one_analyst_and_no_second():
+    """atelier artifact T14: stage 0 of the sequence dispatches one analyst and no second"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_analyst_problems(text)
+    assert not problems, "\n".join("T14: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "a second analyst dispatch restored",
+            text.replace(
+                "dispatches no second `analyst`", "dispatches a second `analyst`"
+            ),
+        ),
+        (
+            "the single analyst dispatch widened to two",
+            text.replace(
+                "one `analyst` dispatch over the ticket text",
+                "two `analyst` dispatches over the ticket text",
+            ),
+        ),
+        (
+            "the refusal of a second analyst removed",
+            text.replace("dispatches no second `analyst` and ", ""),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T14: the mutant " + label + " changes nothing"
+        assert stage_zero_analyst_problems(mutated), (
+            "T14: the check stays green with " + label
+        )
+
+
+def stage_zero_order_problems(text):
+    """One line per way the stage 0 section of the sequence fails to stand before init."""
+    headings = (
+        ("the stage 0 section", STAGE_ZERO_HEADING),
+        ("the preconditions section", GOAL_SECTION),
+        ("the init section", INIT_HEADING),
+    )
+    missing = [
+        "the sequence carries no " + what + ": " + repr(heading)
+        for what, heading in headings
+        if heading not in text
+    ]
+    if missing:
+        return missing
+    problems = []
+    if text.index(STAGE_ZERO_HEADING) > text.index(GOAL_SECTION):
+        problems.append("stage 0 stands after " + repr(GOAL_SECTION))
+    if text.index(STAGE_ZERO_HEADING) > text.index(INIT_HEADING):
+        problems.append("stage 0 stands after " + repr(INIT_HEADING))
+    if STAGE_ZERO_RULE not in section(text, STAGE_ZERO_HEADING):
+        problems.append("stage 0 does not open on " + repr(STAGE_ZERO_RULE))
+    return problems
+
+
+def test_stage_zero_of_the_sequence_stands_ahead_of_init():
+    """atelier artifact T15: the stage 0 rule of the sequence stands before init"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = stage_zero_order_problems(text)
+    assert not problems, "\n".join("T15: " + problem for problem in problems)
+
+    at = text.index(STAGE_ZERO_HEADING)
+    end = text.index(GOAL_SECTION, at)
+    block = text[at:end]
+    without = text[:at] + text[end:]
+    mutants = (
+        (
+            "the stage 0 section moved after the preconditions",
+            without.replace(INIT_HEADING, block + INIT_HEADING),
+        ),
+        (
+            "the stage 0 section moved to the end of the sequence",
+            without + "\n" + block,
+        ),
+        (
+            "the before-init rule of stage 0 reworded",
+            text.replace(
+                STAGE_ZERO_RULE,
+                "After `init`, `atelier-master` makes one `analyst` dispatch",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T15: the mutant " + label + " changes nothing"
+        assert stage_zero_order_problems(mutated), (
+            "T15: the check stays green with " + label
+        )
+
+
+RETIRED_SEALED_GOAL_CLAUSE = "the run neither writes nor edits the goal document"
+
+
+def goal_preconditions_sealed_problems(text):
+    """One line per way the preconditions of the sequence lose the sealed-goal rule."""
+    if GOAL_SECTION not in text:
+        return ["the sequence carries no " + repr(GOAL_SECTION) + " section"]
+    problems = []
+    if SEALED_GOAL_RULE not in section(text, GOAL_SECTION):
+        problems.append(
+            "the preconditions miss the sealed-goal rule: " + repr(SEALED_GOAL_RULE)
+        )
+    if RETIRED_SEALED_GOAL_CLAUSE in flat(text):
+        problems.append("the sequence still states " + repr(RETIRED_SEALED_GOAL_CLAUSE))
+    return problems
+
+
+def test_the_sequence_preconditions_forbid_editing_the_sealed_goal():
+    """atelier sequence T16: the sequence preconditions forbid editing the goal once init sealed it"""
+    text = text_of(os.path.join(str(SKILL), "references", "sequence.md"))
+    problems = goal_preconditions_sealed_problems(text)
+    assert not problems, "\n".join("T16: " + problem for problem in problems)
+
+    mutants = (
+        (
+            "the never-edit clause reverted to the retired sentence",
+            text.replace(SEALED_GOAL_RULE, RETIRED_SEALED_GOAL_CLAUSE),
+        ),
+        (
+            "the sealed goal allowed to change after init",
+            text.replace(
+                SEALED_GOAL_RULE,
+                "init seals `goalSha256`, and the run may edit the goal after init",
+            ),
+        ),
+    )
+    for label, mutated in mutants:
+        assert mutated != text, "T16: the mutant " + label + " changes nothing"
+        assert goal_preconditions_sealed_problems(mutated), (
+            "T16: the check stays green with " + label
+        )
+
+
 GOAL_AUTHORITY_START = "The exemption is the harness's"
 GOAL_AUTHORITY_NEEDLES = (
     "the goal authority is the entry ticket the user names",
