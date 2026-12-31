@@ -10,6 +10,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 
 ### Added
 
+- `agents/coding/code-implementer/README.md`, `tests/certificate/test_replay_docs.py`: the code-implementer README publishes `## Replay a certificate` with the verbatim `tdd_certificate.py verify --certificate FILE --repo DIR` command, the tree and history it needs, its three exit codes, what it does not check, one atelier goal `check` and one CI step, and T469 to T474 run the documented command and goal check against a synthetic certified repository, expecting exit 0 and exit 1 after one byte of a subject file changes, and pin the exit-code sentences.
 - `skills/general/pablo-ac-definition/SKILL.md`, `tests/checks/test_pablo_ac_definition.py`: the definition of done of a ticket gets its own skill, a numbered-round interview that writes `<session-dir>/criteria.md` after the user confirms, and T461 to T468 pin the round format, the entry conditions, the criteria document and the out of scope list and redden when a Recommendation row or the confirmation gate leaves the skill.
 
 ### Changed
