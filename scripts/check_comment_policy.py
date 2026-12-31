@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Check that the skill scripts carry no justifying comment.
+"""Check that the skill scripts and the agent scripts carry no justifying comment.
 
-A comment in a skill script is refused unless it is the `#!` line on line 1, a
+A comment in a script of either container, `skills/*/*/scripts/*.py` or
+`agents/*/*/scripts/*.py`, is refused unless it is the `#!` line on line 1, a
 pragma of the closed set, or a comment that carries an external URL.
 
-The limit: the check reads `skills/*/*/scripts/*.py` only, so a skill script
-that is not Python escapes it, and it judges the COMMENT tokens the standard
-library tokenizer produces, so a hash inside a string literal is not a comment.
+The limit: the check reads `skills/*/*/scripts/*.py` and
+`agents/*/*/scripts/*.py` only, so a script outside those two containers, or
+one that is not Python, escapes it, and it judges the COMMENT tokens the
+standard library tokenizer produces, so a hash inside a string literal is not a
+comment.
 
 Exit codes: 0 ok, 1 comment refused, 2 environment error (a root that is not a
 directory, a script that cannot be read or tokenized).
@@ -29,13 +32,13 @@ PRAGMAS = (
     re.compile(r"^#\s*pragma:\s*no cover$"),
 )
 URL = re.compile(r"https?://")
-SCRIPT_GLOB = "skills/*/*/scripts/*.py"
+SCRIPT_GLOBS = ("skills/*/*/scripts/*.py", "agents/*/*/scripts/*.py")
 REFUSED = "a comment must be the shebang on line 1, a pragma of the closed set or an external URL"
 
 
-def skill_scripts(root):
-    """Return the skill scripts under `root`, in path order."""
-    return tuple(sorted(root.glob(SCRIPT_GLOB)))
+def repository_scripts(root):
+    """Return the skill and agent scripts under `root`, in path order."""
+    return tuple(sorted({path for glob in SCRIPT_GLOBS for path in root.glob(glob)}))
 
 
 def allowed(comment, line):
@@ -71,7 +74,7 @@ def main():
         print(f"{PREFIX} not a directory: {root}", file=sys.stderr)
         return 2
 
-    scripts = skill_scripts(root)
+    scripts = repository_scripts(root)
     problems = []
     for path in scripts:
         try:

@@ -6,14 +6,20 @@ from support.paths import ROOT
 
 SCRIPT = "scripts/check_comment_policy.py"
 DEMO = "skills/coding/demo/scripts/demo.py"
+AGENT_DEMO = "agents/coding/demo/scripts/demo.py"
 
 
-def write_script(root, text):
-    """Write `text` as the demo skill script under `root` and return its path."""
-    path = root / DEMO
+def write_script(root, text, relative=DEMO):
+    """Write `text` as the script at `relative` under `root` and return its path."""
+    path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def write_agent_script(root, text):
+    """Write `text` as the demo agent script under `root` and return its path."""
+    return write_script(root, text, AGENT_DEMO)
 
 
 def check(run, *args):
@@ -98,12 +104,12 @@ def test_a_script_that_does_not_tokenize_is_an_environment_error(run, tmp_path):
     assert DEMO in output, f"T251: the environment error does not name the file\n{result}"
 
 
-def test_this_repository_skill_scripts_are_accepted(run):
-    """checks comment policy T252: this repository's skill scripts are accepted"""
+def test_this_repository_skill_and_agent_scripts_are_accepted(run):
+    """checks comment policy T252: this repository's skill and agent scripts are accepted"""
     result, output = check(run, "--root", str(ROOT))
 
-    assert result.code == 0, f"T252: the repository's skill scripts were refused\n{result}"
-    assert "check_comment_policy: ok (15 scripts)" in output, str(result)
+    assert result.code == 0, f"T252: the repository's skill and agent scripts were refused\n{result}"
+    assert "check_comment_policy: ok (16 scripts)" in output, str(result)
 
 
 def test_the_offline_entry_points_name_the_comment_policy():
@@ -128,7 +134,7 @@ def test_the_default_root_is_the_repository_the_script_sits_in(run):
     result, output = check(run)
 
     assert result.code == 0, f"T261: the default root was refused\n{result}"
-    assert "check_comment_policy: ok (15 scripts)" in output, str(result)
+    assert "check_comment_policy: ok (16 scripts)" in output, str(result)
 
 
 def test_a_justifying_comment_that_merely_mentions_a_pragma_word_is_rejected(run, tmp_path):
@@ -139,3 +145,28 @@ def test_a_justifying_comment_that_merely_mentions_a_pragma_word_is_rejected(run
 
     assert result.code == 1, f"T269: a prose comment naming a pragma word exited {result.code}\n{result}"
     assert f"{DEMO}:3" in output, f"T269: the violation does not name the line\n{result}"
+
+
+def test_a_justifying_comment_in_an_agent_script_is_rejected(run, tmp_path):
+    """checks comment policy T442: a justifying comment in an agent script is rejected"""
+    write_agent_script(tmp_path, "VALUE = 1\n\n# this explains why\n")
+
+    result, output = check(run, "--root", str(tmp_path))
+
+    assert result.code == 1, f"T442: a justifying comment in an agent script exited {result.code}\n{result}"
+    assert f"{AGENT_DEMO}:3" in output, f"T442: the violation does not name the line\n{result}"
+
+
+def test_a_shebang_a_closed_pragma_and_a_url_comment_in_an_agent_script_are_accepted(run, tmp_path):
+    """checks comment policy T443: a shebang, a closed pragma and a URL comment in an agent script are accepted"""
+    write_agent_script(
+        tmp_path,
+        "#!/usr/bin/env python3\n"
+        "import sys  # noqa: E402\n"
+        "SEE = 1  # see https://example.invalid/spec\n",
+    )
+
+    result, output = check(run, "--root", str(tmp_path))
+
+    assert result.code == 0, f"T443: an allowed comment in an agent script was refused\n{result}"
+    assert "check_comment_policy: ok (1 scripts)" in output, str(result)
