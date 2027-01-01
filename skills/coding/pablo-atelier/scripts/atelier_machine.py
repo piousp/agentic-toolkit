@@ -11,6 +11,7 @@ left exactly as it was found.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -101,6 +102,7 @@ from atelier_kernel import (
     TreeIdentity,
     WorkspaceInput,
     WorkspaceRecord,
+    certificate_mismatches,
     check_receipt_applies,
     classify_check,
     declared_checks,
@@ -113,6 +115,7 @@ from atelier_kernel import (
     is_binary_text,
     is_safe_repository_path,
     one_declared_repository,
+    parse_certificate,
     parse_goal,
     parse_run_request,
     recheck_objective,
@@ -137,6 +140,8 @@ DOCUMENT_FILE = "run.json"
 STAGING_DIR = "staging"
 
 STAGED_REPORT_FILE = "report.md"
+STAGED_CERTIFICATE_FILE = "certificate.json"
+STAGED_CERTIFICATES_DIR = "certificates"
 
 STAGED_PLAN_FILE = "plan.md"
 
@@ -2449,6 +2454,28 @@ def staged_step_report(run_dir: str, step_number: int) -> str:
     return staging_path(run_dir, "step-" + str(step_number), STAGED_REPORT_FILE)
 
 
+def staged_step_certificate(run_dir: str, step_number: int) -> str:
+    """Return the absolute path the named step stages its TDD certificate at."""
+    return staging_path(run_dir, "step-" + str(step_number), STAGED_CERTIFICATE_FILE)
+
+
+def staged_attempt_certificate(run_dir: str, attempt_kind: str, step_number: int) -> str:
+    """Return the absolute path a step of a repair or direct-fix attempt stages its TDD certificate at."""
+    return staging_path(
+        run_dir, attempt_kind, STAGED_CERTIFICATES_DIR, "step-" + str(step_number) + ".json"
+    )
+
+
+def certified_staging(
+    step: Mapping[str, Any], staged: Mapping[str, str], certificate: str
+) -> Dict[str, str]:
+    """Return the staging a sealed step reserves: the certificate path joins it unless a worker runs the step."""
+    sealed = dict(staged)
+    if step_agent(step) != WORKER_AGENT:
+        sealed["certificate"] = certificate
+    return sealed
+
+
 def dispatch_block(run_dir: str, header: Sequence[str], rows: Sequence[str]) -> str:
     """Return one compact dispatch block: the run directory once and every later row relative to it."""
     lines = ["run-dir: " + os.path.abspath(run_dir)]
@@ -2484,6 +2511,8 @@ def step_dispatch_header(run_dir: str, step: Mapping[str, Any]) -> Tuple[str, ..
         "mode: tdd",
         "seam confirmed: " + str(step["seam"]),
         "report: " + report,
+        "certificate: "
+        + os.path.relpath(staged_step_certificate(run_dir, step["number"]), run_dir),
     )
 
 
@@ -2674,7 +2703,14 @@ def implement_start_locked(
     ticket = step["ticket"] if _is_record(step["ticket"]) else {}
     report_path = staged_step_report(run_dir, step["number"])
     os.makedirs(os.path.dirname(report_path), exist_ok=True)
-    record = dict(attempt_step(step), staging={"report": report_path})
+    record = dict(
+        attempt_step(step),
+        staging=certified_staging(
+            step,
+            {"report": report_path},
+            staged_step_certificate(run_dir, step["number"]),
+        ),
+    )
     held = document.get("attempt")
     if document["state"] in ("implementation-open", "implementation-recorded") and _is_record(held):
         attempts = dict(document["attempts"])
@@ -3358,6 +3394,84 @@ def attempt_ref(attempt: Mapping[str, Any]) -> Mapping[str, Any]:
     return {"kind": attempt.get("kind"), "attempt": attempt.get("number")}
 
 
+@dataclass(frozen=True)
+class SealedCertificate:
+    """The sealed certificate path of one step with the paths that step may change."""
+
+    number: Any
+    path: str
+    allowedPaths: Tuple[str, ...]
+
+
+def sealed_certificates(
+    attempt: Mapping[str, Any], selector: Optional[str]
+) -> Tuple[SealedCertificate, ...]:
+    """Return the sealed certificate of every step of one repository that seals one."""
+    sealed: List[SealedCertificate] = []
+    for step in attempt["steps"]:
+        if selector is not None and step.get("repo") != selector:
+            continue
+        path = sealed_staged_path(step, "staging", "certificate")
+        if path is not None:
+            sealed.append(SealedCertificate(step.get("number"), path, step_allowed_paths(step)))
+    return tuple(sealed)
+
+
+def subject_digests(directory: str, names: Sequence[str]) -> Dict[str, Optional[str]]:
+    """Return the sha256 of each named regular file whose real path stays inside the directory."""
+    root = os.path.realpath(directory)
+    digests: Dict[str, Optional[str]] = {}
+    for name in names:
+        path = os.path.realpath(os.path.join(root, name))
+        digest: Optional[str] = None
+        if path.startswith(root + os.sep) and os.path.isfile(path):
+            held = read_bytes(path)
+            if isinstance(held, Pass):
+                digest = hashlib.sha256(held.value).hexdigest()
+        digests[name] = digest
+    return digests
+
+
+def certificate_errors(
+    sealed: SealedCertificate, repository: str, directory: str, base_head: str
+) -> Tuple[GuardError, ...]:
+    """Return the refusals one sealed certificate earns, none when it binds to the tree."""
+    prefix = "step " + str(sealed.number) + ": "
+    if not os.path.exists(sealed.path):
+        return (GuardError("CERTIFICATE_MISSING", prefix + "no certificate at " + sealed.path),)
+    held = read_bytes(sealed.path)
+    if isinstance(held, Refusal):
+        return (GuardError("CERTIFICATE_INVALID", prefix + held.detail),)
+    parsed = parse_certificate(held.value)
+    if isinstance(parsed, Failure):
+        return (GuardError("CERTIFICATE_INVALID", prefix + parsed.detail),)
+    digests = subject_digests(directory, [row.name for row in parsed.value.subject])
+    return tuple(
+        GuardError(error.code, prefix + error.detail, error.paths)
+        for error in certificate_mismatches(
+            parsed.value, repository, base_head, sealed.allowedPaths, digests
+        )
+    )
+
+
+def certificate_guard(
+    certificates: Sequence[SealedCertificate], repository: str, directory: str, base_head: str
+) -> Tuple[GuardCheckEntry, Tuple[GuardError, ...]]:
+    """Return the guard entry of the certificates one repository seals and the refusals of the first that fails."""
+    for sealed in certificates:
+        errors = certificate_errors(sealed, repository, directory, base_head)
+        if errors:
+            return GuardCheckEntry("certificate", "failed", errors[0].detail), errors
+    return (
+        GuardCheckEntry(
+            "certificate",
+            "passed",
+            str(len(certificates)) + " certificate(s) bound to " + base_head,
+        ),
+        (),
+    )
+
+
 def guard_locked(
     run_dir: str, scope: str, request_id: str, expected_revision: int, created_at: str
 ) -> Outcome:
@@ -3443,6 +3557,20 @@ def guard_locked(
             failures = outcome.error
             failed_repository = name
             break
+        certificates = sealed_certificates(attempt, selector)
+        if certificates:
+            certified, refusals = certificate_guard(certificates, name, directory, base_head)
+            entries.append(
+                GuardCheckEntry(
+                    certified.name,
+                    certified.status,
+                    _repository_prefix(document, name) + certified.detail,
+                )
+            )
+            if refusals:
+                failures = refusals
+                failed_repository = name
+                break
         diff = outcome.evidence.diff
         files = diff.files if diff is not None else ()
         status = repository_status(git_runner)
@@ -5654,6 +5782,15 @@ def direct_fix_review_update(
     return sealed_review
 
 
+def repair_attempt_step(step: RepairStartStep, certificate: str) -> Dict[str, Any]:
+    """Return one sealed step of a repair or fix attempt, with the certificate path its agent stages."""
+    record = attempt_step(step.document)
+    staging = certified_staging(step.document, {}, certificate)
+    if staging:
+        record["staging"] = staging
+    return record
+
+
 def repair_start_variant(document: Mapping[str, Any]) -> RepairStartVariant:
     """Return the flow the run selects: the direct fix of a blocked second pass or the repair cycle."""
     if repair_start_direct_fix(document):
@@ -5921,7 +6058,12 @@ def repair_start_locked(
         heads[sealed_manifest.steps[0].repo],
         sealed_manifest.steps[0].dispatch,
         sealed_manifest.steps[0].seam,
-        [attempt_step(step.document) for step in sealed_manifest.steps],
+        [
+            repair_attempt_step(
+                step, staged_attempt_certificate(run_dir, kind, step.document["number"])
+            )
+            for step in sealed_manifest.steps
+        ],
         created_at,
         heads,
         plan_sha256=None if plan_text is None else sha256_hex(plan_text),

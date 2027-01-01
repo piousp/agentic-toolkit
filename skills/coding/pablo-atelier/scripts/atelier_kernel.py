@@ -131,6 +131,20 @@ TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
 GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
+CERTIFICATE_STATEMENT_TYPE: str = "https://in-toto.io/Statement/v1"
+CERTIFICATE_PREDICATE_TYPE: str = "pablo-tdd-certificate/v1"
+CERTIFICATE_KEYS: Tuple[str, ...] = ("_type", "predicate", "predicateType", "subject")
+CERTIFICATE_SUBJECT_KEYS: Tuple[str, ...] = ("digest", "name")
+CERTIFICATE_DIGEST_KEYS: Tuple[str, ...] = ("sha256",)
+CERTIFICATE_PREDICATE_KEYS: Tuple[str, ...] = (
+    "baseCommit",
+    "command",
+    "cwd",
+    "green",
+    "red",
+    "testFile",
+    "testId",
+)
 
 SCHEMA_VERSION: int = 4
 
@@ -877,6 +891,14 @@ def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:
     test_ids, defects = _read_plan_test_lines(plan_text)
     details.extend(defects)
     for step in steps.value:
+        if step.agent != "worker" and len(step.tests) > 1:
+            details.append(
+                "step "
+                + str(step.number)
+                + " names "
+                + str(len(step.tests))
+                + " test lines, and a step not run by agent: worker names exactly one"
+            )
         for test_id in step.tests:
             if test_id not in test_ids:
                 details.append(
@@ -1476,6 +1498,9 @@ def build_planner_dispatch(
             "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
             "dispatches them in one turn, one executor per step; a step that shares a path with another",
             "waits for it in depends on:.",
+            "A step that is not agent: worker names exactly one test line in tests:, because the",
+            "certificate its executor stages records one red and one green; a plan whose step names",
+            "more is refused with TICKET_INVALID.",
             "Step documentation goes to a fragment: each step declares inside its own paths; close the",
             "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
             "them.",
@@ -2384,6 +2409,133 @@ TREE_IDENTITY_FIELDS: Tuple[str, ...] = (
     "checkSha256",
     "clean",
 )
+
+
+@dataclass(frozen=True)
+class CertificateSubject:
+    """One subject row of a certificate: a repository-relative path and its sha256."""
+
+    name: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Certificate:
+    """The base commit and the subject rows a TDD certificate binds."""
+
+    baseCommit: str
+    subject: Tuple[CertificateSubject, ...]
+
+
+def _certificate_invalid(detail: str) -> Failure:
+    """Return the CERTIFICATE_INVALID rejection that names one defect of a certificate."""
+    return Failure("CERTIFICATE_INVALID", detail)
+
+
+def _certificate_field_defect(document: Mapping[str, Any], rows: Sequence[Any]) -> Optional[str]:
+    """Return the first non-object value, unknown field or missing field, in that order, or None."""
+    for index, row in enumerate(rows):
+        if not _is_record(row):
+            return f"subject row {index} is not an object"
+    digested = [(index, row) for index, row in enumerate(rows) if "digest" in row]
+    for index, row in digested:
+        if not _is_record(row["digest"]):
+            return f"subject row {index} digest is not an object"
+    if "predicate" in document and not _is_record(document["predicate"]):
+        return "predicate is not an object"
+    records: List[Tuple[str, Tuple[str, ...], Mapping[str, Any]]] = [("", CERTIFICATE_KEYS, document)]
+    records.extend(("subject.", CERTIFICATE_SUBJECT_KEYS, row) for row in rows)
+    records.extend(("subject.digest.", CERTIFICATE_DIGEST_KEYS, row["digest"]) for _, row in digested)
+    if "predicate" in document:
+        records.append(("predicate.", CERTIFICATE_PREDICATE_KEYS, document["predicate"]))
+    for prefix, allowed, record in records:
+        for key in _unknown_fields(record, allowed):
+            return f"carries the unknown field: {prefix}{key}"
+    for prefix, allowed, record in records:
+        for key in allowed:
+            if key not in record:
+                return f"is missing the field: {prefix}{key}"
+    return None
+
+
+def parse_certificate(raw: bytes) -> Union[Pass[Certificate], Failure]:
+    """Return the certificate the bytes declare, or the rejection that refuses it."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return _certificate_invalid("is not UTF-8")
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return _certificate_invalid("is not JSON")
+    if not _is_record(document):
+        return _certificate_invalid("is not a JSON object")
+    rows = document.get("subject", [])
+    if not isinstance(rows, list):
+        return _certificate_invalid("subject is not an array")
+    defect = _certificate_field_defect(document, rows)
+    if defect is not None:
+        return _certificate_invalid(defect)
+    if document["_type"] != CERTIFICATE_STATEMENT_TYPE:
+        return _certificate_invalid(f"_type is not {CERTIFICATE_STATEMENT_TYPE}")
+    if document["predicateType"] != CERTIFICATE_PREDICATE_TYPE:
+        return _certificate_invalid(f"predicateType is not {CERTIFICATE_PREDICATE_TYPE}")
+    base_commit = document["predicate"]["baseCommit"]
+    if not isinstance(base_commit, str):
+        return _certificate_invalid("predicate.baseCommit is not a string")
+    if not rows:
+        return _certificate_invalid("carries no subject row")
+    subject: List[CertificateSubject] = []
+    for index, row in enumerate(rows):
+        name = row["name"]
+        if not isinstance(name, str) or not is_safe_repository_path(name):
+            label = f"subject name {name}" if isinstance(name, str) else f"subject row {index} name"
+            return _certificate_invalid(f"{label} is not a path inside the repository")
+        digest = row["digest"]["sha256"]
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            return _certificate_invalid(f"subject {name} digest.sha256 is not a sha256")
+        subject.append(CertificateSubject(name, digest))
+    return Pass(Certificate(base_commit, tuple(subject)))
+
+
+def certificate_mismatches(
+    certificate: Certificate,
+    repository: str,
+    base_head: str,
+    allowed_paths: Tuple[str, ...],
+    digests: Mapping[str, Optional[str]],
+) -> Tuple[GuardError, ...]:
+    """Return the mismatches that keep a certificate from binding to the base head and the tree."""
+    errors: List[GuardError] = []
+    if certificate.baseCommit != base_head:
+        errors.append(
+            GuardError(
+                "CERTIFICATE_MISMATCH",
+                f"predicate.baseCommit is {certificate.baseCommit}, "
+                f"the attempt opened {repository} on {base_head}",
+            )
+        )
+    bound = [row for row in certificate.subject if _is_contained(row.name, allowed_paths)]
+    if not bound:
+        errors.append(
+            GuardError(
+                "CERTIFICATE_MISMATCH",
+                "no subject row lies inside the allowedPaths of the step: "
+                + ", ".join(allowed_paths),
+            )
+        )
+    for row in bound:
+        held = digests.get(row.name)
+        if held != row.sha256:
+            errors.append(
+                GuardError(
+                    "CERTIFICATE_MISMATCH",
+                    f"subject {row.name} records {row.sha256}, "
+                    f"the tree holds {held if held is not None else 'no such file'}",
+                    (row.name,),
+                )
+            )
+    return tuple(errors)
 
 
 def check_receipt_applies(identity: TreeIdentity, sealed: Mapping[str, Any]) -> bool:

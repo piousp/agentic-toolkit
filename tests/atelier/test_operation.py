@@ -10,7 +10,15 @@ import sys
 import tempfile
 
 import pytest
-from atelier.helpers import FIXTURES, SCRIPTS, git, plan_declaring, script, staged_plan
+from atelier.helpers import (
+    FIXTURES,
+    SCRIPTS,
+    git,
+    plan_declaring,
+    script,
+    stage_certificates,
+    staged_plan,
+)
 from atelier import pr_body_helpers
 from atelier.test_workflow import (
     committed_review_pair,
@@ -83,8 +91,10 @@ def revision_of(run_dir):
     return document_of(run_dir)["revision"]
 
 
-def call(run, run_dir, *args):
+def call(run, run_dir, *args, certify=True):
     """Run one atelier_machine command and return its exit code and the two streams it wrote."""
+    if certify and args[:1] == ("step-close",):
+        stage_certificates(run_dir)
     result = run(
         [sys.executable, str(MACHINE), str(run_dir), *args],
         env={"PYTHONPATH": str(SCRIPTS)},
@@ -92,7 +102,7 @@ def call(run, run_dir, *args):
     return result.code, result.out, result.err
 
 
-def change(run, run_dir, command, *args, request_id):
+def change(run, run_dir, command, *args, request_id, certify=True):
     """Run one mutation of a run at the revision its document holds."""
     return call(
         run,
@@ -103,6 +113,7 @@ def change(run, run_dir, command, *args, request_id):
         request_id,
         "--expected-revision",
         str(revision_of(run_dir)),
+        certify=certify,
     )
 
 
@@ -731,7 +742,7 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
             "-c",
             "import os\n"
             "if os.path.isdir('src'):\n"
-            "    open('src/example.py', 'a').write('# a line the guard never saw\\n')\n",
+            "    open('src/extra.py', 'a').write('# a line the guard never saw\\n')\n",
         ),
     )
     status, output, error = commit_now(run, changed, request_id="C-1")

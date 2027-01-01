@@ -1,6 +1,8 @@
 """Helpers for the cases that read the pablo-atelier modules and fixtures."""
 
+import hashlib
 import importlib
+import json
 import os
 import re
 import subprocess
@@ -74,3 +76,63 @@ def git(root, *args):
         ("git",) + args, cwd=root, capture_output=True, text=True, check=True
     )
     return completed.stdout.strip()
+
+
+def certificate_document(base_commit, rows):
+    """Return a certificate statement in the key layout `tdd_certificate.py certify` writes."""
+    return {
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicate": {
+            "baseCommit": base_commit,
+            "command": "python3 -m pytest -q",
+            "cwd": ".",
+            "green": {"exitCode": 0, "failed": 0, "passed": 1, "skipped": 0, "total": 1},
+            "red": {"exitCode": 1},
+            "testFile": rows[0][0] if rows else "",
+            "testId": "case",
+        },
+        "predicateType": "pablo-tdd-certificate/v1",
+        "subject": [
+            {"digest": {"sha256": digest}, "name": name} for name, digest in rows
+        ],
+    }
+
+
+def tree_subject_rows(root, base_head, excluded=()):
+    """Return the (name, sha256) rows of every file that differs from `base_head` or is untracked."""
+    changed = git(root, "diff", "--name-only", base_head).splitlines()
+    untracked = git(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    rows = []
+    for name in sorted(set(changed + untracked)):
+        path = os.path.join(root, name)
+        if not os.path.isfile(path) or os.path.abspath(path) in excluded:
+            continue
+        with open(path, "rb") as handle:
+            rows.append((name, hashlib.sha256(handle.read()).hexdigest()))
+    return rows
+
+
+def stage_certificates(run_dir):
+    """Write a valid certificate from the current tree at every sealed certificate path of the open attempt."""
+    with open(os.path.join(run_dir, "run.json"), "rb") as handle:
+        document = json.loads(handle.read().decode("utf-8"))
+    attempt = document.get("attempt")
+    if not isinstance(attempt, dict) or not isinstance(attempt.get("steps"), list):
+        return ()
+    directories = {repo["name"]: repo["dir"] for repo in document.get("repos", [])}
+    sealed = [
+        (step, step["staging"]["certificate"])
+        for step in attempt["steps"]
+        if isinstance(step.get("staging"), dict) and "certificate" in step["staging"]
+    ]
+    excluded = {path for _, path in sealed}
+    written = []
+    for step, path in sealed:
+        name = step.get("repo") or next(iter(directories))
+        base_head = (attempt.get("baseHeads") or {}).get(name, attempt.get("baseHead"))
+        rows = tree_subject_rows(directories[name], base_head, excluded)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(certificate_document(base_head, rows), handle, sort_keys=True)
+        written.append(path)
+    return tuple(written)
