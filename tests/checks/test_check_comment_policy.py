@@ -109,7 +109,7 @@ def test_this_repository_skill_and_agent_scripts_are_accepted(run):
     result, output = check(run, "--root", str(ROOT))
 
     assert result.code == 0, f"T252: the repository's skill and agent scripts were refused\n{result}"
-    assert "check_comment_policy: ok (16 scripts)" in output, str(result)
+    assert "check_comment_policy: ok (17 scripts)" in output, str(result)
 
 
 def test_the_offline_entry_points_name_the_comment_policy():
@@ -134,7 +134,7 @@ def test_the_default_root_is_the_repository_the_script_sits_in(run):
     result, output = check(run)
 
     assert result.code == 0, f"T261: the default root was refused\n{result}"
-    assert "check_comment_policy: ok (16 scripts)" in output, str(result)
+    assert "check_comment_policy: ok (17 scripts)" in output, str(result)
 
 
 def test_a_justifying_comment_that_merely_mentions_a_pragma_word_is_rejected(run, tmp_path):
