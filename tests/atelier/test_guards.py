@@ -772,16 +772,11 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
         cwd=".",
         timeoutMs=60000,
     )
-    ticket = kernel.Ticket(
-        allowedPaths=("state.txt",),
-        contextPaths=(),
-        check=check_of_ticket,
-    )
     runner = kernel.SubprocessCommandRunner(root)
 
     # The workspace is broken now: the receipt says so and carries what it saw.
     write(root, "state.txt", "broken\n")
-    red = kernel.recheck_objective(ticket, runner)
+    red = kernel.recheck_objective(check_of_ticket, runner)
     assert red.ok is True, "T14: the red recheck gave " + repr(red)
     assert red.value is not None, "T14: the red recheck carries no receipt"
     assert red.value.status == "failed", "T14: the red recheck is " + repr(red.value.status)
@@ -795,7 +790,7 @@ def test_the_objective_recheck_reports_the_current_red_and_the_current_green(tmp
     # The workspace was corrected: a second recheck runs the check again instead
     # of reporting the receipt it kept.
     write(root, "state.txt", "ok\n")
-    green = kernel.recheck_objective(ticket, runner)
+    green = kernel.recheck_objective(check_of_ticket, runner)
     assert green.ok is True, "T14: the green recheck gave " + repr(green)
     assert green.value is not None, "T14: the green recheck carries no receipt"
     assert green.value.status == "passed", (

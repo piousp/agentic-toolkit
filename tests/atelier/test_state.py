@@ -2443,8 +2443,16 @@ def test_verify_runs_and_reuses_the_check_of_each_repository(run, tmp_path):
     ] == [["passed"] * 8], "T15: the guard of the attempt is " + repr(document["receipts"][-1])
 
     # Every repository reuses the green receipt of its own committed tree, with its own check.
+    final_checks = {}
     for name, argv in (("repo-a", argv_a), ("repo-b", argv_b)):
-        entry = machine.reused_check_entry(document, name)
+        resolved = machine.repository_final_check(document, name)
+        assert isinstance(resolved, machine.Pass), (
+            "T15: the final check of " + name + " gave " + repr(resolved)
+        )
+        final_checks[name] = resolved.value
+        entry = machine.reused_check_entry(
+            document, name, final_checks[name], ctx["repos"][name]
+        )
         assert entry is not None, "T15: the committed tree of " + name + " reuses no receipt"
         assert entry.status == "passed", "T15: the reused entry of " + name + " is " + repr(entry)
         assert " ".join(argv) in entry.detail, (
@@ -2460,10 +2468,14 @@ def test_verify_runs_and_reuses_the_check_of_each_repository(run, tmp_path):
     for record in (document["attempt"], document["sealedAttempts"]["implementation"]):
         record["trees"]["repo-b"]["head"] = record["trees"]["repo-b"]["base"]
         record["trees"]["repo-b"]["clean"] = False
-    assert machine.reused_check_entry(document, "repo-b") is None, (
+    assert machine.reused_check_entry(
+        document, "repo-b", final_checks["repo-b"], ctx["repos"]["repo-b"]
+    ) is None, (
         "T15: the moved tree of repo-b reused a receipt"
     )
-    assert machine.reused_check_entry(document, "repo-a") is not None, (
+    assert machine.reused_check_entry(
+        document, "repo-a", final_checks["repo-a"], ctx["repos"]["repo-a"]
+    ) is not None, (
         "T15: the unmoved tree of repo-a stopped reusing its receipt"
     )
     fresh = machine.fresh_objective_check(

@@ -106,12 +106,14 @@ from atelier_kernel import (
     check_receipt_applies,
     classify_check,
     declared_checks,
+    declared_final_checks,
     derive_steps,
     evaluate_implementation,
     evaluate_workspace,
     contain_step,
     finding_identity,
     goal_check,
+    goal_final_check,
     is_binary_text,
     is_safe_repository_path,
     one_declared_repository,
@@ -1871,14 +1873,28 @@ def approved_checks(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, Tick
     return Pass({name: check for name, check in resolved.value})
 
 
-def repository_check(
+def approved_final_checks(
+    document: Mapping[str, Any]
+) -> Union[Pass[Mapping[str, TicketCheck]], Failure]:
+    """Return the final check every declared repository resolves to, by repository name."""
+    projection = goal_projection(document)
+    if isinstance(projection, Failure):
+        return projection
+    declared = tuple(str(repo.get("name")) for repo in repositories(document))
+    resolved = declared_final_checks(projection.value, declared)
+    if isinstance(resolved, Failure):
+        return resolved
+    return Pass({name: check for name, check in resolved.value})
+
+
+def repository_final_check(
     document: Mapping[str, Any], repository: str
 ) -> Union[Pass[TicketCheck], Failure]:
-    """Return the check the goal of the run declares for one repository."""
+    """Return the final check the goal of the run resolves for one repository."""
     goal = goal_projection(document)
     if isinstance(goal, Failure):
         return goal
-    return goal_check(goal.value, repository)
+    return goal_final_check(goal.value, repository)
 
 
 def check_guard(entries: Sequence[GuardCheckEntry]) -> Mapping[str, Any]:
@@ -1942,7 +1958,7 @@ def baseline_locked(
     if current.value is None:
         return refuse(None, "there is no run document in " + run_dir)
     document = current.value
-    checks = approved_checks(document)
+    checks = approved_final_checks(document)
     if isinstance(checks, Failure):
         return refuse(checks.code, checks.detail)
     payload = baseline_payload(document, checks.value)
@@ -6973,12 +6989,13 @@ def guard_push(
         entries.append(
             GuardCheckEntry("clean", "failed", "WORKSPACE_MISMATCH: the tree is not clean: " + status.value)
         )
-    ticket = step_ticket(document, operation.repo)
-    if isinstance(ticket, Failure):
+    resolved_check = repository_final_check(document, operation.repo)
+    if isinstance(resolved_check, Failure):
         return operation_guard(
-            (GuardCheckEntry("check", "failed", ticket.code + ": " + ticket.detail),), {}
+            (GuardCheckEntry("check", "failed", resolved_check.code + ": " + resolved_check.detail),),
+            {},
         )
-    checked = recheck_objective(ticket.value, runner)
+    checked = recheck_objective(resolved_check.value, runner)
     if isinstance(checked, Failure):
         entries.append(
             GuardCheckEntry("check", "failed", checked.code + ": " + checked.detail)
@@ -7105,8 +7122,8 @@ def verified_identity(
 def green_check(
     document: Mapping[str, Any], repository: str, runner: CommandRunner
 ) -> Union[Pass[Tuple[str, Optional[CheckReceipt]]], Failure]:
-    """Return the fingerprint of a fresh green run of the check of one repository, or the rejection."""
-    resolved = repository_check(document, repository)
+    """Return the fingerprint of a fresh green run of the final check of one repository, or the rejection."""
+    resolved = repository_final_check(document, repository)
     if isinstance(resolved, Failure):
         return resolved
     checked = run_check(resolved.value, runner)
@@ -11812,14 +11829,17 @@ def committed_tree_identity(
 
 
 def reused_check_entry(
-    document: Mapping[str, Any], repository: str
+    document: Mapping[str, Any],
+    repository: str,
+    check: TicketCheck,
+    directory: str,
 ) -> Optional[GuardCheckEntry]:
-    """Return the entry of the last green receipt that covers the committed tree of one repository, or None."""
+    """Return the entry of the last green receipt that covers the committed tree for the final check, or None."""
     identity = committed_tree_identity(document, repository)
     if identity is None:
         return None
-    resolved = repository_check(document, repository)
-    if isinstance(resolved, Failure):
+    expected = sealed_check_fingerprint(check, directory)
+    if identity.checkSha256 != expected:
         return None
     several = len(repositories(document)) > 1
     for label, record in reversed(green_check_receipts(document)):
@@ -11831,7 +11851,7 @@ def reused_check_entry(
                 "the green receipt of "
                 + label
                 + " covers the committed tree, so "
-                + " ".join(resolved.value.argv)
+                + " ".join(check.argv)
                 + " did not run again",
             )
     return None
@@ -11840,8 +11860,8 @@ def reused_check_entry(
 def fresh_objective_check(
     document: Mapping[str, Any], repository: str, runner: CommandRunner
 ) -> Union[Pass[GuardCheckEntry], Failure]:
-    """Return the entry of a fresh run of the check of one repository, or the code that refuses it."""
-    resolved = repository_check(document, repository)
+    """Return the entry of a fresh run of the final check of one repository, or the code that refuses it."""
+    resolved = repository_final_check(document, repository)
     if isinstance(resolved, Failure):
         return resolved
     checked = run_check(resolved.value, runner)
@@ -12123,7 +12143,19 @@ def verify_locked(
                 prefix + "no declared documentation fragment survives",
             )
         )
-        entry = reused_check_entry(document, name)
+        final_check = repository_final_check(document, name)
+        if isinstance(final_check, Failure):
+            return reject_transition(
+                run_dir,
+                document,
+                request_id,
+                payload_sha256,
+                "verify",
+                final_check.code,
+                prefix + final_check.detail,
+                created_at,
+            )
+        entry = reused_check_entry(document, name, final_check.value, directory)
         if entry is None:
             checked = fresh_objective_check(document, name, SubprocessCommandRunner(directory))
             if isinstance(checked, Failure):

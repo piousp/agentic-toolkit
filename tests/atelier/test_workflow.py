@@ -108,12 +108,22 @@ def change(run, run_dir, command, *args, request_id, certify=True):
     )
 
 
-def goal_bytes(area, check_argv, forbidden=(), checks=None, criteria=None, timeout=30000):
+def goal_bytes(
+    area,
+    check_argv,
+    forbidden=(),
+    checks=None,
+    criteria=None,
+    timeout=30000,
+    final_check_argv=None,
+    final_checks=None,
+):
     """The bytes of the goal document a workflow case admits its run against.
 
     A check vector of None declares no universal check, so the goal names one row per
     repository in `checks`; `criteria` are the observations of the success criteria and
-    `timeout` the limit every check row of the goal carries.
+    `timeout` the limit every check row of the goal carries. `final_check_argv` and
+    `final_checks` declare the final check pair the same way.
     """
     block = {
         "areaScope": list(area),
@@ -125,6 +135,17 @@ def goal_bytes(area, check_argv, forbidden=(), checks=None, criteria=None, timeo
         block["checks"] = {
             name: {"argv": list(argv), "cwd": ".", "timeoutMs": timeout}
             for name, argv in checks.items()
+        }
+    if final_check_argv is not None:
+        block["finalCheck"] = {
+            "argv": list(final_check_argv),
+            "cwd": ".",
+            "timeoutMs": timeout,
+        }
+    if final_checks is not None:
+        block["finalChecks"] = {
+            name: {"argv": list(argv), "cwd": ".", "timeoutMs": timeout}
+            for name, argv in final_checks.items()
         }
     block["successCriteria"] = [
         {"id": "SC-" + str(number), "observation": observation}
@@ -265,6 +286,8 @@ def open_plan(
     fragment=None,
     agent=None,
     seeded=(),
+    final_check_argv=None,
+    final_checks=None,
 ):
     """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
     repo = os.path.join(base, "repo")
@@ -296,7 +319,13 @@ def open_plan(
             for number, allowed in enumerate(steps, start=1)
         ]
     )
-    goal = goal_bytes(area, check_argv, forbidden)
+    goal = goal_bytes(
+        area,
+        check_argv,
+        forbidden,
+        final_check_argv=final_check_argv,
+        final_checks=final_checks,
+    )
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
@@ -12353,3 +12382,153 @@ def test_a_text_file_carrying_a_binary_marker_line_stays_in_the_approved_area(tm
     assert paths == ("docs/diff-format.md", "notes.md"), (
         "T401: the approved area of the plan returned " + repr(paths)
     )
+
+
+def review_clean_after(run, ctx):
+    """Close the refactor stage and seal one clean review of the committed tree."""
+    refactor_closed(run, ctx, request_id="FC")
+    status, output, error = change(run, ctx["run"], "review-start", request_id="V-1")
+    assert status == 0, "review-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    work = review_work(ctx, 1, "workflow-items-clean.json")
+    status, output, error = change(
+        run, ctx["run"], "review-record", "--work", work, request_id="W-1"
+    )
+    assert status == 0, (
+        "review-record exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    )
+    assert document_of(ctx["run"])["state"] == "review-clean", (
+        "the clean review left the run in " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_the_step_guard_runs_the_step_check_and_verify_runs_the_final_check(run, tmp_path):
+    """atelier workflow T513: the step guard runs the step check and verify runs the final check"""
+    final_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.exists('src/violation.txt') else 0)",
+    )
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src",),
+        (),
+        [("src",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+        final_check_argv=final_argv,
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T513: baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, "T513: implement-start exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "violation.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the step leaves the final check red\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
+    assert status == 0, (
+        "T513: the step guard ran the final check and refused the step: "
+        + str(status)
+        + " "
+        + repr(output)
+    )
+    guard_receipt = [row for row in json.loads(output)["receipts"] if row.get("requested") == "guard"]
+    assert len(guard_receipt) == 1, "T513: the close sealed " + repr(guard_receipt)
+    detail = " ".join(entry["detail"] for entry in guard_receipt[0]["guard"]["checks"])
+    assert "python3 -V" in detail, "T513: the guard did not run the step check: " + repr(detail)
+    assert "violation.txt" not in detail, "T513: the guard ran the final check: " + repr(detail)
+    review_clean_after(run, ctx)
+    status, output, error = change(run, ctx["run"], "verify", request_id="VF-1")
+    assert status == 1, "T513: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "CHECK_FAILED", "T513: verify refused with " + repr(receipt["code"])
+    assert document_of(ctx["run"])["state"] == "review-clean", (
+        "T513: the red final check left the run in " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_a_path_owned_by_a_later_worker_step_closes_every_step_and_verifies(run, tmp_path):
+    """atelier workflow T514: a path owned by a later worker step closes every step and verifies"""
+    final_argv = (
+        "python3",
+        "-c",
+        "import os, sys; sys.exit(1 if os.path.exists('src/violation.txt') "
+        "and not os.path.exists('docs/joined.txt') else 0)",
+    )
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src", "docs"),
+        (),
+        [("src",), ("docs",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+        final_check_argv=final_argv,
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T514: baseline exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "1", request_id="I-1")
+    assert status == 0, "T514: implement-start 1 exited " + str(status) + ": " + repr(output)
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "violation.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the first step changes a path the final check names\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="CL-1")
+    assert status == 0, "T514: step 1 close exited " + str(status) + ": " + repr(output)
+    status, output, error = change(run, ctx["run"], "implement-start", "--step", "2", request_id="I-2")
+    assert status == 0, "T514: implement-start 2 exited " + str(status) + ": " + repr(output)
+    staged_report(ctx, 2)
+    os.makedirs(os.path.join(ctx["repo"], "docs"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "docs", "joined.txt"), "w", encoding="utf-8") as handle:
+        handle.write("the final worker step joins the deferred path\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="CL-2")
+    assert status == 0, "T514: step 2 close exited " + str(status) + ": " + repr(output)
+    review_clean_after(run, ctx)
+    status, output, error = change(run, ctx["run"], "verify", request_id="VF-1")
+    assert status == 0, "T514: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    verified = json.loads(output)
+    entries = {entry["name"]: entry for entry in verified["guard"]["checks"]}
+    assert entries["ticket-check"]["status"] == "passed", (
+        "T514: the verification guard is " + repr(entries["ticket-check"])
+    )
+    assert "python3 -c" in entries["ticket-check"]["detail"], (
+        "T514: verify did not run the final check: " + repr(entries["ticket-check"])
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T514: the run reached " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_disjoint_ready_steps_still_open_in_one_attempt_under_a_final_check(run, tmp_path):
+    """atelier workflow T515: disjoint ready steps still open in one attempt under a final check"""
+    final_argv = ("python3", "-c", "import os, sys; sys.exit(0)")
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        ("python3", "-V"),
+        ("src", "docs"),
+        (),
+        [("src",), ("docs",)],
+        depends=["none", "none"],
+        seam="none",
+        tests="none",
+        agent="worker",
+        final_check_argv=final_argv,
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T515: baseline exited " + str(status) + ": " + repr(output)
+    for step in (1, 2):
+        status, output, error = change(
+            run, ctx["run"], "implement-start", "--step", str(step), request_id="I-" + str(step)
+        )
+        assert status == 0, (
+            "T515: implement-start " + str(step) + " exited " + str(status) + ": " + repr(output)
+        )
+    document = document_of(ctx["run"])
+    numbers = [step["number"] for step in document["attempt"]["steps"]]
+    assert numbers == [1, 2], "T515: the attempt sealed steps " + repr(numbers)

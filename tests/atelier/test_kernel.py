@@ -2053,3 +2053,73 @@ def test_a_subject_digest_the_tree_does_not_hold_or_a_path_it_lacks_is_a_mismatc
     assert "src/b.py" in errors[0].detail and "src/c.py" in errors[1].detail, "T483: " + repr(errors)
     equal = {"src/a.py": "1" * 64, "src/b.py": "2" * 64, "src/c.py": "3" * 64}
     assert kernel.certificate_mismatches(certificate, "repo-a", "b" * 40, ("src",), equal) == (), "T483: equal digests refused"
+
+
+def test_the_final_check_pair_falls_back_to_the_effective_check():
+    """atelier kernel T516: the final check pair falls back to the effective step check"""
+    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    final = {"argv": ["python3", "-m", "pytest", "tests/final", "-q"], "cwd": ".", "timeoutMs": 2000}
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": check,
+        "checks": {"repo-a": {"argv": ["python3", "-m", "pytest", "tests/a", "-q"], "cwd": ".", "timeoutMs": 1500}},
+        "finalCheck": final,
+        "finalChecks": {"repo-a": {"argv": ["python3", "-m", "pytest", "tests/a", "-q"], "cwd": ".", "timeoutMs": 2500}},
+        "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+    }
+    parsed = kernel.parse_goal(goal_document(block))
+    assert isinstance(parsed, kernel.Pass), "T516: the goal gave " + repr(parsed)
+    goal = parsed.value
+    assert kernel.goal_final_check(goal, "repo-a") == kernel.Pass(
+        kernel.TicketCheck(
+            argv=("python3", "-m", "pytest", "tests/a", "-q"), cwd=".", timeoutMs=2500
+        )
+    ), "T516: the final check of repo-a is " + repr(kernel.goal_final_check(goal, "repo-a"))
+    assert kernel.goal_final_check(goal, "repo-b") == kernel.Pass(
+        kernel.TicketCheck(
+            argv=("python3", "-m", "pytest", "tests/final", "-q"), cwd=".", timeoutMs=2000
+        )
+    ), "T516: the final check of repo-b is " + repr(kernel.goal_final_check(goal, "repo-b"))
+    fallback = dict(block)
+    del fallback["finalCheck"]
+    del fallback["finalChecks"]
+    plain = kernel.parse_goal(goal_document(fallback))
+    assert isinstance(plain, kernel.Pass), "T516: the goal without a final pair gave " + repr(plain)
+    assert kernel.goal_final_check(plain.value, "repo-a") == kernel.Pass(
+        kernel.TicketCheck(
+            argv=("python3", "-m", "pytest", "tests/a", "-q"), cwd=".", timeoutMs=1500
+        )
+    ), "T516: the final check without a final pair fell back to " + repr(
+        kernel.goal_final_check(plain.value, "repo-a")
+    )
+    declared = kernel.declared_final_checks(plain.value, ("repo-a", "repo-b"))
+    assert isinstance(declared, kernel.Pass), "T516: declared final checks gave " + repr(declared)
+    assert [name for name, _ in declared.value] == ["repo-a", "repo-b"], (
+        "T516: the declared final checks name " + repr(declared.value)
+    )
+
+
+def test_a_final_check_with_a_defect_is_goal_invalid():
+    """atelier kernel T517: a final check with a defect is GOAL_INVALID naming the final key"""
+    check = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": check,
+        "finalChecks": {"repo-a": {"argv": ["python3", "-V"], "cwd": "."}},
+        "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+    }
+    refused = kernel.parse_goal(goal_document(block))
+    assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+        "T517: the defective final check gave " + repr(refused)
+    )
+    assert "the goal.finalChecks[repo-a]" in refused.detail, (
+        "T517: the refusal names " + repr(refused.detail)
+    )
+    wrong_key = dict(block)
+    wrong_key["finalChecks"] = {"../x": check}
+    second = kernel.parse_goal(goal_document(wrong_key))
+    assert isinstance(second, kernel.Failure) and "the goal.finalChecks key" in second.detail, (
+        "T517: the bad final key gave " + repr(second)
+    )

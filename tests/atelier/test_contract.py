@@ -44,7 +44,15 @@ COMMANDS_HEADER = "| Command | Kind | What it does |"
 INVENTED_COMMAND = "t4-synthetic-command"
 MACHINE_ROWS = 22
 GOAL_ROWS = 2
-GOAL_KEY_NAMES = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
+GOAL_KEY_NAMES = (
+    "areaScope",
+    "forbiddenPaths",
+    "check",
+    "checks",
+    "finalCheck",
+    "finalChecks",
+    "successCriteria",
+)
 DOMAIN_REFUSAL_COUNT = 32
 PROTOCOL_REFUSAL_COUNT = 5
 GOAL_ARTIFACTS = ("goal", "goal.check")
