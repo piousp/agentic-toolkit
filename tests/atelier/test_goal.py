@@ -425,6 +425,7 @@ def test_the_planner_dispatch_defers_changelog_entries_to_the_final_worker_join_
         "areaScope": ["src", "CHANGELOG.md"],
         "forbiddenPaths": [],
         "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "finalCheck": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
         "successCriteria": [
             {"id": "SC-1", "observation": "the changelog rule reaches the planner dispatch"}
         ],
@@ -475,6 +476,70 @@ def test_the_planner_dispatch_omits_the_changelog_deferral_when_the_goal_forbids
     assert not present, "T553: the task asks for a forbidden changelog path: " + repr(present)
     assert "A goal constraint that forces one path into every step" in task, (
         "T553: the task drops the forcing constraint rule for a goal forbidding CHANGELOG.md"
+    )
+
+
+def test_the_planner_dispatch_serializes_the_path_changing_steps_when_the_goal_has_no_final_check(
+    run, tmp_path
+):
+    """atelier goal T556: the planner dispatch serializes the path-changing steps when the goal has no final check"""
+    block = {
+        "areaScope": ["src", "CHANGELOG.md"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the fallback rule reaches the planner dispatch"}
+        ],
+    }
+    task = " ".join(planner_task_with_block(run, tmp_path, block).split())
+    sentence = (
+        "When the goal's step check enforces the changelog over the committed range and declares no "
+        "final check, that constraint forces CHANGELOG.md into every path-changing step's where:, "
+        "so each step records its own entry there, and serializes those steps in depends on: "
+        "instead of the fragment deferral."
+    )
+    missing = [
+        needle
+        for needle in (
+            "CHANGELOG.md",
+            "depends on:",
+            "so each step records its own entry there",
+            sentence,
+        )
+        if needle not in task
+    ]
+    assert not missing, "T556: the task drops the fallback rule: " + repr(missing)
+    forbidden = (
+        "keeps its CHANGELOG.md entry in its declared fragment:",
+        "never from the step check.",
+    )
+    present = [needle for needle in forbidden if needle in task]
+    assert not present, (
+        "T556: the task emits the fragment deferral without a final check: " + repr(present)
+    )
+
+
+def test_the_planner_dispatch_omits_the_changelog_deferral_when_the_goal_forbids_changelog_inside_its_area(
+    run, tmp_path
+):
+    """atelier goal T557: the planner dispatch omits the changelog deferral when the goal forbids CHANGELOG.md inside its area"""
+    block = {
+        "areaScope": ["src", "CHANGELOG.md"],
+        "forbiddenPaths": ["CHANGELOG.md"],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the forbidden changelog path reaches the planner dispatch"}
+        ],
+    }
+    task = " ".join(planner_task_with_block(run, tmp_path, block).split())
+    forbidden = (
+        "keeps its CHANGELOG.md entry in its declared fragment:",
+        "forces CHANGELOG.md into every path-changing step's where:",
+    )
+    present = [needle for needle in forbidden if needle in task]
+    assert not present, "T557: the task asks for a forbidden changelog path: " + repr(present)
+    assert "A goal constraint that forces one path into every step" in task, (
+        "T557: the task drops the forcing constraint rule for a forbidden changelog path"
     )
 
 

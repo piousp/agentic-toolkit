@@ -1546,14 +1546,17 @@ def _crosses_forbidden(path: str, forbidden_paths: Tuple[str, ...]) -> bool:
     )
 
 
+GOAL_PATH_REFUSAL_REASONS: Tuple[str, ...] = ("pathOutsideGoal", "pathForbidden")
+
+
 def _goal_path_refusal(
     path: str, area_scope: Tuple[str, ...], forbidden_paths: Tuple[str, ...]
 ) -> Optional[str]:
     """Return the reason the goal refuses a path, or None when the goal admits it."""
     if not _is_contained(path, area_scope):
-        return "pathOutsideGoal"
+        return GOAL_PATH_REFUSAL_REASONS[0]
     if _crosses_forbidden(path, forbidden_paths):
-        return "pathForbidden"
+        return GOAL_PATH_REFUSAL_REASONS[1]
     return None
 
 
@@ -1570,7 +1573,7 @@ def contain_step(
     goal_check: TicketCheck,
 ) -> ContainmentResult:
     """Return whether a step's paths stay in the goal area and its check is the goal one."""
-    for reason in ("pathOutsideGoal", "pathForbidden"):
+    for reason in GOAL_PATH_REFUSAL_REASONS:
         refused = tuple(
             path
             for path in step_paths
@@ -1685,8 +1688,10 @@ def build_planner_dispatch(
     changelog_admitted = (
         _goal_path_refusal("CHANGELOG.md", goal.areaScope, goal.forbiddenPaths) is None
     )
-    rules: List[str] = []
-    if changelog_admitted:
+    has_final_check = goal.finalChecks.universal is not None or bool(goal.finalChecks.rows)
+    changelog_deferred = changelog_admitted and has_final_check
+    rules: List[str] = [""]
+    if changelog_deferred:
         rules.extend(
             [
                 "A step that changes a path keeps its CHANGELOG.md entry in its declared fragment: and leaves",
@@ -1704,12 +1709,13 @@ def build_planner_dispatch(
             "that repository opens in one attempt and each later step waits in depends on:.",
         ]
     )
-    if changelog_admitted:
+    if changelog_admitted and not has_final_check:
         rules.extend(
             [
                 "When the goal's step check enforces the changelog over the committed range and declares no",
-                "final check, that constraint forces CHANGELOG.md into every path-changing step's where: and",
-                "serializes those steps in depends on: instead of the fragment deferral.",
+                "final check, that constraint forces CHANGELOG.md into every path-changing step's where:, so",
+                "each step records its own entry there, and serializes those steps in depends on: instead of",
+                "the fragment deferral.",
             ]
         )
     task = "\n".join(

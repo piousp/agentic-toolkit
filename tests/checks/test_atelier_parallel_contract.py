@@ -401,13 +401,14 @@ def test_code_planner_defers_changelog_entries_to_the_final_worker_join_step():
         )
     )
     sentence = (
-        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths, a step "
-        "that changes a path keeps its `CHANGELOG.md` entry in its declared `fragment:` and leaves "
-        "`CHANGELOG.md` to the final `agent: worker` join step, which declares `CHANGELOG.md` in its "
-        "own `where:`, writes one entry per changed path, joins the entries and deletes the fragments, "
-        "so `CHANGELOG.md` stays out of every other step's `where:` and ready disjoint steps remain "
-        "disjoint and open in one attempt; the whole-change changelog check runs from the goal's "
-        "`finalCheck` or `finalChecks`, never from the step `check`."
+        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths and "
+        "declares a `finalCheck` or `finalChecks`, a step that changes a path keeps its "
+        "`CHANGELOG.md` entry in its declared `fragment:` and leaves `CHANGELOG.md` to the final "
+        "`agent: worker` join step, which declares `CHANGELOG.md` in its own `where:`, writes one "
+        "entry per changed path, joins the entries and deletes the fragments, so `CHANGELOG.md` stays "
+        "out of every other step's `where:` and ready disjoint steps remain disjoint and open in one "
+        "attempt; the whole-change changelog check runs from the goal's `finalCheck` or "
+        "`finalChecks`, never from the step `check`."
     )
     missing = [
         needle
@@ -433,8 +434,8 @@ def test_code_planner_names_a_goal_constraint_that_forces_one_path_into_every_st
         "share the path, so no batch of that repository opens in one attempt and each later step "
         "waits in `depends on:`; when the goal admits `CHANGELOG.md` and its step `check` enforces "
         "the changelog over the committed range and declares no final check, that constraint forces "
-        "`CHANGELOG.md` into every path-changing step's `where:` and serializes those steps in "
-        "`depends on:` instead of the fragment deferral."
+        "`CHANGELOG.md` into every path-changing step's `where:`, so each step records its own entry "
+        "there, and serializes those steps in `depends on:` instead of the fragment deferral."
     )
     missing = [
         needle
@@ -457,16 +458,19 @@ def test_the_sequence_publishes_the_changelog_deferral_and_the_final_check_rules
         "range, such as the changelog entry for every changed path, the goal derives that check as "
         "its `finalCheck` or `finalChecks` and keeps the step `check` limited to what one step "
         "proves, keeping the full check as `check` when no narrower step check exists; when it "
-        "admits `CHANGELOG.md` inside its area and outside its forbidden paths, the final worker "
-        "join step owns `CHANGELOG.md` and ready disjoint steps still open in one attempt."
+        "admits `CHANGELOG.md` inside its area and outside its forbidden paths and declares a "
+        "`finalCheck` or `finalChecks`, the final worker join step owns `CHANGELOG.md` and ready "
+        "disjoint steps still open in one attempt."
     )
     dispatch_sentence = (
         "The task also keeps `CHANGELOG.md` out of every other step's `where:` and places its "
         "entries in the final join step when the goal admits `CHANGELOG.md` inside its area and "
-        "outside its forbidden paths, puts the whole-change changelog check in the goal's "
-        "`finalCheck` or `finalChecks` and never in the step `check`, and names a goal constraint "
-        "that forces one path into every step with the path and the criterion, chaining those steps "
-        "in `depends on:`."
+        "outside its forbidden paths and declares a `finalCheck` or `finalChecks`, puts the "
+        "whole-change changelog check in the goal's `finalCheck` or `finalChecks` and never in the "
+        "step `check`, names a goal constraint that forces one path into every step with the path "
+        "and the criterion, chaining those steps in `depends on:`, and for a goal whose step check "
+        "enforces the changelog with no final check puts `CHANGELOG.md` in every path-changing "
+        "step's `where:` so each step records its own entry."
     )
     missing = [
         f"goal: {needle}"
@@ -502,10 +506,10 @@ def test_atelier_master_derives_a_whole_change_invariant_check_as_the_final_chec
         "range, such as the changelog entry for every changed path, derive that check as the goal's "
         "`finalCheck` or `finalChecks` and keep the step `check` limited to what one step proves; "
         "if the repository offers no step check that avoids the invariant, keep the full check as "
-        "`check` and let the plan serialize the path-changing steps that declare `CHANGELOG.md`. "
-        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths, a plan "
-        "whose final worker join step defers `CHANGELOG.md` keeps its ready disjoint steps in one "
-        "batch."
+        "`check` and let the plan serialize the path-changing steps that declare `CHANGELOG.md` so "
+        "each step records its own entry. When the goal admits `CHANGELOG.md` inside its area and "
+        "outside its forbidden paths and declares a `finalCheck` or `finalChecks`, a plan whose "
+        "final worker join step defers `CHANGELOG.md` keeps its ready disjoint steps in one batch."
     )
     missing = [
         needle
@@ -532,13 +536,14 @@ def test_the_code_planner_readme_publishes_the_changelog_deferral_and_the_forcin
         )
     )
     deferral = (
-        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths, a step "
-        "that changes a path keeps its `CHANGELOG.md` entry in its declared `fragment:` and leaves "
-        "`CHANGELOG.md` to the final `agent: worker` join step, which declares `CHANGELOG.md` in its "
-        "own `where:`, writes one entry per changed path, joins the entries and deletes the fragments, "
-        "so `CHANGELOG.md` stays out of every other step's `where:` and ready disjoint steps remain "
-        "disjoint and open in one attempt; the whole-change changelog check runs from the goal's "
-        "`finalCheck` or `finalChecks`, never from the step `check`."
+        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths and "
+        "declares a `finalCheck` or `finalChecks`, a step that changes a path keeps its "
+        "`CHANGELOG.md` entry in its declared `fragment:` and leaves `CHANGELOG.md` to the final "
+        "`agent: worker` join step, which declares `CHANGELOG.md` in its own `where:`, writes one "
+        "entry per changed path, joins the entries and deletes the fragments, so `CHANGELOG.md` stays "
+        "out of every other step's `where:` and ready disjoint steps remain disjoint and open in one "
+        "attempt; the whole-change changelog check runs from the goal's `finalCheck` or "
+        "`finalChecks`, never from the step `check`."
     )
     constraint = (
         "A goal constraint that forces one path into every step is named in one line of "
@@ -546,8 +551,8 @@ def test_the_code_planner_readme_publishes_the_changelog_deferral_and_the_forcin
         "share the path, so no batch of that repository opens in one attempt and each later step "
         "waits in `depends on:`; when the goal admits `CHANGELOG.md` and its step `check` enforces "
         "the changelog over the committed range and declares no final check, that constraint forces "
-        "`CHANGELOG.md` into every path-changing step's `where:` and serializes those steps in "
-        "`depends on:` instead of the fragment deferral."
+        "`CHANGELOG.md` into every path-changing step's `where:`, so each step records its own entry "
+        "there, and serializes those steps in `depends on:` instead of the fragment deferral."
     )
     missing = [
         needle
