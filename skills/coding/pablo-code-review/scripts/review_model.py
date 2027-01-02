@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 from report_parsers import NO_LOCATION, SCALE, Location, Record, Severity
 
-SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "tests-reviewer": 3}
+SOURCE_RANK = {"code-qa": 1, "code-reviewer": 2, "tests-reviewer": 3, "det": 4}
 MERGE_SCHEMA = "pablo-code-review/merge/v1"
 MERGE_KEYS = {"schema", "decisions"}
 DECISION_KEYS = {"group", "items", "reason"}

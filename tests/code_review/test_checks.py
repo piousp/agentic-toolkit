@@ -13,6 +13,7 @@ from code_review.helpers import (
     document,
     edited,
     output,
+    record,
 )
 
 pytestmark = pytest.mark.in_process
@@ -231,3 +232,91 @@ def test_a_repeated_or_malformed_finding_id_exits_1(run, tmp_path, case, documen
     for needle in needles:
         assert any(needle in line for line in lines), f"{case}: {result}"
     assert not (work / "checks.json").exists(), f"{case}: {result}"
+
+
+# one class A, one class B and one class C finding of the style.rules check.
+CLASS_FINDINGS = [
+    {
+        "id": "det.F1",
+        "rule": "style.cyclomatic",
+        "class": "A",
+        "path": "src/pay.ts",
+        "line": 29,
+        "value": 24,
+        "threshold": 20,
+        "detail": "charge has a cyclomatic complexity of 24",
+    },
+    {
+        "id": "det.F2",
+        "rule": "style.cognitive",
+        "class": "B",
+        "path": "src/pay.ts",
+        "line": 44,
+        "value": 9,
+        "threshold": None,
+        "detail": "refund nests eight branches",
+    },
+    {
+        "id": "det.F3",
+        "rule": "style.nesting",
+        "class": "C",
+        "path": "src/pay.ts",
+        "line": 51,
+        "value": 12,
+        "threshold": 4,
+        "detail": "settle nests twelve levels",
+    },
+]
+
+
+def test_class_a_and_b_findings_become_det_records_and_class_c_stays_in_checks_json(run, tmp_path):
+    """pablo-code-review checks: a class A or B finding becomes one det record and a class C finding stays in checks.json"""
+    work = collected(run, tmp_path, "checks-det-records")
+    path = tmp_path / "det-classes.json"
+    path.write_text(
+        edited(EVIDENCE, document_fault(lambda doc: {**doc, "findings": CLASS_FINDINGS})),
+        encoding="utf-8",
+    )
+    result = code_review(run, "checks", work, "--evidence", path)
+
+    assert result.code == 0, str(result)
+    assert output(result) == "code-review: checks ok; checks: 4; findings: 3; records: 2", str(result)
+    records = document(work / "records.json")
+    assert record(records, "det.F1") == {
+        "key": "det.F1",
+        "source": "det",
+        "ref": "F1",
+        "agent_severity": "HIGH",
+        "severity": "HIGH",
+        "title": "style.cyclomatic: charge has a cyclomatic complexity of 24",
+        "locations": [{"path": "src/pay.ts", "start": 29, "end": 29}],
+        "fields": [
+            ["Rule", "style.cyclomatic"],
+            ["Class", "A"],
+            ["Value", "24"],
+            ["Threshold", "20"],
+            ["Detail", "charge has a cyclomatic complexity of 24"],
+        ],
+        "demoted_from": None,
+    }, str(result)
+    assert record(records, "det.F2") == {
+        "key": "det.F2",
+        "source": "det",
+        "ref": "F2",
+        "agent_severity": "MEDIUM",
+        "severity": "MEDIUM",
+        "title": "style.cognitive: refund nests eight branches",
+        "locations": [{"path": "src/pay.ts", "start": 44, "end": 44}],
+        "fields": [
+            ["Rule", "style.cognitive"],
+            ["Class", "B"],
+            ["Value", "9"],
+            ["Threshold", "null"],
+            ["Detail", "refund nests eight branches"],
+        ],
+        "demoted_from": None,
+    }, str(result)
+    assert record(records, "det.F3") is None, str(result)
+    assert document(work / "checks.json")["findings"] == [
+        {"check": "style.rules", **finding} for finding in CLASS_FINDINGS
+    ], str(result)

@@ -59,6 +59,7 @@ EVIDENCE_KEYS = ("schema", "tool", "base", "files", "findings")
 FILE_KEYS = ("path", "language", "adapter", "changedLines")
 FINDING_KEYS = ("id", "rule", "class", "path", "line", "value", "threshold", "detail")
 CHECK_CLASSES = ("A", "B", "C")
+CLASS_SEVERITY = {"A": "HIGH", "B": "MEDIUM"}
 FINDING_ID = re.compile(r"det\.F[1-9][0-9]*")
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
 CHECKS_CONFIG = "checks.config.json"
@@ -1014,26 +1015,70 @@ def with_check(entries: list[dict[str, object]], entry: dict[str, object]) -> li
     return [entry if existing["id"] == entry["id"] else existing for existing in entries]
 
 
+def finding_rows(documents: tuple[Evidence, ...]) -> list[dict[str, object]]:
+    """One checks.json finding row per finding of every evidence document, in document then finding order."""
+    return [
+        {"check": document.doc["tool"], **finding}
+        for document in documents
+        for finding in document.doc["findings"]
+    ]
+
+
+def det_record(finding: dict[str, object]) -> report_parsers.Record | None:
+    """The det record one evidence finding builds: none for a class C finding, the class default for A and B."""
+    severity = CLASS_SEVERITY.get(finding["class"])
+    if severity is None:
+        return None
+    return report_parsers.Record(
+        key=finding["id"],
+        source="det",
+        ref=finding["id"].removeprefix("det."),
+        agent_severity=severity,
+        severity=severity,
+        title=f'{finding["rule"]}: {finding["detail"]}',
+        locations=(report_parsers.Location(finding["path"], finding["line"], finding["line"]),),
+        fields=(
+            ("Rule", finding["rule"]),
+            ("Class", finding["class"]),
+            ("Value", json.dumps(finding["value"])),
+            ("Threshold", json.dumps(finding["threshold"])),
+            ("Detail", finding["detail"]),
+        ),
+        demoted_from=None,
+    )
+
+
+def det_records(document: dict[str, object], config: dict[str, object]) -> tuple[report_parsers.Record, ...]:
+    """The det records one evidence document produces: every class A or B finding, its severity the class default."""
+    built = (det_record(finding) for finding in document["findings"])
+    return tuple(record for record in built if record is not None)
+
+
 def checks_document(documents: tuple[Evidence, ...]) -> dict[str, object]:
-    """The checks.json document of the round: the declared check ids and the entry of every evidence document."""
+    """The checks.json document of the round: the declared check ids, the evidence entries and every finding row."""
     entries = [skipped_check(identifier) for identifier in CHECK_IDS]
     for document in documents:
         entries = with_check(entries, evidence_entry(document))
-    return {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []}
+    return {"schema": CHECKS_SCHEMA, "checks": entries, "findings": finding_rows(documents)}
 
 
 def checks(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
-    read_config(checked_tree(work, manifest))
+    config = read_config(checked_tree(work, manifest))
     documents, problems = read_evidence(args.evidence)
     if problems:
         raise refuse(problems, 1)
     sealed = checks_document(documents)
+    collected = read_object(work / "records.json", ("records",))
+    fresh = tuple(record for document in documents for record in det_records(document.doc, config))
+    kept = (review_model.record_of(row) for row in collected["records"] if not row["key"].startswith("det."))
+    collected["records"] = [asdict(row) for row in review_model.ordered(tuple(kept) + fresh)]
     write_json(work / "checks.json", sealed)
+    write_json(work / "records.json", collected)
     print(
         f"{PREFIX}checks ok; checks: {len(sealed['checks'])}; "
-        f"findings: {len(sealed['findings'])}; records: 0"
+        f"findings: {len(sealed['findings'])}; records: {len(fresh)}"
     )
     return 0
 
