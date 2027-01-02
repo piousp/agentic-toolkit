@@ -1024,11 +1024,12 @@ def finding_rows(documents: tuple[Evidence, ...]) -> list[dict[str, object]]:
     ]
 
 
-def det_record(finding: dict[str, object]) -> report_parsers.Record | None:
-    """The det record one evidence finding builds: none for a class C finding, the class default for A and B."""
-    severity = CLASS_SEVERITY.get(finding["class"])
-    if severity is None:
+def det_record(finding: dict[str, object], config: dict[str, object]) -> report_parsers.Record | None:
+    """The det record one evidence finding builds: none for a class C finding, `severity.<rule>` else the class default."""
+    default = CLASS_SEVERITY.get(finding["class"])
+    if default is None:
         return None
+    severity = config.get(f"{SEVERITY_PREFIX}{finding['rule']}", default)
     return report_parsers.Record(
         key=finding["id"],
         source="det",
@@ -1049,8 +1050,8 @@ def det_record(finding: dict[str, object]) -> report_parsers.Record | None:
 
 
 def det_records(document: dict[str, object], config: dict[str, object]) -> tuple[report_parsers.Record, ...]:
-    """The det records one evidence document produces: every class A or B finding, its severity the class default."""
-    built = (det_record(finding) for finding in document["findings"])
+    """The det records one evidence document produces: every class A or B finding, its severity the configured rule or the class default."""
+    built = (det_record(finding, config) for finding in document["findings"])
     return tuple(record for record in built if record is not None)
 
 

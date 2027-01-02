@@ -8,6 +8,7 @@ import pytest
 from code_review.helpers import (
     AGENTS,
     FIXTURES,
+    REPORTS,
     code_review,
     digest,
     document,
@@ -320,3 +321,47 @@ def test_class_a_and_b_findings_become_det_records_and_class_c_stays_in_checks_j
     assert document(work / "checks.json")["findings"] == [
         {"check": "style.rules", **finding} for finding in CLASS_FINDINGS
     ], str(result)
+
+
+def quiet_round(run, tmp_path, name, config=None):
+    """A collected one-agent round whose reviewer reports no defect, its tree holding `config` when one is given."""
+    work = tmp_path / name
+    work.mkdir(parents=True, exist_ok=True)
+    tree = tmp_path / f"{name}-tree"
+    tree.mkdir(parents=True, exist_ok=True)
+    manifest = document(PIPELINE / "manifest.json")
+    manifest.update({"agents": ["code-reviewer"], "repo": str(tree)})
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    shutil.copyfile(PIPELINE / "diff.patch", work / "diff.patch")
+    report = (REPORTS / "code-reviewer" / "valid-empty.md").read_text(encoding="utf-8")
+    (work / "code-reviewer.md").write_text(
+        report.replace("/work/diff.patch", str(work / "diff.patch")), encoding="utf-8"
+    )
+    if config is not None:
+        (tree / "checks.config.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    result = code_review(run, "collect", work)
+    assert result.code == 0, str(result)
+    return work
+
+
+def test_the_severity_of_a_det_item_and_the_verdict_follow_the_configured_rule(run, tmp_path):
+    """pablo-code-review finalize: a severity.<rule> of the reviewed tree overrides the class default and the verdict follows it"""
+    class_b = tmp_path / "evidence-class-b.json"
+    class_b.write_text(
+        edited(EVIDENCE, finding_fault(lambda finding: {**finding, "class": "B"})), encoding="utf-8"
+    )
+    rounds = [
+        ("det-class-b", class_b, None, "MEDIUM", "PASS"),
+        ("det-class-a", EVIDENCE, None, "HIGH", "NEEDS WORK"),
+        ("det-class-a-block", EVIDENCE, {"severity.style.cyclomatic": "BLOCK"}, "BLOCK", "BLOCK"),
+    ]
+    for name, evidence, config, severity, verdict in rounds:
+        work = quiet_round(run, tmp_path, name, config)
+        checked = code_review(run, "checks", work, "--evidence", evidence)
+        finalized = code_review(run, "finalize", work)
+
+        assert checked.code == 0, f"{name}: {checked}"
+        assert finalized.code == 0, f"{name}: {finalized}"
+        items = document(work / "items.json")
+        assert len(items["items"]) == 1, f"{name}: {finalized}"
+        assert (items["items"][0]["severity"], items["verdict"]) == (severity, verdict), f"{name}: {finalized}"
