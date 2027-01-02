@@ -127,7 +127,15 @@ invocation and resume at the state it records.
    repositories, read the rows of its report, each labelled `Verified`, `Inferred` or
    `Unverified` with its `path:line` evidence, and derive `<artifacts-dir>/goal.md` and
    `<artifacts-dir>/decisions.md` from that one report with no second analyst dispatch and no user
-   approval. Run `G plan-dispatch --goal FILE` over the derived goal.
+   approval. When the full check of a repository enforces a whole-change invariant over the
+   committed range, such as the changelog entry for every changed path, derive that check as the
+   goal's `finalCheck` or `finalChecks` and keep the step `check` limited to what one step proves;
+   if the repository offers no step check that avoids the invariant, keep the full check as `check`
+   and let the plan serialize the path-changing steps that declare `CHANGELOG.md` so each step
+   records its own entry. When the goal admits `CHANGELOG.md` inside its area and outside its
+   forbidden paths and declares a `finalCheck` or `finalChecks`, a plan whose final worker join step
+   defers `CHANGELOG.md` keeps its ready disjoint steps in one batch. Run
+   `G plan-dispatch --goal FILE` over the derived goal.
 1. **Session and run directory.** Create `<run-dir>` under the `<artifacts-dir>` step 0 resolved,
    beside the two documents step 0 wrote.
 2. **The plan.** Run `G plan-dispatch --goal FILE`, hand the task it printed to `code-planner`

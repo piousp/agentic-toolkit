@@ -629,7 +629,7 @@ def reason_of(output):
 def test_an_allowed_commit_moves_the_registered_head_exactly_once(run, tmp_path, monkeypatch):
     """atelier operation T38: the deterministic commit moves the registered head exactly once"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t38-")
+    base = str(tmp_path)
     ctx = guarded_run(run, base)
     status, output, error = commit_now(run, ctx, request_id="C-1")
     assert status == 0, (
@@ -696,7 +696,7 @@ def test_the_commit_never_runs_against_evidence_the_guard_did_not_seal(
 ):
     """atelier operation T39: the commit never runs against evidence the guard did not seal"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t39-")
+    base = str(tmp_path)
     # The head moved outside the machine: nothing is committed on top of it.
     moved = guarded_run(run, os.path.join(base, "moved"))
     outside = commit(moved["repo"], "someone else moved the head")
@@ -794,7 +794,7 @@ def test_a_decisive_denial_stops_the_mandatory_operation_and_closes_in_failure(
 ):
     """atelier operation T40: a decisive denial stops the mandatory operation and closes in failure"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t40-")
+    base = str(tmp_path)
     operation = {"kind": "delete", "operationId": "O-1", "repo": "repo", "paths": ["notes.txt"]}
     ctx = open_run(
         run,
@@ -868,7 +868,7 @@ def test_the_delete_guard_runs_before_the_model_and_removes_exactly_those_files(
 ):
     """atelier operation T41: the delete guard runs before the model and removes exactly those files"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t41-")
+    base = str(tmp_path)
 
     def delete_fixture(name, paths, context=("ctx.txt",)):
         """A baselined run whose request approved one delete of exactly those paths."""
@@ -982,7 +982,7 @@ def test_the_push_accepts_only_the_registered_run_branch_and_an_unforced_refspec
 ):
     """atelier operation T42: the push accepts only the registered run branch and an unforced refspec"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t42-")
+    base = str(tmp_path)
     push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
 
     # Another branch is not the branch the run registered.
@@ -1055,7 +1055,7 @@ def test_the_rebase_invalidates_the_review_without_resetting_its_repair_budget(
 ):
     """atelier operation T43: the rebase invalidates the review without resetting its repair budget"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t43-")
+    base = str(tmp_path)
 
     def advance_base(ctx):
         """A base branch at the sealed base commit, advanced by one commit of its own."""
@@ -1177,7 +1177,7 @@ def test_the_pull_request_is_a_draft_of_the_registered_branch_against_the_regist
 ):
     """atelier operation T44: the pull request is a draft of the registered branch against the registered base"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t44-")
+    base = str(tmp_path)
     push, pull = published_operations()
 
     def place_body(ctx):
@@ -1331,7 +1331,7 @@ def test_the_global_install_is_pinned_and_the_uninstall_never_reaches_the_model(
 ):
     """atelier operation T45: the global install is pinned and the uninstall never reaches the model"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t45-")
+    base = str(tmp_path)
 
     def install_operation(argv, verify=None):
         return {
@@ -1462,7 +1462,7 @@ def test_the_global_install_is_pinned_and_the_uninstall_never_reaches_the_model(
 def test_an_execution_intent_is_reconciled_without_repeating_its_effect(run, tmp_path, monkeypatch):
     """atelier operation T46: an execution intent is reconciled without repeating its effect"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t46-")
+    base = str(tmp_path)
     # The push happened while the document still carried only the intent.
     push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
     crashed_push = verified_run(
@@ -2600,7 +2600,7 @@ def test_a_red_check_and_a_timed_out_check_of_the_same_command_hash_to_different
 def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tmp_path, monkeypatch):
     """atelier operation T255: the commit of a run whose check prints a different line on every run executes once"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t255-")
+    base = str(tmp_path)
     ctx = guarded_run(
         run,
         base,
@@ -2642,7 +2642,7 @@ def test_the_commit_of_a_run_whose_check_prints_a_new_line_executes_once(run, tm
 def test_complete_refuses_while_a_declared_publication_operation_is_pending(run, tmp_path, monkeypatch):
     """atelier operation T265: complete refuses while a declared publication operation has no executed receipt"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t265-")
+    base = str(tmp_path)
     push, pull = published_operations()
 
     pushing = verified_run(run, base, "push-only", (push,), remote=bare_remote(base, "push-only.git"))
@@ -2790,7 +2790,7 @@ def unproven_shim(base, monkeypatch):
 def test_an_unproven_post_state_is_recorded_unconfirmed_never_uncertain(run, tmp_path, monkeypatch):
     """atelier operation T165: an operation whose post-state is not proven is recorded unconfirmed"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t165-")
+    base = str(tmp_path)
     operation = {
         "kind": "global-install",
         "operationId": "O-1",
@@ -2838,7 +2838,7 @@ def test_an_unproven_post_state_is_recorded_unconfirmed_never_uncertain(run, tmp
 def test_the_commit_asks_no_model_and_ends_with_its_marker(run, tmp_path, monkeypatch):
     """atelier operation T19: the commit asks no model and ends with its marker"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t19-")
+    base = str(tmp_path)
     ctx = guarded_run(run, base)
     for name in ("SYSTEMONE_BASE_URL", "SYSTEMONE_API_KEY", "SYSTEMONE_MODEL"):
         monkeypatch.delenv(name, raising=False)
@@ -2865,7 +2865,7 @@ def test_the_commit_asks_no_model_and_ends_with_its_marker(run, tmp_path, monkey
 def test_a_commit_after_the_tree_moved_is_refused(run, tmp_path, monkeypatch):
     """atelier operation T20: a commit after the tree moved is refused"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t20-")
+    base = str(tmp_path)
     ctx = guarded_run(
         run,
         base,
@@ -2896,7 +2896,7 @@ def test_a_commit_after_the_tree_moved_is_refused(run, tmp_path, monkeypatch):
 def test_the_operation_contract_no_longer_commits(run, tmp_path, monkeypatch):
     """atelier operation T21: the operation contract no longer commits"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t21-")
+    base = str(tmp_path)
     ctx = guarded_run(run, base)
     revision = revision_of(ctx["run"])
     status, output, error = open_commit(run, ctx)
@@ -3783,7 +3783,7 @@ def marker_check(marker):
 def test_the_push_guard_reports_the_red_final_check_of_a_verified_run(run, tmp_path, monkeypatch):
     """atelier operation T524: the push guard reports the red final check of a verified run"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t524-")
+    base = str(tmp_path)
     marker = os.path.join(base, "red.marker")
     push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
     ctx = verified_run(
@@ -3818,7 +3818,7 @@ def test_the_rebase_and_the_open_pr_guards_refuse_the_red_final_check_naming_its
 ):
     """atelier operation T525: the rebase and the open-pr guards refuse a red final check naming its argv"""
     operation_environment(monkeypatch)
-    base = tempfile.mkdtemp(prefix="atelier-operation-t525-")
+    base = str(tmp_path)
     marker = os.path.join(base, "red.marker")
     push, pull = published_operations()
     rebase = {"kind": "rebase", "operationId": "O-2", "repo": "repo", "baseRef": "main"}

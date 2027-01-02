@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 
 from atelier.helpers import FIXTURES, SCRIPTS, script
 from atelier.test_workflow import read_bytes, write_json
@@ -48,9 +47,9 @@ def write_config(run, document):
         handle.write((decision.canonical_json(frozen) + "\n").encode("utf-8"))
 
 
-def open_run(document, base=None, items=None):
+def open_run(document, base, items=None):
     """A run directory holding the ledger, its frozen configuration and the items.json it links."""
-    run = base or tempfile.mkdtemp(prefix="atelier-pr-body-")
+    run = base
     os.makedirs(run, exist_ok=True)
     source = items if items is not None else read_bytes(os.path.join(FIXTURE, "items.json"))
     document = copy_document(document)

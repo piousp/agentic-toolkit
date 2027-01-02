@@ -390,3 +390,176 @@ def test_the_code_planner_readme_publishes_the_declared_paths_the_fragments_and_
         if needle not in chunk
     ]
     assert not missing, "T355: the code-planner README does not publish them: " + repr(missing)
+
+
+def test_code_planner_defers_changelog_entries_to_the_final_worker_join_step():
+    """T549 code-planner defers changelog entries to the final worker join step: the changelog bullet carries the fragment deferral, the join step and the final check."""
+    rules = flat(
+        para(
+            CODE_PLANNER.read_text(encoding="utf-8"),
+            "- When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths",
+        )
+    )
+    sentence = (
+        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths and "
+        "declares a `finalCheck` or `finalChecks`, a step that changes a path keeps its "
+        "`CHANGELOG.md` entry in its declared `fragment:` and leaves `CHANGELOG.md` to the final "
+        "`agent: worker` join step, which declares `CHANGELOG.md` in its own `where:`, writes one "
+        "entry per changed path, joins the entries and deletes the fragments, so `CHANGELOG.md` stays "
+        "out of every other step's `where:` and ready disjoint steps remain disjoint and open in one "
+        "attempt; the whole-change changelog check runs from the goal's `finalCheck` or "
+        "`finalChecks`, never from the step `check`."
+    )
+    missing = [
+        needle
+        for needle in ("CHANGELOG.md", "fragment:", "finalCheck", "disjoint", sentence)
+        if needle not in rules
+    ]
+    assert not missing, (
+        "T549: the changelog rule does not defer entries to the final worker join step: " + repr(missing)
+    )
+
+
+def test_code_planner_names_a_goal_constraint_that_forces_one_path_into_every_step():
+    """T550 code-planner names a goal constraint that forces one path into every step: the constraint bullet carries the path, the criterion and the chained depends-on."""
+    rules = flat(
+        para(
+            CODE_PLANNER.read_text(encoding="utf-8"),
+            "- A goal constraint that forces one path into every step",
+        )
+    )
+    sentence = (
+        "A goal constraint that forces one path into every step is named in one line of "
+        "`## TECHNICAL` with the path and the success criterion that forces it, and those steps "
+        "share the path, so no batch of that repository opens in one attempt and each later step "
+        "waits in `depends on:`; when the goal admits `CHANGELOG.md` and its step `check` enforces "
+        "the changelog over the committed range and declares no final check, that constraint forces "
+        "`CHANGELOG.md` into every path-changing step's `where:`, so each step records its own entry "
+        "there, and serializes those steps in `depends on:` instead of the fragment deferral."
+    )
+    missing = [
+        needle
+        for needle in ("CHANGELOG.md", "path", "criterion", "no batch", "depends on:", sentence)
+        if needle not in rules
+    ]
+    assert not missing, (
+        "T550: the constraint rule does not name the path, the criterion and the chaining: "
+        + repr(missing)
+    )
+
+
+def test_the_sequence_publishes_the_changelog_deferral_and_the_final_check_rules():
+    """T551 the sequence publishes the changelog deferral and the final check rules: the goal paragraph carries the goal rule and the task paragraph carries the dispatch rule."""
+    text = SEQUENCE.read_text(encoding="utf-8")
+    goal = flat(para(text, "The entry of a run is a ticket"))
+    dispatch = flat(para(text, PLANNER_DISPATCH))
+    goal_sentence = (
+        "When the full check of a repository enforces a whole-change invariant over the committed "
+        "range, such as the changelog entry for every changed path, the goal derives that check as "
+        "its `finalCheck` or `finalChecks` and keeps the step `check` limited to what one step "
+        "proves, keeping the full check as `check` when no narrower step check exists; when it "
+        "admits `CHANGELOG.md` inside its area and outside its forbidden paths and declares a "
+        "`finalCheck` or `finalChecks`, the final worker join step owns `CHANGELOG.md` and ready "
+        "disjoint steps still open in one attempt."
+    )
+    dispatch_sentence = (
+        "The task also keeps `CHANGELOG.md` out of every other step's `where:` and places its "
+        "entries in the final join step when the goal admits `CHANGELOG.md` inside its area and "
+        "outside its forbidden paths and declares a `finalCheck` or `finalChecks`, puts the "
+        "whole-change changelog check in the goal's `finalCheck` or `finalChecks` and never in the "
+        "step `check`, names a goal constraint that forces one path into every step with the path "
+        "and the criterion, chaining those steps in `depends on:`, and for a goal whose step check "
+        "enforces the changelog with no final check puts `CHANGELOG.md` in every path-changing "
+        "step's `where:` so each step records its own entry."
+    )
+    missing = [
+        f"goal: {needle}"
+        for needle in (
+            "finalCheck",
+            "step check",
+            "CHANGELOG.md",
+            "disjoint",
+            goal_sentence,
+        )
+        if needle not in goal
+    ] + [
+        f"dispatch: {needle}"
+        for needle in (
+            "finalCheck",
+            "step `check`",
+            "CHANGELOG.md",
+            "disjoint",
+            dispatch_sentence,
+        )
+        if needle not in dispatch
+    ]
+    assert not missing, (
+        "T551: the sequence does not publish the changelog deferral rules: " + repr(missing)
+    )
+
+
+def test_atelier_master_derives_a_whole_change_invariant_check_as_the_final_check():
+    """T552 atelier-master derives a whole-change invariant check as the final check: the goal document item carries the final check rule and the worker join deferral."""
+    paragraph = flat(para(ATELIER_MASTER.read_text(encoding="utf-8"), "**The goal document.**"))
+    sentence = (
+        "When the full check of a repository enforces a whole-change invariant over the committed "
+        "range, such as the changelog entry for every changed path, derive that check as the goal's "
+        "`finalCheck` or `finalChecks` and keep the step `check` limited to what one step proves; "
+        "if the repository offers no step check that avoids the invariant, keep the full check as "
+        "`check` and let the plan serialize the path-changing steps that declare `CHANGELOG.md` so "
+        "each step records its own entry. When the goal admits `CHANGELOG.md` inside its area and "
+        "outside its forbidden paths and declares a `finalCheck` or `finalChecks`, a plan whose "
+        "final worker join step defers `CHANGELOG.md` keeps its ready disjoint steps in one batch."
+    )
+    missing = [
+        needle
+        for needle in (
+            "finalCheck",
+            "step `check`",
+            "CHANGELOG.md",
+            "disjoint",
+            sentence,
+        )
+        if needle not in paragraph
+    ]
+    assert not missing, (
+        "T552: the atelier-master goal item does not derive the whole-change check: " + repr(missing)
+    )
+
+
+def test_the_code_planner_readme_publishes_the_changelog_deferral_and_the_forcing_constraint():
+    """T554 the code-planner README publishes the changelog deferral and the forcing constraint: the body paragraph carries both rules."""
+    body = flat(
+        para(
+            CODE_PLANNER_README.read_text(encoding="utf-8"),
+            "That block is the declaration a run reads",
+        )
+    )
+    deferral = (
+        "When the goal admits `CHANGELOG.md` inside its area and outside its forbidden paths and "
+        "declares a `finalCheck` or `finalChecks`, a step that changes a path keeps its "
+        "`CHANGELOG.md` entry in its declared `fragment:` and leaves `CHANGELOG.md` to the final "
+        "`agent: worker` join step, which declares `CHANGELOG.md` in its own `where:`, writes one "
+        "entry per changed path, joins the entries and deletes the fragments, so `CHANGELOG.md` stays "
+        "out of every other step's `where:` and ready disjoint steps remain disjoint and open in one "
+        "attempt; the whole-change changelog check runs from the goal's `finalCheck` or "
+        "`finalChecks`, never from the step `check`."
+    )
+    constraint = (
+        "A goal constraint that forces one path into every step is named in one line of "
+        "`## TECHNICAL` with the path and the success criterion that forces it, and those steps "
+        "share the path, so no batch of that repository opens in one attempt and each later step "
+        "waits in `depends on:`; when the goal admits `CHANGELOG.md` and its step `check` enforces "
+        "the changelog over the committed range and declares no final check, that constraint forces "
+        "`CHANGELOG.md` into every path-changing step's `where:`, so each step records its own entry "
+        "there, and serializes those steps in `depends on:` instead of the fragment deferral."
+    )
+    missing = [
+        needle
+        for needle in ("CHANGELOG.md", "fragment:", "finalCheck", "disjoint", deferral, constraint)
+        if needle not in body
+    ]
+    assert not missing, (
+        "T554: the code-planner README drops the changelog deferral or the forcing constraint: "
+        + repr(missing)
+    )
