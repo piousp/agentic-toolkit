@@ -18,7 +18,7 @@ Both modes run steps 1 to 6. The mode names what closes the round.
 
 | Mode | File | What is in it |
 |---|---|---|
-| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its four sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment where the item has one |
+| `pr-review` | `<slug>-r<k>.md` and `<slug>-r<k>.html` | verdict first, flowchart of the changed files, Findings in its five sections, FYI table, one synthesis per item with the fragment it cites, a suggested fix and a draft comment where the item has one |
 | `code-review` | `<slug>-r<k>-findings.md` | verdict, ids, severities, locations, sources, the detail each agent reported, prior items |
 
 With no mode named in the request, the result is `pr-review`. The final message of `pr-review` is the path of the `.html` and the verdict; the final message of `code-review` is the one `findings` line with its path and verdict, because another agent consumes that file. The two files are siblings in the
@@ -32,9 +32,11 @@ file. The round document beside it and the counts line carry the whole round, so
 loses it from the next round. Asking for a tier of a report already delivered writes
 `<slug>-r<k>-added.md` with only what that request brought, so nothing is printed twice.
 
-Inside `## Findings`, the published report lists its items in four sections instead of one table:
-`Convergent` holds the items more than one agent marked, and `Code-review`, `Code-QA` and
-`Test-review` hold the items only one agent marked. An item more than one agent marked also rises:
+Inside `## Findings`, the published report lists its items in five sections instead of one table:
+`Convergent` holds the items more than one source marked, and `Code-review`, `Code-QA`,
+`Deterministic` and `Test-review` hold the items only one source marked. `det` is the fourth
+findings source: `checks` writes its `det.F1`..`det.Fn` records from the evidence documents the round
+is handed, and its items list under `Deterministic`. An item more than one agent marked also rises:
 two agents raise its severity one tier and three agents raise it two, from the highest severity among its
 members and capped at BLOCK, and the item reports `Converged: raised from <severity>`. A question, a gap or a
 note under a verdict never converges. The verdict is BLOCK with a BLOCK item, NEEDS WORK with a HIGH item or
@@ -216,9 +218,10 @@ flowchart TD
     prep -->|"empty diff, or unchanged head with no round"| stop(["exit 3, nothing written"])
     dispatch --> collect["collect<br/>parse the reports it is handed"]
     collect -->|"report malformed: dispatch that agent again"| dispatch
-    collect -->|"records of two agents on the same lines"| merge["merge.json<br/>a person sets the groups"]
-    collect --> finalize
-    collect -.->|"on request: findings to rate"| severity["severity<br/>codemode and a classifier"]
+    collect --> checks["checks<br/>evidence documents to det records"]
+    checks -->|"records of two sources on the same lines"| merge["merge.json<br/>a person sets the groups"]
+    checks --> finalize
+    checks -.->|"on request: findings to rate"| severity["severity<br/>codemode and a classifier"]
     severity -.-> finalize
     merge --> finalize["finalize<br/>ids, severities, order"]
     finalize --> mode{"mode"}
@@ -251,6 +254,12 @@ into the `--report` flag of `collect`, one per agent, and copies nothing into `<
 reads the returned path and `<work>/<agent>.md` for an agent whose flag is absent, so the text the
 parser accepted is the text the next step reads, and no report travels in a message. A declined
 review returns the report path alone too, and `collect` stops the round at exit 4.
+
+`checks` runs between `collect` and `finalize`, in both modes and on a delta round:
+`python3 <skill-dir>/scripts/code_review.py checks <work> [--evidence FILE ...]` seals
+`<work>/checks.json` with schema `pablo-code-review/checks/v1`, appends the `det` records of the class
+A and B findings of each `agentic-checks/evidence/v1` document it is handed to `records.json` and
+recomputes `groups.json`, so a `det` record on a line a reviewer record cites joins its group.
 
 The two boxes in yellow are the only files a person writes, and neither is delegated. Everything
 else in the work directory is script-written, and editing it breaks the next step. The dotted
@@ -286,7 +295,7 @@ prints a plan and writes nothing.
   earlier rounds only with the same `--out-dir`.
 - One round file per head of the target: `<slug>-r1.md`, `<slug>-r2.md` and so on, with the findings
   file beside each when that round was read in `code-review` too.
-- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the manifest, the parsed records, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
+- The work directory `<slug>-r<k>.work/`, holding the diff, the dispatch of each agent, the manifest, the parsed records, the checks document `checks.json`, the groups, the items and, when a decision model rated the findings, `severity.request.json`, `severity.json` and the `ratings` block of `items.json`, and, for `pr-review`,
   the existing comments and the interpretation template, which `comments` fills with the candidate comments of each item. It is the evidence of how a round was
   built, and it is what a `continue` resumes from.
 - Outside the out-dir, under the temporary directory of the system: the cache of temporary clones,
@@ -307,7 +316,7 @@ prints a plan and writes nothing.
 
 One file per round is what a later reader opens: `<slug>-r<k>.md` in `pr-review`, `<slug>-r<k>-findings.md`
 in `code-review`. `items.json` feeds the judgment steps and `merge.json` is one of them; the manifest,
-the diff, the dispatches, `records.json` and `groups.json` are the evidence behind
+the diff, the dispatches, `records.json`, `checks.json` and `groups.json` are the evidence behind
 the report. Nothing else is read once the round closes.
 
 ## What a person decides
