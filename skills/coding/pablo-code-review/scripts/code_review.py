@@ -517,6 +517,14 @@ def read_manifest(work: Path) -> dict[str, object]:
     return manifest
 
 
+def checked_tree(work: Path, manifest: dict[str, object]) -> Path:
+    """The reviewed tree the manifest names under `repo`: an absolute path to an existing directory."""
+    named = manifest["repo"]
+    if not isinstance(named, str) or not os.path.isabs(named) or not os.path.isdir(named):
+        raise Guard(f"{work / 'manifest.json'}: repo: must be an absolute path to a directory: {named}", 2)
+    return Path(named)
+
+
 def confirm_problems(doc: object, label: str) -> list[str]:
     """The violations of a confirms file: its schema and one well-formed row per finding it names."""
     if not isinstance(doc, dict):
@@ -871,7 +879,7 @@ def skipped_check(identifier: str) -> dict[str, object]:
 def checks(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
-    read_config(Path(str(manifest["repo"])))
+    read_config(checked_tree(work, manifest))
     entries = [skipped_check(identifier) for identifier in CHECK_IDS]
     write_json(work / "checks.json", {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []})
     print(f"{PREFIX}checks ok; checks: {len(entries)}; findings: 0; records: 0")

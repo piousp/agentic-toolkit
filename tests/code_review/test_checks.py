@@ -35,10 +35,15 @@ CONFIG_DEFAULTS = {
 
 
 def collected(run, tmp_path, name):
-    """A collected copy of the pipeline work dir in `tmp_path/name`, its reports naming its own diff."""
+    """A collected copy of the pipeline work dir in `tmp_path/name`, its reports naming its own diff and its manifest an empty reviewed tree."""
     work = tmp_path / name
     work.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PIPELINE / "manifest.json", work / "manifest.json")
+    tree = tmp_path / f"{name}-tree"
+    tree.mkdir(parents=True, exist_ok=True)
+    manifest = document(work / "manifest.json")
+    manifest["repo"] = str(tree)
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     shutil.copyfile(PIPELINE / "diff.patch", work / "diff.patch")
     for agent in AGENTS:
         text = (PIPELINE / f"{agent}.md").read_text(encoding="utf-8")
@@ -98,3 +103,18 @@ def test_a_malformed_config_exits_2_naming_the_key(run, tmp_path, key, value):
     assert len(lines) == 1, str(result)
     assert lines[0].startswith(f"code-review: {tree / 'checks.config.json'}: "), str(result)
     assert key in lines[0], str(result)
+
+
+def test_a_manifest_naming_no_readable_tree_exits_2(run, tmp_path):
+    """pablo-code-review checks: a manifest naming no readable tree stops the command naming the repo key"""
+    work = collected(run, tmp_path, "checks-missing-tree")
+    manifest = document(work / "manifest.json")
+    manifest["repo"] = str(tmp_path / "checks-missing-tree-absent")
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    result = code_review(run, "checks", work)
+
+    assert result.code == 2, str(result)
+    lines = result.err.strip().splitlines()
+    assert len(lines) == 1, str(result)
+    assert lines[0].startswith(f"code-review: {work / 'manifest.json'}: "), str(result)
+    assert "repo" in lines[0], str(result)
