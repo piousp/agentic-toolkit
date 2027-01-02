@@ -71,7 +71,7 @@ blocks.
 
 ## Rule classes
 
-Every rule this skill publishes is one of the three classes the evidence contract already names.
+Every marked bullet of `SKILL.md` is one of the three classes the evidence contract already names.
 
 - `A`: a deterministic blocking check. A program measures the rule against its threshold, and a
   finding that crosses the threshold blocks the check with exit code 1.
@@ -183,6 +183,7 @@ evidence the answer requires.
 
 A class-`C` judgment can leave the reviewer between two readings. When it does, the reviewer may
 ask for a second opinion through `skill:decision-delegate`, which answers with a probability for
-each option instead of an argument. The reviewer takes a label only when its probability is above 0.5
-and reads an abstention otherwise. A second opinion never overturns a measured class-A finding: the
+each option instead of an argument. The reviewer
+takes a label only at the threshold `skill:decision-delegate` sets for the question, above 0.5, and
+reads an abstention otherwise. A second opinion never overturns a measured class-A finding: the
 measurement is the evidence and the second opinion only informs a judgment no program measures.

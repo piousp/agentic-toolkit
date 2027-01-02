@@ -27,12 +27,18 @@ QUESTIONS_HEADING = "## Class C review questions"
 SECOND_OPINION_HEADING = "## Second opinion"
 PINNED_CLASSES = (("26", CLASS_A), ("27", CLASS_A), ("12", CLASS_B))
 SUMMARY = "The rules behind the code: YAGNI, KISS, DRY, SOLID, and small surgical edits."
+CLASS_CLAIM_NEEDLE = "Every marked bullet of `SKILL.md` is one of the three classes"
+THRESHOLD_NEEDLE = (
+    "takes a label only at the threshold `skill:decision-delegate` sets for the question,"
+    " above 0.5"
+)
 CLASS_NEEDLES = (
     "`A`: a deterministic blocking check",
     "`B`: a deterministic proxy with a declared limit",
     "`C`: a judgment answered with an explicit review question",
     "the evidence it requires",
     "never a bare gate",
+    CLASS_CLAIM_NEEDLE,
 )
 SECOND_OPINION_NEEDLES = (
     "skill:decision-delegate",
@@ -40,6 +46,7 @@ SECOND_OPINION_NEEDLES = (
     "above 0.5",
     "abstention",
     "never overturns a measured class-A finding",
+    THRESHOLD_NEEDLE,
 )
 FORBIDDEN_TOKENS = ("openai", "anthropic", "claude", "gemini", "mistral", "gpt-4", "qwen")
 
@@ -371,11 +378,25 @@ def mutants(skill: str, checks: str) -> list[tuple[str, str, str]]:
             checks.replace("a deterministic blocking check", "a blocking check"),
         ),
         (
+            "the rule classes claim widened to every published rule",
+            skill,
+            checks.replace(
+                CLASS_CLAIM_NEEDLE, "Every rule this skill publishes is one of the three classes"
+            ),
+        ),
+        (
             "the second opinion losing the delegation",
             skill,
             checks.replace("skill:decision-delegate", ""),
         ),
         ("the floor of the second opinion lowered", skill, checks.replace("above 0.5", "at 0.5")),
+        (
+            "the second opinion floor fixed instead of delegated",
+            skill,
+            checks.replace(
+                THRESHOLD_NEEDLE, "takes a label only when its probability is above 0.5"
+            ),
+        ),
         (
             "the class-A overturn clause dropped",
             skill,
