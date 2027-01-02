@@ -54,6 +54,11 @@ CONFIRM_KEYS = ("schema", "rows")
 CONFIRM_ROW_KEYS = ("round", "id", "status", "reason")
 CONFIRM_STATUSES = ("resolved", "open")
 CHECKS_SCHEMA = "pablo-code-review/checks/v1"
+EVIDENCE_SCHEMA = "agentic-checks/evidence/v1"
+EVIDENCE_KEYS = ("schema", "tool", "base", "files", "findings")
+FILE_KEYS = ("path", "language", "adapter", "changedLines")
+FINDING_KEYS = ("id", "rule", "class", "path", "line", "value", "threshold", "detail")
+CHECK_CLASSES = ("A", "B", "C")
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
 CHECKS_CONFIG = "checks.config.json"
 SEVERITY_PREFIX = "severity."
@@ -829,10 +834,20 @@ def collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def is_number(value: object) -> bool:
+    """Whether `value` is a JSON number: an integer or a float, never a boolean."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def is_whole(value: object) -> bool:
+    """Whether `value` is a JSON integer: an integer, never a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def config_value_problem(key: str, value: object) -> str | None:
     """The fault of one threshold value, or None when the published type admits it."""
-    number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    whole = isinstance(value, int) and not isinstance(value, bool)
+    number = is_number(value)
+    whole = is_whole(value)
     if key in NULLABLE_KEYS:
         return None if value is None or whole else "must be an integer or null"
     if key in NUMBER_KEYS:
@@ -892,18 +907,80 @@ class Evidence:
     sha256: str
 
 
-def read_evidence(path: str) -> Evidence:
-    """One `agentic-checks/evidence/v1` document: its bytes hashed and its JSON read."""
-    file = Path(path)
-    try:
-        raw = file.read_bytes()
-    except OSError as error:
-        raise Guard(f"cannot read {file}: {error}", 2) from error
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as error:
-        raise Guard(f"{file}: not an agentic-checks/evidence/v1 document: {error}", 1) from error
-    return Evidence(str(file), doc, hashlib.sha256(raw).hexdigest())
+def read_evidence(paths: list[str]) -> tuple[tuple[Evidence, ...], list[str]]:
+    """The `agentic-checks/evidence/v1` documents the flags name and one violation per document it refuses."""
+    documents: list[Evidence] = []
+    problems: list[str] = []
+    for path in paths:
+        file = Path(path)
+        try:
+            raw = file.read_bytes()
+        except OSError as error:
+            raise Guard(f"cannot read {file}: {error}", 2) from error
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            problems.append(f"{file}: not an agentic-checks/evidence/v1 document: {error}")
+            continue
+        found = evidence_problems(doc, str(file), set())
+        if found:
+            problems += found
+            continue
+        documents.append(Evidence(str(file), doc, hashlib.sha256(raw).hexdigest()))
+    return tuple(documents), problems
+
+
+def closed_key_problems(row: Mapping[str, object], keys: tuple[str, ...], label: str) -> list[str]:
+    """One line per key the closed set `keys` refuses in `row`: the ones it lacks and the ones outside it."""
+    problems = [f'{label}: missing key "{key}"' for key in keys if key not in row]
+    problems += [f'{label}: unknown key "{key}"' for key in row if key not in keys]
+    return problems
+
+
+def file_row_problems(row: object, label: str) -> list[str]:
+    """The violations of one `files` row of an evidence document: its closed four keys."""
+    if not isinstance(row, dict):
+        return [f"{label}: must be a JSON object"]
+    return closed_key_problems(row, FILE_KEYS, label)
+
+
+def finding_problems(finding: object, label: str) -> list[str]:
+    """The violations of one finding of an evidence document: its closed eight keys and their scalar types."""
+    if not isinstance(finding, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = closed_key_problems(finding, FINDING_KEYS, label)
+    for key in ("id", "rule", "path", "detail"):
+        if key in finding and not isinstance(finding[key], str):
+            problems.append(f"{label}: {key}: must be a string")
+    if "class" in finding and finding["class"] not in CHECK_CLASSES:
+        problems.append(f"{label}: class: must be one of {', '.join(CHECK_CLASSES)}")
+    if "line" in finding and not is_whole(finding["line"]):
+        problems.append(f"{label}: line: must be an integer")
+    for key in ("value", "threshold"):
+        if key in finding and finding[key] is not None and not is_number(finding[key]):
+            problems.append(f"{label}: {key}: must be a number or null")
+    return problems
+
+
+def evidence_problems(doc: object, label: str, taken: set[str]) -> list[str]:
+    """The violations of an agentic-checks/evidence/v1 document: its closed keys, its schema, its rows and findings."""
+    if not isinstance(doc, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = closed_key_problems(doc, EVIDENCE_KEYS, label)
+    if "schema" in doc and doc["schema"] != EVIDENCE_SCHEMA:
+        problems.append(f"{label}: schema: must be {EVIDENCE_SCHEMA}")
+    for key in ("tool", "base"):
+        if key in doc and not isinstance(doc[key], str):
+            problems.append(f"{label}: {key}: must be a string")
+    for name, row_problems in (("files", file_row_problems), ("findings", finding_problems)):
+        if name not in doc:
+            continue
+        if not isinstance(doc[name], list):
+            problems.append(f"{label}: {name}: must be a list")
+            continue
+        for index, row in enumerate(doc[name]):
+            problems += row_problems(row, f"{label}: {name}[{index}]")
+    return sorted(problems)
 
 
 def evidence_entry(document: Evidence) -> dict[str, object]:
@@ -936,7 +1013,10 @@ def checks(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
     read_config(checked_tree(work, manifest))
-    sealed = checks_document(tuple(read_evidence(path) for path in args.evidence))
+    documents, problems = read_evidence(args.evidence)
+    if problems:
+        raise refuse(problems, 1)
+    sealed = checks_document(documents)
     write_json(work / "checks.json", sealed)
     print(
         f"{PREFIX}checks ok; checks: {len(sealed['checks'])}; "

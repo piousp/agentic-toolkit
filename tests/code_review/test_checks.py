@@ -11,6 +11,7 @@ from code_review.helpers import (
     code_review,
     digest,
     document,
+    edited,
     output,
 )
 
@@ -135,3 +136,57 @@ def test_the_evidence_tool_sha256_and_metrics_land_in_checks_json(run, tmp_path)
         "evidenceSha256": digest(EVIDENCE),
     }
     assert entry in document(work / "checks.json")["checks"], str(result)
+
+
+def document_fault(change):
+    """An edit of an evidence document text applying `change` to its document."""
+    return lambda text: json.dumps(change(json.loads(text)), indent=2) + "\n"
+
+
+def finding_fault(change):
+    """An edit of an evidence document text applying `change` to its first finding."""
+    return document_fault(lambda doc: {**doc, "findings": [change(doc["findings"][0])]})
+
+
+def file_row_fault(change):
+    """An edit of an evidence document text applying `change` to its first files row."""
+    return document_fault(lambda doc: {**doc, "files": [change(doc["files"][0])]})
+
+
+def without(mapping, key):
+    """The mapping without `key`."""
+    return {name: value for name, value in mapping.items() if name != key}
+
+
+# case id, the edit that breaks the closed agentic-checks/evidence/v1 document, and what the refusal names.
+EVIDENCE_FAULTS = [
+    ("unknown-top-level-key", document_fault(lambda doc: {**doc, "signal": "threshold"}), "signal"),
+    ("missing-top-level-key", document_fault(lambda doc: without(doc, "base")), "base"),
+    ("second-schema-value", document_fault(lambda doc: {**doc, "schema": "agentic-checks/evidence/v2"}), "schema"),
+    ("finding-missing-detail", finding_fault(lambda finding: without(finding, "detail")), "detail"),
+    ("finding-unknown-key", finding_fault(lambda finding: {**finding, "weight": 3}), "weight"),
+    ("finding-severity-key", finding_fault(lambda finding: {**finding, "severity": "HIGH"}), "severity"),
+    ("boolean-line", finding_fault(lambda finding: {**finding, "line": True}), "line"),
+    ("three-key-files-row", file_row_fault(lambda row: without(row, "changedLines")), "changedLines"),
+    ("not-json", lambda text: "{not json\n", "agentic-checks/evidence/v1"),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "edit", "needle"),
+    EVIDENCE_FAULTS,
+    ids=[case for case, _, _ in EVIDENCE_FAULTS],
+)
+def test_a_malformed_evidence_document_exits_1_one_line_per_violation(run, tmp_path, case, edit, needle):
+    """pablo-code-review checks: an evidence document outside the closed agentic-checks/evidence/v1 shape exits 1 naming each violation"""
+    work = collected(run, tmp_path, f"checks-malformed-evidence-{case}")
+    path = tmp_path / "evidence.json"
+    path.write_text(edited(EVIDENCE, edit), encoding="utf-8")
+    result = code_review(run, "checks", work, "--evidence", path)
+
+    assert result.code == 1, f"{case}: {result}"
+    lines = result.err.strip().splitlines()
+    assert len(lines) == 1, f"{case}: {result}"
+    assert lines[0].startswith(f"code-review: {path}: "), f"{case}: {result}"
+    assert needle in lines[0], f"{case}: {result}"
+    assert not (work / "checks.json").exists(), f"{case}: {result}"
