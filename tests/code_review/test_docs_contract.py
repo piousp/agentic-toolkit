@@ -776,3 +776,57 @@ def test_the_skill_readme_sends_behavior_bugs_to_code_qa():
     assert re.search(r"`code-qa`\]\([^)]*\) hunts behavior bugs against the intent and the domain rules", flat), (
         "README.md does not send behavior bugs to code-qa"
     )
+
+
+def deterministic_doc_problems(check):
+    """One line per claim SKILL.md, README.md or merge.md breaks about the fourth source det, nothing when they hold it."""
+    skill = text_of(SKILL / "SKILL.md")
+    readme = text_of(SKILL / "README.md")
+    merge = text_of(SKILL / "references" / "merge.md")
+    found = []
+    if check == "skill":
+        for needle in (
+            "`det.F1`",
+            "`Deterministic`",
+            "`checks.json`",
+            "code_review.py checks <work> [--evidence FILE ...]",
+            "after `collect` and before `finalize`",
+            "both modes and on a delta round",
+            "one `code-review: ` stderr line per violation",
+        ):
+            if needle not in skill:
+                found.append(f"SKILL.md: does not hold '{needle}'")
+        never = skill.split("\n## Never\n", 1)[-1]
+        edit = next(
+            (line for line in never.splitlines() if line.startswith("- [NEVER] edit a script-written file")), ""
+        )
+        if "`checks.json`" not in edit:
+            found.append("SKILL.md: the edit list of Never does not hold `checks.json`")
+    elif check == "readme-merge":
+        for needle in (
+            "`det`",
+            "`Deterministic`",
+            "`checks.json`",
+            "code_review.py checks <work>",
+            "five sections",
+        ):
+            if needle not in readme:
+                found.append(f"README.md: does not hold '{needle}'")
+        for needle in ("`det.F1`", "`det` record", "then det"):
+            if needle not in merge:
+                found.append(f"references/merge.md: does not hold '{needle}'")
+    return found
+
+
+def test_skill_md_documents_the_fourth_source_det_the_checks_step_and_checks_json_under_never():
+    """pablo-code-review contract: SKILL.md documents the fourth source det, the checks step and checks.json under Never"""
+    found = deterministic_doc_problems("skill")
+
+    assert not found, " | ".join(found)
+
+
+def test_the_readme_and_merge_md_document_det_the_checks_step_and_the_deterministic_section():
+    """pablo-code-review contract: README.md and references/merge.md document the fourth source det, the checks step, checks.json, the Deterministic section and the det tiebreak"""
+    found = deterministic_doc_problems("readme-merge")
+
+    assert not found, " | ".join(found)

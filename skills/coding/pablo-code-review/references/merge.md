@@ -6,9 +6,9 @@ Read at step 5, when `groups.json` lists at least one group. The coordinator wri
 
 `groups.json` is `{"schema": "pablo-code-review/groups/v1", "groups": [{"group": "g1", "members": [<record>, ...]}]}`.
 
-- A group links records of different agents on the same file whose lines intersect. GAP and FYI records never appear in one.
+- A group links records of different sources on the same file whose lines intersect: a `det` record groups with a reviewer record on the same file whose lines intersect, as a source of its own. GAP and FYI records never appear in one.
 - A group can chain: two records of one agent may sit in a group because a third record of another agent overlaps both.
-- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion and before any rating.
+- Each record has `key` (`qa.F1`, `cr.F2`, `tr.F1`, `det.F1`), `source`, `severity`, `title`, `locations` and `fields`. The severity is the one after any demotion and before any rating.
 
 ## Shape
 
@@ -31,11 +31,11 @@ One decision per group. `items` partitions the group's keys into subsets; each s
 ## What the scripts decide
 
 - The item severity follows convergence. It starts at the highest severity among the members, each counted at its rated severity when [severity.md](severity.md) rated it and at the agent's otherwise, `NIT` included,
-  and climbs one tier per distinct agent beyond the first: two agents raise it one tier, three raise it two,
-  capped at `BLOCK`. Only members whose severity is `BLOCK`, `HIGH`, `MEDIUM`, `LOW` or `NIT` count: a question,
+  and climbs one tier per distinct source beyond the first: two sources raise it one tier, three raise it two,
+  and a `det` record counts as one more source there, capped at `BLOCK`. Only members whose severity is `BLOCK`, `HIGH`, `MEDIUM`, `LOW` or `NIT` count: a question,
   a gap or a note never converges, and never lifts an item. An item that rose reports
   `Converged: raised from <SEV>`, with the severity it started at.
-- The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then tests-reviewer.
+- The title and the primary location come from the lead member: highest severity, then code-qa, then code-reviewer, then tests-reviewer, then det.
 - The `Tag` field of a code-reviewer record travels with the record and no rule here reads it: it never
   changes a severity, a title or an order.
 - A note under an agent's verdict is an `FYI` item. It is listed apart and never converges.

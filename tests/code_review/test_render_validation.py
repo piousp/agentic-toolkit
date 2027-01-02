@@ -36,6 +36,13 @@ ROUND = "acme-widget-pr12-r1"
 BLOB = "https://git.example.test/acme/widget/blob/0123456789abcdef0123456789abcdef01234567"
 SHOW_ALL = "block,high,gap,medium,low,nit,question"
 SEED = {"PYTHONHASHSEED": "0"}
+SECTION_HEADINGS = (
+    "### Convergent",
+    "### Code-review",
+    "### Code-QA",
+    "### Deterministic",
+    "### Test-review",
+)
 T = "code-review: interpretation.json: "
 
 
@@ -2767,6 +2774,80 @@ def test_add_writes_only_the_sections_of_the_tiers_it_brings_and_no_findings_hea
     assert "### Convergent" not in lines, "the added report carries a Convergent section"
     for heading in ("### Code-review", "### Code-QA", "### Test-review"):
         assert lines.count(heading) == 1, f"sections: {[line for line in lines if line.startswith(('## ', '### '))][:6]}"
+
+
+def det_evidence(tmp_path):
+    """An evidence document whose single class B finding cites the changed line src/pay.ts:44."""
+    doc = document(FIXTURES / "checks" / "evidence-style-rules.json")
+    doc["findings"] = [
+        {
+            "id": "det.F1",
+            "rule": "style.cognitive",
+            "class": "B",
+            "path": "src/pay.ts",
+            "line": 44,
+            "value": 9,
+            "threshold": None,
+            "detail": "refund nests eight branches",
+        }
+    ]
+    path = tmp_path / "evidence-class-b.json"
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+DET_ENTRY = {
+    "explanation": "refund nests eight branches in one function, so a change to the fee path is checked against all of them.",
+    "example": "A fee branch added at the top of refund changes the outcome of every branch below it.",
+    "fix": None,
+    "draft": "Could we split refund into one function per fee path, so each branch reads on its own?",
+    "existing_comment": None,
+    "no_match_reason": None,
+}
+
+
+def test_a_det_finding_lands_in_the_deterministic_section_and_add_brings_only_that_section(run, tmp_path):
+    """pablo-code-review render: a det finding lists under Deterministic, and --add writes that section only when it brings items of it"""
+    directory = tmp_path / "render-det"
+    work = work_at(directory)
+    tree = tmp_path / "render-det-tree"
+    tree.mkdir()
+    manifest = document(work / "manifest.json")
+    manifest["repo"] = str(tree)
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    assert code_review(run, "collect", work).code == 0
+    add_history(work)
+    shutil.copyfile(MERGE, work / "merge.json")
+    checked = code_review(run, "checks", work, "--evidence", det_evidence(tmp_path))
+    finalized = code_review(run, "finalize", work)
+    assert (checked.code, finalized.code) == (0, 0), f"{checked} {finalized}"
+    shutil.copyfile(PIPE / "interpretation.json", work / "interpretation.json")
+    shutil.copyfile(PIPE / "comments.json", work / "comments.json")
+    interpretation = document(work / "interpretation.json")
+    interpretation["items"]["M1"] = DET_ENTRY
+    (work / "interpretation.json").write_text(
+        json.dumps(interpretation, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    rendered = code_review(run, "render", work, env=SEED)
+    assert rendered.code == 0, str(rendered)
+    default = lines_of(directory / f"{ROUND}.md")
+    widened_result = code_review(run, "render", work, "--show", SHOW_ALL, env=SEED)
+    assert widened_result.code == 0, str(widened_result)
+    widened = lines_of(directory / f"{ROUND}.md")
+    added_result = code_review(run, "render", work, "--add", "medium", env=SEED)
+    assert added_result.code == 0, str(added_result)
+    added = lines_of(directory / f"{ROUND}-added.md")
+
+    assert "### Deterministic" not in default, "the default report carries a Deterministic section"
+    assert [line for line in widened if line in SECTION_HEADINGS] == list(SECTION_HEADINGS), (
+        f"sections: {[line for line in widened if line.startswith('### ')]}"
+    )
+    assert any(line.startswith("| M1 | MEDIUM |") and "| det |" in line for line in widened), (
+        f"rows: {[line for line in widened if line.startswith('| M')]}"
+    )
+    assert [line for line in added if line in SECTION_HEADINGS] == ["### Deterministic"], (
+        f"added sections: {[line for line in added if line.startswith('### ')]}"
+    )
 
 
 # The id of every non-FYI item is listed once, and only once, among the sections.

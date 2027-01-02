@@ -97,6 +97,7 @@
       "title": "Is a negative total an accepted refund flow? Impact: finding 1 changes tier - ask the ticket owner"
     }
   ],
+  "repo": "@REPO@",
   "round": 2,
   "schema": "pablo-code-review/manifest/v1",
   "sealed": "0000000000000000000000000000000000000000000000000000000000000000",

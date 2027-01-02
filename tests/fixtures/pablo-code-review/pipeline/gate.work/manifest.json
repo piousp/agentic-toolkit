@@ -12,6 +12,7 @@
   ],
   "head_sha": "0123456789abcdef0123456789abcdef01234567",
   "prior": [],
+  "repo": "@REPO@",
   "round": 1,
   "schema": "pablo-code-review/manifest/v1",
   "sealed": "0000000000000000000000000000000000000000000000000000000000000000",

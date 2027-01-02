@@ -1,5 +1,6 @@
 """Cases for `findings` of skills/coding/pablo-code-review/scripts/code_review.py."""
 
+import json
 import shutil
 
 import pytest
@@ -9,6 +10,7 @@ from code_review.helpers import (
     FIXTURES,
     add_history,
     code_review,
+    document,
     output,
 )
 
@@ -19,10 +21,12 @@ WORK = PIPELINE / "acme-widget-pr12-r1.work"
 MERGE = PIPELINE / "merge.json"
 GOLDEN = PIPELINE / "expected-findings.md"
 GOLDEN_REPORT = PIPELINE / "expected-report.md"
+GOLDEN_DET = PIPELINE / "expected-findings-det.md"
+EVIDENCE = FIXTURES / "checks" / "evidence-style-rules.json"
 ROUND = "acme-widget-pr12-r1"
 
 
-def finalized(run, tmp_path, name):
+def finalized(run, tmp_path, name, evidence=None):
     """A collected copy of the pipeline work dir in `tmp_path/name/work`, merged and finalized; returns the out dir and the work dir."""
     case = tmp_path / name
     work = case / "work"
@@ -35,19 +39,27 @@ def finalized(run, tmp_path, name):
     collected = code_review(run, "collect", work)
     assert collected.code == 0, str(collected)
     add_history(work)
+    if evidence is not None:
+        tree = tmp_path / f"{name}-tree"
+        tree.mkdir(parents=True)
+        manifest = document(work / "manifest.json")
+        manifest["repo"] = str(tree)
+        (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        checked = code_review(run, "checks", work, "--evidence", evidence)
+        assert checked.code == 0, str(checked)
     shutil.copyfile(MERGE, work / "merge.json")
     result = code_review(run, "finalize", work)
     assert result.code == 0, str(result)
     return case, work
 
 
-def h2_section(lines):
-    """The lines of the report section headed `### H2 `."""
+def detail_section(lines, item_id):
+    """The lines of the report detail section headed `### <item_id> `."""
     section = []
     inside = False
     for line in lines:
         if line.startswith("### "):
-            inside = line.startswith("### H2 ")
+            inside = line.startswith(f"### {item_id} ")
         if inside:
             section.append(line)
     return section
@@ -79,6 +91,40 @@ def test_the_findings_report_equals_the_golden(run, tmp_path):
     )
 
 
+def test_the_findings_report_of_a_det_round_equals_the_golden(run, tmp_path):
+    """pablo-code-review findings: the findings report of a round that ran checks --evidence between collect and finalize equals the det golden"""
+    case, work = finalized(run, tmp_path, "find-det-golden", evidence=EVIDENCE)
+    found = case / f"{ROUND}-findings.md"
+    result = code_review(run, "findings", work)
+
+    assert result.code == 0, str(result)
+    assert found.read_bytes() == GOLDEN_DET.read_bytes(), (
+        f"findings differ, output {output(result)!r}, findings {found.read_text(encoding='utf-8')[:400]!r}"
+    )
+
+
+def test_the_det_item_carries_the_det_source_and_its_five_fields(run, tmp_path):
+    """pablo-code-review findings: the det item names det in its Sources column and prints the five fields of its record"""
+    case, work = finalized(run, tmp_path, "find-det-item", evidence=EVIDENCE)
+    result = code_review(run, "findings", work)
+
+    assert result.code == 0, str(result)
+    lines = (case / f"{ROUND}-findings.md").read_text(encoding="utf-8").splitlines()
+    rows = [line for line in lines if line.startswith("| H3 |")]
+    section = detail_section(lines, "H3")
+
+    assert len(rows) == 1, f"H3 rows {rows}"
+    assert [cell.strip() for cell in rows[0].strip("|").split("|")][3] == "det", f"H3 row {rows[0]!r}"
+    assert section and section[0].startswith("### H3 HIGH pay.ts:29: style.cyclomatic: "), f"H3 section {section[:4]}"
+    assert [line for line in section if line.startswith("- ")] == [
+        "- Rule: style.cyclomatic",
+        "- Class: A",
+        "- Value: 24",
+        "- Threshold: 20",
+        "- Detail: charge has a cyclomatic complexity of 24",
+    ], f"H3 section {section}"
+
+
 def test_the_h2_detail_of_the_findings_report_says_it_was_raised_from_medium(run, tmp_path):
     """pablo-code-review findings: the H2 detail of the findings report says it was raised from MEDIUM"""
     case, work = finalized(run, tmp_path, "find-h2")
@@ -86,7 +132,7 @@ def test_the_h2_detail_of_the_findings_report_says_it_was_raised_from_medium(run
 
     assert result.code == 0, str(result)
     lines = (case / f"{ROUND}-findings.md").read_text(encoding="utf-8").splitlines()
-    section = h2_section(lines)
+    section = detail_section(lines, "H2")
     converged = [line for line in lines if line.startswith("Converged:")]
 
     assert section.count("Converged: raised from MEDIUM") == 1, f"H2 section {section[:8]}"

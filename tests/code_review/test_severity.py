@@ -345,6 +345,46 @@ def test_only_findings_from_block_to_nit_are_asked_in_records_order_in_one_reque
     ), str(result)
 
 
+DET_RECORD = {
+    "key": "det.F1",
+    "source": "det",
+    "ref": "F1",
+    "agent_severity": "HIGH",
+    "severity": "HIGH",
+    "title": "style.cyclomatic: charge has a cyclomatic complexity of 24",
+    "locations": [{"path": "src/new-util.ts", "start": 2, "end": 2}],
+    "fields": [
+        ["Rule", "style.cyclomatic"],
+        ["Class", "A"],
+        ["Value", "24"],
+        ["Threshold", "20"],
+        ["Detail", "charge has a cyclomatic complexity of 24"],
+    ],
+    "demoted_from": None,
+}
+
+
+def with_det_record(work):
+    """`work` with one det record of a HIGH class A finding in its records, as a checks run leaves it."""
+    path = work / "records.json"
+    doc = document(path)
+    doc["records"].append(DET_RECORD)
+    path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return work
+
+
+def test_a_det_record_is_never_asked_in_the_severity_request(run, tmp_path):
+    """pablo-code-review severity: request: a det record is never asked, the request lists the seven reviewer findings"""
+    work = with_det_record(collected(run, tmp_path, "sv-det"))
+    result = code_review(run, "severity", work)
+    doc, _ = request_of(work)
+    keys = [finding["key"] for finding in doc["findings"]]
+
+    assert result.code == 0, str(result)
+    assert keys == ["tr.F2", "cr.F4", "qa.F2", "cr.F2", "cr.F3", "qa.F1", "qa.F3"], f"got {keys!r}, {result}"
+    assert [key for key in keys if key.startswith("det.")] == [], str(result)
+
+
 def test_rated_reads_the_severity_and_the_source_of_a_record(cr_scripts):
     """pablo-code-review severity: request: rated reads the severity and the source of a record"""
     from report_parsers import Location, Record
@@ -358,10 +398,10 @@ def test_rated_reads_the_severity_and_the_source_of_a_record(cr_scripts):
     ]
     got = (
         f"{severities} {rated(make('code-reviewer', 'LOW'))} {rated(make('tests-reviewer', 'LOW'))} "
-        f"{rated(make('refactor-planner', 'LOW'))}"
+        f"{rated(make('det', 'LOW'))} {rated(make('refactor-planner', 'LOW'))}"
     )
 
-    assert got == "[True, True, True, True, True, False, False, False] True True False", f"got {got!r}"
+    assert got == "[True, True, True, True, True, False, False, False] True True False False", f"got {got!r}"
 
 
 def test_the_state_holds_only_the_allowlisted_keys_and_never_a_severity(run, tmp_path):

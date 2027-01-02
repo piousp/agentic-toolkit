@@ -5,6 +5,7 @@ Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect <work> [--report AGENT=PATH]
+  code_review.py checks <work>
   code_review.py finalize|comments|render|findings <work>
   code_review.py severity <work> [--change-floor P] [--block-floor P] [--state-bytes N]
   code_review.py postit <work> --selection FILE
@@ -41,7 +42,7 @@ import review_severity
 
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
-MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior")
+MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior", "repo")
 ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items", "confirmations")
 COMMENTS_KEYS = ("status", "comments")
 CONFIRMS_SCHEMA = "pablo-code-review/confirms/v1"
@@ -52,6 +53,34 @@ CONFIRM_SCHEMA = "pablo-code-review/confirmations/v1"
 CONFIRM_KEYS = ("schema", "rows")
 CONFIRM_ROW_KEYS = ("round", "id", "status", "reason")
 CONFIRM_STATUSES = ("resolved", "open")
+CHECKS_SCHEMA = "pablo-code-review/checks/v1"
+EVIDENCE_SCHEMA = "agentic-checks/evidence/v1"
+EVIDENCE_KEYS = ("schema", "tool", "base", "files", "findings")
+FILE_KEYS = ("path", "language", "adapter", "changedLines")
+FINDING_KEYS = ("id", "rule", "class", "path", "line", "value", "threshold", "detail")
+CHECK_CLASSES = ("A", "B", "C")
+CLASS_SEVERITY = {"A": "HIGH", "B": "MEDIUM"}
+FINDING_ID = re.compile(r"det\.F[1-9][0-9]*")
+CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
+CHECKS_CONFIG = "checks.config.json"
+SEVERITY_PREFIX = "severity."
+SEVERITY_RULES = ("style.cyclomatic", "style.nesting", "style.function-length", "style.cognitive")
+DEFAULTS = {
+    "coverage.min": 80,
+    "complexity.cyclomatic": 20,
+    "complexity.depth": 4,
+    "complexity.length": 50,
+    "duplication.max": 5,
+    "mutation.high": 80,
+    "mutation.low": 60,
+    "mutation.break": None,
+    "mutation.timeoutFactor": 1.5,
+    "mutation.timeoutMs": 5000,
+    "mutation.budgetMs": 60000,
+    "mutation.overheadMs": 0,
+}
+NULLABLE_KEYS = ("mutation.break", "mutation.budgetMs")
+NUMBER_KEYS = ("mutation.timeoutFactor",)
 RANGE = re.compile(r"(?P<base>\S+?)(?P<dots>\.\.\.?)(?P<head>\S+)")
 PULL_REQUEST = re.compile(r"https://(?P<host>[^/\s]+)/(?P<org>[^/\s]+)/(?P<repo>[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
 SLUG_NOISE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -250,6 +279,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     for name in ("finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
+    deterministic = commands.add_parser("checks", help="record the deterministic checks of the round")
+    deterministic.add_argument("work")
+    deterministic.add_argument(
+        "--evidence",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="an agentic-checks/evidence/v1 document of one check: repeat it, one per check",
+    )
     rating = commands.add_parser("severity", help="write the request the decision model rates")
     rating.add_argument("work")
     rating.add_argument("--change-floor")
@@ -431,6 +469,7 @@ def prepare(args: argparse.Namespace) -> int:
             "files": [asdict(changed) for changed in files],
             "context": source.context,
             "prior": review_model.prior_set(previous[2]) if previous else [],
+            "repo": os.path.realpath(tree),
         },
     )
     print(f"{PREFIX}prepared r{round_number}; work: {work}")
@@ -490,6 +529,14 @@ def read_manifest(work: Path) -> dict[str, object]:
     if not isinstance(manifest["diff"], str):
         raise Guard(f"cannot read {work / 'manifest.json'}: it names no diff", 2)
     return manifest
+
+
+def checked_tree(work: Path, manifest: dict[str, object]) -> Path:
+    """The reviewed tree the manifest names under `repo`: an absolute path to an existing directory."""
+    named = manifest["repo"]
+    if not isinstance(named, str) or not os.path.isabs(named) or not os.path.isdir(named):
+        raise Guard(f"{work / 'manifest.json'}: repo: must be an absolute path to a directory: {named}", 2)
+    return Path(named)
 
 
 def confirm_problems(doc: object, label: str) -> list[str]:
@@ -786,6 +833,279 @@ def collect(args: argparse.Namespace) -> int:
     )
     write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
     print(f"{PREFIX}collect ok; records: {len(records)}; groups: {len(groups)}")
+    return 0
+
+
+def is_number(value: object) -> bool:
+    """Whether `value` is a JSON number: an integer or a float, never a boolean."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def is_whole(value: object) -> bool:
+    """Whether `value` is a JSON integer: an integer, never a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def config_value_problem(key: str, value: object) -> str | None:
+    """The fault of one threshold value, or None when the published type admits it."""
+    number = is_number(value)
+    whole = is_whole(value)
+    if key in NULLABLE_KEYS:
+        return None if value is None or whole else "must be an integer or null"
+    if key in NUMBER_KEYS:
+        return None if number else "must be a number"
+    return None if whole else "must be an integer"
+
+
+def severity_problems(key: str, value: object, label: str) -> list[str]:
+    """The violations of one `severity.<rule>` entry of a config, or none."""
+    if key[len(SEVERITY_PREFIX):] not in SEVERITY_RULES:
+        return [f"{label}: {key}: is not a finding rule name"]
+    if value not in report_parsers.SCALE:
+        return [f"{label}: {key}: must be one of {', '.join(report_parsers.SCALE)}"]
+    return []
+
+
+def config_problems(doc: object, label: str) -> list[str]:
+    """The violations of a checks.config.json: its closed key set, its value types and its severity family."""
+    if not isinstance(doc, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = []
+    for key, value in doc.items():
+        if key.startswith(SEVERITY_PREFIX):
+            problems += severity_problems(key, value, label)
+        elif key in DEFAULTS:
+            fault = config_value_problem(key, value)
+            if fault is not None:
+                problems.append(f"{label}: {key}: {fault}")
+        else:
+            problems.append(f'{label}: unknown key "{key}"')
+    return sorted(problems)
+
+
+def read_config(tree: Path) -> dict[str, object]:
+    """The thresholds of a reviewed tree: its checks.config.json over DEFAULTS, or DEFAULTS when it holds none."""
+    path = tree / CHECKS_CONFIG
+    if not path.is_file():
+        return dict(DEFAULTS)
+    doc = read_json(path)
+    problems = config_problems(doc, str(path))
+    if problems:
+        raise refuse(problems, 2)
+    return {**DEFAULTS, **doc}
+
+
+def skipped_check(identifier: str) -> dict[str, object]:
+    """The entry of a declared check no evidence document carried."""
+    return {"id": identifier, "status": "skipped", "metrics": {}, "evidenceSha256": None}
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One evidence document of the round: the file it was read from, its document and its bytes digest."""
+
+    label: str
+    doc: dict
+    sha256: str
+
+
+def read_evidence(paths: list[str]) -> tuple[tuple[Evidence, ...], list[str]]:
+    """The `agentic-checks/evidence/v1` documents the flags name and one violation per document it refuses."""
+    documents: list[Evidence] = []
+    problems: list[str] = []
+    taken: set[str] = set()
+    for path in paths:
+        file = Path(path)
+        try:
+            raw = file.read_bytes()
+        except OSError as error:
+            raise Guard(f"cannot read {file}: {error}", 2) from error
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            problems.append(f"{file}: not an agentic-checks/evidence/v1 document: {error}")
+            continue
+        found = evidence_problems(doc, str(file), taken)
+        if found:
+            problems += found
+            continue
+        taken.update(finding["id"] for finding in doc["findings"])
+        documents.append(Evidence(str(file), doc, hashlib.sha256(raw).hexdigest()))
+    return tuple(documents), problems
+
+
+def closed_key_problems(row: Mapping[str, object], keys: tuple[str, ...], label: str) -> list[str]:
+    """One line per key the closed set `keys` refuses in `row`: the ones it lacks and the ones outside it."""
+    problems = [f'{label}: missing key "{key}"' for key in keys if key not in row]
+    problems += [f'{label}: unknown key "{key}"' for key in row if key not in keys]
+    return problems
+
+
+def file_row_problems(row: object, label: str) -> list[str]:
+    """The violations of one `files` row of an evidence document: its closed four keys."""
+    if not isinstance(row, dict):
+        return [f"{label}: must be a JSON object"]
+    return closed_key_problems(row, FILE_KEYS, label)
+
+
+def finding_problems(finding: object, label: str, seen: set[str]) -> list[str]:
+    """The violations of one finding of an evidence document: its closed eight keys, its scalar types and its id."""
+    if not isinstance(finding, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = closed_key_problems(finding, FINDING_KEYS, label)
+    for key in ("id", "rule", "path", "detail"):
+        if key in finding and not isinstance(finding[key], str):
+            problems.append(f"{label}: {key}: must be a string")
+    identifier = finding.get("id")
+    if isinstance(identifier, str):
+        if not FINDING_ID.fullmatch(identifier):
+            problems.append(f'{label}: id "{identifier}" must be det.F<n>')
+        elif identifier in seen:
+            problems.append(f"{label}: duplicate id {identifier}")
+        else:
+            seen.add(identifier)
+    if "class" in finding and finding["class"] not in CHECK_CLASSES:
+        problems.append(f"{label}: class: must be one of {', '.join(CHECK_CLASSES)}")
+    if "line" in finding and not is_whole(finding["line"]):
+        problems.append(f"{label}: line: must be an integer")
+    for key in ("value", "threshold"):
+        if key in finding and finding[key] is not None and not is_number(finding[key]):
+            problems.append(f"{label}: {key}: must be a number or null")
+    return problems
+
+
+def evidence_problems(doc: object, label: str, taken: set[str]) -> list[str]:
+    """The violations of an agentic-checks/evidence/v1 document: its closed keys, its schema, its rows and findings."""
+    if not isinstance(doc, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = closed_key_problems(doc, EVIDENCE_KEYS, label)
+    if "schema" in doc and doc["schema"] != EVIDENCE_SCHEMA:
+        problems.append(f"{label}: schema: must be {EVIDENCE_SCHEMA}")
+    for key in ("tool", "base"):
+        if key in doc and not isinstance(doc[key], str):
+            problems.append(f"{label}: {key}: must be a string")
+    seen = set(taken)
+    for name in ("files", "findings"):
+        if name not in doc:
+            continue
+        if not isinstance(doc[name], list):
+            problems.append(f"{label}: {name}: must be a list")
+            continue
+        for index, row in enumerate(doc[name]):
+            where = f"{label}: {name}[{index}]"
+            problems += file_row_problems(row, where) if name == "files" else finding_problems(row, where, seen)
+    return sorted(problems)
+
+
+def evidence_entry(document: Evidence) -> dict[str, object]:
+    """The check entry one evidence document records: its tool, its status, its metrics and its bytes digest."""
+    findings = document.doc["findings"]
+    return {
+        "id": document.doc["tool"],
+        "status": "failed" if any(finding["class"] == "A" for finding in findings) else "ok",
+        "metrics": {"files": len(document.doc["files"]), "findings": len(findings)},
+        "evidenceSha256": document.sha256,
+    }
+
+
+def with_check(entries: list[dict[str, object]], entry: dict[str, object]) -> list[dict[str, object]]:
+    """The check entries with `entry` in the slot of its id, appended when the id is undeclared."""
+    if not any(existing["id"] == entry["id"] for existing in entries):
+        return [*entries, entry]
+    return [entry if existing["id"] == entry["id"] else existing for existing in entries]
+
+
+def document_order(tools: tuple[str, ...]) -> tuple[int, ...]:
+    """The evidence documents in check order: the declared ids in CHECK_IDS order, each in flag order, then the undeclared ones in flag order."""
+    declared = [index for identifier in CHECK_IDS for index, tool in enumerate(tools) if tool == identifier]
+    return tuple(declared + [index for index, tool in enumerate(tools) if tool not in CHECK_IDS])
+
+
+def numbered_documents(documents: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+    """The evidence documents in check order, their findings numbered round-globally as det.F1..det.Fn in document then finding order."""
+    order = document_order(tuple(document.doc["tool"] for document in documents))
+    numbered: list[Evidence] = []
+    taken = 0
+    for index in order:
+        document = documents[index]
+        findings = []
+        for finding in document.doc["findings"]:
+            taken += 1
+            findings.append({**finding, "id": f"det.F{taken}"})
+        numbered.append(Evidence(document.label, {**document.doc, "findings": findings}, document.sha256))
+    return tuple(numbered)
+
+
+def finding_rows(documents: tuple[Evidence, ...]) -> list[dict[str, object]]:
+    """One checks.json finding row per finding of every evidence document, in document then finding order."""
+    return [
+        {"check": document.doc["tool"], **finding}
+        for document in documents
+        for finding in document.doc["findings"]
+    ]
+
+
+def det_record(finding: dict[str, object], config: dict[str, object]) -> report_parsers.Record | None:
+    """The det record one evidence finding builds: none for a class C finding, `severity.<rule>` else the class default."""
+    default = CLASS_SEVERITY.get(finding["class"])
+    if default is None:
+        return None
+    severity = config.get(f"{SEVERITY_PREFIX}{finding['rule']}", default)
+    return report_parsers.Record(
+        key=finding["id"],
+        source="det",
+        ref=finding["id"].removeprefix("det."),
+        agent_severity=severity,
+        severity=severity,
+        title=f'{finding["rule"]}: {finding["detail"]}',
+        locations=(report_parsers.Location(finding["path"], finding["line"], finding["line"]),),
+        fields=(
+            ("Rule", finding["rule"]),
+            ("Class", finding["class"]),
+            ("Value", json.dumps(finding["value"])),
+            ("Threshold", json.dumps(finding["threshold"])),
+            ("Detail", finding["detail"]),
+        ),
+        demoted_from=None,
+    )
+
+
+def det_records(document: dict[str, object], config: dict[str, object]) -> tuple[report_parsers.Record, ...]:
+    """The det records one evidence document produces: every class A or B finding, its severity the configured rule or the class default."""
+    built = (det_record(finding, config) for finding in document["findings"])
+    return tuple(record for record in built if record is not None)
+
+
+def checks_document(documents: tuple[Evidence, ...]) -> dict[str, object]:
+    """The checks.json document of the round: the declared check ids, the evidence entries and every finding row."""
+    entries = [skipped_check(identifier) for identifier in CHECK_IDS]
+    for document in documents:
+        entries = with_check(entries, evidence_entry(document))
+    return {"schema": CHECKS_SCHEMA, "checks": entries, "findings": finding_rows(documents)}
+
+
+def checks(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    manifest = read_manifest(work)
+    config = read_config(checked_tree(work, manifest))
+    documents, problems = read_evidence(args.evidence)
+    if problems:
+        raise refuse(problems, 1)
+    documents = numbered_documents(documents)
+    sealed = checks_document(documents)
+    collected = read_object(work / "records.json", ("records",))
+    fresh = tuple(record for document in documents for record in det_records(document.doc, config))
+    kept = (review_model.record_of(row) for row in collected["records"] if not row["key"].startswith("det."))
+    merged = review_model.ordered(tuple(kept) + fresh)
+    groups = review_model.candidate_groups(merged)
+    collected["records"] = [asdict(row) for row in merged]
+    write_json(work / "checks.json", sealed)
+    write_json(work / "records.json", collected)
+    write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
+    print(
+        f"{PREFIX}checks ok; checks: {len(sealed['checks'])}; "
+        f"findings: {len(sealed['findings'])}; records: {len(fresh)}"
+    )
     return 0
 
 
@@ -1274,6 +1594,7 @@ COMMANDS = {
     "prepare": prepare,
     "parse": parse,
     "collect": collect,
+    "checks": checks,
     "severity": severity,
     "finalize": finalize,
     "comments": comments,

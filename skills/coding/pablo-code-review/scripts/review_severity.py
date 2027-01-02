@@ -7,8 +7,8 @@ import json
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from report_parsers import SCALE, Location, Record
-from review_model import SOURCE_RANK, display
+from report_parsers import PARSERS, SCALE, Location, Record
+from review_model import display
 from review_render import SURROGATE, excerpt
 
 REQUEST_SCHEMA = "pablo-code-review/severity-request/v1"
@@ -153,7 +153,7 @@ def decide(key: str, question: str, agent: str, probabilities: object, floors: F
 
 def rated(record: Record) -> bool:
     """True when the decision model is asked about the record: a severity from BLOCK to NIT, from one of the three reviewers."""
-    return record.severity in SCALE and record.source in SOURCE_RANK
+    return record.severity in SCALE and record.source in PARSERS
 
 
 def clipped(text: str, cap: int) -> tuple[str, bool]:
