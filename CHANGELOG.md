@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2027-01-01
+
+### Added
+
+- `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the style check command takes `check --base REF [--config FILE] [--json]`, prints one `agentic-checks/evidence/v1` document and no other byte under `--json`, prints one human line and the same exit code without it, and T514 pins the clean-tree document and both output modes.
+
+### Changed
+
+- `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_style_check_contract.py`: the evidence contract publishes the three rule classes, the `det.F<n>` id order, the `style.` rule namespace with this document as its one home, the absent severity key and the four fields of a files row, and T512 pins every clause against five mutants.
+- `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_style_check_contract.py`: `## Adapter protocol` publishes the module name `style_adapter_<language>.py`, its one entry point `check_files`, discovery by file name, the standard library only rule and the refusal of any language toolchain shell-out, and T513 pins the section.
+- `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the changed files of the range `base...HEAD` become the `files` rows with the language of the closed suffix table, a null adapter while no module covers the language and the new-side lines the diff touches, and T515 pins the row of a Python change and the absent row of a Markdown change.
+- `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the adapter of a language is discovered by file name and called with the rows of its language and the thresholds, the findings carry the eight keys and the `det.F<n>` ids of the path, line and rule order, and the command exits 1 on a class-A finding and 0 on a class-B one, with T516 pinning the ids and both codes.
+- `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: an unresolvable base, a config file that is not a JSON object, an unknown subcommand, a listed file that is not UTF-8 text and an adapter finding outside the closed keys or the `style.` namespace exit 2 with empty stdout and the offending path on stderr, and T517 pins the refusals.
+- `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the changed range is read through one range diff step, the repository under check becomes the root parameter of a run step the entry point feeds with the working directory, the rule class becomes a closed type carrying its blocking case, the emission and adapter signatures name the declared record shapes, and T521 pins the four structures.
+- `tests/checks/test_check_comment_policy.py`: the two cases that pin the script count of `scripts/check_comment_policy.py` name the seventeenth script the style check adds.
+
+### Removed
+
+- `tests/checks/fragments/step-01.md`: the plan fragment the stopped atelier run committed is removed.
+
 ## 2026-12-31
 
 ### Added
