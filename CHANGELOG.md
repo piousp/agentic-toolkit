@@ -25,6 +25,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `tests/checks/test_check_comment_policy.py`: the two cases that pin the repository script count name the eighteenth script the Python adapter adds.
 - `tests/checks/test_style_check_contract.py`: T515 tests the null-adapter files row with a Java change and T519 expects the Python adapter in its row now that `style_adapter_python.py` exists.
 - `skills/coding/pablo-coding-style/scripts/style_adapter_python.py`, `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_style_adapter_python.py`: the code review fixes count the `else` of a `try` statement in the cognitive score, decode a UTF-8 BOM file, clarify that a lambda body counts into the enclosing function and that the length span ends at the last statement, restate the emission sentence of the checks contract for class-B signals, and T541 and T542 pin the new try else score and the BOM file.
+- `skills/coding/pablo-coding-style/scripts/style_adapter_python.py`, `tests/checks/test_style_adapter_python.py`: the refactor plan replaces the isinstance chain of `_score` with the `_NODE_SCORERS` dispatch table, shares one `_loop_score` and one `_body_score` fold, routes the if else through `_else_score`, reads the last line through `_last_line`, extracts `_threshold_finding` so every adapter function stays within the 50-line limit, and appends five architecture assertions.
 
 ### Removed
 

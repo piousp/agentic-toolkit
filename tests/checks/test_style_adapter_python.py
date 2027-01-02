@@ -1,6 +1,7 @@
 """Cases for the Python adapter of the style check."""
 
 import ast
+import inspect
 import json
 import sys
 
@@ -340,3 +341,103 @@ def test_a_file_saved_with_a_utf8_bom_is_measured_instead_of_skipped(monkeypatch
     assert finding["value"] == 21, finding
     assert finding["threshold"] == 20, finding
     assert finding["detail"], finding
+
+
+def test_the_node_kind_scores_come_from_a_dispatch_table_instead_of_an_isinstance_chain():
+    """checks python adapter: every AST node kind the cognitive scorer handles is dispatched through the module-level _NODE_SCORERS table and _score carries no isinstance check"""
+    module = adapter()
+    table = getattr(module, "_NODE_SCORERS", None)
+    assert table is not None, "the adapter exposes no _NODE_SCORERS dispatch table"
+    kinds = [
+        ast.If,
+        ast.For,
+        ast.AsyncFor,
+        ast.While,
+        ast.IfExp,
+        ast.BoolOp,
+        ast.ExceptHandler,
+        ast.With,
+        ast.AsyncWith,
+        ast.Match,
+        ast.comprehension,
+        ast.FunctionDef,
+        ast.AsyncFunctionDef,
+    ]
+    kinds.append(ast.Try)
+    if hasattr(ast, "TryStar"):
+        kinds.append(ast.TryStar)
+
+    missing = [kind.__name__ for kind in kinds if kind not in table]
+    assert not missing, missing
+    for kind in kinds:
+        scorer = table[kind]
+        assert callable(scorer), kind.__name__
+        signature = inspect.signature(scorer)
+        required = [
+            parameter
+            for parameter in signature.parameters.values()
+            if parameter.default is inspect.Parameter.empty
+            and parameter.kind
+            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        assert len(required) == 2, (kind.__name__, str(signature))
+
+    source = inspect.getsource(module._score)
+    assert "isinstance" not in source, source
+
+    fallback = ast.parse("value = 1").body[0]
+    assert type(fallback) not in table, type(fallback).__name__
+    assert module._score(fallback, 0) == 0
+
+
+def test_the_for_async_for_and_while_scores_share_one_loop_scorer():
+    """checks python adapter: the For, AsyncFor and While scorers share one _loop_score helper that the sources of _for_score and _while_score each call"""
+    module = adapter()
+    shared = getattr(module, "_loop_score", None)
+    assert callable(shared), "the adapter exposes no _loop_score helper"
+    for name in ("_for_score", "_while_score"):
+        source = inspect.getsource(getattr(module, name))
+        assert "_loop_score(" in source, (name, source)
+
+
+def test_the_module_folds_node_scores_through_one_body_score_helper():
+    """checks python adapter: the module source holds a single sum(_score( fold and that fold lies inside _body_score, so every scorer and the child-fold fallback delegates to the helper"""
+    module = adapter()
+    source = ADAPTER.read_text(encoding="utf-8")
+    assert source.count("sum(_score(") == 1, source.count("sum(_score(")
+    helper = inspect.getsource(module._body_score)
+    assert "sum(_score(" in helper, helper
+
+
+def test_the_if_scorer_scores_its_else_clause_through_the_else_score_helper():
+    """checks python adapter: _if_score delegates the else clause of an if statement to the _else_score helper, so an if with an else scores two and an if without one scores one"""
+    module = adapter()
+    source = inspect.getsource(module._if_score)
+    assert "_else_score(" in source, source
+    assert "1 + _body_score(" not in source, source
+    with_else = ast.parse("if ready:\n    act()\nelse:\n    wait()\n").body[0]
+    without_else = ast.parse("if ready:\n    act()\n").body[0]
+    assert module._if_score(with_else, 0) == 2
+    assert module._if_score(without_else, 0) == 1
+
+
+def test_the_last_line_of_a_function_node_is_read_through_one_helper():
+    """checks python adapter: _last_line is the single reader of a function node's end line, reached by _touched and _span, and falls back to the def line when end_lineno is absent"""
+    module = adapter()
+    helper = getattr(module, "_last_line", None)
+    assert callable(helper), "the adapter exposes no _last_line helper"
+    source = ADAPTER.read_text(encoding="utf-8")
+    helper_source = inspect.getsource(helper)
+    assert helper_source.count("end_lineno") >= 1, helper_source
+    assert source.count("end_lineno") == helper_source.count("end_lineno"), (
+        source.count("end_lineno"),
+        helper_source.count("end_lineno"),
+    )
+    for name in ("_touched", "_span"):
+        assert "_last_line(" in inspect.getsource(getattr(module, name)), name
+
+    node = ast.parse("def sample():\n    value = 1\n    return value\n").body[0]
+    assert node.end_lineno == 3, node.end_lineno
+    assert helper(node) == 3
+    node.end_lineno = None
+    assert helper(node) == 1

@@ -41,7 +41,7 @@ Measurements:
 
 import ast
 from pathlib import Path
-from typing import Any, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, TypedDict, Union
+from typing import Any, Callable, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, TypedDict, Union
 
 CYCLOMATIC_THRESHOLD: int = 20
 NESTING_THRESHOLD: int = 4
@@ -142,52 +142,60 @@ def _parse(source: str, path: str) -> Optional[ast.AST]:
         return None
 
 
+def _last_line(node: FunctionNode) -> int:
+    return node.end_lineno if node.end_lineno is not None else node.lineno
+
+
 def _touched(node: FunctionNode, changed: Set[int]) -> bool:
-    last = node.end_lineno if node.end_lineno is not None else node.lineno
-    return any(node.lineno <= line <= last for line in changed)
+    return any(node.lineno <= line <= _last_line(node) for line in changed)
+
+
+def _threshold_finding(
+    rule: str,
+    threshold: int,
+    path: str,
+    node: FunctionNode,
+    value: int,
+    detail: str,
+) -> Optional[Candidate]:
+    if value <= threshold:
+        return None
+    return _candidate(
+        rule, BLOCKING_CLASS, path, node.lineno, value, threshold, detail
+    )
 
 
 def _function_findings(path: str, node: FunctionNode) -> List[Candidate]:
-    findings: List[Candidate] = []
     complexity = _cyclomatic(node)
-    if complexity > CYCLOMATIC_THRESHOLD:
-        findings.append(
-            _candidate(
-                CYCLOMATIC_RULE,
-                BLOCKING_CLASS,
-                path,
-                node.lineno,
-                complexity,
-                CYCLOMATIC_THRESHOLD,
-                f"cyclomatic complexity {complexity} exceeds the threshold {CYCLOMATIC_THRESHOLD}",
-            )
-        )
     depth = _nesting(node)
-    if depth > NESTING_THRESHOLD:
-        findings.append(
-            _candidate(
-                NESTING_RULE,
-                BLOCKING_CLASS,
-                path,
-                node.lineno,
-                depth,
-                NESTING_THRESHOLD,
-                f"nesting depth {depth} exceeds the threshold {NESTING_THRESHOLD}",
-            )
-        )
     span = _span(node)
-    if span > FUNCTION_LENGTH_THRESHOLD:
-        findings.append(
-            _candidate(
-                LENGTH_RULE,
-                BLOCKING_CLASS,
-                path,
-                node.lineno,
-                span,
-                FUNCTION_LENGTH_THRESHOLD,
-                f"the function spans {span} source lines, over the threshold {FUNCTION_LENGTH_THRESHOLD}",
-            )
-        )
+    blocking = [
+        _threshold_finding(
+            CYCLOMATIC_RULE,
+            CYCLOMATIC_THRESHOLD,
+            path,
+            node,
+            complexity,
+            f"cyclomatic complexity {complexity} exceeds the threshold {CYCLOMATIC_THRESHOLD}",
+        ),
+        _threshold_finding(
+            NESTING_RULE,
+            NESTING_THRESHOLD,
+            path,
+            node,
+            depth,
+            f"nesting depth {depth} exceeds the threshold {NESTING_THRESHOLD}",
+        ),
+        _threshold_finding(
+            LENGTH_RULE,
+            FUNCTION_LENGTH_THRESHOLD,
+            path,
+            node,
+            span,
+            f"the function spans {span} source lines, over the threshold {FUNCTION_LENGTH_THRESHOLD}",
+        ),
+    ]
+    findings = [finding for finding in blocking if finding is not None]
     score = _cognitive(node)
     findings.append(
         _candidate(
@@ -224,8 +232,7 @@ def _candidate(
 
 
 def _span(node: FunctionNode) -> int:
-    last = node.end_lineno if node.end_lineno is not None else node.lineno
-    return last - node.lineno + 1
+    return _last_line(node) - node.lineno + 1
 
 
 def _cyclomatic(node: FunctionNode) -> int:
@@ -300,80 +307,118 @@ def _else_if(orelse: Sequence[ast.stmt]) -> bool:
 
 
 def _cognitive(function: FunctionNode) -> int:
-    return sum(_score(child, 0) for child in function.body)
+    return _body_score(function.body, 0)
 
 
-def _score(node: ast.AST, nesting: int, is_else_if: bool = False) -> int:
-    if isinstance(node, FUNCTION_NODES):
-        return 0
-    if isinstance(node, ast.If):
-        return _if_score(node, nesting, is_else_if)
-    if isinstance(node, (ast.For, ast.AsyncFor)):
-        return (
-            1
-            + nesting
-            + _score(node.iter, nesting)
-            + _body_score(node.body, nesting + 1)
-            + _else_score(node.orelse, nesting)
-        )
-    if isinstance(node, ast.While):
-        return (
-            1
-            + nesting
-            + _score(node.test, nesting)
-            + _body_score(node.body, nesting + 1)
-            + _else_score(node.orelse, nesting)
-        )
-    if isinstance(node, ast.IfExp):
-        return (
-            1
-            + nesting
-            + _score(node.test, nesting)
-            + _score(node.body, nesting)
-            + _score(node.orelse, nesting)
-        )
-    if isinstance(node, ast.BoolOp):
-        return 1 + sum(_score(value, nesting) for value in node.values)
-    if isinstance(node, TRY_NODES):
-        return (
-            _body_score(node.body, nesting)
-            + sum(_score(handler, nesting) for handler in node.handlers)
-            + _else_score(node.orelse, nesting)
-            + _body_score(node.finalbody, nesting)
-        )
-    if isinstance(node, ast.ExceptHandler):
-        return 1 + nesting + _body_score(node.body, nesting + 1)
-    if isinstance(node, (ast.With, ast.AsyncWith)):
-        return sum(_score(item, nesting) for item in node.items) + _body_score(
-            node.body, nesting
-        )
-    if isinstance(node, ast.Match):
-        score = 1 + nesting + _score(node.subject, nesting)
-        for case in node.cases:
-            if case.guard is not None:
-                score += _score(case.guard, nesting)
-            score += _body_score(case.body, nesting + 1)
-        return score
-    if isinstance(node, ast.comprehension):
-        score = 1 + _score(node.iter, nesting)
-        score += sum(_score(condition, nesting) for condition in node.ifs)
-        return score
-    return sum(_score(child, nesting) for child in ast.iter_child_nodes(node))
+def _score(node: ast.AST, nesting: int) -> int:
+    return _NODE_SCORERS.get(type(node), _child_score)(node, nesting)
 
 
-def _if_score(node: ast.If, nesting: int, is_else_if: bool) -> int:
+def _if_score(node: ast.If, nesting: int, is_else_if: bool = False) -> int:
     score = 1 if is_else_if else 1 + nesting
     score += _score(node.test, nesting)
     score += _body_score(node.body, nesting + 1)
     orelse = node.orelse
     if _else_if(orelse):
-        score += _score(orelse[0], nesting, True)
-    elif orelse:
-        score += 1 + _body_score(orelse, nesting + 1)
+        score += _if_score(orelse[0], nesting, True)
+    else:
+        score += _else_score(orelse, nesting)
     return score
 
 
-def _body_score(nodes: Sequence[ast.AST], nesting: int) -> int:
+def _loop_score(
+    node: Union[ast.For, ast.AsyncFor, ast.While], nesting: int, header: ast.AST
+) -> int:
+    return (
+        1
+        + nesting
+        + _score(header, nesting)
+        + _body_score(node.body, nesting + 1)
+        + _else_score(node.orelse, nesting)
+    )
+
+
+def _for_score(node: Union[ast.For, ast.AsyncFor], nesting: int) -> int:
+    return _loop_score(node, nesting, node.iter)
+
+
+def _while_score(node: ast.While, nesting: int) -> int:
+    return _loop_score(node, nesting, node.test)
+
+
+def _if_exp_score(node: ast.IfExp, nesting: int) -> int:
+    return (
+        1
+        + nesting
+        + _score(node.test, nesting)
+        + _score(node.body, nesting)
+        + _score(node.orelse, nesting)
+    )
+
+
+def _bool_op_score(node: ast.BoolOp, nesting: int) -> int:
+    return 1 + _body_score(node.values, nesting)
+
+
+def _try_score(node: ast.Try, nesting: int) -> int:
+    return (
+        _body_score(node.body, nesting)
+        + _body_score(node.handlers, nesting)
+        + _else_score(node.orelse, nesting)
+        + _body_score(node.finalbody, nesting)
+    )
+
+
+def _except_handler_score(node: ast.ExceptHandler, nesting: int) -> int:
+    return 1 + nesting + _body_score(node.body, nesting + 1)
+
+
+def _with_score(node: Union[ast.With, ast.AsyncWith], nesting: int) -> int:
+    return _body_score(node.items, nesting) + _body_score(node.body, nesting)
+
+
+def _match_score(node: ast.Match, nesting: int) -> int:
+    score = 1 + nesting + _score(node.subject, nesting)
+    for case in node.cases:
+        if case.guard is not None:
+            score += _score(case.guard, nesting)
+        score += _body_score(case.body, nesting + 1)
+    return score
+
+
+def _comprehension_score(node: ast.comprehension, nesting: int) -> int:
+    score = 1 + _score(node.iter, nesting)
+    score += _body_score(node.ifs, nesting)
+    return score
+
+
+def _skip_score(node: ast.AST, nesting: int) -> int:
+    return 0
+
+
+def _child_score(node: ast.AST, nesting: int) -> int:
+    return _body_score(ast.iter_child_nodes(node), nesting)
+
+
+_NODE_SCORERS: Mapping[type, Callable[[ast.AST, int], int]] = {
+    ast.FunctionDef: _skip_score,
+    ast.AsyncFunctionDef: _skip_score,
+    ast.If: _if_score,
+    ast.For: _for_score,
+    ast.AsyncFor: _for_score,
+    ast.While: _while_score,
+    ast.IfExp: _if_exp_score,
+    ast.BoolOp: _bool_op_score,
+    **{node: _try_score for node in TRY_NODES},
+    ast.ExceptHandler: _except_handler_score,
+    ast.With: _with_score,
+    ast.AsyncWith: _with_score,
+    ast.Match: _match_score,
+    ast.comprehension: _comprehension_score,
+}
+
+
+def _body_score(nodes: Iterable[ast.AST], nesting: int) -> int:
     return sum(_score(child, nesting) for child in nodes)
 
 
