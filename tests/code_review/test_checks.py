@@ -466,18 +466,27 @@ def test_rerunning_checks_replaces_the_records_the_groups_and_the_checks_without
     assert len(keys) == len(set(keys)), str(second)
 
 
+def class_evidence(tmp_path, name, finding):
+    """An evidence document at `tmp_path/name` whose single finding is `finding` under the round's first id."""
+    path = tmp_path / name
+    path.write_text(
+        edited(EVIDENCE, finding_fault(lambda original: {**finding, "id": "det.F1"})), encoding="utf-8"
+    )
+    return path
+
+
 def test_a_class_c_finding_alone_leaves_no_det_record_and_the_round_passes(run, tmp_path):
     """pablo-code-review finalize: a class C finding stays in checks.json and leaves an otherwise quiet round passing"""
     work = quiet_round(run, tmp_path, "det-class-c")
-    path = tmp_path / "evidence-class-c.json"
-    path.write_text(edited(EVIDENCE, finding_fault(lambda finding: {**finding, "class": "C"})), encoding="utf-8")
+    path = class_evidence(tmp_path, "evidence-class-c.json", CLASS_FINDINGS[2])
     checked = code_review(run, "checks", work, "--evidence", path)
     finalized = code_review(run, "finalize", work)
 
     assert (checked.code, finalized.code) == (0, 0), f"{checked} {finalized}"
-    assert record(document(work / "records.json"), "det.F1") is None, str(checked)
+    records = document(work / "records.json")
+    assert [row["key"] for row in records["records"] if row["key"].startswith("det.")] == [], str(checked)
     sealed = document(work / "checks.json")
-    assert sealed["findings"] == [{"check": "style.rules", **document(path)["findings"][0]}], str(checked)
+    assert sealed["findings"] == [{"check": "style.rules", **CLASS_FINDINGS[2], "id": "det.F1"}], str(checked)
     assert [entry for entry in sealed["checks"] if entry["id"] == "style.rules"] == [
         {"id": "style.rules", "status": "ok", "metrics": {"files": 1, "findings": 1}, "evidenceSha256": digest(path)}
     ], str(checked)
@@ -487,11 +496,10 @@ def test_a_class_c_finding_alone_leaves_no_det_record_and_the_round_passes(run, 
 
 def test_a_class_b_finding_alone_passes_until_the_configured_rule_raises_it(run, tmp_path):
     """pablo-code-review finalize: a class B det item passes at MEDIUM and needs work when severity.<rule> raises it to HIGH"""
-    class_b = tmp_path / "evidence-class-b.json"
-    class_b.write_text(edited(EVIDENCE, finding_fault(lambda finding: {**finding, "class": "B"})), encoding="utf-8")
+    class_b = class_evidence(tmp_path, "evidence-class-b.json", CLASS_FINDINGS[1])
     rounds = [
         ("det-class-b", None, "MEDIUM", "PASS"),
-        ("det-class-b-raised", {"severity.style.cyclomatic": "HIGH"}, "HIGH", "NEEDS WORK"),
+        ("det-class-b-raised", {"severity.style.cognitive": "HIGH"}, "HIGH", "NEEDS WORK"),
     ]
     for name, config, severity, verdict in rounds:
         work = quiet_round(run, tmp_path, name, config)
@@ -499,6 +507,7 @@ def test_a_class_b_finding_alone_passes_until_the_configured_rule_raises_it(run,
         finalized = code_review(run, "finalize", work)
 
         assert (checked.code, finalized.code) == (0, 0), f"{name}: {checked} {finalized}"
+        assert record(document(work / "records.json"), "det.F1")["severity"] == severity, f"{name}: {checked}"
         items = document(work / "items.json")
         assert len(items["items"]) == 1, f"{name}: {finalized}"
         assert (items["items"][0]["severity"], items["verdict"]) == (severity, verdict), f"{name}: {finalized}"
