@@ -93,9 +93,9 @@ def command_plan_validate(plan_path: str) -> Tuple[int, Union[ValidationAnswer, 
     validated = validate_plan(loaded.value)
     if isinstance(validated, Failure):
         return error_answer(validated.code, validated.detail)
-    missing = plan_projection_heading_defects(loaded.value)
-    if missing:
-        return error_answer("TICKET_INVALID", "; ".join(missing))
+    refused = plan_projection_heading_defects(loaded.value)
+    if refused is not None:
+        return error_answer(refused.code, refused.detail)
     return 0, {
         "plan": plan_path,
         "steps": len(validated.value.steps),

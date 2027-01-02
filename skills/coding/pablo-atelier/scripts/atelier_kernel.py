@@ -854,9 +854,21 @@ def parse_plan_steps(plan_text: str) -> Union[Pass[Tuple[PlanStep, ...]], Failur
     return Pass(tuple(steps))
 
 
-PLAN_REQUIRED_HEADINGS: Tuple[str, ...] = ("## PLAN", "## TECHNICAL")
+def _plan_named_heading(name: str) -> re.Pattern:
+    """Return the pattern of a named heading of the plan's technical block."""
+    escaped = re.escape(name)
+    return re.compile(
+        r"^(?:\s{0,3}#{1,6}\s+.*\b"
+        + escaped
+        + r"\b|\s*(?:[-*]\s+)?\*\*\s*"
+        + escaped
+        + r"\b[^*]*\*\*)"
+    )
+
 
 PLAN_TECHNICAL_HEADING: str = "## TECHNICAL"
+
+PLAN_REQUIRED_HEADINGS: Tuple[str, ...] = ("## PLAN", PLAN_TECHNICAL_HEADING)
 
 PLAN_CHOSEN_APPROACH_NAME: str = "Chosen approach"
 
@@ -877,9 +889,7 @@ PLAN_TEST_ID = re.compile(r"^T[1-9][0-9]*$")
 
 PLAN_TEST_FIELDS: int = 6
 
-PLAN_CONTRACTS_LINE = re.compile(
-    r"^(?:#{1,6}\s.*\bContracts\b|(?:\s*[-*]\s+)?\*\*Contracts\b)"
-)
+PLAN_CONTRACTS_LINE = _plan_named_heading("Contracts")
 
 
 @dataclass(frozen=True)
@@ -939,18 +949,6 @@ def _check_plan_contracts(plan_text: str, details: List[str]) -> None:
     """Record the absence of the Contracts block of a plan."""
     if not any(PLAN_CONTRACTS_LINE.match(line) for line in plan_text.splitlines()):
         details.append("the plan carries no Contracts block")
-
-
-def _plan_named_heading(name: str) -> re.Pattern:
-    """Return the pattern of a named heading of the plan's technical block."""
-    escaped = re.escape(name)
-    return re.compile(
-        r"^(?:\s{0,3}#{1,6}\s+.*\b"
-        + escaped
-        + r"\b|\s*(?:[-*]\s+)?\*\*\s*"
-        + escaped
-        + r"\b[^*]*\*\*)"
-    )
 
 
 PLAN_CHOSEN_APPROACH_HEADING = _plan_named_heading(PLAN_CHOSEN_APPROACH_NAME)
@@ -1023,8 +1021,8 @@ def plan_decisions(plan_text: str) -> Tuple[str, ...]:
     return tuple(decisions)
 
 
-def plan_projection_heading_defects(plan_text: str) -> Tuple[str, ...]:
-    """Return the defects of the plan's technical block the pull request body projection needs."""
+def plan_projection_heading_defects(plan_text: str) -> Optional[Failure]:
+    """Return the refusal of the plan's technical block the pull request body projection needs, or None."""
     block = _plan_technical_lines(plan_text)
     details: List[str] = []
     for name, pattern in (
@@ -1033,7 +1031,9 @@ def plan_projection_heading_defects(plan_text: str) -> Tuple[str, ...]:
     ):
         if not any(_plan_heading_match(line, pattern) for line in block):
             details.append("the plan carries no " + name + " heading")
-    return tuple(details)
+    if details:
+        return Failure("TICKET_INVALID", "; ".join(details))
+    return None
 
 
 def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:

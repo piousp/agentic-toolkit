@@ -1643,9 +1643,9 @@ def command_init(
     )
     if isinstance(parsed, Failure):
         return refuse(parsed.code, parsed.detail)
-    missing = plan_projection_heading_defects(plan_text.value)
-    if missing:
-        return refuse("TICKET_INVALID", "; ".join(missing))
+    refused = plan_projection_heading_defects(plan_text.value)
+    if refused is not None:
+        return refuse(refused.code, refused.detail)
     manifest = json.loads(request_text.value)
     if "resolvedFindings" in manifest:
         return refuse(

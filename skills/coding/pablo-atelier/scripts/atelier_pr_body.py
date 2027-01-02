@@ -26,6 +26,7 @@ from atelier_kernel import (
     Failure,
     GoalProjection,
     Pass,
+    _goal_fences,
     byte_size,
     declared_checks,
     derive_steps,
@@ -381,27 +382,16 @@ def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[
     return record if _is_record(record) else None
 
 
-def _goal_prose_lines(raw: str) -> Tuple[str, ...]:
-    """Return the goal document lines outside its fenced blocks."""
-    lines: List[str] = []
-    fenced = False
-    for line in raw.splitlines():
-        if line.strip().startswith("```"):
-            fenced = not fenced
-            continue
-        if not fenced:
-            lines.append(line)
-    return tuple(lines)
-
-
 def _goal_sentence_of(document: Mapping[str, Any]) -> Optional[str]:
     """Return the sentence of the `Goal:` line of the sealed goal, or None when it carries none."""
     raw = document.get("goalText")
     if not isinstance(raw, str):
         return None
-    lines = _goal_prose_lines(raw)
+    fenced = _goal_fences(raw)
+    if fenced is None:
+        return None
     for pattern in (GOAL_SENTENCE_LINE, GOAL_HEADING_SENTENCE_LINE):
-        for line in lines:
+        for line in fenced[1].splitlines():
             matched = pattern.match(line.strip())
             if matched is not None:
                 return matched.group(1)

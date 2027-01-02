@@ -2751,3 +2751,40 @@ def test_the_body_pr_body_writes_is_the_file_the_open_pr_guard_reads_and_the_pul
         "pr create --draft --head run-b --base main --title the change of repo-b --body-file "
         + os.path.abspath(os.path.join(ctx["run"], "pr-body-b.md"))
     ], "T53: the tool was called " + repr(creates)
+
+
+def test_the_goal_prose_scan_reads_the_kernel_fence_reader():
+    """atelier pr body T2: atelier_pr_body carries no fence predicate of its own and _goal_sentence_of reads the prose through atelier_kernel._goal_fences"""
+    source = (SCRIPTS / "atelier_pr_body.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    predicates = sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "startswith"
+        and [argument.value for argument in node.args if isinstance(argument, ast.Constant)]
+        == ["```"]
+    )
+    assert predicates == [], (
+        "T2: atelier_pr_body spells a fence predicate of its own at lines " + repr(predicates)
+    )
+    imported = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "atelier_kernel"
+        and any(alias.name == "_goal_fences" for alias in node.names)
+    ]
+    assert imported, "T2: atelier_pr_body does not import _goal_fences from atelier_kernel"
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    sentence_of = functions.get("_goal_sentence_of")
+    assert sentence_of is not None, "T2: atelier_pr_body carries no _goal_sentence_of"
+    readers = [
+        node.lineno
+        for node in ast.walk(sentence_of)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_goal_fences"
+    ]
+    assert readers, "T2: _goal_sentence_of does not call _goal_fences"
