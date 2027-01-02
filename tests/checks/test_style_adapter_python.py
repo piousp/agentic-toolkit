@@ -281,8 +281,62 @@ def test_the_checks_contract_publishes_the_four_python_rules():
     rows = (
         "| `style.cyclomatic` | `A` | cyclomatic complexity over 20 |",
         "| `style.nesting` | `A` | control structure nesting over 4 |",
-        "| `style.function-length` | `A` | more than 50 source lines, blank and comment lines included |",
+        "| `style.function-length` | `A` | more than 50 source lines from the `def` line to its last statement, blank and comment lines included |",
         "| `style.cognitive` | `B` | none; recorded as a signal with a null threshold |",
     )
     for row in rows:
         assert row in text, "T540: checks.md does not carry " + row
+
+
+def test_the_else_clause_of_a_try_statement_counts_one_cognitive_point(monkeypatch, tmp_path):
+    """checks python adapter T541: a changed function whose only else clause is the else of a try statement scores 2 for the except handler and the else"""
+    source = (
+        "def guarded(value):\n"
+        "    try:\n"
+        "        value = 1\n"
+        "    except ValueError:\n"
+        "        value = 2\n"
+        "    else:\n"
+        "        value = 3\n"
+    )
+
+    findings = measure(monkeypatch, tmp_path, source)
+
+    cognitive = of_rule(findings, "style.cognitive")
+    assert len(cognitive) == 1, findings
+    finding = cognitive[0]
+    assert set(finding) == set(CANDIDATE_KEYS), finding
+    assert finding["rule"] == "style.cognitive", finding
+    assert finding["class"] == "B", finding
+    assert finding["path"] == "sample.py", finding
+    assert finding["line"] == 1, finding
+    assert finding["value"] == 2, finding
+    assert finding["threshold"] is None, finding
+    assert finding["detail"], finding
+
+
+def test_a_file_saved_with_a_utf8_bom_is_measured_instead_of_skipped(monkeypatch, tmp_path):
+    """checks python adapter T542: a changed file saved with a leading UTF-8 BOM emits one class-A cyclomatic finding with value 21 and threshold 20"""
+    source = branch_source(20)
+    (tmp_path / "sample.py").write_bytes(b"\xef\xbb\xbf" + source.encode("utf-8"))
+    monkeypatch.chdir(tmp_path)
+    row = {
+        "path": "sample.py",
+        "language": "python",
+        "adapter": ADAPTER.name,
+        "changedLines": list(range(1, len(source.splitlines()) + 1)),
+    }
+
+    findings = adapter().check_files([row], {})
+
+    cyclomatic = of_rule(findings, "style.cyclomatic")
+    assert len(cyclomatic) == 1, findings
+    finding = cyclomatic[0]
+    assert set(finding) == set(CANDIDATE_KEYS), finding
+    assert finding["rule"] == "style.cyclomatic", finding
+    assert finding["class"] == "A", finding
+    assert finding["path"] == "sample.py", finding
+    assert finding["line"] == 1, finding
+    assert finding["value"] == 21, finding
+    assert finding["threshold"] == 20, finding
+    assert finding["detail"], finding

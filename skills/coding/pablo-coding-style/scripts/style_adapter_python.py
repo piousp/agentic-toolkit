@@ -20,7 +20,7 @@ Measurements:
   `try`, `with`, `async with` and `match` statements, with an `elif` chain at
   the depth of its first `if`. A depth over 4 is a `style.nesting` finding of
   class `A`.
-- Function length is the span from the `def` line to the last line of the
+- Function length is the span from the `def` line to the last statement of the
   function in source lines, blank and comment lines included. A span over 50
   is a `style.function-length` finding of class `A`.
 - Cognitive complexity adds one per `if`, `else if`, `else`, loop, `except`,
@@ -28,8 +28,10 @@ Measurements:
   nesting level for the structures that nest. Every changed function emits one
   `style.cognitive` finding of class `B` with a null threshold, whatever its
   score.
-- A nested function is measured as its own function and its body adds nothing
-  to the metrics of the function that encloses it.
+- A nested `def` or `async def` is measured as its own function and its body
+  adds nothing to the metrics of the function that encloses it; a `lambda` is
+  an expression of the enclosing function and its body counts into the metrics
+  of that function.
 - The three thresholds are the module constants 20, 4 and 50; the `thresholds`
   argument of the config file is accepted and not read until the config file
   binds these names.
@@ -128,7 +130,7 @@ def _file_findings(row: FileRow) -> List[Candidate]:
 
 def _read(path: str) -> Optional[str]:
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -336,7 +338,7 @@ def _score(node: ast.AST, nesting: int, is_else_if: bool = False) -> int:
         return (
             _body_score(node.body, nesting)
             + sum(_score(handler, nesting) for handler in node.handlers)
-            + _body_score(node.orelse, nesting)
+            + _else_score(node.orelse, nesting)
             + _body_score(node.finalbody, nesting)
         )
     if isinstance(node, ast.ExceptHandler):
