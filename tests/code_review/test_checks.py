@@ -365,3 +365,55 @@ def test_the_severity_of_a_det_item_and_the_verdict_follow_the_configured_rule(r
         items = document(work / "items.json")
         assert len(items["items"]) == 1, f"{name}: {finalized}"
         assert (items["items"][0]["severity"], items["verdict"]) == (severity, verdict), f"{name}: {finalized}"
+
+
+def tool_document(path, tool, identifier, detail):
+    """An evidence document at `path` whose single class A finding is `identifier` of the check `tool` with `detail`."""
+    path.write_text(
+        edited(
+            EVIDENCE,
+            document_fault(
+                lambda doc: {
+                    **doc,
+                    "tool": tool,
+                    "findings": [{**doc["findings"][0], "id": identifier, "detail": detail}],
+                }
+            ),
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_declared_check_order_governs_the_checks_entries_and_the_finding_ids(run, tmp_path):
+    """pablo-code-review checks: the declared check order is the one home of the checks entries and the round-global finding ids"""
+    work = collected(run, tmp_path, "checks-declared-order")
+    mutation = tool_document(tmp_path / "mutation.json", "mutation.diff", "det.F1", "the changed line survives")
+    coverage = tool_document(tmp_path / "coverage.json", "coverage.patch", "det.F2", "charge is never called")
+    result = code_review(run, "checks", work, "--evidence", mutation, "--evidence", coverage)
+
+    assert result.code == 0, str(result)
+    assert output(result) == "code-review: checks ok; checks: 3; findings: 2; records: 2", str(result)
+    sealed = document(work / "checks.json")
+    assert sealed["checks"] == [
+        {
+            "id": "coverage.patch",
+            "status": "failed",
+            "metrics": {"files": 1, "findings": 1},
+            "evidenceSha256": digest(coverage),
+        },
+        {"id": "duplication.changed", "status": "skipped", "metrics": {}, "evidenceSha256": None},
+        {
+            "id": "mutation.diff",
+            "status": "failed",
+            "metrics": {"files": 1, "findings": 1},
+            "evidenceSha256": digest(mutation),
+        },
+    ], str(result)
+    assert [(row["id"], row["check"]) for row in sealed["findings"]] == [
+        ("det.F1", "coverage.patch"),
+        ("det.F2", "mutation.diff"),
+    ], str(result)
+    records = document(work / "records.json")
+    assert record(records, "det.F1")["title"] == "style.cyclomatic: charge is never called", str(result)
+    assert record(records, "det.F2")["title"] == "style.cyclomatic: the changed line survives", str(result)

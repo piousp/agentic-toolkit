@@ -1015,6 +1015,27 @@ def with_check(entries: list[dict[str, object]], entry: dict[str, object]) -> li
     return [entry if existing["id"] == entry["id"] else existing for existing in entries]
 
 
+def document_order(tools: tuple[str, ...]) -> tuple[int, ...]:
+    """The evidence documents in check order: the declared ids in CHECK_IDS order, each in flag order, then the undeclared ones in flag order."""
+    declared = [index for identifier in CHECK_IDS for index, tool in enumerate(tools) if tool == identifier]
+    return tuple(declared + [index for index, tool in enumerate(tools) if tool not in CHECK_IDS])
+
+
+def numbered_documents(documents: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+    """The evidence documents in check order, their findings numbered round-globally as det.F1..det.Fn in document then finding order."""
+    order = document_order(tuple(document.doc["tool"] for document in documents))
+    numbered: list[Evidence] = []
+    taken = 0
+    for index in order:
+        document = documents[index]
+        findings = []
+        for finding in document.doc["findings"]:
+            taken += 1
+            findings.append({**finding, "id": f"det.F{taken}"})
+        numbered.append(Evidence(document.label, {**document.doc, "findings": findings}, document.sha256))
+    return tuple(numbered)
+
+
 def finding_rows(documents: tuple[Evidence, ...]) -> list[dict[str, object]]:
     """One checks.json finding row per finding of every evidence document, in document then finding order."""
     return [
@@ -1070,6 +1091,7 @@ def checks(args: argparse.Namespace) -> int:
     documents, problems = read_evidence(args.evidence)
     if problems:
         raise refuse(problems, 1)
+    documents = numbered_documents(documents)
     sealed = checks_document(documents)
     collected = read_object(work / "records.json", ("records",))
     fresh = tuple(record for document in documents for record in det_records(document.doc, config))
