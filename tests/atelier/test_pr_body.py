@@ -545,6 +545,42 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     )
 
 
+def test_a_single_check_over_the_checks_budget_is_stream_cut_instead_of_elided(run, tmp_path):
+    """atelier pr body T334: a single check over the checks budget is stream cut instead of elided"""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier", "tests/fixtures/pablo-atelier/pr-body"],
+        "forbiddenPaths": [],
+        "check": {
+            "argv": ["python3", "-m", "pytest", "tests/" + "a" * 1200, "-q"],
+            "cwd": ".",
+            "timeoutMs": 420000,
+        },
+        "successCriteria": [
+            {
+                "id": "SC-1",
+                "observation": "the check stays inside the checks budget",
+            }
+        ],
+    }
+    document = ledger_of_steps(("seal the plan in a staging path", "SC-1", "plan-staging"))
+    document["goalText"] = (
+        "# Goal\n\nGoal: the check stays inside its budget\n\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+    resealed(document)
+    text = body_of(open_run(document, str(tmp_path / "long-check")), "T334")
+    checks = section_of(text, "Checks")
+    assert len(checks.encode("utf-8")) <= pr_body.SECTION_BUDGETS["checks"], (
+        "T334: the checks section is " + str(len(checks.encode("utf-8"))) + " bytes"
+    )
+    assert "python3 -m pytest tests/" in checks and "advanced" in checks, (
+        "T334: the checks section lost the command or the outcome: " + repr(checks)
+    )
+    assert "item(s) elided" not in checks, (
+        "T334: the checks section elided its sole item: " + repr(checks)
+    )
+
+
 def test_a_long_list_declares_what_it_elides(run, tmp_path):
     """atelier pr body T66: a long list declares what it elides"""
     document = ledger_of_steps(
@@ -2454,6 +2490,24 @@ def test_a_plan_without_decisions_and_without_the_chosen_approach_still_renders(
     )
 
 
+def test_a_bold_wrapped_decision_renders_its_literal_sentence_without_asterisks(run, tmp_path):
+    """atelier pr body T336: a bold wrapped decision renders its literal sentence without asterisks"""
+    document = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        approach="the plan seals one step at a time",
+        decisions=("**keep the closed step grammar**",),
+    )
+    text = body_of(open_run(document, str(tmp_path / "bold-decision")), "T336")
+    decisions = section_of(text, "Decisions taken")
+    assert [line for line in decisions.split("\n") if line.strip()] == [
+        "## Decisions taken",
+        "- keep the closed step grammar",
+    ], "T336: the decisions section is " + repr(decisions)
+    assert "**" not in decisions and "\\*" not in decisions, (
+        "T336: the decisions section carries an escaped asterisk: " + repr(decisions)
+    )
+
+
 def test_a_forbidden_shape_in_the_goal_or_the_plan_sentences_is_refused_never_cut(run, tmp_path):
     """atelier pr body T332: a forbidden shape in the goal or plan sentences is refused with TOOL_REFUSED"""
     cases = (
@@ -2570,6 +2624,46 @@ def test_the_checks_row_names_the_effective_check_of_each_repository_and_the_ver
             assert hidden not in checks, (
                 "T333: the checks of " + name + " carry " + repr(hidden)
             )
+
+
+def test_the_checks_row_names_the_final_check_of_the_repository_over_its_step_check(run, tmp_path):
+    """atelier pr body T335: the checks row names the final check of the repository instead of its step check"""
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier", "tests/fixtures/pablo-atelier/pr-body"],
+        "forbiddenPaths": [],
+        "check": {
+            "argv": ["python3", "-m", "pytest", "tests/unit", "-q"],
+            "cwd": ".",
+            "timeoutMs": 420000,
+        },
+        "finalCheck": {
+            "argv": ["python3", "-m", "pytest", "tests", "-q"],
+            "cwd": ".",
+            "timeoutMs": 420000,
+        },
+        "successCriteria": [
+            {
+                "id": "SC-1",
+                "observation": "the checks row names the final check",
+            }
+        ],
+    }
+    document = ledger_of_steps(("seal the plan in a staging path", "SC-1", "plan-staging"))
+    document["goalText"] = (
+        "# Goal\n\nGoal: the checks row names the final check\n\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+    resealed(document)
+    built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "final-check"))))
+    assert isinstance(built, pr_body.Pass), "T335: the ledger was refused: " + repr(built)
+    checks = section_of(built.value.text, "Checks")
+    assert [line for line in checks.split("\n") if line.strip()] == [
+        "## Checks",
+        "- python3 -m pytest tests -q \u2014 advanced",
+    ], "T335: the checks section is " + repr(checks)
+    assert "tests/unit" not in checks, (
+        "T335: the checks section names the step check: " + repr(checks)
+    )
 
 
 def test_pr_body_refuses_while_one_repository_of_its_open_pr_operations_carries_no_executed_push(

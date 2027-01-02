@@ -1442,6 +1442,14 @@ def contract_plan(contracts=True, steps=1):
         "",
         "## TECHNICAL",
         "",
+        "### Chosen approach",
+        "",
+        "The plan validates one step at a time.",
+        "",
+        "### Decisions",
+        "",
+        "- D1: the plan keeps its step and test lines closed.",
+        "",
     ]
     if contracts:
         parts.extend(("## Contracts (signatures only, no bodies)", ""))
@@ -1489,6 +1497,59 @@ def test_plan_validate_exits_one_naming_the_defect_over_a_plan_that_misses_the_c
     assert "Contracts" in error.get("detail", ""), (
         "T383: the refusal detail is " + repr(error.get("detail"))
     )
+
+
+def test_plan_validate_refuses_a_plan_that_lacks_the_chosen_approach_or_decisions_heading(
+    run, tmp_path
+):
+    """atelier goal T535: `G plan-validate` exits 1 with TICKET_INVALID naming the missing Chosen approach or Decisions heading"""
+    cases = (
+        (
+            "missing-chosen-approach",
+            contract_plan().replace("### Chosen approach\n", ""),
+            ("Chosen approach",),
+        ),
+        (
+            "missing-decisions",
+            contract_plan().replace("### Decisions\n", ""),
+            ("Decisions",),
+        ),
+        (
+            "missing-both",
+            contract_plan()
+            .replace("### Chosen approach\n", "")
+            .replace("### Decisions\n", ""),
+            ("Chosen approach", "Decisions"),
+        ),
+    )
+    for label, text, headings in cases:
+        plan_path = tmp_path / (label + ".md")
+        plan_path.write_text(text, encoding="utf-8")
+        result = run(
+            [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+            cwd=str(tmp_path),
+            env=GOAL_ENVIRONMENT,
+        )
+        assert result.code == 1, (
+            "T535: the " + label + " plan exited " + str(result.code) + ": " + str(result)
+        )
+        document = json.loads(result.out)
+        assert set(document) == {"error"}, (
+            "T535: the refusal of " + label + " carries the keys " + repr(sorted(document))
+        )
+        error = document["error"]
+        assert error.get("code") == "TICKET_INVALID", (
+            "T535: the refusal code of " + label + " is " + repr(error.get("code"))
+        )
+        detail = error.get("detail", "")
+        for heading in headings:
+            assert heading in detail, (
+                "T535: the refusal of " + label + " does not name " + heading + ": " + repr(detail)
+            )
+        for other in set(("Chosen approach", "Decisions")) - set(headings):
+            assert other not in detail, (
+                "T535: the refusal of " + label + " names " + other + ": " + repr(detail)
+            )
 
 
 def two_test_line_plan(agent_slot):

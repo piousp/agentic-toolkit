@@ -22,6 +22,7 @@ from atelier_kernel import (  # noqa: E402
     Pass,
     build_planner_dispatch,
     parse_goal,
+    plan_projection_heading_defects,
     validate_plan,
 )
 
@@ -92,6 +93,9 @@ def command_plan_validate(plan_path: str) -> Tuple[int, Union[ValidationAnswer, 
     validated = validate_plan(loaded.value)
     if isinstance(validated, Failure):
         return error_answer(validated.code, validated.detail)
+    missing = plan_projection_heading_defects(loaded.value)
+    if missing:
+        return error_answer("TICKET_INVALID", "; ".join(missing))
     return 0, {
         "plan": plan_path,
         "steps": len(validated.value.steps),

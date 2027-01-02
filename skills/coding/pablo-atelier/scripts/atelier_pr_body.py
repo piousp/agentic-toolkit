@@ -29,7 +29,7 @@ from atelier_kernel import (
     byte_size,
     declared_checks,
     derive_steps,
-    goal_check,
+    goal_final_check,
     one_declared_repository,
     parse_goal,
     plan_chosen_approach,
@@ -262,14 +262,26 @@ def _assemble_section(
 def cut_section(section: Section, budget: int) -> str:
     """Return a section inside its budget, keeping whole initial items and the final item.
 
-    An elided section keeps the count of rows it had, so the cut says how many the
-    projection carried, and its title is cut with the same mark when the title
-    alone passes the budget.
+    A section of one item that passes the budget is cut as a stream, an elided section
+    keeps the count of rows it had, and its title is cut with the same mark when the
+    title alone passes the budget.
     """
     complete = render_section(section)
     if byte_size(complete) <= budget:
         return complete
     total = len(section.items)
+    if total == 1:
+        separator = "\n\n"
+        available = budget - 1
+        title_room = available - byte_size(separator)
+        title = (
+            section.title
+            if byte_size(section.title) <= title_room
+            else cut_stream(section.title, title_room)
+        )
+        item_room = available - byte_size(title) - byte_size(separator)
+        item = cut_stream(section.items[0], item_room) if item_room > 0 else ""
+        return title + separator + item
     room = budget - byte_size(
         "\n\n" + "\n".join((ELIDED_ROWS.format(count=total), "items=" + str(total)))
     )
@@ -437,7 +449,7 @@ def _check_section(
     document: Mapping[str, Any], goal: Optional[GoalProjection], repository: str
 ) -> Section:
     """Return the checks section: the effective check of the repository and the verify outcome."""
-    check = goal_check(goal, repository) if goal is not None else None
+    check = goal_final_check(goal, repository) if goal is not None else None
     verify = _effective_receipt(document, "verify")
     outcome = _text(verify.get("outcome")) if verify is not None else "none"
     if isinstance(check, Failure) or check is None:

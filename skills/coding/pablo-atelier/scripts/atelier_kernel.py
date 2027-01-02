@@ -869,8 +869,8 @@ PLAN_BLOCK_HEADING = re.compile(r"^\s{0,3}#{1,2}\s+\S")
 PLAN_BOLD_HEADING = re.compile(r"^\s*(?:[-*]\s+)?\*\*(?!D[0-9])[^*]+\*\*")
 
 PLAN_DECISION_LINE = re.compile(
-    r"^\s*(?:[-*]\s+|[0-9]+[.)]\s+)?(?:\*\*)?D(?P<number>[0-9]+)(?:\*\*)?"
-    r"\s*[:.\u2014]\s*(?:\*\*)?\s*(?P<decision>.+?)\s*$"
+    r"^\s*(?:[-*]\s+)?(?:[0-9]+[.)]\s+)?(?:\*\*)?D(?P<number>[0-9]+)(?:\*\*)?"
+    r"\s*[:.\u2014]\s*(?:\*\*(?P<bold>.+?)\*\*|(?P<decision>.+?))\s*$"
 )
 
 PLAN_TEST_ID = re.compile(r"^T[1-9][0-9]*$")
@@ -1019,7 +1019,7 @@ def plan_decisions(plan_text: str) -> Tuple[str, ...]:
     for line in lines:
         matched = PLAN_DECISION_LINE.match(line)
         if matched is not None:
-            decisions.append(matched.group("decision"))
+            decisions.append(matched.group("bold") or matched.group("decision"))
     return tuple(decisions)
 
 
