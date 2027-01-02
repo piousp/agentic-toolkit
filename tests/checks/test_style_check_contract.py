@@ -43,22 +43,6 @@ BRANCH_TREE = {
     "pkg/keep.py": "def keep():\n    return 1\n\n\ndef extra():\n    return 3\n",
     "notes/today.md": "# Notes\n",
 }
-FILE_ROWS = (
-    {
-        "path": "pkg/added.py",
-        "language": "python",
-        "adapter": None,
-        "changedLines": [1, 2],
-    },
-    {
-        "path": "pkg/keep.py",
-        "language": "python",
-        "adapter": None,
-        "changedLines": [3, 4, 5, 6],
-    },
-)
-
-
 FINDING_CANDIDATES = (
     {
         "rule": "style.imports",
@@ -263,19 +247,39 @@ def test_the_check_prints_one_evidence_document_and_one_human_line_in_a_clean_tr
 
 def test_the_files_rows_carry_the_language_a_null_adapter_and_the_changed_lines(run, tmp_path):
     """checks contract T515: the files rows carry the language of the closed suffix table, a null adapter and the new-side changed lines of the range"""
-    repo = git_repo(tmp_path / "repo", BASE_TREE)
+    base_tree = {"pkg/keep.java": "class Keep {\n}\n"}
+    branch_tree = {
+        "pkg/added.java": "class Added {\n}\n",
+        "pkg/keep.java": "class Keep {\n}\n\n\nclass Extra {\n}\n",
+        "notes/today.md": "# Notes\n",
+    }
+    file_rows = (
+        {
+            "path": "pkg/added.java",
+            "language": "java",
+            "adapter": None,
+            "changedLines": [1, 2],
+        },
+        {
+            "path": "pkg/keep.java",
+            "language": "java",
+            "adapter": None,
+            "changedLines": [3, 4, 5, 6],
+        },
+    )
+    repo = git_repo(tmp_path / "repo", base_tree)
     base = git_head(repo)
-    write_files(repo, BRANCH_TREE)
+    write_files(repo, branch_tree)
     git_commit(repo, "the branch commit")
 
     result = run([sys.executable, str(STYLE_CHECK), "check", "--base", base, "--json"], cwd=repo)
 
     assert result.code == 0, str(result)
     document = json.loads(result.out)
-    assert document["files"] == list(FILE_ROWS), str(result)
+    assert document["files"] == list(file_rows), str(result)
     assert [row["path"] for row in document["files"]] == [
-        "pkg/added.py",
-        "pkg/keep.py",
+        "pkg/added.java",
+        "pkg/keep.java",
     ], str(result)
     assert "notes/today.md" not in [row["path"] for row in document["files"]], str(result)
     assert document["findings"] == [], str(result)
@@ -453,7 +457,7 @@ def test_a_non_utf8_byte_in_a_removed_diff_line_exits_zero(run, tmp_path):
         {
             "path": "pkg/legacy.py",
             "language": "python",
-            "adapter": None,
+            "adapter": "style_adapter_python.py",
             "changedLines": [2],
         }
     ], str(result)

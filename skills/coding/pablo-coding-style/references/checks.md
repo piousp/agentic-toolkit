@@ -34,9 +34,9 @@ The `id` of a finding is `det.F<n>` with `n` starting at 1, assigned by the writ
 emission order: the POSIX path of the file, then the line, then the rule, ties keeping the order the
 adapters returned.
 
-An adapter emits a finding only for a measurement that crosses its threshold, so a class-A finding
-is a crossed threshold and the command exits 1, while a class-B or class-C finding alone leaves the
-exit code at 0.
+An adapter emits a class-A finding only for a measurement that crosses its threshold, so a class-A
+finding is a crossed threshold and the command exits 1, while a class-B or class-C finding is a
+signal of its rule and leaves the exit code at 0.
 
 Every rule name this skill publishes is `style.<name>`, and this document is their one home: the
 ticket that ships a rule publishes its name, its class and its limit here.
@@ -55,3 +55,16 @@ invocation names none. It returns the findings of its language, each one of the 
 
 An adapter imports the Python standard library only and shells out to no language toolchain: it
 reads the files it is given and measures them in Python.
+
+## Rules
+
+The rules this skill publishes, their class and their limit. A class-A finding crosses its
+threshold and blocks the check; a class-B finding is a signal with a null threshold and never
+blocks.
+
+| Rule | Class | Limit |
+|---|---|---|
+| `style.cyclomatic` | `A` | cyclomatic complexity over 20 |
+| `style.nesting` | `A` | control structure nesting over 4 |
+| `style.function-length` | `A` | more than 50 source lines from the `def` line to its last statement, blank and comment lines included |
+| `style.cognitive` | `B` | none; recorded as a signal with a null threshold |
