@@ -417,3 +417,88 @@ def test_the_declared_check_order_governs_the_checks_entries_and_the_finding_ids
     records = document(work / "records.json")
     assert record(records, "det.F1")["title"] == "style.cyclomatic: charge is never called", str(result)
     assert record(records, "det.F2")["title"] == "style.cyclomatic: the changed line survives", str(result)
+
+
+def group_keys(work):
+    """The group name and the member keys of every candidate group of a round."""
+    return [
+        (group["group"], [member["key"] for member in group["members"]])
+        for group in document(work / "groups.json")["groups"]
+    ]
+
+
+def test_checks_recomputes_the_groups_so_a_det_record_groups_with_a_reviewer_record(run, tmp_path):
+    """pablo-code-review checks: a det record on a line a reviewer record cites joins that reviewer record's candidate group"""
+    work = collected(run, tmp_path, "checks-groups")
+    result = code_review(run, "checks", work, "--evidence", new_util_evidence(tmp_path))
+
+    assert result.code == 0, str(result)
+    assert group_keys(work) == [("g1", ["tr.F2", "det.F1"]), ("g2", ["qa.F2", "cr.F2"])], str(result)
+
+
+def new_util_evidence(tmp_path, name="evidence-new-util.json"):
+    """An evidence document whose single class A finding cites the changed line src/new-util.ts:2."""
+    path = tmp_path / name
+    path.write_text(
+        edited(EVIDENCE, finding_fault(lambda finding: {**finding, "path": "src/new-util.ts", "line": 2})),
+        encoding="utf-8",
+    )
+    return path
+
+
+def written_bytes(work, names):
+    """The bytes of the named files of a round."""
+    return {name: (work / name).read_bytes() for name in names}
+
+
+def test_rerunning_checks_replaces_the_records_the_groups_and_the_checks_without_duplicating_a_det_record(run, tmp_path):
+    """pablo-code-review checks: a second checks run rewrites records.json, groups.json and checks.json byte for byte with one record per key"""
+    work = collected(run, tmp_path, "checks-rerun")
+    path = new_util_evidence(tmp_path)
+    first = code_review(run, "checks", work, "--evidence", path)
+    before = written_bytes(work, ("records.json", "groups.json", "checks.json"))
+    second = code_review(run, "checks", work, "--evidence", path)
+
+    assert (first.code, second.code) == (0, 0), f"{first} {second}"
+    assert written_bytes(work, ("records.json", "groups.json", "checks.json")) == before, str(second)
+    keys = [row["key"] for row in document(work / "records.json")["records"]]
+    assert [key for key in keys if key.startswith("det.")] == ["det.F1"], str(second)
+    assert len(keys) == len(set(keys)), str(second)
+
+
+def test_a_class_c_finding_alone_leaves_no_det_record_and_the_round_passes(run, tmp_path):
+    """pablo-code-review finalize: a class C finding stays in checks.json and leaves an otherwise quiet round passing"""
+    work = quiet_round(run, tmp_path, "det-class-c")
+    path = tmp_path / "evidence-class-c.json"
+    path.write_text(edited(EVIDENCE, finding_fault(lambda finding: {**finding, "class": "C"})), encoding="utf-8")
+    checked = code_review(run, "checks", work, "--evidence", path)
+    finalized = code_review(run, "finalize", work)
+
+    assert (checked.code, finalized.code) == (0, 0), f"{checked} {finalized}"
+    assert record(document(work / "records.json"), "det.F1") is None, str(checked)
+    sealed = document(work / "checks.json")
+    assert sealed["findings"] == [{"check": "style.rules", **document(path)["findings"][0]}], str(checked)
+    assert [entry for entry in sealed["checks"] if entry["id"] == "style.rules"] == [
+        {"id": "style.rules", "status": "ok", "metrics": {"files": 1, "findings": 1}, "evidenceSha256": digest(path)}
+    ], str(checked)
+    items = document(work / "items.json")
+    assert (items["items"], items["verdict"]) == ([], "PASS"), str(finalized)
+
+
+def test_a_class_b_finding_alone_passes_until_the_configured_rule_raises_it(run, tmp_path):
+    """pablo-code-review finalize: a class B det item passes at MEDIUM and needs work when severity.<rule> raises it to HIGH"""
+    class_b = tmp_path / "evidence-class-b.json"
+    class_b.write_text(edited(EVIDENCE, finding_fault(lambda finding: {**finding, "class": "B"})), encoding="utf-8")
+    rounds = [
+        ("det-class-b", None, "MEDIUM", "PASS"),
+        ("det-class-b-raised", {"severity.style.cyclomatic": "HIGH"}, "HIGH", "NEEDS WORK"),
+    ]
+    for name, config, severity, verdict in rounds:
+        work = quiet_round(run, tmp_path, name, config)
+        checked = code_review(run, "checks", work, "--evidence", class_b)
+        finalized = code_review(run, "finalize", work)
+
+        assert (checked.code, finalized.code) == (0, 0), f"{name}: {checked} {finalized}"
+        items = document(work / "items.json")
+        assert len(items["items"]) == 1, f"{name}: {finalized}"
+        assert (items["items"][0]["severity"], items["verdict"]) == (severity, verdict), f"{name}: {finalized}"

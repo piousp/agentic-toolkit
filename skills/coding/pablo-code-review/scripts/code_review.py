@@ -1096,9 +1096,12 @@ def checks(args: argparse.Namespace) -> int:
     collected = read_object(work / "records.json", ("records",))
     fresh = tuple(record for document in documents for record in det_records(document.doc, config))
     kept = (review_model.record_of(row) for row in collected["records"] if not row["key"].startswith("det."))
-    collected["records"] = [asdict(row) for row in review_model.ordered(tuple(kept) + fresh)]
+    merged = review_model.ordered(tuple(kept) + fresh)
+    groups = review_model.candidate_groups(merged)
+    collected["records"] = [asdict(row) for row in merged]
     write_json(work / "checks.json", sealed)
     write_json(work / "records.json", collected)
+    write_json(work / "groups.json", {"schema": "pablo-code-review/groups/v1", "groups": [asdict(group) for group in groups]})
     print(
         f"{PREFIX}checks ok; checks: {len(sealed['checks'])}; "
         f"findings: {len(sealed['findings'])}; records: {len(fresh)}"
