@@ -1,5 +1,6 @@
 """Cases for `checks` of skills/coding/pablo-code-review/scripts/code_review.py."""
 
+import json
 import shutil
 
 import pytest
@@ -17,6 +18,20 @@ pytestmark = pytest.mark.in_process
 PIPELINE = FIXTURES / "pipeline" / "acme-widget-pr12-r1.work"
 CHECKS_SCHEMA = "pablo-code-review/checks/v1"
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
+CONFIG_DEFAULTS = {
+    "coverage.min": 80,
+    "complexity.cyclomatic": 20,
+    "complexity.depth": 4,
+    "complexity.length": 50,
+    "duplication.max": 5,
+    "mutation.high": 80,
+    "mutation.low": 60,
+    "mutation.break": None,
+    "mutation.timeoutFactor": 1.5,
+    "mutation.timeoutMs": 5000,
+    "mutation.budgetMs": 60000,
+    "mutation.overheadMs": 0,
+}
 
 
 def collected(run, tmp_path, name):
@@ -31,6 +46,18 @@ def collected(run, tmp_path, name):
     result = code_review(run, "collect", work)
     assert result.code == 0, str(result)
     return work
+
+
+def with_config(run, tmp_path, name, config):
+    """A collected round whose tree holds a `checks.config.json` of `config`, and the tree."""
+    work = collected(run, tmp_path, name)
+    tree = tmp_path / f"{name}-tree"
+    tree.mkdir(parents=True, exist_ok=True)
+    manifest = document(work / "manifest.json")
+    manifest["repo"] = str(tree)
+    (work / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (tree / "checks.config.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return work, tree
 
 
 def test_checks_writes_checks_json_with_the_published_schema(run, tmp_path):
@@ -48,3 +75,26 @@ def test_checks_writes_checks_json_with_the_published_schema(run, tmp_path):
         ],
         "findings": [],
     }, str(result)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("coverage.minimum", 80),
+        ("coverage.min", True),
+        ("mutation.break", 0.5),
+        ("mutation.timeoutFactor", None),
+        ("severity.style.unknown", "HIGH"),
+        ("severity.style.cyclomatic", "CRITICAL"),
+    ],
+)
+def test_a_malformed_config_exits_2_naming_the_key(run, tmp_path, key, value):
+    """pablo-code-review checks: a checks.config.json outside the published contract stops the command naming the key"""
+    work, tree = with_config(run, tmp_path, "checks-config", {**CONFIG_DEFAULTS, key: value})
+    result = code_review(run, "checks", work)
+
+    assert result.code == 2, str(result)
+    lines = result.err.strip().splitlines()
+    assert len(lines) == 1, str(result)
+    assert lines[0].startswith(f"code-review: {tree / 'checks.config.json'}: "), str(result)
+    assert key in lines[0], str(result)

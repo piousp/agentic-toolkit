@@ -55,6 +55,25 @@ CONFIRM_ROW_KEYS = ("round", "id", "status", "reason")
 CONFIRM_STATUSES = ("resolved", "open")
 CHECKS_SCHEMA = "pablo-code-review/checks/v1"
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
+CHECKS_CONFIG = "checks.config.json"
+SEVERITY_PREFIX = "severity."
+SEVERITY_RULES = ("style.cyclomatic", "style.nesting", "style.function-length", "style.cognitive")
+DEFAULTS = {
+    "coverage.min": 80,
+    "complexity.cyclomatic": 20,
+    "complexity.depth": 4,
+    "complexity.length": 50,
+    "duplication.max": 5,
+    "mutation.high": 80,
+    "mutation.low": 60,
+    "mutation.break": None,
+    "mutation.timeoutFactor": 1.5,
+    "mutation.timeoutMs": 5000,
+    "mutation.budgetMs": 60000,
+    "mutation.overheadMs": 0,
+}
+NULLABLE_KEYS = ("mutation.break", "mutation.budgetMs")
+NUMBER_KEYS = ("mutation.timeoutFactor",)
 RANGE = re.compile(r"(?P<base>\S+?)(?P<dots>\.\.\.?)(?P<head>\S+)")
 PULL_REQUEST = re.compile(r"https://(?P<host>[^/\s]+)/(?P<org>[^/\s]+)/(?P<repo>[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
 SLUG_NOISE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -795,6 +814,55 @@ def collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def config_value_problem(key: str, value: object) -> str | None:
+    """The fault of one threshold value, or None when the published type admits it."""
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    if key in NULLABLE_KEYS:
+        return None if value is None or whole else "must be an integer or null"
+    if key in NUMBER_KEYS:
+        return None if number else "must be a number"
+    return None if whole else "must be an integer"
+
+
+def severity_problems(key: str, value: object, label: str) -> list[str]:
+    """The violations of one `severity.<rule>` entry of a config, or none."""
+    if key[len(SEVERITY_PREFIX):] not in SEVERITY_RULES:
+        return [f"{label}: {key}: is not a finding rule name"]
+    if value not in report_parsers.SCALE:
+        return [f"{label}: {key}: must be one of {', '.join(report_parsers.SCALE)}"]
+    return []
+
+
+def config_problems(doc: object, label: str) -> list[str]:
+    """The violations of a checks.config.json: its closed key set, its value types and its severity family."""
+    if not isinstance(doc, dict):
+        return [f"{label}: must be a JSON object"]
+    problems = []
+    for key, value in doc.items():
+        if key.startswith(SEVERITY_PREFIX):
+            problems += severity_problems(key, value, label)
+        elif key in DEFAULTS:
+            fault = config_value_problem(key, value)
+            if fault is not None:
+                problems.append(f"{label}: {key}: {fault}")
+        else:
+            problems.append(f'{label}: unknown key "{key}"')
+    return sorted(problems)
+
+
+def read_config(tree: Path) -> dict[str, object]:
+    """The thresholds of a reviewed tree: its checks.config.json over DEFAULTS, or DEFAULTS when it holds none."""
+    path = tree / CHECKS_CONFIG
+    if not path.is_file():
+        return dict(DEFAULTS)
+    doc = read_json(path)
+    problems = config_problems(doc, str(path))
+    if problems:
+        raise refuse(problems, 2)
+    return {**DEFAULTS, **doc}
+
+
 def skipped_check(identifier: str) -> dict[str, object]:
     """The entry of a declared check no evidence document carried."""
     return {"id": identifier, "status": "skipped", "metrics": {}, "evidenceSha256": None}
@@ -802,7 +870,8 @@ def skipped_check(identifier: str) -> dict[str, object]:
 
 def checks(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
-    read_manifest(work)
+    manifest = read_manifest(work)
+    read_config(Path(str(manifest["repo"])))
     entries = [skipped_check(identifier) for identifier in CHECK_IDS]
     write_json(work / "checks.json", {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []})
     print(f"{PREFIX}checks ok; checks: {len(entries)}; findings: 0; records: 0")
