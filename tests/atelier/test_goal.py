@@ -273,6 +273,24 @@ def planner_task(run, tmp_path):
     return json.loads(result.out)["task"]
 
 
+def planner_task_with_block(run, tmp_path, block):
+    """The task `G plan-dispatch` prints for a goal document built from one atelier-goal block."""
+    goal_path = tmp_path / "goal-task.md"
+    goal_path.write_text(
+        "# Goal: one built goal\n\n"
+        "The dispatch of a goal built in the case prints its task.\n\n"
+        "```atelier-goal\n" + json.dumps(block, indent=2) + "\n```\n",
+        encoding="utf-8",
+    )
+    result = run(
+        [sys.executable, str(GOAL), "plan-dispatch", "--goal", str(goal_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "plan-dispatch exited " + str(result.code) + ": " + str(result)
+    return json.loads(result.out)["task"]
+
+
 def test_the_validate_line_the_dispatch_names_accepts_the_report_path_appended_last(
     run, tmp_path
 ):
@@ -399,6 +417,65 @@ def test_the_planner_dispatch_asks_for_a_final_worker_step_that_joins_the_declar
         if needle not in task
     ]
     assert not missing, "T343: the task drops the fragment join rule: " + repr(missing)
+
+
+def test_the_planner_dispatch_defers_changelog_entries_to_the_final_worker_join_step(run, tmp_path):
+    """atelier goal T545: the planner dispatch keeps the changelog in fragments and the whole-change check in the final check"""
+    block = {
+        "areaScope": ["src", "CHANGELOG.md"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "successCriteria": [
+            {"id": "SC-1", "observation": "the changelog rule reaches the planner dispatch"}
+        ],
+    }
+    task = " ".join(planner_task_with_block(run, tmp_path, block).split())
+    sentence = (
+        "A step that changes a path keeps its CHANGELOG.md entry in its declared fragment: and "
+        "leaves CHANGELOG.md to the final agent: worker join step, which declares CHANGELOG.md in "
+        "its own where:, writes one entry per changed path, joins the entries and deletes the "
+        "fragments, so CHANGELOG.md stays out of every other step's where: and ready disjoint steps "
+        "remain disjoint and open in one attempt; the whole-change changelog check runs from the "
+        "goal's finalCheck or finalChecks, never from the step check."
+    )
+    missing = [
+        needle
+        for needle in ("CHANGELOG.md", "fragment:", "finalCheck", "disjoint", sentence)
+        if needle not in task
+    ]
+    assert not missing, "T545: the task drops the changelog deferral rule: " + repr(missing)
+
+
+def test_the_planner_dispatch_names_a_goal_constraint_that_forces_one_path_into_every_step(run, tmp_path):
+    """atelier goal T546: the planner dispatch names a goal constraint that forces one path into every step and chains those steps"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    sentence = (
+        "A goal constraint that forces one path into every step is named in one line of ## TECHNICAL "
+        "with the path and the success criterion that forces it, and those steps share the path, so "
+        "no batch of that repository opens in one attempt and each later step waits in depends on:."
+    )
+    missing = [
+        needle
+        for needle in ("goal constraint", "path", "criterion", "no batch", "depends on:", sentence)
+        if needle not in task
+    ]
+    assert not missing, "T546: the task drops the forcing constraint rule: " + repr(missing)
+
+
+def test_the_planner_dispatch_omits_the_changelog_deferral_when_the_goal_forbids_changelog(
+    run, tmp_path
+):
+    """atelier goal T553: the planner dispatch omits the changelog deferral when the goal forbids or excludes CHANGELOG.md"""
+    task = " ".join(planner_task(run, tmp_path).split())
+    forbidden = (
+        "keeps its CHANGELOG.md entry in its declared fragment:",
+        "forces CHANGELOG.md into every path-changing step's where:",
+    )
+    present = [needle for needle in forbidden if needle in task]
+    assert not present, "T553: the task asks for a forbidden changelog path: " + repr(present)
+    assert "A goal constraint that forces one path into every step" in task, (
+        "T553: the task drops the forcing constraint rule for a goal forbidding CHANGELOG.md"
+    )
 
 
 def test_the_planner_dispatch_keeps_the_goal_the_criteria_and_the_check(
@@ -1470,6 +1547,28 @@ def test_plan_validate_exits_zero_over_a_plan_that_carries_the_contract(run, tmp
     document = json.loads(result.out)
     assert document == {"plan": str(plan_path), "steps": 1, "testIds": ["T1"]}, (
         "T382: plan-validate printed " + repr(document)
+    )
+
+
+def test_plan_validate_exits_zero_over_a_step_that_declares_changelog_beside_its_source_path(
+    run, tmp_path
+):
+    """atelier goal T547: `G plan-validate` exits 0 over a step declaring CHANGELOG.md beside its source path"""
+    step_line = CONTRACT_STEP_LINE.replace(
+        "where: skills/coding/pablo-atelier/scripts/atelier_goal.py",
+        "where: src/a.py, CHANGELOG.md",
+    )
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(contract_plan().replace(CONTRACT_STEP_LINE, step_line), encoding="utf-8")
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T547: plan-validate exited " + str(result.code) + ": " + str(result)
+    document = json.loads(result.out)
+    assert document == {"plan": str(plan_path), "steps": 1, "testIds": ["T1"]}, (
+        "T547: plan-validate printed " + repr(document)
     )
 
 

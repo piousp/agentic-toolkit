@@ -51,7 +51,20 @@ declared paths, the second picks the executor out of `code-implementer` and `wor
 documentation goes to a declared `fragment:` instead of a shared document, and the plan closes with
 an `agent: worker` step that declares the fragments' paths, joins them and deletes them. `seam: none`
 and `tests: none` are admitted only for an `agent: worker` step. A plan carrying no `atelier-steps`
-block, more than one, or a line outside that grammar is rejected where it is read.
+block, more than one, or a line outside that grammar is rejected where it is read. When the goal
+admits `CHANGELOG.md` inside its area and outside its forbidden paths, a step that changes a path
+keeps its `CHANGELOG.md` entry in its declared `fragment:` and leaves `CHANGELOG.md` to the final
+`agent: worker` join step, which declares `CHANGELOG.md` in its own `where:`, writes one entry per
+changed path, joins the entries and deletes the fragments, so `CHANGELOG.md` stays out of every
+other step's `where:` and ready disjoint steps remain disjoint and open in one attempt; the
+whole-change changelog check runs from the goal's `finalCheck` or `finalChecks`, never from the
+step `check`. A goal constraint that forces one path into every step is named in one line of
+`## TECHNICAL` with the path and the success criterion that forces it, and those steps share the
+path, so no batch of that repository opens in one attempt and each later step waits in
+`depends on:`; when the goal admits `CHANGELOG.md` and its step `check` enforces the changelog over
+the committed range and declares no final check, that constraint forces `CHANGELOG.md` into every
+path-changing step's `where:` and serializes those steps in `depends on:` instead of the fragment
+deferral.
 
 A repair plan's findings are grouped by area into few large steps: one step carries every finding
 whose fix sits in the same area, and every repair step is bounded by the goal area and the union of

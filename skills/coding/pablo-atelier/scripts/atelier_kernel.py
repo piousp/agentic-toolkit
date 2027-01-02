@@ -1649,27 +1649,61 @@ def build_planner_dispatch(
     ]
     lines.extend(_dispatch_check_lines(goal.checks, "check", "checks"))
     lines.extend(_dispatch_check_lines(goal.finalChecks, "finalCheck", "finalChecks"))
+    instructions = [
+        "",
+        "Success criteria:",
+        criteria,
+        "",
+        "Cover every criterion with at least one step, keep every step's paths inside the"
+        " goal area and out of its forbidden paths, and give every step the exact goal check.",
+        "",
+        "Every step line declares in its where: every path the step touches, and those paths are",
+        "the step's allowedPaths; a manifest that differs is refused with TICKET_INVALID.",
+        "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
+        "dispatches them in one turn, one executor per step; a step that shares a path with another",
+        "waits for it in depends on:.",
+        "A step that is not agent: worker names exactly one test line in tests:, because the",
+        "certificate its executor stages records one red and one green; a plan whose step names",
+        "more is refused with TICKET_INVALID.",
+        "Step documentation goes to a fragment: each step declares inside its own paths; close the",
+        "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
+        "them.",
+    ]
+    changelog_admitted = _is_contained(
+        "CHANGELOG.md", goal.areaScope
+    ) and not _crosses_forbidden("CHANGELOG.md", goal.forbiddenPaths)
+    rules: List[str] = []
+    if changelog_admitted:
+        rules.extend(
+            [
+                "A step that changes a path keeps its CHANGELOG.md entry in its declared fragment: and leaves",
+                "CHANGELOG.md to the final agent: worker join step, which declares CHANGELOG.md in its own",
+                "where:, writes one entry per changed path, joins the entries and deletes the fragments, so",
+                "CHANGELOG.md stays out of every other step's where: and ready disjoint steps remain disjoint and",
+                "open in one attempt; the whole-change changelog check runs from the goal's finalCheck or",
+                "finalChecks, never from the step check.",
+            ]
+        )
+    rules.extend(
+        [
+            "A goal constraint that forces one path into every step is named in one line of ## TECHNICAL with",
+            "the path and the success criterion that forces it, and those steps share the path, so no batch of",
+            "that repository opens in one attempt and each later step waits in depends on:.",
+        ]
+    )
+    if changelog_admitted:
+        rules.extend(
+            [
+                "When the goal's step check enforces the changelog over the committed range and declares no",
+                "final check, that constraint forces CHANGELOG.md into every path-changing step's where: and",
+                "serializes those steps in depends on: instead of the fragment deferral.",
+            ]
+        )
     task = "\n".join(
         lines
+        + instructions
+        + rules
         + [
-            "",
-            "Success criteria:",
-            criteria,
-            "",
-            "Cover every criterion with at least one step, keep every step's paths inside the"
-            " goal area and out of its forbidden paths, and give every step the exact goal check.",
-            "",
-            "Every step line declares in its where: every path the step touches, and those paths are",
-            "the step's allowedPaths; a manifest that differs is refused with TICKET_INVALID.",
-            "Independent steps declare disjoint paths so the coordinator opens them in one attempt and",
-            "dispatches them in one turn, one executor per step; a step that shares a path with another",
-            "waits for it in depends on:.",
-            "A step that is not agent: worker names exactly one test line in tests:, because the",
-            "certificate its executor stages records one red and one green; a plan whose step names",
-            "more is refused with TICKET_INVALID.",
-            "Step documentation goes to a fragment: each step declares inside its own paths; close the",
-            "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
-            "them.",
             "",
             "The goal document:",
             goal_text,

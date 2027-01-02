@@ -883,6 +883,33 @@ def test_the_declared_paths_of_the_plan_line_are_the_step_allowed_paths(run, tmp
     )
 
 
+def test_an_init_accepts_a_plan_line_declaring_changelog_beside_its_source_path(run, tmp_path):
+    """atelier run T548: a plan line declaring CHANGELOG.md beside its source path is accepted by init"""
+    base = os.path.join(str(tmp_path), "changelog")
+    line = schema_step_line(where="src/a.py, CHANGELOG.md")
+    steps = [
+        {
+            "repo": "repo",
+            "allowedPaths": ["src/a.py", "CHANGELOG.md"],
+            "contextPaths": [],
+        }
+    ]
+    status, output, error, run_dir = schema_init(
+        run, base, 4, steps, line=line, area=("src", "CHANGELOG.md")
+    )
+    assert status == 0, (
+        "T548: the manifest that declares the changelog path exited "
+        + str(status)
+        + " printing "
+        + repr(output)
+        + " and "
+        + repr(error)
+    )
+    assert os.path.exists(os.path.join(run_dir, "run.json")), (
+        "T548: the accepted manifest sealed no run document"
+    )
+
+
 def test_a_manifest_that_names_a_path_the_plan_line_does_not_declare_is_refused(run, tmp_path):
     """atelier run T8: a manifest naming a path the plan line does not declare is refused"""
     base = os.path.join(str(tmp_path), "extra")
