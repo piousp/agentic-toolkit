@@ -137,3 +137,14 @@ Touch only what's necessary. Don't clean what you didn't mess up.
 - [NEVER] accept a regression because the new model "feels better".
 - [NEVER] break APIs, contracts, established workflows, or existing interfaces unless explicitly
   asked, with the cost understood.
+
+## Checks
+
+Run the deterministic style check from the repository root with
+`python3 <skill-dir>/scripts/style_check.py check --base REF [--json]`.
+
+Exit codes: `0` no blocking finding, `1` at least one class-`A` finding, `2` a refusal.
+
+Class `A` blocks. Class `B` is evidence for the reviewer and never a bare gate. Class `C` is a review question.
+
+Severity is applied by the review area and never appears in the evidence document.

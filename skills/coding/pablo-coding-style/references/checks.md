@@ -49,9 +49,10 @@ directory of this skill beside the command, discovered by its file name: the com
 writes `adapter: null` in the row of that language when it does not.
 
 An adapter exposes exactly one entry point, `check_files(files, thresholds)`: `files` is the rows of
-its own language in path order and `thresholds` the object of the config file, empty when the
-invocation names none. It returns the findings of its language, each one of the seven keys `rule`,
-`class`, `path`, `line`, `value`, `threshold` and `detail`; the command assigns `id`.
+its own language in path order and `thresholds` the effective thresholds: the built-in defaults of
+`## Thresholds and defaults` overridden by the keys of the config file. It returns the findings of
+its language, each one of the seven keys `rule`, `class`, `path`, `line`, `value`,
+`threshold` and `detail`; the command assigns `id`.
 
 An adapter imports the Python standard library only and shells out to no language toolchain: it
 reads the files it is given and measures them in Python.
@@ -68,6 +69,47 @@ blocks.
 | `style.nesting` | `A` | control structure nesting over 4 |
 | `style.function-length` | `A` | more than 50 source lines from the `def` line to its last statement, blank and comment lines included |
 | `style.cognitive` | `B` | none; recorded as a signal with a null threshold |
+
+## Thresholds and defaults
+
+`checks.config.json` at the root of the repository is the config file of the check, and the
+document below is its default: the twelve keys of the closed key set, in the order the command
+publishes them.
+
+```json
+{
+  "coverage.min": 80,
+  "complexity.cyclomatic": 20,
+  "complexity.depth": 4,
+  "complexity.length": 50,
+  "duplication.max": 5,
+  "mutation.high": 80,
+  "mutation.low": 60,
+  "mutation.break": null,
+  "mutation.timeoutFactor": 1.5,
+  "mutation.timeoutMs": 5000,
+  "mutation.budgetMs": 60000,
+  "mutation.overheadMs": 0
+}
+```
+
+The key set is closed: a key outside it is refused with exit code 2 naming the key, at any depth.
+A value of the wrong type is refused the same way, and a boolean is refused wherever a number is required.
+`mutation.break` takes `null` or an integer and never a float,
+`mutation.timeoutFactor` takes an integer or a float and never `null`,
+`mutation.budgetMs` takes `null` or an integer, and every other key takes an integer.
+
+The `severity.<rule>` family is optional and absent from the defaults: `<rule>` is one of the rule
+names of `## Rules` above, `style.cyclomatic`, `style.nesting`, `style.function-length` or
+`style.cognitive`, and the value is one of `BLOCK`, `HIGH`, `MEDIUM`, `LOW`, `NIT`.
+Any other member of the family and any other value is refused naming the key.
+
+The per-mutant timeout is netTimeMs * timeoutFactor + timeoutMS + overheadMs.
+`timeoutMS` is the value of the `mutation.timeoutMs` key, `timeoutFactor` of `mutation.timeoutFactor`, `overheadMs` of `mutation.overheadMs`, and `netTimeMs` is the net execution time of one mutant in milliseconds.
+
+`mutation.break` at `null` never fails the build, and a numeric `mutation.break` fails the build when the mutation score is under it.
+
+`mutation.budgetMs` caps a mutation run in wall-clock milliseconds, defaults to `60000`, and `null` sets no cap.
 
 ## Rule classes
 

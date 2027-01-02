@@ -5,8 +5,9 @@ The command reads the repository under check from the current working directory
 and takes `check --base REF [--config FILE] [--json]`: with `--json` it writes
 one `agentic-checks/evidence/v1` document on stdout and no other byte, and
 without it one human line opening `style_check: ` with the same exit code. The
-config file is read as UTF-8 JSON, its object is the thresholds the adapters
-receive, and a config that is missing, invalid or not a JSON object is refused.
+config file is `<root>/checks.config.json` unless `--config FILE` names one, its
+flat keys override the built-in defaults and its value must satisfy the closed
+schema of `references/checks.md`, or the command refuses with exit 2.
 
 Exit codes: 0 no blocking finding, 1 at least one class-A finding, 2 refusal.
 """
@@ -14,6 +15,7 @@ Exit codes: 0 no blocking finding, 1 at least one class-A finding, 2 refusal.
 import argparse
 import importlib.util
 import json
+import math
 import re
 import subprocess
 import sys
@@ -23,6 +25,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import (
     Any,
+    Callable,
     Dict,
     List,
     Mapping,
@@ -64,6 +67,29 @@ COMMAND_LINE: str = "command line"
 REFUSAL_CODE: int = 2
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
+COVERAGE_MIN: int = 80
+COMPLEXITY_CYCLOMATIC: int = 20
+COMPLEXITY_DEPTH: int = 4
+COMPLEXITY_LENGTH: int = 50
+DUPLICATION_MAX: int = 5
+MUTATION_HIGH: int = 80
+MUTATION_LOW: int = 60
+MUTATION_BREAK: Optional[int] = None
+MUTATION_TIMEOUT_FACTOR: float = 1.5
+MUTATION_TIMEOUT_MS: int = 5000
+MUTATION_BUDGET_MS: Optional[int] = 60000
+MUTATION_OVERHEAD_MS: int = 0
+
+CONFIG_NAME: str = "checks.config.json"
+SEVERITY_PREFIX: str = "severity."
+SEVERITY_VALUES: Tuple[str, ...] = ("BLOCK", "HIGH", "MEDIUM", "LOW", "NIT")
+SEVERITY_RULES: Tuple[str, ...] = (
+    "style.cyclomatic",
+    "style.nesting",
+    "style.function-length",
+    "style.cognitive",
+)
+
 
 class RuleClass(str, Enum):
     """The closed set of rule classes a finding carries, and the class that blocks the check."""
@@ -76,6 +102,72 @@ class RuleClass(str, Enum):
     def blocks(cls, value: str) -> bool:
         """Return whether a finding of the class `value` blocks the check."""
         return cls.A.value == value
+
+
+class Kind(str, Enum):
+    """The closed set of value shapes a threshold key admits."""
+
+    INTEGER = "an integer"
+    NULLABLE_INTEGER = "an integer or null"
+    NUMBER = "a number"
+
+
+@dataclass(frozen=True)
+class Threshold:
+    """One threshold key: the default value it takes and the shape its value admits."""
+
+    default: Any
+    kind: Kind
+
+
+def _is_integer(value: Any) -> bool:
+    """Return whether `value` is an integer and not a boolean."""
+    return isinstance(value, int) and _is_number(value)
+
+
+def _is_nullable_integer(value: Any) -> bool:
+    """Return whether `value` is null or an integer and not a boolean."""
+    return value is None or _is_integer(value)
+
+
+def _is_finite(value: Any) -> bool:
+    """Return whether `value` is an integer or a float of finite magnitude."""
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _is_number(value: Any) -> bool:
+    """Return whether `value` is a finite integer or float and not a boolean."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and _is_finite(value)
+    )
+
+
+THRESHOLDS: Mapping[str, Threshold] = {
+    "coverage.min": Threshold(COVERAGE_MIN, Kind.INTEGER),
+    "complexity.cyclomatic": Threshold(COMPLEXITY_CYCLOMATIC, Kind.INTEGER),
+    "complexity.depth": Threshold(COMPLEXITY_DEPTH, Kind.INTEGER),
+    "complexity.length": Threshold(COMPLEXITY_LENGTH, Kind.INTEGER),
+    "duplication.max": Threshold(DUPLICATION_MAX, Kind.INTEGER),
+    "mutation.high": Threshold(MUTATION_HIGH, Kind.INTEGER),
+    "mutation.low": Threshold(MUTATION_LOW, Kind.INTEGER),
+    "mutation.break": Threshold(MUTATION_BREAK, Kind.NULLABLE_INTEGER),
+    "mutation.timeoutFactor": Threshold(MUTATION_TIMEOUT_FACTOR, Kind.NUMBER),
+    "mutation.timeoutMs": Threshold(MUTATION_TIMEOUT_MS, Kind.INTEGER),
+    "mutation.budgetMs": Threshold(MUTATION_BUDGET_MS, Kind.NULLABLE_INTEGER),
+    "mutation.overheadMs": Threshold(MUTATION_OVERHEAD_MS, Kind.INTEGER),
+}
+
+DEFAULTS: Mapping[str, Any] = {
+    key: threshold.default for key, threshold in THRESHOLDS.items()
+}
+
+KIND_PREDICATES: Mapping[Kind, Callable[[Any], bool]] = {
+    Kind.INTEGER: _is_integer,
+    Kind.NULLABLE_INTEGER: _is_nullable_integer,
+    Kind.NUMBER: _is_number,
+}
 
 
 class FileRecord(TypedDict):
@@ -149,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--config",
         default=None,
-        help="JSON object file holding the thresholds the adapters receive",
+        help="JSON object overriding the built-in thresholds for this run",
     )
     check.add_argument(
         "--json",
@@ -355,21 +447,65 @@ def file_rows(root: Path, base: str, scripts: Path) -> Union[List[FileRecord], R
     return rows
 
 
+def severity_refusal(key: str, value: Any) -> Optional[Refusal]:
+    """Return the refusal of a `severity.<rule>` entry outside the published family, or None."""
+    rule = key[len(SEVERITY_PREFIX):]
+    if rule not in SEVERITY_RULES:
+        return Refusal(key, "is not a finding rule name")
+    if value not in SEVERITY_VALUES:
+        return Refusal(key, "is not one of " + ", ".join(SEVERITY_VALUES))
+    return None
+
+
+def threshold_refusal(config: Mapping[str, Any]) -> Optional[Refusal]:
+    """Return the refusal of the first config entry outside the closed schema, or None."""
+    for key, value in config.items():
+        if key.startswith(SEVERITY_PREFIX):
+            refused = severity_refusal(key, value)
+            if refused is not None:
+                return refused
+            continue
+        threshold = THRESHOLDS.get(key)
+        if threshold is None:
+            return Refusal(key, "is not a threshold key")
+        if not KIND_PREDICATES[threshold.kind](value):
+            return Refusal(key, "is not " + threshold.kind.value)
+    return None
+
+
+def config_file(root: Path, config: Optional[str]) -> Optional[str]:
+    """Return the config path of a run: the flag, else the root file when present, else None."""
+    if config is not None:
+        return config
+    candidate = root / CONFIG_NAME
+    if candidate.is_file():
+        return str(candidate)
+    return None
+
+
+def _reject_constant(name: str) -> NoReturn:
+    """Raise when a JSON body carries the non-standard constant `name`."""
+    raise ValueError(name + " is not a JSON number")
+
+
 def read_config(path: Optional[str]) -> Union[Mapping[str, Any], Refusal]:
-    """Return the thresholds object of the config file at `path`, or the refusal."""
+    """Return the effective thresholds of the config file at `path`, or the refusal."""
     if path is None:
-        return {}
+        return dict(DEFAULTS)
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         return Refusal(path, "cannot be read as UTF-8 text: " + describe(error))
     try:
-        config = json.loads(text)
-    except json.JSONDecodeError as error:
+        config = json.loads(text, parse_constant=_reject_constant)
+    except ValueError as error:
         return Refusal(path, "is not valid JSON: " + describe(error))
     if not isinstance(config, dict):
         return Refusal(path, "is not a JSON object")
-    return config
+    refused = threshold_refusal(config)
+    if refused is not None:
+        return refused
+    return {**DEFAULTS, **config}
 
 
 def refuse(refusal: Refusal) -> int:
@@ -413,7 +549,7 @@ def run(root: Path, base: str, config: Optional[str], as_json: bool) -> int:
     commit = resolve_base(root, base)
     if isinstance(commit, Refusal):
         return refuse(commit)
-    thresholds = read_config(config)
+    thresholds = read_config(config_file(root, config))
     if isinstance(thresholds, Refusal):
         return refuse(thresholds)
     scripts = Path(__file__).resolve().parent
