@@ -41,7 +41,7 @@ import review_severity
 
 PREFIX = "code-review: "
 DEFAULT_AGENTS = ("code-reviewer", "code-qa", "tests-reviewer")
-MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior")
+MANIFEST_KEYS = ("target", "slug", "round", "head_sha", "worktree_head", "diff", "files", "prior", "repo")
 ITEMS_KEYS = ("agents", "verdict", "counts", "nodes", "items", "confirmations")
 COMMENTS_KEYS = ("status", "comments")
 CONFIRMS_SCHEMA = "pablo-code-review/confirms/v1"
@@ -431,6 +431,7 @@ def prepare(args: argparse.Namespace) -> int:
             "files": [asdict(changed) for changed in files],
             "context": source.context,
             "prior": review_model.prior_set(previous[2]) if previous else [],
+            "repo": os.path.realpath(tree),
         },
     )
     print(f"{PREFIX}prepared r{round_number}; work: {work}")

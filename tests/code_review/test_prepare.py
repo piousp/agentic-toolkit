@@ -59,6 +59,15 @@ def test_prepare_seals_the_range_diff_it_writes(prepared_round):
     assert sealed == want, f"sealed {sealed!r}, want {want!r}, output {output(prepared_round.result)}"
 
 
+def test_the_manifest_names_the_reviewed_tree_under_repo(prepared_round):
+    """pablo-code-review prepare: the manifest names the reviewed tree under repo"""
+    manifest = document(prepared_round.work / "manifest.json")
+    got = manifest.get("repo")
+    want = realpath(prepared_round.repo)
+
+    assert got == want, f"repo {got!r}, want {want!r}, output {output(prepared_round.result)}"
+
+
 def test_a_defaulted_out_dir_is_named_before_the_round_is_built(run, repo_copy):
     """pablo-code-review prepare: a defaulted out-dir is named before the round is built"""
     repo = repo_copy()
