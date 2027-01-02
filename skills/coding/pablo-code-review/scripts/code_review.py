@@ -274,6 +274,13 @@ def build_parser() -> argparse.ArgumentParser:
         commands.add_parser(name).add_argument("work")
     deterministic = commands.add_parser("checks", help="record the deterministic checks of the round")
     deterministic.add_argument("work")
+    deterministic.add_argument(
+        "--evidence",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="an agentic-checks/evidence/v1 document of one check: repeat it, one per check",
+    )
     rating = commands.add_parser("severity", help="write the request the decision model rates")
     rating.add_argument("work")
     rating.add_argument("--change-floor")
@@ -876,13 +883,65 @@ def skipped_check(identifier: str) -> dict[str, object]:
     return {"id": identifier, "status": "skipped", "metrics": {}, "evidenceSha256": None}
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """One evidence document of the round: the file it was read from, its document and its bytes digest."""
+
+    label: str
+    doc: dict
+    sha256: str
+
+
+def read_evidence(path: str) -> Evidence:
+    """One `agentic-checks/evidence/v1` document: its bytes hashed and its JSON read."""
+    file = Path(path)
+    try:
+        raw = file.read_bytes()
+    except OSError as error:
+        raise Guard(f"cannot read {file}: {error}", 2) from error
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise Guard(f"{file}: not an agentic-checks/evidence/v1 document: {error}", 1) from error
+    return Evidence(str(file), doc, hashlib.sha256(raw).hexdigest())
+
+
+def evidence_entry(document: Evidence) -> dict[str, object]:
+    """The check entry one evidence document records: its tool, its status, its metrics and its bytes digest."""
+    findings = document.doc["findings"]
+    return {
+        "id": document.doc["tool"],
+        "status": "failed" if any(finding["class"] == "A" for finding in findings) else "ok",
+        "metrics": {"files": len(document.doc["files"]), "findings": len(findings)},
+        "evidenceSha256": document.sha256,
+    }
+
+
+def with_check(entries: list[dict[str, object]], entry: dict[str, object]) -> list[dict[str, object]]:
+    """The check entries with `entry` in the slot of its id, appended when the id is undeclared."""
+    if not any(existing["id"] == entry["id"] for existing in entries):
+        return [*entries, entry]
+    return [entry if existing["id"] == entry["id"] else existing for existing in entries]
+
+
+def checks_document(documents: tuple[Evidence, ...]) -> dict[str, object]:
+    """The checks.json document of the round: the declared check ids and the entry of every evidence document."""
+    entries = [skipped_check(identifier) for identifier in CHECK_IDS]
+    for document in documents:
+        entries = with_check(entries, evidence_entry(document))
+    return {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []}
+
+
 def checks(args: argparse.Namespace) -> int:
     work = Path(os.path.abspath(args.work))
     manifest = read_manifest(work)
     read_config(checked_tree(work, manifest))
-    entries = [skipped_check(identifier) for identifier in CHECK_IDS]
-    write_json(work / "checks.json", {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []})
-    print(f"{PREFIX}checks ok; checks: {len(entries)}; findings: 0; records: 0")
+    sealed = checks_document(tuple(read_evidence(path) for path in args.evidence))
+    write_json(work / "checks.json", sealed)
+    print(
+        f"{PREFIX}checks ok; checks: {len(sealed['checks'])}; "
+        f"findings: {len(sealed['findings'])}; records: 0"
+    )
     return 0
 
 

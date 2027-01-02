@@ -9,6 +9,7 @@ from code_review.helpers import (
     AGENTS,
     FIXTURES,
     code_review,
+    digest,
     document,
     output,
 )
@@ -16,6 +17,7 @@ from code_review.helpers import (
 pytestmark = pytest.mark.in_process
 
 PIPELINE = FIXTURES / "pipeline" / "acme-widget-pr12-r1.work"
+EVIDENCE = FIXTURES / "checks" / "evidence-style-rules.json"
 CHECKS_SCHEMA = "pablo-code-review/checks/v1"
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
 CONFIG_DEFAULTS = {
@@ -118,3 +120,18 @@ def test_a_manifest_naming_no_readable_tree_exits_2(run, tmp_path):
     assert len(lines) == 1, str(result)
     assert lines[0].startswith(f"code-review: {work / 'manifest.json'}: "), str(result)
     assert "repo" in lines[0], str(result)
+
+
+def test_the_evidence_tool_sha256_and_metrics_land_in_checks_json(run, tmp_path):
+    """pablo-code-review checks: one evidence document records its tool, its sha256 and its metrics in checks.json"""
+    work = collected(run, tmp_path, "checks-evidence")
+    result = code_review(run, "checks", work, "--evidence", EVIDENCE)
+
+    assert result.code == 0, str(result)
+    entry = {
+        "id": "style.rules",
+        "status": "failed",
+        "metrics": {"files": 1, "findings": 1},
+        "evidenceSha256": digest(EVIDENCE),
+    }
+    assert entry in document(work / "checks.json")["checks"], str(result)

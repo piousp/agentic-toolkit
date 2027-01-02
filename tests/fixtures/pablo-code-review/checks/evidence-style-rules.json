@@ -1,0 +1,29 @@
+{
+  "schema": "agentic-checks/evidence/v1",
+  "tool": "style.rules",
+  "base": "0123456789abcdef0123456789abcdef01234567",
+  "files": [
+    {
+      "path": "src/pay.ts",
+      "language": "typescript",
+      "adapter": "style_adapter_typescript.py",
+      "changedLines": [
+        28,
+        29,
+        30
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "det.F1",
+      "rule": "style.cyclomatic",
+      "class": "A",
+      "path": "src/pay.ts",
+      "line": 29,
+      "value": 24,
+      "threshold": 20,
+      "detail": "charge has a cyclomatic complexity of 24"
+    }
+  ]
+}
