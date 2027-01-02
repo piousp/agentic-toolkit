@@ -5,6 +5,7 @@ Usage:
   code_review.py prepare <target> [--out-dir DIR] [--repo DIR]
   code_review.py parse --agent <agent> <report>
   code_review.py collect <work> [--report AGENT=PATH]
+  code_review.py checks <work>
   code_review.py finalize|comments|render|findings <work>
   code_review.py severity <work> [--change-floor P] [--block-floor P] [--state-bytes N]
   code_review.py postit <work> --selection FILE
@@ -52,6 +53,8 @@ CONFIRM_SCHEMA = "pablo-code-review/confirmations/v1"
 CONFIRM_KEYS = ("schema", "rows")
 CONFIRM_ROW_KEYS = ("round", "id", "status", "reason")
 CONFIRM_STATUSES = ("resolved", "open")
+CHECKS_SCHEMA = "pablo-code-review/checks/v1"
+CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
 RANGE = re.compile(r"(?P<base>\S+?)(?P<dots>\.\.\.?)(?P<head>\S+)")
 PULL_REQUEST = re.compile(r"https://(?P<host>[^/\s]+)/(?P<org>[^/\s]+)/(?P<repo>[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
 SLUG_NOISE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -250,6 +253,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     for name in ("finalize", "comments", "findings"):
         commands.add_parser(name).add_argument("work")
+    deterministic = commands.add_parser("checks", help="record the deterministic checks of the round")
+    deterministic.add_argument("work")
     rating = commands.add_parser("severity", help="write the request the decision model rates")
     rating.add_argument("work")
     rating.add_argument("--change-floor")
@@ -790,6 +795,20 @@ def collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def skipped_check(identifier: str) -> dict[str, object]:
+    """The entry of a declared check no evidence document carried."""
+    return {"id": identifier, "status": "skipped", "metrics": {}, "evidenceSha256": None}
+
+
+def checks(args: argparse.Namespace) -> int:
+    work = Path(os.path.abspath(args.work))
+    read_manifest(work)
+    entries = [skipped_check(identifier) for identifier in CHECK_IDS]
+    write_json(work / "checks.json", {"schema": CHECKS_SCHEMA, "checks": entries, "findings": []})
+    print(f"{PREFIX}checks ok; checks: {len(entries)}; findings: 0; records: 0")
+    return 0
+
+
 def floor_of(text: str | None, default: float) -> float:
     """A floor given on the command line; text that is no number reads as NaN, which the floors check refuses."""
     if text is None:
@@ -1275,6 +1294,7 @@ COMMANDS = {
     "prepare": prepare,
     "parse": parse,
     "collect": collect,
+    "checks": checks,
     "severity": severity,
     "finalize": finalize,
     "comments": comments,

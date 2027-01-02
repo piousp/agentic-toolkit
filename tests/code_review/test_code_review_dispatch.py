@@ -8,6 +8,7 @@ import pytest
 DRIVEN = (
     "test_agent_docs",
     "test_calibrate",
+    "test_checks",
     "test_cli_errors",
     "test_collect",
     "test_comments",
