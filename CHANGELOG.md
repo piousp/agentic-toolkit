@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 Notable changes, newest first, one block per date. There are no releases: artifacts are consumed from a commit.
 
+## 2027-01-02
+
+### Changed
+
+- `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/references/commands.md`, `skills/coding/pablo-atelier/references/sequence.md`, `skills/coding/pablo-atelier/SKILL.md`, `tests/atelier/test_pr_body.py`, `tests/atelier/pr_body_helpers.py`, `tests/atelier/test_workflow.py`, `tests/atelier/test_artifact.py`, `tests/atelier/test_run.py`, `tests/atelier/test_state.py`, `tests/fixtures/pablo-atelier/pr-body/body.md`, `tests/fixtures/pablo-atelier/plan.txt`, `tests/fixtures/pablo-atelier/request-valid.json`, `tests/fixtures/pablo-atelier/request-schema-1.json`, `tests/fixtures/pablo-atelier/request-schema-2.json`, `tests/fixtures/pablo-atelier/request-schema-3.json`, `tests/fixtures/pablo-atelier/request-empty-paths.json`, `tests/fixtures/pablo-atelier/request-duplicate-paths.json`, `tests/fixtures/pablo-atelier/request-unknown-key.json`: `M pr-body` projects per repository the four sections `## What this change does`, `## Goal`, `## Decisions taken` and `## Checks` from the sealed `goalText` and `approvedPlanText` with step numbers, criterion ids, findings, verdict and gate left out, and `init` refuses with `TICKET_INVALID` a plan whose `## TECHNICAL` block lacks the `Chosen approach` or `Decisions` heading.
+- `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `tests/atelier/test_pr_body.py`, `tests/atelier/test_goal.py`: the `## Checks` row of `M pr-body` names the final check of the repository, a bold-wrapped decision renders its literal sentence, `G plan-validate` refuses with `TICKET_INVALID` a plan lacking the `Chosen approach` or `Decisions` heading, and a sole item over its section budget is stream-cut instead of elided
+- `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `tests/atelier/test_goal.py`, `tests/atelier/test_pr_body.py`: the refactor cycle puts the plan-heading rules and the projection refusal on one source in `atelier_kernel` and reads goal prose through its `_goal_fences` reader, with tests T1 and T2 pinning the preserved behavior and the single fence predicate.
+
 ## 2027-01-01
 
 ### Added

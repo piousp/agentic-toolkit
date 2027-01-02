@@ -1,16 +1,12 @@
 ## What this change does
 
-- step 1: project the verified ledger into a bounded body — covers R10
-- step 2: review the whole plan once and repair it inside the same round — covers R11
+- project the verified ledger into a bounded body
+- review the whole plan once and repair it inside the same round
 
-## Success criteria
+## Goal
 
-none
+a verified ledger becomes the body of its pull request
 
-## Findings
+## Checks
 
-- resolved: the fixture finding
-
-## Verdict
-
-The run verified the change: the sealed review closed PASS and its gate is clean.
+- python3 -m pytest tests/atelier/test\_pr\_body.py -q — advanced

@@ -4,13 +4,15 @@
 The module is pure: no clock, no file system, no network and no environment. A
 caller hands in the run document and the bytes of the artifacts it links, and
 reads a closed result: the body it rendered, or one code of the vocabulary. The
-body names the change the run verified — the action and the covered criterion of
-every sealed step, every success criterion of the goal with the steps that cover
-it, the findings the review left and the verdict — and nothing else of the run.
-The projection is a white list: the approved plan text, the repository directory,
-the review directories, the raw diffs, the raw responses, a hash, a receipt, an
-`argv`, a revision and a seat decision never enter it, and a projection that
-would carry one is refused instead of cut.
+body explains the verified change from the sealed `goalText` and
+`approvedPlanText`: the chosen approach and the action of every sealed step, the
+goal sentence and the covered success criteria, the decisions the plan took and
+the repository's effective check with the outcome `M verify` sealed. The step
+numbers, the criterion ids, the findings, the verdict and the gate stay out of
+the body. The projection is a white list: the approved plan text, the repository
+directory, the review directories, the raw diffs, the raw responses, a hash, a
+receipt, an `argv`, a revision and a seat decision never enter it, and a
+projection that would carry one is refused instead of cut.
 """
 
 from __future__ import annotations
@@ -23,13 +25,16 @@ from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 from atelier_kernel import (
     Failure,
     GoalProjection,
-    GoalSuccessCriterion,
     Pass,
+    _goal_fences,
     byte_size,
     declared_checks,
     derive_steps,
+    goal_final_check,
     one_declared_repository,
     parse_goal,
+    plan_chosen_approach,
+    plan_decisions,
     repositories,
     repository_named,
     review_targets,
@@ -48,11 +53,15 @@ ELIDED_ROWS = "…[{count} item(s) elided]…"
 SECTION_BUDGETS: Mapping[str, int] = MappingProxyType(
     {
         "steps": 8192,
-        "criteria": 8192,
-        "findings": 4096,
-        "verdict": 1024,
+        "goal": 8192,
+        "decisions": 4096,
+        "checks": 1024,
     }
 )
+
+GOAL_SENTENCE_LINE = re.compile(r"^Goal:\s*(.+?)\s*$")
+
+GOAL_HEADING_SENTENCE_LINE = re.compile(r"^#{1,6}\s*Goal:\s*(.+?)\s*$")
 
 PR_BODY_FORBIDDEN: Tuple[re.Pattern, ...] = tuple(
     re.compile(shape)
@@ -254,14 +263,26 @@ def _assemble_section(
 def cut_section(section: Section, budget: int) -> str:
     """Return a section inside its budget, keeping whole initial items and the final item.
 
-    An elided section keeps the count of rows it had, so the cut says how many the
-    projection carried, and its title is cut with the same mark when the title
-    alone passes the budget.
+    A section of one item that passes the budget is cut as a stream, an elided section
+    keeps the count of rows it had, and its title is cut with the same mark when the
+    title alone passes the budget.
     """
     complete = render_section(section)
     if byte_size(complete) <= budget:
         return complete
     total = len(section.items)
+    if total == 1:
+        separator = "\n\n"
+        available = budget - 1
+        title_room = available - byte_size(separator)
+        title = (
+            section.title
+            if byte_size(section.title) <= title_room
+            else cut_stream(section.title, title_room)
+        )
+        item_room = available - byte_size(title) - byte_size(separator)
+        item = cut_stream(section.items[0], item_room) if item_room > 0 else ""
+        return title + separator + item
     room = budget - byte_size(
         "\n\n" + "\n".join((ELIDED_ROWS.format(count=total), "items=" + str(total)))
     )
@@ -361,118 +382,84 @@ def _sealed_attempt(document: Mapping[str, Any], kind: str) -> Optional[Mapping[
     return record if _is_record(record) else None
 
 
+def _goal_sentence_of(document: Mapping[str, Any]) -> Optional[str]:
+    """Return the sentence of the `Goal:` line of the sealed goal, or None when it carries none."""
+    raw = document.get("goalText")
+    if not isinstance(raw, str):
+        return None
+    fenced = _goal_fences(raw)
+    if fenced is None:
+        return None
+    for pattern in (GOAL_SENTENCE_LINE, GOAL_HEADING_SENTENCE_LINE):
+        for line in fenced[1].splitlines():
+            matched = pattern.match(line.strip())
+            if matched is not None:
+                return matched.group(1)
+    return None
+
+
 def _step_row(step: Mapping[str, Any]) -> str:
-    """Return one derived step as one row: its number, the action it takes and the criterion it covers."""
-    return (
-        "- step "
-        + _text(step.get("number"))
-        + ": "
-        + inline(step.get("action"))
-        + " \u2014 covers "
-        + inline(step.get("covers"))
-    )
+    """Return one derived step as one row: the action it takes, with no number or criterion id."""
+    return "- " + inline(step.get("action"))
 
 
-def _change_section(steps: Sequence[Mapping[str, Any]]) -> Section:
-    """Return the section of what the change does: one row per sealed step of the plan."""
-    return Section("steps", "## What this change does", tuple(_step_row(step) for step in steps))
+def _change_section(plan_text: str, steps: Sequence[Mapping[str, Any]]) -> Section:
+    """Return the section of what the change does: the chosen approach and one row per sealed step."""
+    items: List[str] = []
+    approach = plan_chosen_approach(plan_text)
+    if approach:
+        items.append(inline(approach))
+    items.extend(_step_row(step) for step in steps)
+    return Section("steps", "## What this change does", tuple(items))
 
 
-def _criterion_row(
-    criterion: GoalSuccessCriterion, steps: Sequence[Mapping[str, Any]]
-) -> str:
-    """Return one success criterion as one row: its id, its observation and the steps that cover it."""
-    covering = [
-        _text(step.get("number")) for step in steps if step.get("covers") == criterion.id
-    ]
-    return (
-        "- "
-        + inline(criterion.id)
-        + ": "
-        + inline(criterion.observation)
-        + " \u2014 steps: "
-        + (", ".join(covering) if covering else "none")
-    )
-
-
-def _criteria_section(
-    goal: Optional[GoalProjection], steps: Sequence[Mapping[str, Any]]
+def _goal_section(
+    goal: Optional[GoalProjection], sentence: Optional[str], steps: Sequence[Mapping[str, Any]]
 ) -> Section:
-    """Return the criteria the steps of one repository cover, and the word none when they cover none."""
+    """Return the goal section: its sentence and one row per criterion its own steps cover."""
+    items: List[str] = [inline(sentence)] if sentence else []
     criteria = goal.successCriteria if goal is not None else ()
-    covered = tuple(
-        criterion
+    items.extend(
+        "- " + inline(criterion.observation)
         for criterion in criteria
         if any(step.get("covers") == criterion.id for step in steps)
     )
-    rows = tuple(_criterion_row(criterion, steps) for criterion in covered)
-    return Section("criteria", "## Success criteria", rows if rows else ("none",))
+    return Section("goal", "## Goal", tuple(items) if items else ("none",))
 
 
-def _findings_of(review: Mapping[str, Any], key: str) -> Tuple[Mapping[str, Any], ...]:
-    """Return the finding rows one list of the sealed review carries."""
-    raw = review.get(key)
-    return tuple(row for row in raw if _is_record(row)) if isinstance(raw, list) else ()
-
-
-def _findings_of_repository(
-    review: Mapping[str, Any], key: str, repository: str
-) -> Tuple[Mapping[str, Any], ...]:
-    """Return the finding rows one list of the sealed review carries of one repository."""
-    return tuple(row for row in _findings_of(review, key) if row.get("repo") == repository)
-
-
-def _findings_section(document: Mapping[str, Any], repository: str) -> Optional[Section]:
-    """Return the section of the findings one repository left by title, or None when it left none.
-
-    A finding the review confirmed resolved, and one the committed direct fix
-    answered, read resolved; a finding the blocked gate still holds reads pending.
-    """
-    review = document["review"]
-    confirmed = _findings_of_repository(review, "confirms", repository)
-    held = _findings_of_repository(review, "findings", repository)
-    fix = _sealed_attempt(document, "fix")
-    repaired = fix is not None and bool(fix.get("commitReceipt"))
-    rows = tuple(
-        ["- resolved: " + inline(finding.get("title")) for finding in confirmed]
-        + [
-            "- "
-            + ("resolved" if repaired else "pending")
-            + ": "
-            + inline(finding.get("title"))
-            for finding in held
-        ]
-    )
+def _decisions_section(plan_text: str) -> Optional[Section]:
+    """Return the decisions the sealed plan took, or None when it carries no decision line."""
+    rows = tuple("- " + inline(decision) for decision in plan_decisions(plan_text))
     if not rows:
         return None
-    return Section("findings", "## Findings", rows)
+    return Section("decisions", "## Decisions taken", rows)
 
 
-def _verdict_section(target: Mapping[str, Any]) -> Section:
-    """Return the section that states the verdict one target closed in one prose sentence."""
-    return Section(
-        "verdict",
-        "## Verdict",
-        (
-            "The run verified the change: the sealed review closed "
-            + inline(target.get("verdict"))
-            + " and its gate is "
-            + inline(target.get("gate"))
-            + ".",
-        ),
-    )
+def _check_section(
+    document: Mapping[str, Any], goal: Optional[GoalProjection], repository: str
+) -> Section:
+    """Return the checks section: the effective check of the repository and the verify outcome."""
+    check = goal_final_check(goal, repository) if goal is not None else None
+    verify = _effective_receipt(document, "verify")
+    outcome = _text(verify.get("outcome")) if verify is not None else "none"
+    if isinstance(check, Failure) or check is None:
+        return Section("checks", "## Checks", ("none",))
+    row = "- " + inline(" ".join(check.value.argv)) + " \u2014 " + inline(outcome)
+    return Section("checks", "## Checks", (row,))
 
 
 def _sections(document: Mapping[str, Any], target: Mapping[str, Any]) -> Tuple[Section, ...]:
-    """Return the sections of one repository, in their fixed order, the findings one when the review left any."""
+    """Return the sections of one repository, in their fixed order, the decisions one when the plan took any."""
     repository = str(target.get("repo"))
     goal = _goal_of(document)
+    plan = document.get("approvedPlanText")
+    plan_text = plan if isinstance(plan, str) else ""
     steps = _derived_steps(document, goal, repository)
     sections = (
-        _change_section(steps),
-        _criteria_section(goal, steps),
-        _findings_section(document, repository),
-        _verdict_section(target),
+        _change_section(plan_text, steps),
+        _goal_section(goal, _goal_sentence_of(document), steps),
+        _decisions_section(plan_text),
+        _check_section(document, goal, repository),
     )
     return tuple(section for section in sections if section is not None)
 

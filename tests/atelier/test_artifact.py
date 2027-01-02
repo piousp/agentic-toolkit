@@ -3622,8 +3622,8 @@ PUBLICATION_BODY_PER_OPERATION = (
     "writing one body per `open-pr` operation to the `bodyFile` that operation names"
 )
 PUBLICATION_FILTER_RULE = (
-    "the steps of that repository, the criteria those steps cover or `none`, the findings of its own "
-    "repository, and the verdict and gate of its own target"
+    "The body of one repository carries the four sections `What this change does`, `Goal`, "
+    "`Decisions taken` and `Checks`, projected from the sealed `goalText` and `approvedPlanText`"
 )
 PUBLICATION_BODIES_OUTPUT = 'prints `{"bodies": [...]}` with one row per `open-pr` operation'
 PUBLICATION_BODIES_FIELDS = "its `bodySha256`, its `evidenceSha256` and its `bodyBytes`"

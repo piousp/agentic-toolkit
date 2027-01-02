@@ -78,7 +78,7 @@ draft pull request.
    registered branch without asking a model.
 5. `M refactor-open`, `M refactor-decide`, `M refactor-plan`, then `M review-start` and `M review-record`: the refactor stage once, the review in at most two passes.
 6. `M repair-open` and `M repair-start`, then `M verify`: the single repair cycle or the direct fix, then the containment and the check over the committed range of every declared repository.
-7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; a run that declares no publication closes with `M complete` from `verified`.
+7. Publication: the approved `push`, then `M pr-body`, then the approved `open-pr`; `M pr-body` projects the four sections `What this change does`, `Goal`, `Decisions taken` and `Checks` from the sealed `goalText` and `approvedPlanText`, with step numbers, criterion ids, findings, verdict and gate left out; a run that declares no publication closes with `M complete` from `verified`.
 
 Hand-off: deliver each block a transition prints to the agent it names verbatim, one step per block, with no other override.
 

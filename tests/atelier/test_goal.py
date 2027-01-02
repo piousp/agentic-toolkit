@@ -1442,6 +1442,14 @@ def contract_plan(contracts=True, steps=1):
         "",
         "## TECHNICAL",
         "",
+        "### Chosen approach",
+        "",
+        "The plan validates one step at a time.",
+        "",
+        "### Decisions",
+        "",
+        "- D1: the plan keeps its step and test lines closed.",
+        "",
     ]
     if contracts:
         parts.extend(("## Contracts (signatures only, no bodies)", ""))
@@ -1489,6 +1497,59 @@ def test_plan_validate_exits_one_naming_the_defect_over_a_plan_that_misses_the_c
     assert "Contracts" in error.get("detail", ""), (
         "T383: the refusal detail is " + repr(error.get("detail"))
     )
+
+
+def test_plan_validate_refuses_a_plan_that_lacks_the_chosen_approach_or_decisions_heading(
+    run, tmp_path
+):
+    """atelier goal T535: `G plan-validate` exits 1 with TICKET_INVALID naming the missing Chosen approach or Decisions heading"""
+    cases = (
+        (
+            "missing-chosen-approach",
+            contract_plan().replace("### Chosen approach\n", ""),
+            ("Chosen approach",),
+        ),
+        (
+            "missing-decisions",
+            contract_plan().replace("### Decisions\n", ""),
+            ("Decisions",),
+        ),
+        (
+            "missing-both",
+            contract_plan()
+            .replace("### Chosen approach\n", "")
+            .replace("### Decisions\n", ""),
+            ("Chosen approach", "Decisions"),
+        ),
+    )
+    for label, text, headings in cases:
+        plan_path = tmp_path / (label + ".md")
+        plan_path.write_text(text, encoding="utf-8")
+        result = run(
+            [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+            cwd=str(tmp_path),
+            env=GOAL_ENVIRONMENT,
+        )
+        assert result.code == 1, (
+            "T535: the " + label + " plan exited " + str(result.code) + ": " + str(result)
+        )
+        document = json.loads(result.out)
+        assert set(document) == {"error"}, (
+            "T535: the refusal of " + label + " carries the keys " + repr(sorted(document))
+        )
+        error = document["error"]
+        assert error.get("code") == "TICKET_INVALID", (
+            "T535: the refusal code of " + label + " is " + repr(error.get("code"))
+        )
+        detail = error.get("detail", "")
+        for heading in headings:
+            assert heading in detail, (
+                "T535: the refusal of " + label + " does not name " + heading + ": " + repr(detail)
+            )
+        for other in set(("Chosen approach", "Decisions")) - set(headings):
+            assert other not in detail, (
+                "T535: the refusal of " + label + " names " + other + ": " + repr(detail)
+            )
 
 
 def two_test_line_plan(agent_slot):
@@ -2160,3 +2221,66 @@ def test_the_planner_dispatch_names_the_final_check_pair_when_the_goal_declares_
     assert "finalChecks: repo-a python3 -m pytest tests/a -q (cwd ., timeoutMs 3000)" in lines, (
         "T518: the task drops the final check of repo-a: " + repr(lines)
     )
+
+
+def test_the_plan_heading_rules_and_projection_refusal_keep_their_messages(run, tmp_path):
+    """atelier goal T1: validate_plan and `G plan-validate` keep their exact refusal messages and every accepted Contracts marker form"""
+    kernel = script("atelier_kernel")
+    accepted = kernel.validate_plan(contract_plan())
+    assert isinstance(accepted, kernel.Pass), (
+        "T1: the contract plan gave " + repr(accepted)
+    )
+    for marker in ("**Contracts**", "- **Contracts**"):
+        advertised = kernel.validate_plan(
+            contract_plan().replace("## Contracts (signatures only, no bodies)", marker)
+        )
+        assert isinstance(advertised, kernel.Pass), (
+            "T1: the contract plan whose only Contracts marker is "
+            + marker
+            + " gave "
+            + repr(advertised)
+        )
+    without_contracts = kernel.validate_plan(contract_plan(contracts=False))
+    assert isinstance(without_contracts, kernel.Failure), (
+        "T1: the plan without a Contracts marker gave " + repr(without_contracts)
+    )
+    assert without_contracts.code == "TICKET_INVALID", (
+        "T1: the plan without a Contracts marker carries " + repr(without_contracts.code)
+    )
+    assert without_contracts.detail == "the plan carries no Contracts block", (
+        "T1: the plan without a Contracts marker reasons " + repr(without_contracts.detail)
+    )
+    without_technical = kernel.validate_plan(contract_plan().replace("## TECHNICAL\n", ""))
+    assert isinstance(without_technical, kernel.Failure), (
+        "T1: the plan without ## TECHNICAL gave " + repr(without_technical)
+    )
+    assert without_technical.code == "TICKET_INVALID", (
+        "T1: the plan without ## TECHNICAL carries " + repr(without_technical.code)
+    )
+    assert without_technical.detail == "the plan carries no ## TECHNICAL heading", (
+        "T1: the plan without ## TECHNICAL reasons " + repr(without_technical.detail)
+    )
+    plan_path = tmp_path / "plan-without-projection-headings.md"
+    plan_path.write_text(
+        contract_plan()
+        .replace("### Chosen approach\n", "")
+        .replace("### Decisions\n", ""),
+        encoding="utf-8",
+    )
+    result = run(
+        [sys.executable, str(GOAL), "plan-validate", "--plan", str(plan_path)],
+        cwd=str(tmp_path),
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 1, "T1: plan-validate exited " + str(result.code) + ": " + str(result)
+    document = json.loads(result.out)
+    assert set(document) == {"error"}, (
+        "T1: the refusal carries the keys " + repr(sorted(document))
+    )
+    error = document["error"]
+    assert error.get("code") == "TICKET_INVALID", (
+        "T1: the refusal code is " + repr(error.get("code"))
+    )
+    assert error.get("detail") == (
+        "the plan carries no Chosen approach heading; the plan carries no Decisions heading"
+    ), "T1: the refusal detail is " + repr(error.get("detail"))

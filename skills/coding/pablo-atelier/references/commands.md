@@ -35,7 +35,7 @@ Every writer command carries `--request-id ID --expected-revision N`, where `N` 
 | `M operation-execute` | writer | repeat the guard, execute once and reconcile the post-state |
 | `M decision-resolve --scope plan\|operation\|coverage\|refactor --label allow\|deny --reason FILE` | writer | settle a discrepancy with `atelier-master`'s label and reason, recording both votes |
 | `M decision-analyst --scope plan\|operation\|coverage\|refactor --recommendation FILE` | writer | one analyst call sealing the rows read at the path `--recommendation` names, required and read in place; `Unverified` returns the question to `atelier-master` |
-| `M pr-body` | body | write one body per approved `open-pr` operation to the `bodyFile` that operation names inside the run directory, projected from the verified ledger of its `repo` alone: what the change does, the criteria its own steps cover or `none`, its own findings and the verdict and gate of its own target, with no hash, receipt, `argv`, revision or seat decision; prints `{"bodies": [...]}` with one row per operation |
+| `M pr-body` | body | write one body per approved `open-pr` operation to the `bodyFile` that operation names inside the run directory, projected from the sealed `goalText` and `approvedPlanText` of its `repo` alone: the four sections `What this change does`, `Goal`, `Decisions taken` and `Checks`, from the chosen approach, the step actions, the goal sentence, the covered criteria, the plan decisions and the effective check with the outcome `M verify` sealed, with step numbers, criterion ids, findings, verdict, gate, hash, receipt, `argv`, revision and seat decision left out; prints `{"bodies": [...]}` with one row per operation |
 
 ## Exit codes
 

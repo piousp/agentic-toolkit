@@ -2,7 +2,7 @@
   "schemaVersion": 4,
   "runId": "run-fixture",
   "approvedPlan": {
-    "sha256": "bcdf84c93bbec7b158e2800347e06463a5bf85d9b40d7f6f6965f83115d7866c",
+    "sha256": "3454ac71bee1ec2fdb513962d6633098df4f957fdc52d1aeffaa8d92547f9da2",
     "goalSha256": "a5c5d08727fcce9b804606bb1d56d7fb0e0dd9530f7af2994fdb965ec0b81690"
   },
   "steps": [
