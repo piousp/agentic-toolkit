@@ -159,8 +159,8 @@ def review_work(ctx, round_number=1, items="workflow-items-clean.json"):
     return work
 
 
-def goal_bytes(area, check_argv, forbidden=()):
-    """The bytes of the goal document an operation case admits its run against."""
+def goal_bytes(area, check_argv, forbidden=(), final_check=None):
+    """The bytes of the goal document an operation case admits its run against, with `final_check` as its declared final check."""
     block = {
         "areaScope": list(area),
         "forbiddenPaths": list(forbidden),
@@ -169,6 +169,8 @@ def goal_bytes(area, check_argv, forbidden=()):
             {"id": "SC-1", "observation": "a guarded operation runs only after its guard and its vote"}
         ],
     }
+    if final_check is not None:
+        block["finalCheck"] = dict(final_check)
     return (
         "# Goal: the guarded operations of one plan\n"
         "\n"
@@ -225,6 +227,7 @@ def open_run(
     context=(),
     files=None,
     repository="repo",
+    final_check=None,
 ):
     """A repository on its run branch, its approved request and revision 1."""
     repo = os.path.join(base, repository)
@@ -245,7 +248,9 @@ def open_run(
     git(repo, "-c", "user.name=atelier", "-c", "user.email=atelier", "commit", "-q", "-m", "base")
     head = git(repo, "rev-parse", "HEAD")
     plan = plan_declaring(read_bytes(str(FIXTURES / "plan.txt")), [tuple(allowed)])
-    goal = goal_bytes(tuple(dict.fromkeys(tuple(area) + tuple(allowed))), check_argv)
+    goal = goal_bytes(
+        tuple(dict.fromkeys(tuple(area) + tuple(allowed))), check_argv, final_check=final_check
+    )
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
@@ -343,6 +348,7 @@ def guarded_run(
     operations=(),
     context=(),
     repository="repo",
+    final_check=None,
 ):
     """A run whose attempt passed its guards, ready for the mandatory commit."""
     ctx = open_run(
@@ -353,6 +359,7 @@ def guarded_run(
         operations=operations,
         context=context,
         repository=repository,
+        final_check=final_check,
     )
     status, output, error = change(run, ctx["run"], "baseline", request_id="B-1")
     assert status == 0, (
@@ -410,7 +417,14 @@ def bare_remote(base, name="remote.git"):
 
 
 def verified_run(
-    run, base, name, operations, remote=None, check_argv=("python3", "-V"), repository="repo"
+    run,
+    base,
+    name,
+    operations,
+    remote=None,
+    check_argv=("python3", "-V"),
+    repository="repo",
+    final_check=None,
 ):
     """A run the machine walked to a sealed clean review and closed verified, ready to publish."""
     ctx = guarded_run(
@@ -419,6 +433,7 @@ def verified_run(
         operations=operations,
         check_argv=check_argv,
         repository=repository,
+        final_check=final_check,
     )
     if remote is not None:
         git(ctx["repo"], "remote", "add", "origin", remote)
@@ -536,10 +551,12 @@ def npm_shim(base, monkeypatch):
     return state
 
 
-def published_run(run, base, name, operations, check_argv=("python3", "-V")):
+def published_run(run, base, name, operations, check_argv=("python3", "-V"), final_check=None):
     """A verified run whose approved push already published the run branch."""
     remote = bare_remote(base, name + ".git")
-    ctx = verified_run(run, base, name, operations, remote=remote, check_argv=check_argv)
+    ctx = verified_run(
+        run, base, name, operations, remote=remote, check_argv=check_argv, final_check=final_check
+    )
     git(ctx["repo"], "branch", "main", ctx["head"])
     status, output, error = open_document_operation(
         run, ctx, operations[0], name + "-push.json", request_id="O-P"
@@ -3747,3 +3764,77 @@ def test_the_question_of_an_operation_names_the_repository_branch_head_and_base_
         "branch " + frozen["branch"] + ", head " + frozen["head"] + ", base " + frozen["base"]
     )
     assert measured in asked, "T28: the question reads " + repr(asked)
+
+
+def marker_check(marker):
+    """The final check of a case: green while one file outside the repository is absent, red once it exists."""
+    return {
+        "argv": [
+            "python3",
+            "-c",
+            "import os, sys; sys.exit(1 if os.path.exists(sys.argv[1]) else 0)",
+            marker,
+        ],
+        "cwd": ".",
+        "timeoutMs": 30000,
+    }
+
+
+def test_the_push_guard_reports_the_red_final_check_of_a_verified_run(run, tmp_path, monkeypatch):
+    """atelier operation T524: the push guard reports the red final check of a verified run"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t524-")
+    marker = os.path.join(base, "red.marker")
+    push = {"kind": "push", "operationId": "O-1", "repo": "repo", "remote": "origin"}
+    ctx = verified_run(
+        run,
+        base,
+        "final",
+        (push,),
+        remote=bare_remote(base, "final.git"),
+        final_check=marker_check(marker),
+    )
+    write_text(marker, "the final check is red now\n")
+    status, output, error = open_document_operation(run, ctx, push, "final.json")
+    assert status == 1, "T524: the push open exited " + str(status) + ": " + repr(output)
+    assert code_of(output) == "CHECK_FAILED", (
+        "T524: the push guard carries " + repr(code_of(output))
+    )
+    guard = json.loads(output)["guard"]["checks"]
+    failed = [entry for entry in guard if entry["status"] == "failed"]
+    assert [entry["name"] for entry in failed] == ["check"], (
+        "T524: the push guard failed on " + repr(guard)
+    )
+    assert failed[0]["detail"].startswith("CHECK_FAILED: "), (
+        "T524: the push guard records " + repr(failed[0])
+    )
+    assert document_of(ctx["run"])["state"] == "verified", (
+        "T524: the refused push left the run in " + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_the_rebase_and_the_open_pr_guards_refuse_the_red_final_check_naming_its_argv(
+    run, tmp_path, monkeypatch
+):
+    """atelier operation T525: the rebase and the open-pr guards refuse a red final check naming its argv"""
+    operation_environment(monkeypatch)
+    base = tempfile.mkdtemp(prefix="atelier-operation-t525-")
+    marker = os.path.join(base, "red.marker")
+    push, pull = published_operations()
+    rebase = {"kind": "rebase", "operationId": "O-2", "repo": "repo", "baseRef": "main"}
+    final = marker_check(marker)
+    ctx = published_run(run, base, "final", (push, pull, rebase), final_check=final)
+    write_text(marker, "the final check is red now\n")
+    for name, operation in (("rebase", rebase), ("open-pr", pull)):
+        status, output, error = open_document_operation(
+            run, ctx, operation, name + "-red.json", request_id="O-" + name
+        )
+        assert status == 1, (
+            "T525: the " + name + " open exited " + str(status) + ": " + repr(output)
+        )
+        assert code_of(output) == "CHECK_FAILED", (
+            "T525: the " + name + " guard carries " + repr(code_of(output))
+        )
+        assert " ".join(final["argv"]) in reason_of(output), (
+            "T525: the " + name + " guard reasons " + repr(reason_of(output))
+        )

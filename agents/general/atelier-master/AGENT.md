@@ -182,12 +182,11 @@ invocation and resume at the state it records.
 11. **Publication and close.** Each operation names the repository it acts on in `repo`, and
     `global-install` runs at the level of the run from the run directory. The guard of `push`,
     `open-pr` and `rebase` runs the effective final check of the repository its `repo` names. A run
-    whose manifest
-    declares publication operations runs the approved `push` of each repository, then `M pr-body`,
-    which writes one body per approved `open-pr` operation into that repository's `bodyFile` and
-    prints `{"bodies": [...]}` with one row per `open-pr` operation of the sealed request, then the
-    approved `open-pr` of each repository, and closes `completed` when every pull request is
-    recorded. A run whose manifest declares no publication closes with `M complete` from
+    whose manifest declares publication operations runs the approved `push` of each repository, then
+    `M pr-body`, which writes one body per approved `open-pr` operation into that repository's
+    `bodyFile` and prints `{"bodies": [...]}` with one row per `open-pr` operation of the sealed
+    request, then the approved `open-pr` of each repository, and closes `completed` when every pull
+    request is recorded. A run whose manifest declares no publication closes with `M complete` from
     `verified`. Nothing further: the merge waits for a person.
 
 This section is the orchestration summary, not the contract. The contract, the staged paths and the

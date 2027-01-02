@@ -2123,3 +2123,99 @@ def test_a_final_check_with_a_defect_is_goal_invalid():
     assert isinstance(second, kernel.Failure) and "the goal.finalChecks key" in second.detail, (
         "T517: the bad final key gave " + repr(second)
     )
+
+
+def test_a_universal_final_check_without_a_limit_is_goal_invalid():
+    """atelier kernel T520: a universal final check missing its limit is GOAL_INVALID naming the goal.finalCheck"""
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "finalCheck": {"argv": ["python3", "-V"], "cwd": "."},
+        "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+    }
+    refused = kernel.parse_goal(goal_document(block))
+    assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+        "T520: the final check without a limit gave " + repr(refused)
+    )
+    assert "the goal.finalCheck.timeoutMs must be a positive integer" in refused.detail, (
+        "T520: the refusal names " + repr(refused.detail)
+    )
+
+
+def test_a_final_checks_map_that_is_an_array_is_goal_invalid():
+    """atelier kernel T521: a finalChecks array is GOAL_INVALID naming the goal.finalChecks"""
+    row = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": row,
+        "finalChecks": [row],
+        "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+    }
+    refused = kernel.parse_goal(goal_document(block))
+    assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+        "T521: the final checks array gave " + repr(refused)
+    )
+    assert "the goal.finalChecks must be a JSON object" in refused.detail, (
+        "T521: the refusal names " + repr(refused.detail)
+    )
+
+
+def test_a_goal_that_declares_only_a_final_check_pair_declares_no_effective_check():
+    """atelier kernel T522: a goal that declares only a final check pair is GOAL_INVALID"""
+    row = {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000}
+    for label, pair in (
+        ("the universal final check", {"finalCheck": row}),
+        ("the final checks map", {"finalChecks": {"repo-a": row}}),
+    ):
+        block = {
+            "areaScope": ["src"],
+            "forbiddenPaths": [],
+            "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+        }
+        block.update(pair)
+        refused = kernel.parse_goal(goal_document(block))
+        assert isinstance(refused, kernel.Failure) and refused.code == "GOAL_INVALID", (
+            "T522: " + label + " alone gave " + repr(refused)
+        )
+        assert "the goal declares neither check nor checks" in refused.detail, (
+            "T522: " + label + " alone reasons " + repr(refused.detail)
+        )
+
+
+def test_the_planner_dispatch_emits_both_check_pairs_through_one_helper():
+    """atelier kernel T526: the planner dispatch emits both check pairs through one helper"""
+    helper = getattr(kernel, "_dispatch_check_lines", None)
+    assert callable(helper), (
+        "T526: the kernel exposes no _dispatch_check_lines helper: " + repr(helper)
+    )
+    dispatch_source = inspect.getsource(kernel.build_planner_dispatch)
+    for label, call in (
+        ("the goal check", '_dispatch_check_lines(goal.checks, "check", "checks")'),
+        (
+            "the final check",
+            '_dispatch_check_lines(goal.finalChecks, "finalCheck", "finalChecks")',
+        ),
+    ):
+        assert call in dispatch_source, (
+            "T526: build_planner_dispatch does not call the helper for "
+            + label
+            + ": "
+            + repr(call)
+        )
+    assert "_dispatch_check_line(" not in dispatch_source, (
+        "T526: build_planner_dispatch still spells a check line of its own"
+    )
+    helper_source = inspect.getsource(helper)
+    assert "_dispatch_check_line(" in helper_source, (
+        "T526: the helper does not spell a check line: " + repr(helper_source)
+    )
+    module_source = inspect.getsource(kernel)
+    outside = module_source.replace(helper_source, "")
+    stray = [
+        line.strip() for line in outside.splitlines() if "_dispatch_check_line(" in line
+    ]
+    assert stray == ["def _dispatch_check_line(check: TicketCheck) -> str:"], (
+        "T526: _dispatch_check_line is spelled outside the helper at " + repr(stray)
+    )

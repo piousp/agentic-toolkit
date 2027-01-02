@@ -116,6 +116,7 @@ def goal_bytes(
     criteria=None,
     timeout=30000,
     final_check_argv=None,
+    final_check_timeout=None,
     final_checks=None,
 ):
     """The bytes of the goal document a workflow case admits its run against.
@@ -123,7 +124,8 @@ def goal_bytes(
     A check vector of None declares no universal check, so the goal names one row per
     repository in `checks`; `criteria` are the observations of the success criteria and
     `timeout` the limit every check row of the goal carries. `final_check_argv` and
-    `final_checks` declare the final check pair the same way.
+    `final_checks` declare the final check pair the same way, and `final_check_timeout`
+    is the limit the universal final check carries instead of `timeout`.
     """
     block = {
         "areaScope": list(area),
@@ -140,7 +142,7 @@ def goal_bytes(
         block["finalCheck"] = {
             "argv": list(final_check_argv),
             "cwd": ".",
-            "timeoutMs": timeout,
+            "timeoutMs": timeout if final_check_timeout is None else final_check_timeout,
         }
     if final_checks is not None:
         block["finalChecks"] = {
@@ -287,6 +289,7 @@ def open_plan(
     agent=None,
     seeded=(),
     final_check_argv=None,
+    final_check_timeout=None,
     final_checks=None,
 ):
     """A repository on its run branch, its approved plan of N steps, one allowed-path tuple each, the dependency of every step, its goal and the coverage that opens it."""
@@ -324,6 +327,7 @@ def open_plan(
         check_argv,
         forbidden,
         final_check_argv=final_check_argv,
+        final_check_timeout=final_check_timeout,
         final_checks=final_checks,
     )
     goal_path = os.path.join(base, "goal.md")
@@ -506,8 +510,9 @@ def open_repository_plan(
     covers=None,
     criteria=None,
     check_timeout=30000,
+    final_checks=None,
 ):
-    """Two repositories on their run branches, an approved step per declared repository and paths, the dependency of every step, the check of every repository, the operations the request approves and the coverage that opens the run."""
+    """Two repositories on their run branches, an approved step per declared repository and paths, the dependency of every step, the check of every repository, its final checks, the operations the request approves and the coverage that opens the run."""
     repos = {}
     heads = {}
     for name, branch in (("repo-a", "run-a"), ("repo-b", "run-b")):
@@ -525,7 +530,14 @@ def open_repository_plan(
             for number, (_, paths) in enumerate(steps, start=1)
         ]
     )
-    goal = goal_bytes(area, check_argv, checks=checks, criteria=criteria, timeout=check_timeout)
+    goal = goal_bytes(
+        area,
+        check_argv,
+        checks=checks,
+        criteria=criteria,
+        timeout=check_timeout,
+        final_checks=final_checks,
+    )
     goal_path = os.path.join(base, "goal.md")
     with open(goal_path, "wb") as handle:
         handle.write(goal)
@@ -12532,3 +12544,100 @@ def test_disjoint_ready_steps_still_open_in_one_attempt_under_a_final_check(run,
     document = document_of(ctx["run"])
     numbers = [step["number"] for step in document["attempt"]["steps"]]
     assert numbers == [1, 2], "T515: the attempt sealed steps " + repr(numbers)
+
+
+def test_a_final_check_with_another_limit_runs_fresh_at_verify(run, tmp_path):
+    """atelier workflow T519: a final check with another limit runs fresh at verify"""
+    slow = (
+        "python3",
+        "-c",
+        "import os, time; time.sleep(2 if os.path.exists('src/example.py') else 0)",
+    )
+    ctx = open_plan(
+        run,
+        str(tmp_path),
+        slow,
+        ("src",),
+        (),
+        [("src",)],
+        seam="none",
+        tests="none",
+        agent="worker",
+        final_check_argv=slow,
+        final_check_timeout=1000,
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 0, "T519: baseline exited " + str(status) + ": " + repr(output)
+    status, output, error = change(
+        run, ctx["run"], "implement-start", "--step", "1", request_id="I-1"
+    )
+    assert status == 0, "T519: implement-start exited " + str(status) + ": " + repr(output)
+    staged_report(ctx, 1)
+    os.makedirs(os.path.join(ctx["repo"], "src"), exist_ok=True)
+    with open(os.path.join(ctx["repo"], "src", "example.py"), "w", encoding="utf-8") as handle:
+        handle.write("def example():\n    return 1\n")
+    status, output, error = change(run, ctx["run"], "step-close", request_id="G-1")
+    assert status == 0, (
+        "T519: the step guard refused the step the final check has yet to see: "
+        + str(status)
+        + " "
+        + repr(output)
+    )
+    review_clean_after(run, ctx)
+    status, output, error = change(run, ctx["run"], "verify", request_id="VF-1")
+    assert status == 1, "T519: verify exited " + str(status) + ": " + repr(output) + " " + repr(error)
+    receipt = json.loads(output)
+    assert receipt["code"] == "CHECK_TIMEOUT", (
+        "T519: verify reused the green receipt of the step check and refused with "
+        + repr(receipt["code"])
+    )
+    assert " ".join(slow) in receipt["reason"], "T519: verify reasons " + repr(receipt["reason"])
+    assert document_of(ctx["run"])["state"] == "review-clean", (
+        "T519: the timed-out final check left the run in "
+        + repr(document_of(ctx["run"])["state"])
+    )
+
+
+def test_a_red_final_check_baseline_names_that_repository_and_its_argv(run, tmp_path):
+    """atelier workflow T523: a red final check baseline names that repository and its argv"""
+    base = str(tmp_path)
+    step_argv = ("python3", "-V")
+    final_argv = ("python3", "-c", "import sys; sys.exit(1)")
+    ctx = open_repository_plan(
+        run,
+        base,
+        step_argv,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        final_checks={"repo-b": final_argv},
+    )
+    status, output, error = baseline_of(run, ctx)
+    assert status == 1, (
+        "T523: the red final check baseline exited "
+        + str(status)
+        + ": "
+        + repr(output)
+        + " "
+        + repr(error)
+    )
+    receipt = json.loads(output)
+    assert receipt["code"] == "BASELINE_FAILED", (
+        "T523: the baseline carries " + repr(receipt["code"])
+    )
+    assert "repo-b: " in receipt["reason"], "T523: the baseline reasons " + repr(receipt["reason"])
+    assert " ".join(final_argv) in receipt["reason"], (
+        "T523: the baseline reasons " + repr(receipt["reason"])
+    )
+    guard = receipt["guard"]["checks"]
+    assert [entry["status"] for entry in guard] == ["passed", "failed"], (
+        "T523: the guard of the baseline is " + repr(guard)
+    )
+    assert " ".join(step_argv) in guard[0]["detail"], (
+        "T523: the entry of repo-a is " + repr(guard[0])
+    )
+    assert guard[1]["detail"].startswith("repo-b: ") and " ".join(final_argv) in guard[1]["detail"], (
+        "T523: the entry of repo-b is " + repr(guard[1])
+    )
+    assert document_of(ctx["run"])["state"] == "initialized", (
+        "T523: the red baseline left " + repr(document_of(ctx["run"])["state"])
+    )

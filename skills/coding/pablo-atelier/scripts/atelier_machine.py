@@ -74,6 +74,7 @@ from atelier_kernel import (
     SCHEMA_VERSION,
     STEP_KEYS,
     BaselineEvidence,
+    CheckClassification,
     CheckReceipt,
     CommandRequest,
     CommandRunner,
@@ -1861,30 +1862,34 @@ def goal_projection(document: Mapping[str, Any]) -> Union[Pass[GoalProjection], 
     return parsed
 
 
-def approved_checks(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, TicketCheck]], Failure]:
+def _approved_check_map(
+    document: Mapping[str, Any],
+    resolve: Callable[
+        [GoalProjection, Sequence[str]],
+        Union[Pass[Tuple[Tuple[str, TicketCheck], ...]], Failure],
+    ],
+) -> Union[Pass[Mapping[str, TicketCheck]], Failure]:
     """Return the check every declared repository of the run resolves to, by repository name."""
     projection = goal_projection(document)
     if isinstance(projection, Failure):
         return projection
     declared = tuple(str(repo.get("name")) for repo in repositories(document))
-    resolved = declared_checks(projection.value, declared)
+    resolved = resolve(projection.value, declared)
     if isinstance(resolved, Failure):
         return resolved
     return Pass({name: check for name, check in resolved.value})
+
+
+def approved_checks(document: Mapping[str, Any]) -> Union[Pass[Mapping[str, TicketCheck]], Failure]:
+    """Return the effective step check every declared repository of the run resolves to, by repository name."""
+    return _approved_check_map(document, declared_checks)
 
 
 def approved_final_checks(
     document: Mapping[str, Any]
 ) -> Union[Pass[Mapping[str, TicketCheck]], Failure]:
-    """Return the final check every declared repository resolves to, by repository name."""
-    projection = goal_projection(document)
-    if isinstance(projection, Failure):
-        return projection
-    declared = tuple(str(repo.get("name")) for repo in repositories(document))
-    resolved = declared_final_checks(projection.value, declared)
-    if isinstance(resolved, Failure):
-        return resolved
-    return Pass({name: check for name, check in resolved.value})
+    """Return the final check every declared repository of the run resolves to, by repository name."""
+    return _approved_check_map(document, declared_final_checks)
 
 
 def repository_final_check(
@@ -7002,7 +7007,7 @@ def guard_push(
         )
     elif checked.value.status != "passed":
         entries.append(
-            GuardCheckEntry("check", "failed", "CHECK_FAILED: " + checked.value.check.status)
+            GuardCheckEntry("check", "failed", "CHECK_FAILED: " + checked.value.status)
         )
     if entries:
         return operation_guard(tuple(entries), {})
@@ -7119,20 +7124,36 @@ def verified_identity(
     return Pass((branch.value, head.value, entries))
 
 
-def green_check(
-    document: Mapping[str, Any], repository: str, runner: CommandRunner
-) -> Union[Pass[Tuple[str, Optional[CheckReceipt]]], Failure]:
-    """Return the fingerprint of a fresh green run of the final check of one repository, or the rejection."""
+def _fresh_final_check(
+    document: Mapping[str, Any],
+    repository: str,
+    runner: CommandRunner,
+    refuse_unrun: Callable[[GuardError], Failure],
+) -> Union[Pass[Tuple[CheckReceipt, CheckClassification]], Failure]:
+    """Return the receipt and the classification of a fresh final check, or the refusal it carries."""
     resolved = repository_final_check(document, repository)
     if isinstance(resolved, Failure):
         return resolved
     checked = run_check(resolved.value, runner)
     if not checked.ok:
-        return Failure(checked.error[0].code, checked.error[0].detail)
+        return refuse_unrun(checked.error[0])
     classified = classify_check(checked.value)
     if classified.error is not None:
         return Failure(classified.error.code, classified.error.detail)
-    return Pass((check_fingerprint(checked.value), checked.value))
+    return Pass((checked.value, classified))
+
+
+def green_check(
+    document: Mapping[str, Any], repository: str, runner: CommandRunner
+) -> Union[Pass[Tuple[str, Optional[CheckReceipt]]], Failure]:
+    """Return the fingerprint of a fresh green run of the final check of one repository, or the rejection."""
+    checked = _fresh_final_check(
+        document, repository, runner, lambda error: Failure(error.code, error.detail)
+    )
+    if isinstance(checked, Failure):
+        return checked
+    receipt, _ = checked.value
+    return Pass((check_fingerprint(receipt), receipt))
 
 
 def clean_tree(git: GitRunner) -> Union[Pass[None], Failure]:
@@ -11838,6 +11859,11 @@ def reused_check_entry(
     identity = committed_tree_identity(document, repository)
     if identity is None:
         return None
+    step_checks = approved_checks(document)
+    if isinstance(step_checks, Failure):
+        return None
+    if step_checks.value.get(repository) != check:
+        return None
     expected = sealed_check_fingerprint(check, directory)
     if identity.checkSha256 != expected:
         return None
@@ -11861,16 +11887,16 @@ def fresh_objective_check(
     document: Mapping[str, Any], repository: str, runner: CommandRunner
 ) -> Union[Pass[GuardCheckEntry], Failure]:
     """Return the entry of a fresh run of the final check of one repository, or the code that refuses it."""
-    resolved = repository_final_check(document, repository)
-    if isinstance(resolved, Failure):
-        return resolved
-    checked = run_check(resolved.value, runner)
-    if not checked.ok:
-        return Failure("OBJECTIVE_RECHECK_FAILED", checked.error[0].detail)
-    classified = classify_check(checked.value)
-    if classified.error is not None:
-        return Failure(classified.error.code, classified.error.detail)
-    return Pass(classified.entry)
+    checked = _fresh_final_check(
+        document,
+        repository,
+        runner,
+        lambda error: Failure("OBJECTIVE_RECHECK_FAILED", error.detail),
+    )
+    if isinstance(checked, Failure):
+        return checked
+    _, classification = checked.value
+    return Pass(classification.entry)
 
 
 def committed_range_paths(

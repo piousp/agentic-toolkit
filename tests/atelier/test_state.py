@@ -1,6 +1,7 @@
 """Cases for the run document of pablo-atelier."""
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -2490,4 +2491,92 @@ def test_verify_runs_and_reuses_the_check_of_each_repository(run, tmp_path):
     assert marker_runs(markers["repo-b"]) == 3 and marker_runs(markers["repo-a"]) == 2, (
         "T15: the fresh check recorded "
         + repr([marker_runs(path) for path in markers.values()])
+    )
+
+
+def test_the_two_fresh_final_checks_keep_their_refusal_codes_and_share_one_helper(run, tmp_path):
+    """atelier state T527: the two fresh final checks keep their refusal codes and share one helper"""
+    base = str(tmp_path)
+    passing = ("python3", "-c", "raise SystemExit(0)")
+    oversize = ("python3", "-c", "import sys; sys.stdout.write('x' * 1048577)")
+    red = ("python3", "-c", "raise SystemExit(1)")
+    ctx = open_repository_plan(
+        run,
+        base,
+        None,
+        [("repo-a", ("src",)), ("repo-b", ("lib",))],
+        area=("src", "lib"),
+        checks={"repo-a": passing, "repo-b": passing},
+        final_checks={"repo-a": oversize, "repo-b": red},
+    )
+    document = document_of(ctx["run"])
+    runner_a = machine.SubprocessCommandRunner(ctx["repos"]["repo-a"])
+    runner_b = machine.SubprocessCommandRunner(ctx["repos"]["repo-b"])
+
+    over_green = machine.green_check(document, "repo-a", runner_a)
+    over_fresh = machine.fresh_objective_check(document, "repo-a", runner_a)
+    assert isinstance(over_green, machine.Failure) and over_green.code == "EVIDENCE_TOO_LARGE", (
+        "T527: the green check over a stream past the ceiling returned " + repr(over_green)
+    )
+    assert isinstance(over_fresh, machine.Failure), (
+        "T527: the fresh objective check over a stream past the ceiling returned " + repr(over_fresh)
+    )
+    assert over_fresh.code == "OBJECTIVE_RECHECK_FAILED", (
+        "T527: the fresh objective check over a stream past the ceiling refused with "
+        + repr(over_fresh.code)
+    )
+    assert over_fresh.detail == over_green.detail, (
+        "T527: the two refusals of the same oversize check read " + repr(over_fresh.detail) + " and "
+        + repr(over_green.detail)
+    )
+    assert "check stdout" in over_green.detail, (
+        "T527: the oversize refusal names " + repr(over_green.detail)
+    )
+
+    red_green = machine.green_check(document, "repo-b", runner_b)
+    red_fresh = machine.fresh_objective_check(document, "repo-b", runner_b)
+    for label, refused in (("green", red_green), ("fresh", red_fresh)):
+        assert isinstance(refused, machine.Failure), (
+            "T527: the " + label + " check of a red final check returned " + repr(refused)
+        )
+        assert refused.code == "CHECK_FAILED", (
+            "T527: the " + label + " check of a red final check refused with " + repr(refused.code)
+        )
+        assert "exited 1" in refused.detail, (
+            "T527: the " + label + " refusal of a red final check names " + repr(refused.detail)
+        )
+    assert red_fresh.detail == red_green.detail, (
+        "T527: the two refusals of the same red check read " + repr(red_fresh.detail) + " and "
+        + repr(red_green.detail)
+    )
+
+    source = MACHINE.read_text(encoding="utf-8")
+    functions = {
+        node.name: node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    called = {
+        name: [
+            child.func.id
+            for child in ast.walk(node)
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+        ]
+        for name, node in functions.items()
+        if name in ("green_check", "fresh_objective_check", "_fresh_final_check")
+    }
+    assert sorted(called) == ["_fresh_final_check", "fresh_objective_check", "green_check"], (
+        "T527: the functions of the fresh final check are " + repr(sorted(called))
+    )
+    shared = ("repository_final_check", "run_check", "classify_check")
+    for name in ("green_check", "fresh_objective_check"):
+        assert [call for call in called[name] if call in shared] == [], (
+            "T527: " + name + " calls " + repr(called[name]) + " instead of the one helper"
+        )
+        assert called[name].count("_fresh_final_check") == 1, (
+            "T527: " + name + " calls the helper " + str(called[name].count("_fresh_final_check"))
+            + " time(s)"
+        )
+    assert [called["_fresh_final_check"].count(helper) for helper in shared] == [1, 1, 1], (
+        "T527: the helper calls " + repr(shared) + " as " + repr(called["_fresh_final_check"])
     )

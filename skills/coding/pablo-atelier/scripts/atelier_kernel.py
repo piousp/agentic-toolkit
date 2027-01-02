@@ -499,7 +499,7 @@ class GoalProjection:
     forbiddenPaths: Tuple[str, ...]
     checks: GoalChecks
     successCriteria: Tuple[GoalSuccessCriterion, ...]
-    finalChecks: GoalChecks = GoalChecks(None, ())
+    finalChecks: GoalChecks
 
 
 def _goal_fences(raw: str) -> Optional[Tuple[Tuple[Tuple[str, str], ...], str]]:
@@ -628,9 +628,7 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
     criteria = _read_goal_criteria(block.get("successCriteria"), details)
     if details:
         return Failure("GOAL_INVALID", "; ".join(details))
-    return Pass(
-        GoalProjection(area_scope, forbidden_paths, checks, criteria, final_checks)
-    )
+    return Pass(GoalProjection(area_scope, forbidden_paths, checks, criteria, final_checks))
 
 
 def goal_check(goal: GoalProjection, repository: str) -> Union[Pass[TicketCheck], Failure]:
@@ -1502,6 +1500,24 @@ def _dispatch_check_line(check: TicketCheck) -> str:
     )
 
 
+def _dispatch_check_lines(
+    checks: GoalChecks, universal_key: str, rows_key: str
+) -> Tuple[str, ...]:
+    """Return the dispatch lines of one check pair: its universal check and its rows."""
+    lines: List[str] = []
+    if checks.universal is not None:
+        lines.append(universal_key + ": " + _dispatch_check_line(checks.universal))
+    if checks.rows:
+        lines.append(
+            rows_key
+            + ": "
+            + "; ".join(
+                name + " " + _dispatch_check_line(check) for name, check in checks.rows
+            )
+        )
+    return tuple(lines)
+
+
 def build_planner_dispatch(
     goal_text: str, goal: GoalProjection, validate_command: str
 ) -> PlannerDispatch:
@@ -1519,26 +1535,8 @@ def build_planner_dispatch(
         "areaScope: " + ", ".join(goal.areaScope),
         "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
     ]
-    universal = goal.checks.universal
-    if universal is not None:
-        lines.append("check: " + _dispatch_check_line(universal))
-    if goal.checks.rows:
-        lines.append(
-            "checks: "
-            + "; ".join(
-                name + " " + _dispatch_check_line(check) for name, check in goal.checks.rows
-            )
-        )
-    if goal.finalChecks.universal is not None:
-        lines.append("finalCheck: " + _dispatch_check_line(goal.finalChecks.universal))
-    if goal.finalChecks.rows:
-        lines.append(
-            "finalChecks: "
-            + "; ".join(
-                name + " " + _dispatch_check_line(check)
-                for name, check in goal.finalChecks.rows
-            )
-        )
+    lines.extend(_dispatch_check_lines(goal.checks, "check", "checks"))
+    lines.extend(_dispatch_check_lines(goal.finalChecks, "finalCheck", "finalChecks"))
     task = "\n".join(
         lines
         + [
